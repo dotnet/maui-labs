@@ -111,6 +111,37 @@ public class AgentClientWebViewErrorTests
         Assert.True(await PerformActionAsync(client, action));
     }
 
+    [Fact]
+    public async Task QueryWebViewDomAsync_PostsSelectorWithoutMutationLease()
+    {
+        using var agent = FakeAgent.StartJson("""[{"index":0,"tagName":"button"}]""");
+        using var client = new AgentClient("localhost", agent.Port);
+
+        var result = await client.QueryWebViewDomAsync("button", "ctx-1");
+
+        Assert.Contains("\"button\"", result);
+        var request = Assert.Single(agent.Requests);
+        Assert.Equal("POST", request.Method);
+        Assert.Equal("/api/v1/webview/dom/query", request.Path);
+        Assert.Contains("ctx-1", request.Body);
+    }
+
+    [Theory]
+    [InlineData("query")]
+    [InlineData("screenshot")]
+    public async Task WebViewRead_HttpFailure_ThrowsWithAgentError(string operation)
+    {
+        using var agent = FakeAgent.Start(_ => FakeAgent.Response.Json(
+            """{"success":false,"error":"No WebViews registered"}""", statusCode: 400));
+        using var client = new AgentClient("localhost", agent.Port);
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => operation == "query"
+            ? client.QueryWebViewDomAsync("button")
+            : (Task)client.WebViewScreenshotAsync());
+
+        Assert.Contains("No WebViews registered", error.Message);
+    }
+
     private static Task<bool> PerformActionAsync(AgentClient client, string action) => action switch
     {
         "navigate" => client.NavigateWebViewAsync("/next"),
