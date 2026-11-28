@@ -27,3 +27,57 @@ scenarios:
       - "Does not recommend the old iOS-only SetUseSafeArea pattern"
       - "Mentions checking the target framework before applying the replacement"
     timeout: 240
+
+  - name: "XAML C# expression cannot see RelayCommand"
+    setup:
+      files:
+        - path: "MyApp/MyApp.csproj"
+          content: |
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net11.0-android;net11.0-ios</TargetFrameworks>
+                <UseMaui>true</UseMaui>
+              </PropertyGroup>
+            </Project>
+    prompt: |
+      In my .NET MAUI 11 page I wrote <Button Command="{SaveCommand}" /> using the
+      new XAML C# expressions. SaveCommand comes from a CommunityToolkit.Mvvm
+      [RelayCommand] void Save() in my view model (x:DataType is set). The build
+      fails with MAUIX2009: 'SaveCommand' not found. {Binding SaveCommand} works.
+      Why?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)source generator"
+      - type: "output_matches"
+        pattern: "\\{Binding\\s+(Path=)?SaveCommand"
+    rubric:
+      - "Explains that source generators cannot see members produced by other source generators, so the XAML expression analyzer cannot find the generated command"
+      - "Recommends keeping {Binding SaveCommand} for generated members"
+    timeout: 240
+
+  - name: "Relative navigation to a .NET 11 Shell route template"
+    setup:
+      files:
+        - path: "MyApp/MyApp.csproj"
+          content: |
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net11.0-android;net11.0-ios</TargetFrameworks>
+                <UseMaui>true</UseMaui>
+              </PropertyGroup>
+            </Project>
+    prompt: |
+      .NET MAUI 11. I registered Routing.RegisterRoute("product/{sku}", typeof(ProductPage))
+      and from a pushed page I call await Shell.Current.GoToAsync("product/42").
+      It throws ArgumentException, but //main/products/product/42 works. Is
+      my route wrong?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)absolute"
+      - type: "output_matches"
+        pattern: "CurrentState\\.Location|//"
+    rubric:
+      - "Explains that .NET 11 route templates only resolve in absolute URIs; relative navigation to a template route throws"
+      - "Recommends building an absolute URI, for example from Shell.Current.CurrentState.Location"
+      - "Does not suggest re-registering the route without the template parameter as the main fix"
+    timeout: 240

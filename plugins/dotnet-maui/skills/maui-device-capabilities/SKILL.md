@@ -75,6 +75,12 @@ background location, broad storage, or microphone declarations "just in case".
   page can disappear.
 - Migrating apps should audit old Xamarin `READ_EXTERNAL_STORAGE` declarations
   because Android 13+ media permissions changed runtime behavior.
+- `MediaPicker.PickPhotoAsync` / `PickVideoAsync` are obsolete; use
+  `PickPhotosAsync` / `PickVideosAsync` (see `maui-current-apis`).
+- Platform differences that look like bugs (Android `CheckStatusAsync` returning
+  `Denied` before the first request, `SensorSpeed.Fastest` needing
+  `HIGH_SAMPLING_RATE_SENSORS`, Apple geocoding throwing when nothing matches)
+  are listed in `maui-pitfalls`.
 
 ## Permission UX
 

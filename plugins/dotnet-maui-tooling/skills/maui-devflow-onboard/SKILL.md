@@ -123,6 +123,32 @@ For Mac Catalyst, ensure the Debug entitlements allow the in-app HTTP server:
 <true/>
 ```
 
+Keep this entitlement out of store builds (use a Debug-only entitlements file).
+
+Windows needs no extra setup: the agent listens on localhost, and it reports its
+platform as `WinUI`.
+
+Optional settings that save time later:
+
+- **A unique agent port per project** when several MAUI apps or agents may run
+  on the same machine: put `{ "port": 9347 }` in a `.mauidevflow` file in the
+  project directory, or pass `-p:MauiDevFlowPort=9347`. That avoids clashes with
+  the default 9223 (for example a leftover Android `adb forward`).
+- **Synthetic touch on iOS/Mac Catalyst** for point taps and drags on views
+  without their own gesture handling (such as `GraphicsView`). It uses private
+  UIKit API, so enable it in Debug builds only. **Replace** the existing
+  `AddMauiDevFlowAgent()` call; each call registers another agent:
+
+  ```csharp
+  #if DEBUG
+  builder.AddMauiDevFlowAgent(options => options.EnableSyntheticTouch = true);
+  #endif
+  ```
+
+- **Keep agent package versions in step with the `maui` CLI.** An older agent
+  doesn't implement newer tools and answers "Route not found". After changing
+  the agent package version, delete `bin` and `obj` before rebuilding.
+
 ## Validation Checklist
 
 - `MauiProgram.cs` registers DevFlow only in Debug builds.

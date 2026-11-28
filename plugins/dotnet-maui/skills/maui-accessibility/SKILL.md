@@ -1,7 +1,7 @@
 ---
 name: maui-accessibility
 description: >-
-  Improve MAUI accessibility. USE FOR: semantic labels, hints, headings, screen-reader focus/announcements, AutomationProperties, touch targets, decorative content, TalkBack/VoiceOver/Narrator checks. DO NOT USE FOR: general layout, automation-only tests, performance.
+  Improve MAUI accessibility. USE FOR: semantic labels, hints, headings, screen-reader focus/announcements, AutomationProperties, touch target sizes (44 pt / 48 dp), icon-font glyphs, decorative content, checking accessibility without a screen reader (uiautomator dump, Accessibility Inspector), TalkBack/VoiceOver/Narrator checks. DO NOT USE FOR: general layout, automation-only tests, performance.
 ---
 
 # MAUI Accessibility
@@ -92,6 +92,45 @@ SemanticScreenReader.Announce("Profile saved");
   on the container or a specific child, not all children.
 - **Multiple validation errors**: Announce a summary count ("2 errors") after
   the user submits, not a separate announcement per field.
+
+## Checking Without a Screen Reader
+
+A screen reader pass is the real test, but these checks catch most problems
+earlier and work in automated sessions:
+
+- **Android:** dump the accessibility-relevant view tree and read
+  `content-desc`, `clickable`, `focusable` and `bounds` for each control:
+
+  ```bash
+  adb -s <serial> shell uiautomator dump /sdcard/ui.xml && adb -s <serial> pull /sdcard/ui.xml
+  ```
+
+  An icon-only control with an empty `content-desc` has no accessible name.
+- **iOS / Mac Catalyst:** Xcode's Accessibility Inspector (Xcode → Open
+  Developer Tool) shows the label, traits and frame of the element under the
+  pointer, for the simulator or the Mac app.
+- **Windows:** Accessibility Insights for Windows shows names, control types
+  and keyboard focus order.
+- **DevFlow** (`maui devflow ui element <id> --json`) is useful for checking
+  sizes (`windowBounds`) and `AutomationId`s at scale. Its `role` and `traits`
+  are DevFlow's own model, not what the platform exposes to assistive
+  technology, so confirm labels with the platform tools above.
+
+### Touch target sizes
+
+Platform minimums are **44×44 pt** on iOS and **48×48 dp** on Android (MAUI
+device-independent units map to both). Check the rendered size, not
+`WidthRequest`: a small icon inside a larger tappable `Grid` is fine, while a
+24-unit `ImageButton` isn't. Measure with the platform tools above or DevFlow
+`windowBounds`.
+
+### Icon fonts
+
+A `Label` or `Button` whose text is an icon-font glyph (`&#xe8b6;`) is read
+aloud as an unpronounceable character, or not at all. Give the control
+`SemanticProperties.Description`, or hide purely decorative glyphs with
+`AutomationProperties.IsInAccessibleTree="False"`. For `FontImageSource` on an
+`ImageButton`, set the description on the button.
 
 ## Anti-Patterns
 

@@ -654,7 +654,7 @@ public partial class MainPage : ContentPage
 #if ANDROID
         var version = DotnetMyBinding.GetVersion();
         var result = DotnetMyBinding.ProcessData("test input");
-        DisplayAlert("Result", $"Version: {version}\nResult: {result}", "OK");
+        DisplayAlertAsync("Result", $"Version: {version}\nResult: {result}", "OK");
 #endif
     }
 
@@ -663,9 +663,9 @@ public partial class MainPage : ContentPage
 #if ANDROID
         DotnetMyBinding.FetchDataAsync("my query", new MyDataCallback(
             onSuccess: result => MainThread.BeginInvokeOnMainThread(() => 
-                DisplayAlert("Success", result, "OK")),
+                DisplayAlertAsync("Success", result, "OK")),
             onError: error => MainThread.BeginInvokeOnMainThread(() => 
-                DisplayAlert("Error", error, "OK"))
+                DisplayAlertAsync("Error", error, "OK"))
         ));
 #endif
     }

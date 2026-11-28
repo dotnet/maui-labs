@@ -1,7 +1,7 @@
 ---
 name: maui-current-apis
 description: >-
-  Keep MAUI guidance target-framework-safe. USE FOR: checking TFM, net8 vs net10 API choices, `SafeAreaEdges`, replacing `Application.Current.MainPage`, Xamarin.Forms namespaces, Shell/window APIs, avoiding .NET 10-only APIs on older targets. DO NOT USE FOR: workload discovery, runtime inspection, migration planning.
+  Keep MAUI guidance target-framework-safe. USE FOR: checking TFM, net8/net9/net10/net11 API choices, .NET 11 XAML source generation, implicit XAML namespaces, XAML C# expressions, `DisplayAlertAsync`, `SafeAreaEdges` defaults, replacing `Application.Current.MainPage`, Xamarin.Forms namespaces, Shell/window APIs, avoiding newer-only APIs on older targets. DO NOT USE FOR: workload discovery, runtime inspection, migration planning, non-obvious control behavior (use maui-pitfalls).
 ---
 
 # MAUI Current APIs
@@ -20,8 +20,9 @@ instead of generating stale Xamarin.Forms or early MAUI patterns.
      "Microsoft.Maui.Controls\\|UseMaui\\|MauiVersion" . 2>/dev/null
    ```
 
-2. Identify whether the project targets .NET 8, .NET 9, .NET 10, or multiple
-   versions. Do not assume `net10.0`.
+2. Identify whether the project targets .NET 8, .NET 9, .NET 10, .NET 11, or
+   multiple versions. Do not assume a version. For `net11.0*` targets, load
+   `references/net11.md` before writing XAML or changing app startup.
 3. Prefer APIs from `Microsoft.Maui.*` namespaces. Do not add `Xamarin.Forms` or
    `Xamarin.Essentials` namespaces to MAUI projects.
 4. If replacing an obsolete API, explain the replacement and why it matches the
@@ -44,26 +45,41 @@ instead of generating stale Xamarin.Forms or early MAUI patterns.
 | Hard-coded safe area padding | `SafeAreaEdges` / safe area APIs for the detected MAUI version |
 | Coordinate-based UI automation | Stable `AutomationId` plus DevFlow queries |
 | `Application.Current.MainPage = ...` for routine navigation | Shell navigation with registered routes, or set `Window.Page` explicitly for intentional app reset flows |
+| `DisplayAlert(...)` / `DisplayActionSheet(...)` (obsolete in .NET 10+) | `DisplayAlertAsync(...)` / `DisplayActionSheetAsync(...)` |
+| `MediaPicker.PickPhotoAsync` / `PickVideoAsync` (obsolete in .NET 10+) | `PickPhotosAsync` / `PickVideosAsync`; set `MediaPickerOptions.SelectionLimit = 1` for a single item (not enforced on Windows or by every Android picker, so still take the first result) |
 
 ## Safe Area Guidance
 
-For .NET 10+ safe area work, prefer `SafeAreaEdges` over legacy iOS-only safe
-area patterns. Confirm the target framework before changing safe area code:
+For .NET 10+ safe area work, prefer `SafeAreaEdges` over legacy iOS-only
+patterns such as `ios:Page.UseSafeArea` or hard-coded padding. Confirm the
+target framework before changing safe area code.
+
+Layouts (`Grid`, `StackLayout`, ...) default to `Container`, which keeps them out
+of the bars, notch and home indicator. Pages, `ContentView` and `Border` default
+to `None`, and `ScrollView` uses platform automatic insets. Most pages are
+therefore already safe through their root layout, and the common fix is to opt
+*out* of an edge, not in:
 
 ```xml
-<Grid SafeAreaEdges="Container">
+<!-- left, top, right, bottom: let a list run behind the iOS floating tab bar -->
+<Grid SafeAreaEdges="Container,Container,Container,None">
     ...
 </Grid>
 ```
+
+See `maui-controls-deep-dive` for the value meanings, per-control defaults, and
+the "list under a floating tab bar" recipe.
 
 Use platform-specific fallbacks only when the app targets an older MAUI version
 where the newer API is unavailable.
 
 ## Window and Shell Guidance
 
-- In multi-window code, do not blindly rely on a global main page. Use the
-  current `Window`, `Shell.Current`, or an injected navigation abstraction that
-  matches the app's architecture.
+- In multi-window code, do not blindly rely on a global main page or on
+  `Shell.Current` (ambiguous when several windows are open). Use the current
+  `Window` (for example `this.Window` from a page) or an injected navigation
+  abstraction that matches the app's architecture. See `maui-desktop` for
+  multi-window details.
 - For Shell apps, use registered routes and `GoToAsync` instead of manually
   replacing root pages unless the app intentionally owns the full window flow.
 - For navigation parameters, prefer `IQueryAttributable` or `[QueryProperty]`
