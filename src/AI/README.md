@@ -15,13 +15,15 @@ on-device chat and embeddings through `Microsoft.Extensions.AI`.
 | [Windows AI language models](../../docs/ai/windows-ai-language-models.md) | Windows packaging, dependencies, model setup, and validation |
 | [Gemini Nano Android](../../docs/ai/gemini-nano-android.md) | Android binding, AICore readiness, download, and validation |
 | [Gemini Nano structured output](../../docs/ai/gemini-nano-structured-output.md) | MEAI schemas, native constraints, streaming, tools, and thinking |
+| [LiteRT-LM Android](../../docs/ai/litert-lm-android.md) | LiteRT-LM binding, model files, GPU/CPU backends, tested models, and validation |
 | [Chat Playground](../../samples/AIExtensions.Sample.ChatPlayground/README.md) | Interactive provider comparison and diagnostics |
 
 Apple chat is supported on iOS, Mac Catalyst, and macOS 26+ with Apple Intelligence
 enabled. NaturalLanguage embeddings require iOS 13+, Mac Catalyst 13.1+, or
 macOS 10.15+. Windows AI chat is supported on eligible Windows 11 24H2+
 Copilot+ systems. Gemini Nano chat requires API 26+ and supported AICore
-hardware.
+hardware. LiteRT-LM chat requires API 26+ on arm64 or x86_64 and an
+app-supplied `.litertlm` model file.
 
 | Package | Purpose |
 |---------|---------|
@@ -196,7 +198,7 @@ dotnet test tests/AI/Microsoft.Maui.Essentials.AI.DeviceTests/Microsoft.Maui.Ess
 - `AppleNative/EssentialsAI/` — Swift Foundation Models bridge.
 - `AppleNative/ApiDefinitions.cs` and `AppleBindings.targets` — bindings and
   native artifact packaging.
-- `AndroidNative/EssentialsAI/` — Kotlin Gemini Nano bridge and native tests.
+- `AndroidNative/EssentialsAI/` — Kotlin Gemini Nano and LiteRT-LM bridges and native tests.
 - `Microsoft.Maui.Essentials.AI/Platform/Android/` — managed Android chat client
   and ML Kit callback adapters.
 - `AppleNative/EssentialsAI/PlainTextDeltas.swift` and

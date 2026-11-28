@@ -156,8 +156,8 @@ A WPF-based alternative to the official WinUI backend for .NET MAUI. Run MAUI ap
 ### Essentials.AI
 
 On-device chat and embeddings through `Microsoft.Extensions.AI`, backed by Apple
-Intelligence, Apple NaturalLanguage, Windows AI, and Gemini Nano on supported
-systems.
+Intelligence, Apple NaturalLanguage, Windows AI, Gemini Nano, and open models run
+with LiteRT-LM on supported systems.
 
 - **Chat:** iOS, Mac Catalyst, and macOS 26+ support text, streaming, structured
   responses, and tool calling. OS 27+ adds image input and token usage metadata.
@@ -168,6 +168,9 @@ systems.
   input-token usage on supported AICore devices, plus native tools on capable
   Nano V4 profiles.
   Model download is explicit and observable.
+- **Android LiteRT-LM:** open `.litertlm` models (Qwen, Gemma, and others) on
+  any arm64/x86_64 device or emulator, GPU with CPU fallback, with streaming,
+  structured responses, token usage, and tools/thinking on capable models.
 
 See [Essentials.AI](src/AI/README.md) for documentation and samples.
 

@@ -40,6 +40,7 @@ internal static class ChatServiceCollectionExtensions
 #endif
 #if ANDROID
         services.AddSingleton<IChatClient>(CreateGeminiChatClient);
+        services.AddSingleton<IChatClient>(CreateLiteRtLmChatClient);
 #endif
 
         if (!string.IsNullOrWhiteSpace(settings.DeploymentName))
@@ -116,6 +117,30 @@ internal static class ChatServiceCollectionExtensions
                     new("gemini-nano-preview-fast", "Preview fast"),
                     new("gemini-nano-preview-full", "Preview full"),
                 ],
+                SupportsRequiredToolMode: false))
+            .UsePlaygroundTelemetry()
+            .UseLogging(serviceProvider.GetRequiredService<ILoggerFactory>())
+            .UseFunctionInvocation(serviceProvider.GetRequiredService<ILoggerFactory>())
+            .Build();
+
+    [SupportedOSPlatform("android26.0")]
+    private static IChatClient CreateLiteRtLmChatClient(IServiceProvider serviceProvider) =>
+        new LiteRtLmModelSwitchingChatClient()
+            .AsBuilder()
+            .UseRecording(serviceProvider.GetRequiredService<IChatRecordingSession>())
+            .UseDescriptor(new ChatClientDescriptor(
+                "litert-lm-chat",
+                "LiteRT-LM",
+                "Runs an open model file on the device with LiteRT-LM, on the GPU when it can and otherwise the CPU. " +
+                    "Use Download above the composer to fetch the selected model; it is checked against a pinned SHA-256 " +
+                    "and kept in app data. The first request loads the model, which takes a few seconds. " +
+                    "Tool calling and reasoning depend on the model. Structured JSON uses constrained decoding. " +
+                    "Required tool mode is unavailable.",
+                SupportsToolCalling: true,
+                GetModelStatusAsync: LiteRtLmModels.GetStatusAsync,
+                PrepareModelAsync: LiteRtLmModels.DownloadAsync,
+                PreparationActionLabel: "Download",
+                Models: [.. LiteRtLmModels.All.Select(model => new ChatModelOption(model.Id, model.DisplayName))],
                 SupportsRequiredToolMode: false))
             .UsePlaygroundTelemetry()
             .UseLogging(serviceProvider.GetRequiredService<ILoggerFactory>())

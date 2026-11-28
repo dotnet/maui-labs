@@ -53,6 +53,9 @@ class NativeChatResponse(
     val inputTokens: Int,
 ) {
     var functionCalls: Array<NativeFunctionCall> = emptyArray()
+
+    /** Output tokens when the runtime reports them; -1 when unknown. */
+    var outputTokens: Int = -1
 }
 
 class NativeFunctionCall(
@@ -74,6 +77,7 @@ class NativeModelStatus(
 ) {
     var toolCallingAvailable: Boolean = false
     var structuredOutputAvailable: Boolean = false
+    var imageInputAvailable: Boolean = false
 }
 
 interface NativeCheckStatusCallback {

@@ -280,7 +280,7 @@ extends:
                 echo "##vso[task.setvariable variable=ANDROID_HOME]$android_sdk"
                 echo "##vso[task.setvariable variable=ANDROID_SDK_ROOT]$android_sdk"
               displayName: Install Android SDK dependencies
-            - script: ./gradlew --no-daemon testReleaseUnitTest assembleRelease exportMlKitRuntime
+            - script: ./gradlew --no-daemon testReleaseUnitTest assembleRelease exportMlKitRuntime exportLiteRtLmRuntime
               displayName: Build and Test EssentialsAI Kotlin Bridge
               workingDirectory: $(Build.SourcesDirectory)/src/AI/AndroidNative/EssentialsAI
               env:
@@ -314,6 +314,7 @@ extends:
                 Contents: |
                   aar/EssentialsAI-release.aar
                   mlkit-runtime/**
+                  litertlm-runtime/**
                 TargetFolder: '$(Agent.TempDirectory)/native-binaries/AndroidNative'
 
           - job: EssentialsAI

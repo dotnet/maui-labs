@@ -2,8 +2,8 @@
 
 On-device chat and text embeddings for .NET MAUI through
 [`Microsoft.Extensions.AI`](https://learn.microsoft.com/dotnet/ai/ai-extensions),
-backed by Apple Intelligence, Apple NaturalLanguage, Windows AI, and Gemini Nano.
-No cloud service is used.
+backed by Apple Intelligence, Apple NaturalLanguage, Windows AI, Gemini Nano, and
+open models run with Google's LiteRT-LM. No cloud service is used.
 
 > **Experimental:** this package ships as a preview. APIs may change.
 
@@ -18,6 +18,7 @@ Supports .NET 10 and .NET 11 with matching MAUI workloads.
 | macOS 26+ | Apple Intelligence, with tools and structured responses | OS 27+ | NaturalLanguage, macOS 10.15+ |
 | Windows 11 24H2+ | Windows AI on Copilot+ hardware, with structured responses | Not supported | Not supported |
 | Android API 26+ | Gemini Nano on supported AICore hardware, with structured responses; tools on capable models | In-memory images | Not supported |
+| Android API 26+ (arm64, x86_64) | LiteRT-LM with an app-supplied `.litertlm` model, on the GPU or CPU, with structured responses; tools and thinking on capable models | Vision models | Not supported |
 
 Requires .NET 10 and the matching MAUI workloads.
 
@@ -104,6 +105,35 @@ The status lists the model's capabilities, such as
 Set `MaxOutputTokens` for longer responses: when it is unset, the default Nano V3
 model stops after about 40 tokens.
 
+### Android with LiteRT-LM
+
+`LiteRtLmChatClient` runs an open model file, such as
+[Qwen3.5 0.8B](https://huggingface.co/litert-community/Qwen3.5-0.8B) or
+[Gemma 4 E2B](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm),
+on any arm64 or x86_64 Android device, including emulators. The app supplies the
+file: download it after an explicit decision, check its size and hash, and keep
+it in app data. The model loads on the first request, or earlier with
+`LoadModelAsync`, on the GPU when it can run the model and otherwise on the CPU.
+
+```csharp
+#if ANDROID
+var modelPath = Path.Combine(FileSystem.AppDataDirectory, "models", "Qwen3.5-0.8B_mixed48_h1024.litertlm");
+if (OperatingSystem.IsAndroidVersionAtLeast(26))
+{
+    builder.Services.AddSingleton<IChatClient>(new LiteRtLmChatClient(modelPath));
+}
+#endif
+```
+
+```csharp
+var status = await LiteRtLmChatClient.GetModelStatusAsync(modelPath, cancellationToken);
+if (status.Availability == ChatModelAvailability.NotReady)
+    await DownloadModelAsync(modelPath, cancellationToken); // Your app's download.
+```
+
+See the [LiteRT-LM guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/litert-lm-android.md)
+for a download helper, model recommendations and backend behavior.
+
 ## Chat
 
 Use the injected `IChatClient`:
@@ -149,7 +179,9 @@ OpenAI, the schema root must be an object and the JSON is returned unchanged.
 Schema-free JSON is not supported. Structured output works with streaming, tools
 and thinking; see the
 [structured output guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/gemini-nano-structured-output.md)
-for supported keywords.
+for supported keywords. LiteRT-LM enforces the schema with constrained decoding;
+how well that works depends on the model, see the
+[LiteRT-LM guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/litert-lm-android.md#structured-output).
 
 ## Tools
 
@@ -178,6 +210,9 @@ static string GetWeather(
   the default Nano V3 model has no tool support. `ChatToolMode.RequireAny` is
   not supported. See the
   [tool-calling guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/gemini-nano-android.md#native-tool-calling).
+  LiteRT-LM also returns tool calls; tool calling depends on the model's chat
+  template, see the
+  [LiteRT-LM guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/litert-lm-android.md#tool-calling).
 - **Windows** doesn't support tools.
 
 ## Image input
@@ -197,7 +232,8 @@ var response = await chat.GetResponseAsync([message]);
   requests throw. `RawRepresentation` can carry a `CGImage`, `UIImage` or
   `NSImage`, and local `file://` image `UriContent` is supported. Remote URLs are
   rejected rather than fetched.
-- **Android** accepts in-memory images.
+- **Android** accepts in-memory images with Gemini Nano, and with LiteRT-LM
+  models that declare vision input (User messages only).
 
 ## Token usage
 
@@ -213,7 +249,8 @@ Usage is per request; add it up with `UsageDetails.Add`. Streams end with a
 
 - **Apple** reports input, output, cached-input, reasoning and total counts on
   OS 27+, and none on OS 26.
-- **Android** reports input tokens.
+- **Android** reports input tokens with Gemini Nano, and input, output and total
+  tokens with LiteRT-LM.
 - **Windows** doesn't report usage.
 
 ## Telemetry
@@ -253,6 +290,7 @@ the constructor for another supported language, or wrap an existing
 - [Windows AI language models](https://github.com/dotnet/maui-labs/blob/main/docs/ai/windows-ai-language-models.md) — packaging, readiness, and dependencies.
 - [Gemini Nano Android](https://github.com/dotnet/maui-labs/blob/main/docs/ai/gemini-nano-android.md) — AICore readiness, download, models, and tools.
 - [Gemini Nano structured output](https://github.com/dotnet/maui-labs/blob/main/docs/ai/gemini-nano-structured-output.md) — supported schemas, streaming, tools, and thinking.
+- [LiteRT-LM Android](https://github.com/dotnet/maui-labs/blob/main/docs/ai/litert-lm-android.md) — model files and download, GPU/CPU backends, tested models, and tools.
 - [Chat provider contract](https://github.com/dotnet/maui-labs/blob/main/docs/ai/local-chat-provider.md) — shared behavior across providers.
 - [Chat Playground](https://github.com/dotnet/maui-labs/tree/main/samples/AIExtensions.Sample.ChatPlayground) and [Essentials AI sample](https://github.com/dotnet/maui-labs/tree/main/samples/EssentialsAISample)
 - [Source and build instructions](https://github.com/dotnet/maui-labs/tree/main/src/AI)
