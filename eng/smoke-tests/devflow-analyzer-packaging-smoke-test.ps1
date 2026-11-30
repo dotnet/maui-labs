@@ -15,6 +15,7 @@ $work = (New-Item -ItemType Directory -Path $ArtifactsDirectory).FullName
 $version = "0.0.0-analyzer-smoke.$([Guid]::NewGuid().ToString('N'))"
 $devflow = Join-Path $repo 'src/DevFlow'
 $core = Join-Path $devflow 'Microsoft.Maui.DevFlow.Agent.Core/Microsoft.Maui.DevFlow.Agent.Core.csproj'
+$analyzerProject = Join-Path $devflow 'Microsoft.Maui.DevFlow.Analyzers/Microsoft.Maui.DevFlow.Analyzers.csproj'
 $dependencies = Join-Path $work 'dependencies'
 
 function Invoke-DotNet {
@@ -31,11 +32,13 @@ foreach ($name in @('Microsoft.Maui.DevFlow.Logging', 'Microsoft.Maui.DevFlow.Ag
 }
 
 foreach ($mode in @('normal', 'no-build')) {
-    $packages = (New-Item -ItemType Directory -Path (Join-Path $work $mode)).FullName
+    $scenario = (New-Item -ItemType Directory -Path (Join-Path $work $mode)).FullName
+    $packages = (New-Item -ItemType Directory -Path (Join-Path $scenario 'packages')).FullName
     Copy-Item (Join-Path $dependencies '*.nupkg') $packages
     $packArguments = @('pack', $core, '-c', 'Release', "-p:PackageVersion=$version",
         '-o', $packages, '--nologo', '-v', 'minimal')
     if ($mode -eq 'no-build') {
+        Invoke-DotNet @('clean', $analyzerProject, '-c', 'Release', '--nologo', '-v', 'minimal')
         Invoke-DotNet @('build', $core, '-c', 'Release', "-p:PackageVersion=$version", '--nologo', '-v', 'minimal')
         $packArguments += '--no-build'
     }
