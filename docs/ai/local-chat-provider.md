@@ -8,7 +8,7 @@ toolchain, packaging, and validation details in their companion guides:
 - [Apple Foundation Models guide (#720)](https://github.com/dotnet/maui-labs/pull/720), target path `docs/ai/apple-foundation-models.md`
 - [Windows AI language models guide (#178)](https://github.com/dotnet/maui-labs/pull/178), target path `docs/ai/windows-ai-language-models.md`
 - [Gemini Nano Android guide (#634)](https://github.com/dotnet/maui-labs/pull/634), target path `docs/ai/gemini-nano-android.md`
-- [LiteRT-LM Android guide](litert-lm-android.md), target path `docs/ai/litert-lm-android.md`
+- [LiteRT-LM Android guide](litert-lm-android.md), target path `docs/ai/litert-lm-android.md` (opt-in `Microsoft.Maui.Essentials.AI.LiteRtLm` package)
 
 The implementation rows below describe reviewed targets. They do not claim
 hardware validation beyond the evidence documented by each platform guide.

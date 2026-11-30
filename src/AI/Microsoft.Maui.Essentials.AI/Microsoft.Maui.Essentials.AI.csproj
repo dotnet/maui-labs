@@ -53,7 +53,6 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
   <ItemGroup Condition="$(TargetFramework.Contains('-android'))">
-    <PackageReference Include="GoogleGson" />
     <PackageReference Include="Xamarin.AndroidX.Lifecycle.Process" />
     <PackageReference Include="Xamarin.Firebase.Encoders" />
     <PackageReference Include="Xamarin.Firebase.Encoders.JSON" />
@@ -64,13 +63,11 @@
     <PackageReference Include="Xamarin.Google.MLKit.Common" />
     <PackageReference Include="Xamarin.GooglePlayServices.Basement" />
     <PackageReference Include="Xamarin.GooglePlayServices.Tasks" />
-    <PackageReference Include="Xamarin.Kotlin.Reflect" />
     <PackageReference Include="Xamarin.Kotlin.StdLib" />
-    <PackageReference Include="Xamarin.KotlinX.Coroutines.Android" />
     <PackageReference Include="Xamarin.KotlinX.Coroutines.Core" />
     <PackageReference Include="Xamarin.KotlinX.Coroutines.Guava" />
     <PackageReference Include="Xamarin.KotlinX.Coroutines.Reactive" />
-    <!-- Bind only the bridge and package the Google ML Kit and LiteRT-LM runtime archives separately. -->
+    <!-- Bind only the bridge and package Google runtime archives separately. -->
     <AndroidGradleProject
       Include="../AndroidNative/EssentialsAI/build.gradle.kts"
       CreateAndroidLibrary="false"
@@ -82,7 +79,6 @@
     <AndroidLibrary Include="$(EssentialsAIAndroidNativeArtifactsPath)/aar/EssentialsAI-release.aar" />
     <AndroidLibrary Include="$(EssentialsAIAndroidNativeArtifactsPath)/mlkit-runtime/*.aar" Bind="false" />
     <AndroidLibrary Include="$(EssentialsAIAndroidNativeArtifactsPath)/mlkit-runtime/*.jar" Bind="false" />
-    <AndroidLibrary Include="$(EssentialsAIAndroidNativeArtifactsPath)/litertlm-runtime/*.aar" Bind="false" />
   </ItemGroup>
   <Target Name="ValidatePrebuiltGeminiNanoAndroidLibraries"
           BeforeTargets="PrepareForBuild"
@@ -94,7 +90,6 @@
       <_PrebuiltGeminiNanoCommon Include="$(EssentialsAIAndroidNativeArtifactsPath)/mlkit-runtime/genai-common-*.aar" />
       <_PrebuiltGeminiNanoPrompt Include="$(EssentialsAIAndroidNativeArtifactsPath)/mlkit-runtime/genai-prompt-*.aar" />
       <_PrebuiltGeminiNanoSchema Include="$(EssentialsAIAndroidNativeArtifactsPath)/mlkit-runtime/genai-schema-*.jar" />
-      <_PrebuiltLiteRtLm Include="$(EssentialsAIAndroidNativeArtifactsPath)/litertlm-runtime/litertlm-android-*.aar" />
     </ItemGroup>
     <Error
       Condition="'@(_PrebuiltGeminiNanoCommon)' == ''"
@@ -105,9 +100,6 @@
     <Error
       Condition="'@(_PrebuiltGeminiNanoSchema)' == ''"
       Text="The prebuilt EssentialsAI Android genai-schema runtime archive was not found in '$(EssentialsAIAndroidNativeArtifactsPath)/mlkit-runtime'." />
-    <Error
-      Condition="'@(_PrebuiltLiteRtLm)' == ''"
-      Text="The prebuilt EssentialsAI Android LiteRT-LM runtime archive was not found in '$(EssentialsAIAndroidNativeArtifactsPath)/litertlm-runtime'." />
   </Target>
   <Target Name="CollectGeminiNanoAndroidLibraries"
           AfterTargets="_BuildAndroidGradleProjects"
@@ -116,7 +108,18 @@
       <AndroidLibrary Include="%(AndroidGradleProject.OutputPath)outputs/aar/EssentialsAI-release.aar" />
       <AndroidLibrary Include="%(AndroidGradleProject.OutputPath)outputs/mlkit-runtime/*.aar" Bind="false" />
       <AndroidLibrary Include="%(AndroidGradleProject.OutputPath)outputs/mlkit-runtime/*.jar" Bind="false" />
-      <AndroidLibrary Include="%(AndroidGradleProject.OutputPath)outputs/litertlm-runtime/*.aar" Bind="false" />
+    </ItemGroup>
+  </Target>
+  <!-- Opt-in Android provider packages compile their Kotlin bridges against this bridge's shared JNI types. -->
+  <Target Name="GetEssentialsAIAndroidBridgeAar"
+          DependsOnTargets="_CalculateAndroidGradleProjectOutputPath"
+          Condition="$(TargetFramework.Contains('-android'))"
+          Returns="@(_EssentialsAIAndroidBridgeAar)">
+    <ItemGroup>
+      <_EssentialsAIAndroidBridgeAar Include="$(EssentialsAIAndroidNativeArtifactsPath)/aar/EssentialsAI-release.aar"
+                                     Condition="'$(EssentialsAIAndroidNativeArtifactsPath)' != ''" />
+      <_EssentialsAIAndroidBridgeAar Include="%(AndroidGradleProject.OutputPath)outputs/aar/EssentialsAI-release.aar"
+                                     Condition="'$(EssentialsAIAndroidNativeArtifactsPath)' == '' and '@(AndroidGradleProject)' != ''" />
     </ItemGroup>
   </Target>
   <!-- Windows AI WinRT APIs -->

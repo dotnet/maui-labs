@@ -4,13 +4,16 @@
 [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) on-device LLM runtime.
 It runs an open `.litertlm` model file (Qwen, Gemma, SmolLM, and others) that the
 app supplies, on the GPU when the device can run the model and otherwise on the
-CPU. The managed adapter is in
-`src/AI/Microsoft.Maui.Essentials.AI/Platform/Android/`; the Kotlin bridge is in
-`src/AI/AndroidNative/EssentialsAI/`, next to the Gemini Nano bridge.
+CPU.
 
-For installation and supported features, see the
-[package README](../../src/AI/Microsoft.Maui.Essentials.AI/README.md). Shared
-provider behavior is defined by the [chat provider contract](local-chat-provider.md).
+It ships in the opt-in `Microsoft.Maui.Essentials.AI.LiteRtLm` package, because
+LiteRT adds about 20 MB of native libraries per ABI that Gemini Nano apps don't
+need. The managed adapter is in `src/AI/Microsoft.Maui.Essentials.AI.LiteRtLm/`;
+the Kotlin bridge is in `src/AI/AndroidNative/LiteRtLm/`. For installation and a
+quick start, see the
+[package README](../../src/AI/Microsoft.Maui.Essentials.AI.LiteRtLm/README.md).
+Shared provider behavior is defined by the
+[chat provider contract](local-chat-provider.md).
 
 Unlike Gemini Nano, LiteRT-LM needs no AICore, Play services, or particular
 hardware: it runs on any arm64-v8a or x86_64 device, including emulators.
@@ -258,24 +261,71 @@ The emulator's 6 GB data partition held one large model at a time.
 
 ## Build and package
 
-The Gradle bridge compiles against `com.google.ai.edge.litertlm:litertlm-android:0.20.0`
-and Gson. `exportLiteRtLmRuntime` copies the LiteRT-LM, LiteRT, and LiteRT GPU
-AARs (with their arm64-v8a and x86_64 native libraries) to
-`build/outputs/litertlm-runtime`, which the .NET project packages unbound, as it
-does the ML Kit archives. Gson, Kotlin reflection, and
-`kotlinx-coroutines-android` come from NuGet (`GoogleGson`,
-`Xamarin.Kotlin.Reflect`, `Xamarin.KotlinX.Coroutines.Android`). The
-`litert-api` archive is left out: it only serves LiteRT's model-download APIs
-and would add foreground-service permissions to every app.
+### Shared bridge types
 
-All LiteRT native libraries are 16 KB page aligned, and the full pipeline was
-validated on a 16 KB page-size emulator image.
+The LiteRT-LM bridge reuses the Essentials.AI bridge's JNI types instead of
+declaring its own: `NativeChatRequest`, `NativeChatMessage`, `NativeContentPart`,
+`NativeChatOptions`, `NativeChatResponse`, `NativeFunctionCall`, `NativeChatError`,
+`NativeChatCallback`, `NativeCancellation`, `NativeModelStatus`, and
+`NativeCheckStatusCallback`, plus the content-kind constants. Both bridges map
+MEAI requests to the same native shapes, and the classes exist once at runtime.
+
+- **Kotlin:** the LiteRT-LM Gradle library compiles against the
+  `EssentialsAI-release.aar` classes (`compileOnly`) and doesn't package them;
+  apps get them from `Microsoft.Maui.Essentials.AI`. The .NET build stages that
+  AAR in `AndroidNative/LiteRtLm/build/essentials-ai/` before Gradle runs. A
+  standalone Gradle build uses `../EssentialsAI/build/outputs/aar/`, or
+  `-PessentialsAiAar=<path>`.
+- **.NET:** the Android binding generator resolves Java types from referenced
+  assemblies only when their bindings are public. The Essentials.AI binding keeps
+  its bridge internal except these types, which are public but marked
+  `[EditorBrowsable(Never)]` (`Platform/Android/SharedBridgeTypes.cs`). The
+  LiteRT-LM binding and managed code are internal; `InternalsVisibleTo` lets the
+  package use the Essentials.AI internals (status types, diagnostic IDs).
+- **Versioning:** the shared types are a private contract between the two
+  packages, so `Microsoft.Maui.Essentials.AI.LiteRtLm` depends on the exact same
+  `Microsoft.Maui.Essentials.AI` version (`[x.y.z]`).
+
+### Dependencies
+
+| Artifact | Version | Contents | Used |
+|---|---|---|---|
+| `com.google.ai.edge.litertlm:litertlm-android` | 0.20.0 | LiteRT-LM API (Engine, Conversation, tools, constrained decoding) and `liblitertlm_jni.so` | Yes |
+| `com.google.ai.edge.litert:litert` | 2.4.0 | The LiteRT runtime, `libLiteRt.so` (formerly TensorFlow Lite), with a small legacy `Interpreter` API | Yes: LiteRT-LM loads it |
+| `com.google.ai.edge.litert:litert-gpu` | 2.4.0 | The GPU accelerator, `libLiteRtClGlAccelerator.so` (OpenCL, falling back to OpenGL ES) | Yes: without it inference is CPU-only |
+| `com.google.ai.edge.litert:litert-api` | 2.4.0 | LiteRT's general Java API for running any `.tflite` model (`CompiledModel`, `Environment`), NPU accelerator selection, and model delivery through Play (AI packs) | No |
+| `GoogleGson` (NuGet) | 2.14.0.1 | Gson, which LiteRT-LM uses for messages and tool JSON | Yes |
+| `Xamarin.Kotlin.Reflect` (NuGet) | 2.4.0.1 | Kotlin reflection, required by LiteRT-LM | Yes |
+| `Xamarin.KotlinX.Coroutines.Android` (NuGet) | 1.11.0.1 | The Android coroutine dispatcher, required by LiteRT-LM | Yes |
+
+`litert-api` is left out: LiteRT-LM calls the native runtime directly, and the
+package would add Guava, lifecycle, the Play AI delivery library, and
+foreground-service permissions to every app. The Kotlin standard library and
+coroutines core come from `Microsoft.Maui.Essentials.AI` at the same versions.
+
+The Gradle build's `exportLiteRtLmRuntime` copies the three LiteRT AARs (with their
+arm64-v8a and x86_64 native libraries) to `build/outputs/litertlm-runtime`, which
+the package includes unbound, as Essentials.AI does with ML Kit. All LiteRT
+native libraries are 16 KB page aligned, and the package was validated on a 16 KB
+page-size emulator image. The bridge's manifest declares the OpenCL
+`uses-native-library` entries, which merge into the app manifest.
+
+Official builds compile both Kotlin bridges on macOS and pass the outputs to the
+.NET build through `EssentialsAIAndroidNativeArtifactsPath` (LiteRT-LM outputs in
+its `litertlm` subfolder, or `EssentialsAILiteRtLmAndroidNativeArtifactsPath`).
 
 LiteRT-LM 0.20.0's classes are Java 25 bytecode. D8 in the .NET Android
 toolchain handles them, but JVM unit tests on JDK 17/21 can't load them, so the
-bridge keeps request mapping (`LiteRtLmRequest.kt`, tested by
-`LiteRtLmTurnTest`) free of LiteRT-LM types; `LiteRtLmNativeClient.kt` converts
-it to LiteRT-LM objects.
+bridge keeps request mapping (`LiteRtLmRequest.kt`, tested by `LiteRtLmTurnTest`)
+free of LiteRT-LM types; `LiteRtLmNativeClient.kt` converts it to LiteRT-LM
+objects.
+
+To build and test the bridges directly (set `ANDROID_HOME` first):
+
+```sh
+(cd src/AI/AndroidNative/EssentialsAI && ./gradlew --no-daemon assembleRelease)
+(cd src/AI/AndroidNative/LiteRtLm && ./gradlew --no-daemon testReleaseUnitTest assembleRelease)
+```
 
 ## Validation
 
@@ -287,7 +337,8 @@ it to LiteRT-LM objects.
   backend selection, and JNI mapping. `LiteRtLmModelMatrixTests` produces the
   tables above.
 
-Copy a model into the debug test app before running live tests:
+The device test project references both packages. Copy a model into the debug
+test app before running live tests:
 
 ```sh
 adb exec-in run-as com.microsoft.maui.ai.devicetests \
@@ -309,3 +360,13 @@ Results with LiteRT-LM 0.20.0:
 | Emulator | Qwen2.5 1.5B | Response, streaming, usage, cancellation, and provider tests | 38/38 passed |
 | Emulator | — | Model-free LiteRT-LM tests | 104/104 passed |
 | JVM | — | Kotlin bridge tests | 52/52 passed |
+
+After moving LiteRT-LM into its own package (same client code, new bridge
+package and shared bridge types):
+
+| Device | Model | Tests | Result |
+|---|---|---|---|
+| Emulator | Qwen2.5 1.5B | All LiteRT-LM device tests except the long tool-calling and schema suites | 145/146 passed; the failure is the model ignoring a trailing system instruction, which Gemma 4 E2B passed |
+| Emulator | Qwen2.5 1.5B | Model matrix (chat, tool call, constrained and prompted JSON) | All scenarios passed |
+| Emulator | — | Model-free Gemini Nano tests (base package with public shared types) | 156/157; the failure is AICore missing on the emulator |
+| JVM | — | Kotlin bridge tests | 47 Essentials.AI + 5 LiteRT-LM passed |

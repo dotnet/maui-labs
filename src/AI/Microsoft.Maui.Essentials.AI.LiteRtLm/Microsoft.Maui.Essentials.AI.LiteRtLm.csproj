@@ -1,0 +1,116 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- The portable targets carry no code; they let multi-platform apps reference the package unconditionally. -->
+    <TargetFrameworks>net10.0;net11.0;net10.0-android;net11.0-android</TargetFrameworks>
+    <!-- AGP creates Gradle user home's FakeDependency.jar without cross-process locking. -->
+    <BuildInParallel Condition="'$(TargetFramework)' == '' and '$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)' == '' and '$(EssentialsAIAndroidNativeArtifactsPath)' == ''">false</BuildInParallel>
+    <AssemblyName>Microsoft.Maui.Essentials.AI.LiteRtLm</AssemblyName>
+    <RootNamespace>Microsoft.Maui.Essentials.AI</RootNamespace>
+    <UseMaui>true</UseMaui>
+    <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsBindingProject Condition="$(TargetFramework.Contains('-android'))">true</IsBindingProject>
+  </PropertyGroup>
+  <PropertyGroup>
+    <!-- Official builds supply prebuilt Kotlin bridges; the LiteRT-LM outputs default to a litertlm subfolder. -->
+    <EssentialsAILiteRtLmAndroidNativeArtifactsPath Condition="'$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)' == '' and '$(EssentialsAIAndroidNativeArtifactsPath)' != ''">$(EssentialsAIAndroidNativeArtifactsPath)/litertlm</EssentialsAILiteRtLmAndroidNativeArtifactsPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(TargetFramework.Contains('-android'))">
+    <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
+    <!-- BG8A04: the transform is also applied to the referenced Essentials.AI bridge API, which has no litertlm package.
+         CS0436: both bindings generate the same internal JNI marshal delegates; InternalsVisibleTo exposes the base copies. -->
+    <NoWarn>$(NoWarn);BG8605;BG8606;BG8A04;CS0436</NoWarn>
+    <AndroidResourceDesignerClassModifier>internal</AndroidResourceDesignerClassModifier>
+  </PropertyGroup>
+  <PropertyGroup>
+    <IsShipping>true</IsShipping>
+    <IsPackable>true</IsPackable>
+    <PackageId>Microsoft.Maui.Essentials.AI.LiteRtLm</PackageId>
+    <!-- Ships on the Essentials.AI version line, and requires the exact matching Essentials.AI package. -->
+    <MajorVersion>$(EssentialsAIMajorVersion)</MajorVersion>
+    <MinorVersion>$(EssentialsAIMinorVersion)</MinorVersion>
+    <PatchVersion>$(EssentialsAIPatchVersion)</PatchVersion>
+    <SuppressFinalPackageVersion>true</SuppressFinalPackageVersion>
+    <PreReleaseVersionLabel>$(EssentialsAIPreReleaseVersionLabel)</PreReleaseVersionLabel>
+    <PreReleaseVersionIteration>$(EssentialsAIPreviewVersionIteration)</PreReleaseVersionIteration>
+    <PackageTags>$(DefaultPackageTags);essentials;ai;litert;litert-lm;llm</PackageTags>
+    <Description>On-device chat for .NET MAUI on Android with open models (Qwen, Gemma, and others) run by Google's LiteRT-LM runtime, through Microsoft.Extensions.AI.</Description>
+    <PackRepoRootReadme>false</PackRepoRootReadme>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="!$(TargetFramework.Contains('-android'))">
+    <Compile Remove="LiteRtLm*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="$(TargetFramework.Contains('-android'))">
+    <PackageReference Include="GoogleGson" />
+    <PackageReference Include="Xamarin.Kotlin.Reflect" />
+    <PackageReference Include="Xamarin.KotlinX.Coroutines.Android" />
+    <AndroidGradleProject
+      Include="../AndroidNative/LiteRtLm/build.gradle.kts"
+      CreateAndroidLibrary="false"
+      Condition="'$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)' == ''" />
+    <TransformFile Include="Transforms\Metadata.xml" />
+  </ItemGroup>
+  <ItemGroup Condition="$(TargetFramework.Contains('-android')) and '$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)' != ''">
+    <AndroidLibrary Include="$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)/aar/LiteRtLm-release.aar" />
+    <AndroidLibrary Include="$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)/litertlm-runtime/*.aar" Bind="false" />
+  </ItemGroup>
+  <Target Name="ValidatePrebuiltLiteRtLmAndroidLibraries"
+          BeforeTargets="PrepareForBuild"
+          Condition="$(TargetFramework.Contains('-android')) and '$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)' != ''">
+    <ItemGroup>
+      <_PrebuiltLiteRtLm Include="$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)/litertlm-runtime/litertlm-android-*.aar" />
+    </ItemGroup>
+    <Error
+      Condition="!Exists('$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)/aar/LiteRtLm-release.aar')"
+      Text="The prebuilt LiteRT-LM Android bridge was not found at '$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)/aar/LiteRtLm-release.aar'." />
+    <Error
+      Condition="'@(_PrebuiltLiteRtLm)' == ''"
+      Text="The prebuilt LiteRT-LM runtime archive was not found in '$(EssentialsAILiteRtLmAndroidNativeArtifactsPath)/litertlm-runtime'." />
+  </Target>
+  <!-- The Kotlin bridge compiles against the Essentials.AI bridge's JNI types; stage that AAR where Gradle looks for it. -->
+  <Target Name="StageEssentialsAIAndroidBridge"
+          BeforeTargets="_BuildAndroidGradleProjects"
+          Condition="$(TargetFramework.Contains('-android')) and '@(AndroidGradleProject)' != ''">
+    <!-- Gradle projects build before project references resolve, so build the reference here first. -->
+    <MSBuild Projects="..\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj"
+             Targets="Build"
+             Properties="TargetFramework=$(TargetFramework)"
+             RemoveProperties="RuntimeIdentifier;SelfContained" />
+    <MSBuild Projects="..\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj"
+             Targets="GetEssentialsAIAndroidBridgeAar"
+             Properties="TargetFramework=$(TargetFramework)"
+             RemoveProperties="RuntimeIdentifier;SelfContained">
+      <Output TaskParameter="TargetOutputs" ItemName="_EssentialsAIAndroidBridgeAar" />
+    </MSBuild>
+    <Error Condition="'@(_EssentialsAIAndroidBridgeAar)' == '' or !Exists('@(_EssentialsAIAndroidBridgeAar)')"
+           Text="The Essentials.AI Android bridge AAR '@(_EssentialsAIAndroidBridgeAar)' was not found. Build Microsoft.Maui.Essentials.AI first." />
+    <Copy SourceFiles="@(_EssentialsAIAndroidBridgeAar)"
+          DestinationFiles="../AndroidNative/LiteRtLm/build/essentials-ai/EssentialsAI-release.aar"
+          SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CollectLiteRtLmAndroidLibraries"
+          AfterTargets="_BuildAndroidGradleProjects"
+          Condition="$(TargetFramework.Contains('-android')) and '@(AndroidGradleProject)' != ''">
+    <ItemGroup>
+      <AndroidLibrary Include="%(AndroidGradleProject.OutputPath)outputs/aar/LiteRtLm-release.aar" />
+      <AndroidLibrary Include="%(AndroidGradleProject.OutputPath)outputs/litertlm-runtime/*.aar" Bind="false" />
+    </ItemGroup>
+  </Target>
+  <!-- Make the package require the exact Essentials.AI version: the bridges share internal JNI types. -->
+  <Target Name="UseExactEssentialsAIDependencyVersion" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ExactProjectReferencesWithVersions Include="@(_ProjectReferencesWithVersions)">
+        <ProjectVersion>[%(_ProjectReferencesWithVersions.ProjectVersion)]</ProjectVersion>
+      </_ExactProjectReferencesWithVersions>
+      <_ProjectReferencesWithVersions Remove="@(_ProjectReferencesWithVersions)" />
+      <_ProjectReferencesWithVersions Include="@(_ExactProjectReferencesWithVersions)" />
+    </ItemGroup>
+  </Target>
+</Project>

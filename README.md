@@ -168,15 +168,16 @@ with LiteRT-LM on supported systems.
   input-token usage on supported AICore devices, plus native tools on capable
   Nano V4 profiles.
   Model download is explicit and observable.
-- **Android LiteRT-LM:** open `.litertlm` models (Qwen, Gemma, and others) on
-  any arm64/x86_64 device or emulator, GPU with CPU fallback, with streaming,
-  structured responses, token usage, and tools/thinking on capable models.
+- **Android LiteRT-LM (opt-in package):** open `.litertlm` models (Qwen, Gemma,
+  and others) on any arm64/x86_64 device or emulator, GPU with CPU fallback, with
+  streaming, structured responses, token usage, and tools/thinking on capable models.
 
 See [Essentials.AI](src/AI/README.md) for documentation and samples.
 
 | Package | Description |
 |---------|-------------|
 | [![NuGet: Microsoft.Maui.Essentials.AI](https://img.shields.io/nuget/v/Microsoft.Maui.Essentials.AI.svg?label=Microsoft.Maui.Essentials.AI)](https://www.nuget.org/packages/Microsoft.Maui.Essentials.AI/) | On-device AI APIs for MAUI |
+| [![NuGet: Microsoft.Maui.Essentials.AI.LiteRtLm](https://img.shields.io/nuget/v/Microsoft.Maui.Essentials.AI.LiteRtLm.svg?label=Microsoft.Maui.Essentials.AI.LiteRtLm)](https://www.nuget.org/packages/Microsoft.Maui.Essentials.AI.LiteRtLm/) | Opt-in on-device chat with open models on Android through LiteRT-LM |
 
 ### AppProjectReference
 

@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Threading.Channels;
 using AndroidNative = Com.Microsoft.Maui.Essentials.AI;
+using LiteRtLmNative = Com.Microsoft.Maui.Essentials.AI.Litertlm;
 using Microsoft.Extensions.AI;
 
 namespace Microsoft.Maui.Essentials.AI;
@@ -24,7 +25,7 @@ namespace Microsoft.Maui.Essentials.AI;
 public sealed partial class LiteRtLmChatClient : IChatClient
 {
 	private const string ProviderName = "litert-lm";
-	private readonly AndroidNative.LiteRtLmNativeClient _native;
+	private readonly LiteRtLmNative.LiteRtLmNativeClient _native;
 	private ChatClientMetadata? _metadata;
 	private int _disposed;
 
@@ -47,7 +48,7 @@ public sealed partial class LiteRtLmChatClient : IChatClient
 			?? Path.Combine(global::Android.App.Application.Context.CacheDir!.AbsolutePath, "litertlm");
 		Directory.CreateDirectory(cacheDirectory);
 
-		_native = new AndroidNative.LiteRtLmNativeClient(
+		_native = new LiteRtLmNative.LiteRtLmNativeClient(
 			modelPath,
 			(int)(options?.Backend ?? LiteRtLmBackend.Auto),
 			cacheDirectory,
@@ -90,7 +91,7 @@ public sealed partial class LiteRtLmChatClient : IChatClient
 			return new(ChatModelAvailability.NotSupported, []);
 
 		using var callback = new CheckStatusCallback(cancellationToken);
-		using var cancellation = AndroidNative.LiteRtLmNative.CheckLiteRtLmStatus(modelPath, callback);
+		using var cancellation = LiteRtLmNative.LiteRtLmNative.CheckLiteRtLmStatus(modelPath, callback);
 		using var registration = cancellationToken.Register(() => cancellation.Cancel());
 		var status = await callback.Response.ConfigureAwait(false);
 		return CreateModelStatus(status);

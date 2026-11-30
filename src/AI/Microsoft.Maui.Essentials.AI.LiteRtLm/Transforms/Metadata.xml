@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata>
+  <!-- The bridge is an implementation detail: bind it internally, like the Essentials.AI bridge. -->
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai.litertlm']/*[@visibility='public']" name="visibility">internal</attr>
+</metadata>

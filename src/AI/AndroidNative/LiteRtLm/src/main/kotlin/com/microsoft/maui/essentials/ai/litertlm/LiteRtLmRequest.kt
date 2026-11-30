@@ -1,6 +1,8 @@
 @file:JvmName("LiteRtLmRequest")
 
-package com.microsoft.maui.essentials.ai
+package com.microsoft.maui.essentials.ai.litertlm
+
+import com.microsoft.maui.essentials.ai.*
 
 import org.json.JSONArray
 import org.json.JSONObject

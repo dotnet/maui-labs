@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using AndroidNative = Com.Microsoft.Maui.Essentials.AI;
+using LiteRtLmNative = Com.Microsoft.Maui.Essentials.AI.Litertlm;
 using Microsoft.Extensions.AI;
 
 namespace Microsoft.Maui.Essentials.AI;
@@ -22,7 +23,7 @@ public sealed partial class LiteRtLmChatClient
 	}
 
 	private sealed class LoadCallback(CancellationToken cancellationToken)
-		: Java.Lang.Object, AndroidNative.INativeLoadCallback
+		: Java.Lang.Object, LiteRtLmNative.INativeLoadCallback
 	{
 		private readonly TaskCompletionSource _completed =
 			new(TaskCreationOptions.RunContinuationsAsynchronously);

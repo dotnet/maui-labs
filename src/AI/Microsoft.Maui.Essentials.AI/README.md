@@ -2,8 +2,9 @@
 
 On-device chat and text embeddings for .NET MAUI through
 [`Microsoft.Extensions.AI`](https://learn.microsoft.com/dotnet/ai/ai-extensions),
-backed by Apple Intelligence, Apple NaturalLanguage, Windows AI, Gemini Nano, and
-open models run with Google's LiteRT-LM. No cloud service is used.
+backed by Apple Intelligence, Apple NaturalLanguage, Windows AI, and Gemini Nano,
+plus open models run with Google's LiteRT-LM through an opt-in package. No cloud
+service is used.
 
 > **Experimental:** this package ships as a preview. APIs may change.
 
@@ -18,7 +19,7 @@ Supports .NET 10 and .NET 11 with matching MAUI workloads.
 | macOS 26+ | Apple Intelligence, with tools and structured responses | OS 27+ | NaturalLanguage, macOS 10.15+ |
 | Windows 11 24H2+ | Windows AI on Copilot+ hardware, with structured responses | Not supported | Not supported |
 | Android API 26+ | Gemini Nano on supported AICore hardware, with structured responses; tools on capable models | In-memory images | Not supported |
-| Android API 26+ (arm64, x86_64) | LiteRT-LM with an app-supplied `.litertlm` model, on the GPU or CPU, with structured responses; tools and thinking on capable models | Vision models | Not supported |
+| Android API 26+ (arm64, x86_64) | LiteRT-LM (with the `Microsoft.Maui.Essentials.AI.LiteRtLm` package) and an app-supplied `.litertlm` model, on the GPU or CPU, with structured responses; tools and thinking on capable models | Vision models | Not supported |
 
 Requires .NET 10 and the matching MAUI workloads.
 
@@ -107,32 +108,13 @@ model stops after about 40 tokens.
 
 ### Android with LiteRT-LM
 
-`LiteRtLmChatClient` runs an open model file, such as
-[Qwen3.5 0.8B](https://huggingface.co/litert-community/Qwen3.5-0.8B) or
-[Gemma 4 E2B](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm),
-on any arm64 or x86_64 Android device, including emulators. The app supplies the
-file: download it after an explicit decision, check its size and hash, and keep
-it in app data. The model loads on the first request, or earlier with
-`LoadModelAsync`, on the GPU when it can run the model and otherwise on the CPU.
-
-```csharp
-#if ANDROID
-var modelPath = Path.Combine(FileSystem.AppDataDirectory, "models", "Qwen3.5-0.8B_mixed48_h1024.litertlm");
-if (OperatingSystem.IsAndroidVersionAtLeast(26))
-{
-    builder.Services.AddSingleton<IChatClient>(new LiteRtLmChatClient(modelPath));
-}
-#endif
-```
-
-```csharp
-var status = await LiteRtLmChatClient.GetModelStatusAsync(modelPath, cancellationToken);
-if (status.Availability == ChatModelAvailability.NotReady)
-    await DownloadModelAsync(modelPath, cancellationToken); // Your app's download.
-```
-
-See the [LiteRT-LM guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/litert-lm-android.md)
-for a download helper, model recommendations and backend behavior.
+To run open models such as Qwen3.5 or Gemma 4 on any arm64 or x86_64 Android
+device, including emulators, add the opt-in
+[Microsoft.Maui.Essentials.AI.LiteRtLm](https://www.nuget.org/packages/Microsoft.Maui.Essentials.AI.LiteRtLm)
+package. It provides `LiteRtLmChatClient`, which runs an app-supplied `.litertlm`
+model on the GPU or CPU. It is a separate package because it adds about 20 MB of
+native libraries per ABI. See the
+[LiteRT-LM guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/litert-lm-android.md).
 
 ## Chat
 

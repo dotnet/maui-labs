@@ -1,7 +1,9 @@
 @file:JvmName("LiteRtLmNative")
 @file:OptIn(ExperimentalApi::class)
 
-package com.microsoft.maui.essentials.ai
+package com.microsoft.maui.essentials.ai.litertlm
+
+import com.microsoft.maui.essentials.ai.*
 
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.BackendType

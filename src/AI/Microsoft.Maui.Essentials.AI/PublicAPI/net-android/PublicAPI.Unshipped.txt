@@ -33,27 +33,3 @@
 [MAUIAI0001]Microsoft.Maui.Essentials.AI.GeminiNanoDownloadUpdate.BytesDownloaded.get -> long?
 [MAUIAI0001]Microsoft.Maui.Essentials.AI.GeminiNanoDownloadUpdate.BytesToDownload.get -> long?
 [MAUIAI0001]Microsoft.Maui.Essentials.AI.GeminiNanoDownloadUpdate.State.get -> Microsoft.Maui.Essentials.AI.GeminiNanoDownloadState
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmBackend
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmBackend.Auto = 0 -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmBackend.Cpu = 2 -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmBackend.Gpu = 1 -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClient
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClient.ActiveBackend.get -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend?
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClient.Dispose() -> void
-[MAUIAI0001]static Microsoft.Maui.Essentials.AI.LiteRtLmChatClient.GetModelStatusAsync(string! modelPath, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Microsoft.Maui.Essentials.AI.ChatModelStatus!>!
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClient.GetResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage!>! messages, Microsoft.Extensions.AI.ChatOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Microsoft.Extensions.AI.ChatResponse!>!
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClient.GetStreamingResponseAsync(System.Collections.Generic.IEnumerable<Microsoft.Extensions.AI.ChatMessage!>! messages, Microsoft.Extensions.AI.ChatOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<Microsoft.Extensions.AI.ChatResponseUpdate!>!
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClient.LiteRtLmChatClient(string! modelPath, Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions? options = null) -> void
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClient.LoadModelAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClient.ModelId.get -> string!
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClient.ModelPath.get -> string!
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.Backend.get -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.Backend.set -> void
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.CacheDirectory.get -> string?
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.CacheDirectory.set -> void
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.LiteRtLmChatClientOptions() -> void
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.MaxContextTokens.get -> int?
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.MaxContextTokens.set -> void
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.ModelId.get -> string?
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.ModelId.set -> void

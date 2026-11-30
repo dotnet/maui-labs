@@ -112,7 +112,7 @@ Use **Download** in the readiness banner to prepare the model. Chat requests nev
 download assets or fall back to a cloud provider.
 See the [Android guide](../../docs/ai/gemini-nano-android.md).
 
-**LiteRT-LM** runs an open model (Qwen3.5 0.8B by default, or Gemma 4 E2B,
+**LiteRT-LM** (from the opt-in `Microsoft.Maui.Essentials.AI.LiteRtLm` package) runs an open model (Qwen3.5 0.8B by default, or Gemma 4 E2B,
 Qwen2.5 1.5B, Qwen3 0.6B, SmolLM2) on the GPU or CPU, on any arm64/x86_64 device
 or emulator. **Download** fetches the selected model from a pinned Hugging Face
 revision, checks its size and SHA-256, and keeps it in app data
