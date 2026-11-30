@@ -10,3 +10,9 @@
 #   mcp-server:PLUGIN-NAME:server-name - MCP server declaration in plugin.json
 #
 # To get clean, remove entries as the underlying dependency is resolved.
+script:maui-jank-profiling:scripts/analyze_trace.py
+script:maui-jank-profiling:scripts/check_env.sh
+script:maui-jank-profiling:scripts/fling.sh
+script:maui-jank-profiling:scripts/setup_perfetto_py.sh
+script:maui-jank-profiling:scripts/trace.sh
+script:maui-jank-profiling:scripts/triage.sh

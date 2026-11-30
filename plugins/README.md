@@ -53,6 +53,7 @@ Alternatively, install the complete plugin in an agent that supports marketplace
 | App fundamentals | [maui-ui-patterns](dotnet-maui/skills/maui-ui-patterns/) | Build robust layouts, typed templates, command binding, state handling, and automation-friendly UI. |
 | App fundamentals | [maui-accessibility](dotnet-maui/skills/maui-accessibility/) | Add semantic labels, hints, headings, focus behavior, screen-reader announcements, and accessibility test hooks. |
 | App fundamentals | [maui-performance](dotnet-maui/skills/maui-performance/) | Improve startup, scrolling, compiled bindings, image sizing, Release-mode measurement, trimming, and NativeAOT safety. |
+| App fundamentals | [maui-jank-profiling](dotnet-maui/skills/maui-jank-profiling/) | Measure and fix janky scrolling, list recycling churn, and animation hitches on Android and iOS with gfxinfo, Perfetto, simpleperf, xctrace, and lldb. |
 | App fundamentals | [maui-unit-testing](dotnet-maui/skills/maui-unit-testing/) | Make ViewModels and services testable with fake platform abstractions and clear device/integration boundaries. |
 | App features | [maui-app-assets-lifecycle](dotnet-maui/skills/maui-app-assets-lifecycle/) | Manage app icons, splash screens, packaged files, fonts, images, lifecycle events, and state restore. |
 | App features | [maui-aspire-client](dotnet-maui/skills/maui-aspire-client/) | Connect MAUI clients to Aspire-hosted services with service discovery, device fallbacks, certificates, and debug cleartext. |
