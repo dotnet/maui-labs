@@ -1,3 +1,7 @@
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
 plugins {
     id("com.android.library") version "8.12.0"
     id("org.jetbrains.kotlin.android") version "2.4.0"
@@ -69,9 +73,29 @@ dependencies {
 }
 
 // Shared Kotlin, coroutine, and Gson dependencies are supplied by NuGet.
-val exportLiteRtLmRuntime = tasks.register<Sync>("exportLiteRtLmRuntime") {
-    from(liteRtLmRuntime)
-    into(layout.buildDirectory.dir("outputs/litertlm-runtime"))
+// LiteRT-LM ships no 32-bit ARM library, so LiteRT's armeabi-v7a libraries could never load: drop them.
+val exportLiteRtLmRuntime = tasks.register("exportLiteRtLmRuntime") {
+    val runtime: FileCollection = liteRtLmRuntime
+    val output = layout.buildDirectory.dir("outputs/litertlm-runtime")
+    inputs.files(runtime)
+    outputs.dir(output)
+    doLast {
+        val directory = output.get().asFile
+        directory.deleteRecursively()
+        directory.mkdirs()
+        runtime.files.forEach { aar ->
+            ZipFile(aar).use { zip ->
+                ZipOutputStream(File(directory, aar.name).outputStream()).use { out ->
+                    for (entry in zip.entries()) {
+                        if (entry.name.startsWith("jni/armeabi-v7a/")) continue
+                        out.putNextEntry(ZipEntry(entry.name))
+                        zip.getInputStream(entry).use { it.copyTo(out) }
+                        out.closeEntry()
+                    }
+                }
+            }
+        }
+    }
 }
 
 tasks.matching { it.name == "assembleRelease" }.configureEach {

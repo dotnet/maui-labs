@@ -373,6 +373,26 @@ MEAI requests to the same native shapes, and the classes exist once at runtime.
   packages, so `Microsoft.Maui.Essentials.AI.LiteRtLm` depends on the exact same
   `Microsoft.Maui.Essentials.AI` version (`[x.y.z]`).
 
+### Why a separate package
+
+Trimming and R8 can't remove LiteRT: .NET trimming removes unused managed code
+and R8 unused Java, but .NET for Android packages every native library of every
+referenced Android library, and Android has no equivalent for native code.
+Release arm64 APKs of a minimal app that creates a Gemini Nano client, and in the
+"used" rows also a LiteRT-LM client:
+
+| App | APK | Native libraries (compressed) | Java (dex) |
+|---|---|---|---|
+| Essentials.AI only | 13.5 MB | 4.3 MB | 4.5 MB |
+| Plus LiteRtLm, never used | 24.1 MB | 13.7 MB | 5.7 MB |
+| Plus LiteRtLm, used | 24.1 MB | 13.7 MB | 5.7 MB |
+| Essentials.AI only, R8 | 10.0 MB | 4.3 MB | 1.1 MB |
+| Plus LiteRtLm, used, R8 | 20.2 MB | 13.7 MB | 1.8 MB |
+
+The native libraries add about 20 MB per ABI installed (10 MB compressed), even
+when the app never calls LiteRT-LM, so LiteRT-LM is opt-in by package. The Java
+dependencies (Kotlin reflection and Gson, about 3.5 MB) shrink away with R8.
+
 ### Dependencies
 
 | Artifact | Version | Contents | Used |
@@ -390,9 +410,12 @@ package would add Guava, lifecycle, the Play AI delivery library, and
 foreground-service permissions to every app. The Kotlin standard library and
 coroutines core come from `Microsoft.Maui.Essentials.AI` at the same versions.
 
-The Gradle build's `exportLiteRtLmRuntime` copies the three LiteRT AARs (with their
-arm64-v8a and x86_64 native libraries) to `build/outputs/litertlm-runtime`, which
-the package includes unbound, as Essentials.AI does with ML Kit. All LiteRT
+The Gradle build's `exportLiteRtLmRuntime` copies the three LiteRT AARs to
+`build/outputs/litertlm-runtime`, which the package includes unbound, as
+Essentials.AI does with ML Kit. It removes their armeabi-v7a libraries:
+LiteRT-LM ships no 32-bit ARM `liblitertlm_jni.so`, so LiteRT's 32-bit runtime
+and GPU accelerator (6 MB) could never load. The package targets arm64-v8a and
+x86_64 only. All LiteRT
 native libraries are 16 KB page aligned, and the package was validated on a 16 KB
 page-size emulator image. The bridge's manifest declares the OpenCL
 `uses-native-library` entries, which merge into the app manifest.
