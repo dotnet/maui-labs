@@ -1,4 +1,3 @@
-using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -74,7 +73,7 @@ public sealed partial class GeminiNanoChatClient : IChatClient
 	public static async Task<ChatModelStatus> GetModelStatusAsync(string? modelId, CancellationToken cancellationToken = default)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
-		using var callback = new CheckStatusCallback(cancellationToken);
+		using var callback = new AndroidCheckStatusCallback(Provider, cancellationToken);
 		using var cancellation = AndroidNative.GeminiNanoNative.CheckStatus(modelId, callback);
 		using var registration = cancellationToken.Register(() => cancellation.Cancel());
 		var status = await callback.Response.ConfigureAwait(false);
@@ -173,7 +172,7 @@ public sealed partial class GeminiNanoChatClient : IChatClient
 		ThrowIfDisposed();
 
 		using var request = ToNative(messages, options);
-		using var callback = new ResponseCallback(cancellationToken);
+		using var callback = new AndroidChatResponseCallback(Provider, cancellationToken);
 		using var cancellation = _native.Generate(request, streaming: false, callback);
 		using var registration = cancellationToken.Register(() => cancellation.Cancel());
 
@@ -192,7 +191,7 @@ public sealed partial class GeminiNanoChatClient : IChatClient
 		ThrowIfDisposed();
 
 		AndroidNative.NativeCancellation? nativeCancellation = null;
-		StreamingResponseCallback? callback = null;
+		AndroidStreamingChatCallback? callback = null;
 		try
 		{
 			ThrowIfDisposed();
@@ -203,11 +202,7 @@ public sealed partial class GeminiNanoChatClient : IChatClient
 				SingleWriter = false,
 			});
 
-			callback = new StreamingResponseCallback(
-				channel.Writer,
-				includeThoughts: options?.Reasoning?.Output == ReasoningOutput.Full,
-				options,
-				cancellationToken);
+			callback = new AndroidStreamingChatCallback(Provider, channel.Writer, options, cancellationToken);
 
 			nativeCancellation = _native.Generate(request, streaming: true, callback);
 			using var registration = cancellationToken.Register(() =>
@@ -258,389 +253,81 @@ public sealed partial class GeminiNanoChatClient : IChatClient
 		// rejects them after Close and its peer is released by normal GC.
 	}
 
+	private static readonly GeminiNanoProvider Provider = new();
+
 	internal static AndroidNative.NativeChatRequest ToNative(
 		IEnumerable<ChatMessage> messages,
 		ChatOptions? options)
 	{
-		ArgumentNullException.ThrowIfNull(messages);
-
-		var nativeMessages = new List<AndroidNative.NativeChatMessage>();
-		var hasPrompt = false;
-		var nativeOptions = ToNativeOptions(options);
-		var useNativeTools = nativeOptions.ToolsJson is not null;
-
-		foreach (var message in messages)
-		{
-			ArgumentNullException.ThrowIfNull(message);
-
-			if (message.Role != ChatRole.System && message.Role != ChatRole.User &&
-				message.Role != ChatRole.Assistant && message.Role != ChatRole.Tool)
-				continue;
-
-			nativeMessages.Add(ToNative(message, useNativeTools));
-			hasPrompt |= message.Role == ChatRole.User || message.Role == ChatRole.Assistant;
-		}
-
-		if (!hasPrompt)
-			throw new ArgumentException("At least one user or assistant message is required.", nameof(messages));
-
-		ValidateOptions(options);
-
-		if (!string.IsNullOrWhiteSpace(options?.Instructions))
-			nativeMessages.Insert(0, ToNative(new ChatMessage(ChatRole.System, options.Instructions)));
-
-		return new(nativeMessages.ToArray(), nativeOptions);
-	}
-
-	private static AndroidNative.NativeChatOptions ToNativeOptions(ChatOptions? options)
-	{
-		var nativeOptions = new AndroidNative.NativeChatOptions(
-			options?.Temperature is { } temperature ? Java.Lang.Float.ValueOf(temperature) : null,
-			options?.TopK is { } topK ? Java.Lang.Integer.ValueOf(topK) : null,
-			options?.Seed is { } seed ? Java.Lang.Integer.ValueOf(checked((int)seed)) : null,
-			options?.MaxOutputTokens is { } maxOutputTokens ? Java.Lang.Integer.ValueOf(maxOutputTokens) : null,
-			enableThinking: options?.Reasoning?.Output == ReasoningOutput.Full,
-			modelId: options?.ModelId)
-		{
-			ToolsJson = SerializeTools(options),
-		};
+		var request = Provider.ToNative(messages, options);
 		try
 		{
 			// The native setter rejects schemas ML Kit cannot represent, before any inference.
-			nativeOptions.ResponseSchemaJson = GetConstraintSchema(options);
+			request.Options.ResponseSchemaJson = Provider.GetConstraintSchema(options);
 		}
 		catch (Java.Lang.IllegalArgumentException exception)
 		{
-			nativeOptions.Dispose();
+			request.Dispose();
 			throw new NotSupportedException($"Gemini Nano cannot represent this JSON schema: {exception.Message}", exception);
 		}
-		return nativeOptions;
-	}
-
-	internal static string? GetConstraintSchema(ChatOptions? options)
-	{
-		if (options?.ResponseFormat is not ChatResponseFormatJson format)
-			return null;
-		if (format.Schema is null)
-			throw new NotSupportedException("Gemini Nano structured output requires an explicit JSON schema; schema-free JSON and typed prompt fallback are not supported.");
-
-		return SchemaTransformCache.GetOrCreateTransformedSchema(format)?.GetRawText()
-			?? throw new InvalidOperationException("Failed to transform JSON schema for Gemini Nano structured output.");
-	}
-
-	private static string? SerializeTools(ChatOptions? options)
-	{
-		if (options?.ToolMode is NoneChatToolMode || options?.Tools is not { Count: > 0 } tools)
-			return null;
-
-		var functions = tools.OfType<AIFunction>().ToArray();
-		if (functions.Length == 0)
-			return null;
-		if (functions.Any(function => string.IsNullOrWhiteSpace(function.Name)))
-			throw new ArgumentException("Gemini Nano tool names must be nonempty.", nameof(options));
-		if (functions.Select(function => function.Name).Distinct(StringComparer.Ordinal).Count() != functions.Length)
-			throw new ArgumentException("Gemini Nano tool names must be unique.", nameof(options));
-
-		using var buffer = new MemoryStream();
-		using (var writer = new Utf8JsonWriter(buffer))
+		catch
 		{
-			writer.WriteStartArray();
-			foreach (var function in functions)
+			request.Dispose();
+			throw;
+		}
+		return request;
+	}
+
+	internal static string? GetConstraintSchema(ChatOptions? options) => Provider.GetConstraintSchema(options);
+
+	internal static ChatResponse FromNative(AndroidNative.NativeChatResponse nativeResponse, ChatOptions? options) =>
+		Provider.FromNative(nativeResponse, options);
+
+	internal static ChatResponseUpdate CreateFinalUpdate(AndroidNative.NativeChatResponse nativeResponse, ChatOptions? options = null) =>
+		Provider.CreateFinalUpdate(nativeResponse, options);
+
+	internal static Exception CreateNativeException(AndroidNative.NativeChatError? error, CancellationToken cancellationToken) =>
+		Provider.CreateNativeException(error, cancellationToken);
+
+	// Gemini Nano differences: images in Assistant history, tool history replayed as text unless tools are
+	// registered, MEAI tool and response schemas normalized for ML Kit, a 0...1 temperature, and ML Kit error codes.
+	private sealed class GeminiNanoProvider() : AndroidChatProvider("Gemini Nano", "mlkit")
+	{
+		protected override bool AllowsAssistantImages => true;
+
+		protected override IEnumerable<AIFunctionDeclaration> SelectFunctions(IEnumerable<AITool> tools) =>
+			tools.OfType<AIFunction>();
+
+		protected override JsonElement GetFunctionSchema(AIFunctionDeclaration function) =>
+			ToolSchemaTransformCache.GetOrCreateTransformedSchema((AIFunction)function);
+
+		protected override string GetResponseSchema(ChatResponseFormatJson format, JsonElement schema) =>
+			SchemaTransformCache.GetOrCreateTransformedSchema(format)?.GetRawText()
+				?? throw new InvalidOperationException("Failed to transform JSON schema for Gemini Nano structured output.");
+
+		protected override void ValidateSampling(ChatOptions options)
+		{
+			if (options.Temperature is { } temperature && (!float.IsFinite(temperature) || temperature is < 0 or > 1))
+				throw new ArgumentOutOfRangeException(nameof(options.Temperature), "ML Kit temperature must be between 0 and 1.");
+		}
+
+		internal override Exception CreateNativeException(AndroidNative.NativeChatError? error, CancellationToken cancellationToken)
+		{
+			Exception exception = error?.Code == 7
+				? new OperationCanceledException(error.Message, cancellationToken)
+				: new InvalidOperationException(error is null ? "Gemini Nano operation failed."
+					: $"{error.Message} (ML Kit error {error.Code})");
+			if (error is not null)
 			{
-				writer.WriteStartObject();
-				writer.WriteString("name", function.Name);
-				writer.WriteString("description", function.Description ?? "");
-				writer.WritePropertyName("parameters");
-				ToolSchemaTransformCache.GetOrCreateTransformedSchema(function).WriteTo(writer);
-				writer.WriteEndObject();
+				exception.Data["MLKitErrorCode"] = error.Code;
+				exception.Data["MLKitErrorMessage"] = error.Message;
+				if (error.RetryDelayMilliseconds is { } delay)
+					exception.Data["RetryDelayMilliseconds"] = delay.LongValue();
 			}
-			writer.WriteEndArray();
+			return exception;
 		}
-		return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
-	}
-
-	private static AndroidNative.NativeChatMessage ToNative(ChatMessage message, bool useNativeTools = false)
-	{
-		var parts = new List<AndroidNative.NativeContentPart>();
-		foreach (var content in message.Contents)
-		{
-			if (ToNative(content, message.Role, useNativeTools) is { } part)
-				parts.Add(part);
-		}
-
-		return new(ToNativeRole(message.Role), parts.ToArray());
-	}
-
-	private static string ToNativeRole(ChatRole role)
-	{
-		if (role == ChatRole.System)
-			return "system";
-
-		if (role == ChatRole.User)
-			return "user";
-
-		if (role == ChatRole.Assistant)
-			return "assistant";
-
-		if (role == ChatRole.Tool)
-			return "tool";
-
-		throw new ArgumentOutOfRangeException(nameof(role), role, "Unsupported Gemini Nano chat role.");
-	}
-
-	private static AndroidNative.NativeContentPart? ToNative(AIContent content, ChatRole role, bool useNativeTools)
-	{
-		ArgumentNullException.ThrowIfNull(content);
-
-		switch (content)
-		{
-			case TextContent text:
-				if (role == ChatRole.Tool)
-					throw new NotSupportedException("Gemini Nano Tool history requires FunctionResultContent, not TextContent.");
-
-				return new(0, text.Text ?? "", null);
-
-			case DataContent data:
-				return ToNativeImage(data, role);
-
-			case UriContent uri:
-				throw new NotSupportedException($"Gemini Nano does not support UriContent media type '{uri.MediaType}'; supply in-memory images.");
-
-			case HostedFileContent:
-				throw new NotSupportedException(
-					"Gemini Nano does not support HostedFileContent; images must be supplied as in-memory DataContent.");
-
-			case FunctionCallContent call:
-				return ToNativeFunctionCall(call, role, useNativeTools);
-
-			case FunctionResultContent result:
-				return ToNativeFunctionResult(result, role, useNativeTools);
-
-			// The model's own thoughts come back in replayed history (for example from function invocation);
-			// ML Kit has no input part for them, so they are dropped. Reasoning in other roles is rejected.
-			case TextReasoningContent when role == ChatRole.Assistant:
-				return null;
-
-			default:
-				if (content.GetType().Assembly == typeof(AIContent).Assembly)
-					throw new NotSupportedException($"Content type '{content.GetType().Name}' is not supported by Gemini Nano.");
-
-				return null;
-		}
-	}
-
-	private static AndroidNative.NativeContentPart ToNativeImage(DataContent data, ChatRole role)
-	{
-		if (role != ChatRole.User && role != ChatRole.Assistant)
-			throw new NotSupportedException(
-				$"Gemini Nano does not support DataContent media type '{data.MediaType}' in '{role}' history; " +
-				"in-memory images are supported only in User or Assistant history.");
-
-		if (!data.HasTopLevelMediaType("image"))
-			throw new NotSupportedException($"Gemini Nano does not support DataContent media type '{data.MediaType}'.");
-
-		if (data.Data.IsEmpty || !IsValidMediaType(data.MediaType))
-			throw new ArgumentException("Image DataContent requires a nonempty payload and a valid media type.", nameof(data));
-
-		var bytes = data.Data.ToArray();
-		using var bitmap = global::Android.Graphics.BitmapFactory.DecodeByteArray(bytes, 0, bytes.Length);
-		if (bitmap is null)
-			throw new ArgumentException("Gemini Nano image payload is not a decodable image.", nameof(data));
-
-		return new(1, null, bytes);
-	}
-
-	private static bool IsValidMediaType(string? mediaType) =>
-		MediaTypeHeaderValue.TryParse(mediaType, out var parsed) &&
-		parsed.MediaType is { } value && !value.Contains('*');
-
-	private static AndroidNative.NativeContentPart ToNativeFunctionCall(FunctionCallContent call, ChatRole role, bool useNativeTools)
-	{
-		if (role != ChatRole.Assistant)
-			throw new NotSupportedException("Gemini Nano FunctionCallContent is supported only in Assistant history.");
-
-		if (string.IsNullOrWhiteSpace(call.CallId) || string.IsNullOrWhiteSpace(call.Name))
-			throw new ArgumentException("FunctionCallContent requires a nonempty CallId and Name.", nameof(call));
-
-#pragma warning disable IL3050, IL2026
-		var json = JsonSerializer.Serialize(new Dictionary<string, object?>
-		{
-			["type"] = "function_call",
-			["callId"] = call.CallId,
-			["name"] = call.Name,
-			["arguments"] = call.Arguments,
-		}, AIJsonUtilities.DefaultOptions);
-#pragma warning restore IL3050, IL2026
-
-		return new(useNativeTools ? 2 : 0, json, null);
-	}
-
-	private static AndroidNative.NativeContentPart ToNativeFunctionResult(FunctionResultContent result, ChatRole role, bool useNativeTools)
-	{
-		if (role != ChatRole.Tool)
-			throw new NotSupportedException("Gemini Nano FunctionResultContent is supported only in Tool history.");
-
-		if (string.IsNullOrWhiteSpace(result.CallId))
-			throw new ArgumentException("FunctionResultContent requires a nonempty CallId.", nameof(result));
-
-		// Replay is prompt history, not native tool execution; results have no invented function name.
-#pragma warning disable IL3050, IL2026
-		var json = JsonSerializer.Serialize(new Dictionary<string, object?>
-		{
-			["type"] = "function_result",
-			["callId"] = result.CallId,
-			["result"] = result.Result,
-		}, AIJsonUtilities.DefaultOptions);
-#pragma warning restore IL3050, IL2026
-
-		return new(useNativeTools ? 3 : 0, json, null);
-	}
-
-	internal static ChatResponse FromNative(
-		AndroidNative.NativeChatResponse nativeResponse,
-		ChatOptions? options)
-	{
-		ValidateNativeCalls(nativeResponse, options);
-		var contents = new List<AIContent>();
-		if (options?.Reasoning?.Output == ReasoningOutput.Full)
-		{
-			foreach (var thought in nativeResponse.GetThoughts())
-			{
-				if (!string.IsNullOrEmpty(thought))
-					contents.Add(new TextReasoningContent(thought));
-			}
-		}
-
-		if (!string.IsNullOrEmpty(nativeResponse.Text))
-			contents.Add(new TextContent(nativeResponse.Text));
-		contents.AddRange(FromNativeCalls(nativeResponse));
-		return new ChatResponse(new ChatMessage(ChatRole.Assistant, contents)
-		{
-			RawRepresentation = nativeResponse,
-		})
-		{
-			FinishReason = nativeResponse.GetFunctionCalls().Length > 0
-				? ChatFinishReason.ToolCalls : ToFinishReason(nativeResponse.FinishReason),
-			ModelId = nativeResponse.ModelName,
-			RawRepresentation = nativeResponse,
-			Usage = new UsageDetails { InputTokenCount = nativeResponse.InputTokens },
-		};
-	}
-
-	internal static ChatResponseUpdate CreateFinalUpdate(AndroidNative.NativeChatResponse nativeResponse, ChatOptions? options = null)
-	{
-		ValidateNativeCalls(nativeResponse, options);
-		return new()
-		{
-			Role = ChatRole.Assistant,
-			ModelId = nativeResponse.ModelName,
-			FinishReason = nativeResponse.GetFunctionCalls().Length > 0
-				? ChatFinishReason.ToolCalls : ToFinishReason(nativeResponse.FinishReason),
-			Contents =
-			[
-				.. FromNativeCalls(nativeResponse),
-				new UsageContent(new UsageDetails
-				{
-					InputTokenCount = nativeResponse.InputTokens,
-				}),
-			],
-			RawRepresentation = nativeResponse,
-		};
-	}
-
-	private static void ValidateNativeCalls(AndroidNative.NativeChatResponse response, ChatOptions? options)
-	{
-		var calls = response.GetFunctionCalls();
-		if (calls.Length == 0)
-			return;
-		if (options?.AllowMultipleToolCalls == false && calls.Length > 1)
-			throw new InvalidOperationException("Gemini Nano returned multiple function calls when AllowMultipleToolCalls was false.");
-		var names = options?.ToolMode is not NoneChatToolMode && options?.Tools is { } tools
-			? tools.OfType<AIFunction>().Select(function => function.Name).ToHashSet(StringComparer.Ordinal)
-			: [];
-		var ids = new HashSet<string>(StringComparer.Ordinal);
-		foreach (var call in calls)
-		{
-			if (string.IsNullOrWhiteSpace(call.Id) || !ids.Add(call.Id) || !names.Contains(call.Name))
-				throw new InvalidOperationException("Gemini Nano returned a duplicate/empty call ID or an unregistered function name.");
-		}
-	}
-
-	private static IEnumerable<FunctionCallContent> FromNativeCalls(AndroidNative.NativeChatResponse response)
-	{
-		foreach (var call in response.GetFunctionCalls())
-		{
-			if (string.IsNullOrWhiteSpace(call.Id) || string.IsNullOrWhiteSpace(call.Name))
-				throw new InvalidOperationException("Gemini Nano returned a function call without an ID or name.");
-			using var json = JsonDocument.Parse(call.ArgumentsJson);
-			yield return new FunctionCallContent(call.Id, call.Name,
-				json.RootElement.EnumerateObject().ToDictionary(
-					property => property.Name, property => (object?)property.Value.Clone(), StringComparer.Ordinal));
-		}
-	}
-
-	private static ChatFinishReason? ToFinishReason(int finishReason) =>
-		finishReason switch
-		{
-			0 => ChatFinishReason.Stop,
-			1 => ChatFinishReason.Length,
-			-100 => new ChatFinishReason("other"),
-			int.MinValue => null,
-			_ => new ChatFinishReason($"mlkit:{finishReason}"),
-		};
-
-	private static void ValidateOptions(ChatOptions? options)
-	{
-		if (options is null)
-			return;
-
-		if (options.ResponseFormat is not null and not ChatResponseFormatText and not ChatResponseFormatJson)
-			throw new NotSupportedException("Gemini Nano supports text or explicit JSON schema response formats.");
-
-		if (options.ToolMode is not null and not NoneChatToolMode and not AutoChatToolMode)
-			throw new NotSupportedException("The ML Kit GenAI Prompt API cannot honor required ToolMode invocation.");
-
-		if (options.ConversationId is not null)
-			throw new NotSupportedException("Gemini Nano does not support ConversationId.");
-
-		if (options.ContinuationToken is not null)
-			throw new NotSupportedException("Gemini Nano does not support ContinuationToken.");
-
-		if (options.AllowBackgroundResponses == true)
-			throw new NotSupportedException("Gemini Nano does not support AllowBackgroundResponses.");
-
-		if (options.Temperature is { } temperature && (!float.IsFinite(temperature) || temperature is < 0 or > 1))
-			throw new ArgumentOutOfRangeException(nameof(options.Temperature), "ML Kit temperature must be between 0 and 1.");
-
-		if (options.TopK is <= 0)
-			throw new ArgumentOutOfRangeException(nameof(options.TopK), "ML Kit TopK must be positive.");
-
-		if (options.MaxOutputTokens is <= 0)
-			throw new ArgumentOutOfRangeException(nameof(options.MaxOutputTokens), "ML Kit MaxOutputTokens must be positive.");
-
-		if (options.Reasoning is { } reasoning &&
-			(reasoning.Effort is not null and not ReasoningEffort.None ||
-			 reasoning.Output is not null and not ReasoningOutput.None and not ReasoningOutput.Full ||
-			 reasoning.Effort == ReasoningEffort.None && reasoning.Output == ReasoningOutput.Full))
-			throw new NotSupportedException("Gemini Nano supports full thinking output, not effort levels or summaries. Set Reasoning.Output to Full without an effort level.");
 	}
 
 	private void ThrowIfDisposed() =>
 		ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-
-	internal static Exception CreateNativeException(AndroidNative.NativeChatError? error, CancellationToken cancellationToken)
-	{
-		Exception exception = error?.Code == 7
-			? new OperationCanceledException(error.Message, cancellationToken)
-			: new InvalidOperationException(error is null ? "Gemini Nano operation failed."
-				: $"{error.Message} (ML Kit error {error.Code})");
-		if (error is not null)
-		{
-			exception.Data["MLKitErrorCode"] = error.Code;
-			exception.Data["MLKitErrorMessage"] = error.Message;
-			if (error.RetryDelayMilliseconds is { } delay)
-				exception.Data["RetryDelayMilliseconds"] = delay.LongValue();
-		}
-		return exception;
-	}
 }

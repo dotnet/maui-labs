@@ -282,6 +282,16 @@ MEAI requests to the same native shapes, and the classes exist once at runtime.
   `[EditorBrowsable(Never)]` (`Platform/Android/SharedBridgeTypes.cs`). The
   LiteRT-LM binding and managed code are internal; `InternalsVisibleTo` lets the
   package use the Essentials.AI internals (status types, diagnostic IDs).
+- **Managed mapping:** the C# side is shared too. `AndroidChatProvider`
+  (`Platform/Android/AndroidChatProvider.cs` in Essentials.AI) maps MEAI
+  messages, options, tools, responses, usage, and finish reasons to and from the
+  shared DTOs, and `AndroidChatCallbacks.cs` holds the response, streaming, and
+  status callbacks. Each client supplies a small provider subclass for its real
+  differences: LiteRT-LM allows images only in User messages and sends their
+  media type, always uses native tool history with matched call IDs, rejects a
+  trailing Assistant turn, takes any nonnegative temperature plus a separate TopP,
+  ignores `ModelId`, and maps its own error codes. Only `LoadCallback` stays in
+  this package.
 - **Versioning:** the shared types are a private contract between the two
   packages, so `Microsoft.Maui.Essentials.AI.LiteRtLm` depends on the exact same
   `Microsoft.Maui.Essentials.AI` version (`[x.y.z]`).
@@ -370,3 +380,12 @@ package and shared bridge types):
 | Emulator | Qwen2.5 1.5B | Model matrix (chat, tool call, constrained and prompted JSON) | All scenarios passed |
 | Emulator | — | Model-free Gemini Nano tests (base package with public shared types) | 156/157; the failure is AICore missing on the emulator |
 | JVM | — | Kotlin bridge tests | 47 Essentials.AI + 5 LiteRT-LM passed |
+
+After sharing the managed mapping (`AndroidChatProvider`) between both clients:
+
+| Device | Model | Tests | Result |
+|---|---|---|---|
+| Pixel 10 | Gemma 4 E2B | All LiteRT-LM device tests | 251/251 passed |
+| Pixel 10 | — | All Gemini Nano device tests | 306/309. The same 3 fail on the commit before the refactor: the device's AICore now reports tool calling for the default model, and Nano drops a mid-conversation system instruction |
+| Emulator | Qwen2.5 1.5B | All LiteRT-LM device tests | 242/251: the failures are model quality (wrong content in 8 schema-constrained answers, including 2 after tool calls, and a trailing instruction ignored) |
+| Emulator | — | All Gemini Nano device tests | Only the model-free tests can pass; every failure is AICore missing or Nano not ready |

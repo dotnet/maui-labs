@@ -14,6 +14,14 @@ C# maps MEAI roles, ordered text/image content, and options to internal native
 DTOs. The [shared provider contract](local-chat-provider.md) defines content,
 option, tool, state, and structured-output policies.
 
+The mapping and callbacks are shared with the
+[LiteRT-LM client](litert-lm-android.md) in `AndroidChatProvider`
+(`Platform/Android/AndroidChatProvider.cs`) and `AndroidChatCallbacks.cs`.
+Gemini Nano's subclass sets its differences: images in Assistant history, tool
+history replayed as text unless tools are registered, ML Kit schema
+normalization for tools and structured output, a 0–1 temperature, `ModelId`
+profile selection, `mlkit:N` finish reasons, and ML Kit error data.
+
 Kotlin constructs the Google request:
 
 - Nonblank system-message text is concatenated within each message and joined
