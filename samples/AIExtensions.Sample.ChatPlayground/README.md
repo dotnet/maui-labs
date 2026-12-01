@@ -38,7 +38,7 @@ Generate text vectors, index imported documents, and search their content.
 | Apple NaturalLanguage | Supported with the language asset | Supported | Supported |
 | Azure OpenAI | Configured embedding deployment | Supported | Supported |
 | Windows on-device | Not supported | Not supported | Not supported |
-| Android on-device | Not supported | Not supported | Not supported |
+| Android LiteRT-LM | EmbeddingGemma 2 text 270M, downloaded (165 MB, pinned and SHA-256 checked) on first use | Supported | Supported |
 
 ### Image generation
 

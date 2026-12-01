@@ -23,3 +23,24 @@
 [MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.MaxContextTokens.set -> void
 [MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.ModelId.get -> string?
 [MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClientOptions.ModelId.set -> void
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGenerator
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGenerator.ActiveBackend.get -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend?
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGenerator.Dimensions.get -> int?
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGenerator.Dispose() -> void
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGenerator.GenerateAsync(System.Collections.Generic.IEnumerable<string!>! values, Microsoft.Extensions.AI.EmbeddingGenerationOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Microsoft.Extensions.AI.GeneratedEmbeddings<Microsoft.Extensions.AI.Embedding<float>!>!>!
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGenerator.LiteRtLmEmbeddingGenerator(string! modelPath, Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions? options = null) -> void
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGenerator.LoadModelAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGenerator.ModelId.get -> string!
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGenerator.ModelPath.get -> string!
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.Backend.get -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.Backend.set -> void
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.CacheDirectory.get -> string?
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.CacheDirectory.set -> void
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.LiteRtLmEmbeddingGeneratorOptions() -> void
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.MaxInputTokens.get -> int?
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.MaxInputTokens.set -> void
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.ModelId.get -> string?
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.ModelId.set -> void
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.Normalize.get -> bool?
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmEmbeddingGeneratorOptions.Normalize.set -> void

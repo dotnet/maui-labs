@@ -44,10 +44,18 @@ internal static class LiteRtLmModels
     public static Task<ChatModelStatus> GetStatusAsync(string? id, CancellationToken cancellationToken) =>
         LiteRtLmChatClient.GetModelStatusAsync(Get(id).Path, cancellationToken);
 
+    /// <summary>The embedding model offered for LiteRT-LM embeddings.</summary>
+    public static readonly LiteRtLmModel Embedding =
+        new("embeddinggemma-2-text-270m", "EmbeddingGemma 2 text 270M (165 MB)", "embeddinggemma-2-text-270m.litertlm",
+            "https://huggingface.co/litert-community/embeddinggemma-2-text-270m-litert-lm/resolve/9be6e8b90982095dc05c2bd162e4b954ee4dbac7/embeddinggemma-2-text-270m.litertlm",
+            164_626_432, "2d079ee2f6f066b1f368e8d7c819f55214eaef1d0513b312321901f30ab286fb");
+
+    public static Task DownloadAsync(string? id, IProgress<ModelPreparationProgress> progress, CancellationToken cancellationToken) =>
+        DownloadAsync(Get(id), progress, cancellationToken);
+
     /// <summary>Downloads a model to a temporary file, verifies it, and only then moves it into place.</summary>
-    public static async Task DownloadAsync(string? id, IProgress<ModelPreparationProgress> progress, CancellationToken cancellationToken)
+    public static async Task DownloadAsync(LiteRtLmModel model, IProgress<ModelPreparationProgress>? progress, CancellationToken cancellationToken)
     {
-        var model = Get(id);
         if (File.Exists(model.Path) && new FileInfo(model.Path).Length == model.Size)
             return;
 
@@ -71,7 +79,7 @@ internal static class LiteRtLmModels
                     await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     hash.AppendData(buffer, 0, read);
                     total += read;
-                    progress.Report(new(total, model.Size));
+                    progress?.Report(new(total, model.Size));
                 }
             }
 
@@ -86,6 +94,43 @@ internal static class LiteRtLmModels
             File.Delete(partial);
         }
     }
+}
+
+/// <summary>
+/// Downloads the pinned embedding model on first use, then embeds with a <see cref="LiteRtLmEmbeddingGenerator"/>.
+/// </summary>
+[SupportedOSPlatform("android26.0")]
+internal sealed class LiteRtLmDownloadingEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
+{
+    private readonly LiteRtLmEmbeddingGenerator _inner =
+        new(LiteRtLmModels.Embedding.Path, new() { ModelId = LiteRtLmModels.Embedding.Id });
+    private readonly SemaphoreSlim _download = new(1, 1);
+    private bool _downloaded;
+
+    public async Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
+        IEnumerable<string> values, EmbeddingGenerationOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        if (!_downloaded)
+        {
+            await _download.WaitAsync(cancellationToken);
+            try
+            {
+                await LiteRtLmModels.DownloadAsync(LiteRtLmModels.Embedding, null, cancellationToken);
+                _downloaded = true;
+            }
+            finally
+            {
+                _download.Release();
+            }
+        }
+        return await _inner.GenerateAsync(values, options, cancellationToken);
+    }
+
+    public object? GetService(Type serviceType, object? serviceKey = null) =>
+        serviceKey is null && serviceType.IsInstanceOfType(this) ? this
+            : ((IEmbeddingGenerator)_inner).GetService(serviceType, serviceKey);
+
+    public void Dispose() => _inner.Dispose();
 }
 
 /// <summary>

@@ -15,7 +15,7 @@ on-device chat and embeddings through `Microsoft.Extensions.AI`.
 | [Windows AI language models](../../docs/ai/windows-ai-language-models.md) | Windows packaging, dependencies, model setup, and validation |
 | [Gemini Nano Android](../../docs/ai/gemini-nano-android.md) | Android binding, AICore readiness, download, and validation |
 | [Gemini Nano structured output](../../docs/ai/gemini-nano-structured-output.md) | MEAI schemas, native constraints, streaming, tools, and thinking |
-| [LiteRT-LM Android](../../docs/ai/litert-lm-android.md) | LiteRT-LM binding, model files, GPU/CPU backends, tested models, and validation |
+| [LiteRT-LM Android](../../docs/ai/litert-lm-android.md) | LiteRT-LM binding, model files, GPU/CPU backends, embeddings, tested models, and validation |
 | [Chat Playground](../../samples/AIExtensions.Sample.ChatPlayground/README.md) | Interactive provider comparison and diagnostics |
 
 Apple chat is supported on iOS, Mac Catalyst, and macOS 26+ with Apple Intelligence
@@ -24,12 +24,12 @@ macOS 10.15+. Windows AI chat is supported on eligible Windows 11 24H2+
 Copilot+ systems. Gemini Nano chat requires API 26+ and supported AICore
 hardware. LiteRT-LM chat, in the opt-in `Microsoft.Maui.Essentials.AI.LiteRtLm`
 package, requires API 26+ on arm64 or x86_64 and an app-supplied `.litertlm`
-model file.
+model file; the same package runs `.litertlm` embedding models.
 
 | Package | Purpose |
 |---------|---------|
 | `Microsoft.Maui.Essentials.AI` | Apple, Windows, and Android on-device chat, plus Apple text embeddings |
-| `Microsoft.Maui.Essentials.AI.LiteRtLm` | Opt-in Android chat with open models through LiteRT-LM ([NuGet README](Microsoft.Maui.Essentials.AI.LiteRtLm/README.md)) |
+| `Microsoft.Maui.Essentials.AI.LiteRtLm` | Opt-in Android chat and embeddings with open models through LiteRT-LM ([NuGet README](Microsoft.Maui.Essentials.AI.LiteRtLm/README.md)) |
 
 For installation and a quick start, see the [package README](Microsoft.Maui.Essentials.AI/README.md).
 

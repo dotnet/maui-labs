@@ -4,7 +4,8 @@
 [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) on-device LLM runtime.
 It runs an open `.litertlm` model file (Qwen, Gemma, SmolLM, and others) that the
 app supplies, on the GPU when the device can run the model and otherwise on the
-CPU.
+CPU. `LiteRtLmEmbeddingGenerator` adapts `IEmbeddingGenerator<string, Embedding<float>>`
+to LiteRT-LM's embedding engine the same way; see [Embeddings](#embeddings).
 
 It ships in the opt-in `Microsoft.Maui.Essentials.AI.LiteRtLm` package, because
 LiteRT adds about 20 MB of native libraries per ABI that Gemini Nano apps don't
@@ -259,6 +260,58 @@ The emulator's 6 GB data partition held one large model at a time.
 - Avoid Qwen3 0.6B for structured output, and FunctionGemma 270M and SmolLM2
   for tools.
 
+## Embeddings
+
+`LiteRtLmEmbeddingGenerator` runs a LiteRT-LM embedding model file, such as
+EmbeddingGemma, through `EmbeddingEngine`. Like the chat client, it takes an
+absolute model path, never downloads, loads on first use or with
+`LoadModelAsync`, and reports `ActiveBackend`. `Dimensions` and the metadata's
+`DefaultModelDimensions` are known once the model is loaded.
+
+```csharp
+using var generator = new LiteRtLmEmbeddingGenerator(modelPath);
+var embeddings = await generator.GenerateAsync(["query: tallest mountain", "document: Mount Fuji is 3,776 m"]);
+```
+
+- **Inputs:** texts are embedded as given, as one native batch. Models trained
+  with task prefixes expect the app to add them (EmbeddingGemma:
+  `task: search result | query: `; LFM2.5: `query: ` and `document: `). Empty
+  inputs are rejected.
+- **Options:** `EmbeddingGenerationOptions.Dimensions` truncates each vector
+  (`outputSize`), which suits models trained with nested (Matryoshka)
+  dimensions. `LiteRtLmEmbeddingGeneratorOptions.Normalize` scales vectors to
+  unit length; `null` keeps the model's default. `ModelId` in options is ignored.
+- **Backends:** `Auto` tries the GPU and falls back to the CPU, as for chat. The
+  GPU probe embeds one text and rejects an invalid vector (empty, all zero, or
+  not finite): on the Pixel 10's GPU, LFM2.5 loads and runs but returns NaN for
+  every value, so `Auto` must check the result, not only that the call succeeds.
+- **Interop:** the bridge returns all vectors in one row-major `float[]`
+  (`NativeEmbeddings`), read through a getter. Each `Embedding<float>` is a slice
+  of that one managed array, so vectors are copied once from Java and not again.
+  A `float[][]` callback parameter costs JNI calls per vector, and the binding
+  generator copies array parameters back to Java after the callback returns.
+  Measured on a Pixel 10 for 20 vectors of 768 floats: 30 µs plus a 33 µs copy
+  back as `float[][]`, against 5 µs as one flat array. For 256 vectors: 260 µs
+  plus 230 µs, against 190 µs. Either is small next to inference, which takes
+  hundreds of milliseconds per batch.
+
+### Tested embedding models
+
+LiteRT-LM 0.20.0 on a Pixel 10 (Tensor G5, Android 17). Batches are 8 short
+texts and 64 passages of about 100 tokens. Ranking counts how many of 4
+paraphrases are among their query's two nearest texts, without task prefixes.
+
+| Model (litert-community) | Size | Dimensions | Auto backend | Load | Batch of 8 / 64 | CPU load, batch of 8 / 64 | GPU and CPU agree | Ranking |
+|---|---|---|---|---|---|---|---|---|
+| `embeddinggemma-2-text-270m.litertlm` | 165 MB | 768 | GPU | 0.9 s | 937 ms / 7.7 s | 0.5 s, 433 ms / 3.6 s | 0.997 | 4/4 |
+| `granite-embedding-311m-r2_wi8fc.litertlm` | 332 MB | 768 | CPU (no working GPU path; the load time includes a GPU attempt) | 3.4 s | 150 ms / 2.8 s | 1.7 s, 149 ms / 2.5 s | 1.000 | 4/4 |
+| `LFM2.5-Embedding-350M_wi8fc.litertlm` | 370 MB | 1024 | CPU (the GPU returns NaN) | 1.6 s | 337 ms / 4.9 s | 0.3 s, 376 ms / 5.3 s | 1.000 | 4/4 |
+
+On this device the GPU is about twice as slow as the CPU for EmbeddingGemma.
+Use `Backend = LiteRtLmBackend.Cpu` when that holds on your target devices.
+EmbeddingGemma 2 text 270M is the smallest and is the test default; the
+SoC-suffixed files are NPU builds and are not supported by this package.
+
 ## Build and package
 
 ### Shared bridge types
@@ -282,16 +335,17 @@ MEAI requests to the same native shapes, and the classes exist once at runtime.
   `[EditorBrowsable(Never)]` (`Platform/Android/SharedBridgeTypes.cs`). The
   LiteRT-LM binding and managed code are internal; `InternalsVisibleTo` lets the
   package use the Essentials.AI internals (status types, diagnostic IDs).
-- **Managed mapping:** the C# side is shared too. `AndroidChatProvider`
-  (`Platform/Android/AndroidChatProvider.cs` in Essentials.AI) maps MEAI
-  messages, options, tools, responses, usage, and finish reasons to and from the
-  shared DTOs, and `AndroidChatCallbacks.cs` holds the response, streaming, and
-  status callbacks. Each client supplies a small provider subclass for its real
-  differences: LiteRT-LM allows images only in User messages and sends their
-  media type, always uses native tool history with matched call IDs, rejects a
-  trailing Assistant turn, takes any nonnegative temperature plus a separate TopP,
-  ignores `ModelId`, and maps its own error codes. Only `LoadCallback` stays in
-  this package.
+- **Managed client:** the C# side is shared too. `LiteRtLmChatClient`
+  delegates to an internal `IChatClient`, `LiteRtLmChatClientCore`, which
+  derives from `AndroidChatClient` (`Platform/Android/AndroidChatClient.cs` in
+  Essentials.AI). The base runs the request flow, streaming, cancellation, and
+  disposal, and maps MEAI messages, options, tools, responses, usage, and finish
+  reasons to and from the shared DTOs. The LiteRT-LM subclass starts native
+  generation and sets its differences: images only in User messages, tagged with
+  their media type; native tool history with matched call IDs; no trailing
+  Assistant turn; any nonnegative temperature plus a separate TopP; `ModelId`
+  ignored; and its own error codes. The public types stay sealed, so the base can
+  become public later without changing them.
 - **Versioning:** the shared types are a private contract between the two
   packages, so `Microsoft.Maui.Essentials.AI.LiteRtLm` depends on the exact same
   `Microsoft.Maui.Essentials.AI` version (`[x.y.z]`).
@@ -381,11 +435,12 @@ package and shared bridge types):
 | Emulator | — | Model-free Gemini Nano tests (base package with public shared types) | 156/157; the failure is AICore missing on the emulator |
 | JVM | — | Kotlin bridge tests | 47 Essentials.AI + 5 LiteRT-LM passed |
 
-After sharing the managed mapping (`AndroidChatProvider`) between both clients:
+After sharing the managed request flow and mapping between both clients:
 
 | Device | Model | Tests | Result |
 |---|---|---|---|
 | Pixel 10 | Gemma 4 E2B | All LiteRT-LM device tests | 251/251 passed |
 | Pixel 10 | — | All Gemini Nano device tests | 306/309. The same 3 fail on the commit before the refactor: the device's AICore now reports tool calling for the default model, and Nano drops a mid-conversation system instruction |
+| Pixel 10 | EmbeddingGemma 2 text 270M, Granite, LFM2.5 | All LiteRT-LM embedding tests, including the embedding matrix | 37/37 passed |
 | Emulator | Qwen2.5 1.5B | All LiteRT-LM device tests | 242/251: the failures are model quality (wrong content in 8 schema-constrained answers, including 2 after tool calls, and a trailing instruction ignored) |
 | Emulator | — | All Gemini Nano device tests | Only the model-free tests can pass; every failure is AICore missing or Nano not ready |

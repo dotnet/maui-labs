@@ -5,7 +5,9 @@ using Microsoft.Extensions.AI;
 namespace Microsoft.Maui.Essentials.AI;
 
 /// <summary>Completes with the native model status, or the provider's managed exception.</summary>
-internal sealed class AndroidCheckStatusCallback(AndroidChatProvider provider, CancellationToken cancellationToken)
+internal sealed class AndroidCheckStatusCallback(
+	Func<AndroidNative.NativeChatError?, CancellationToken, Exception> createException,
+	CancellationToken cancellationToken)
 	: Java.Lang.Object, AndroidNative.INativeCheckStatusCallback
 {
 	private readonly TaskCompletionSource<AndroidNative.NativeModelStatus> _response =
@@ -17,11 +19,11 @@ internal sealed class AndroidCheckStatusCallback(AndroidChatProvider provider, C
 		_response.TrySetResult(status);
 
 	public void OnError(AndroidNative.NativeChatError? error) =>
-		_response.TrySetException(provider.CreateNativeException(error, cancellationToken));
+		_response.TrySetException(createException(error, cancellationToken));
 }
 
 /// <summary>Completes with the terminal native response of a non-streaming request.</summary>
-internal sealed class AndroidChatResponseCallback(AndroidChatProvider provider, CancellationToken cancellationToken) :
+internal sealed class AndroidChatResponseCallback(AndroidChatClient client, CancellationToken cancellationToken) :
 	Java.Lang.Object,
 	AndroidNative.INativeChatCallback
 {
@@ -43,7 +45,7 @@ internal sealed class AndroidChatResponseCallback(AndroidChatProvider provider, 
 	{
 		if (response is null)
 		{
-			OnError(new AndroidNative.NativeChatError($"{provider.DisplayName} returned no response.", 0, null));
+			OnError(new AndroidNative.NativeChatError($"{client.DisplayName} returned no response.", 0, null));
 			return;
 		}
 
@@ -51,12 +53,12 @@ internal sealed class AndroidChatResponseCallback(AndroidChatProvider provider, 
 	}
 
 	public void OnError(AndroidNative.NativeChatError? error) =>
-		_response.TrySetException(provider.CreateNativeException(error, cancellationToken));
+		_response.TrySetException(client.CreateNativeException(error, cancellationToken));
 }
 
 /// <summary>Writes streamed text, optional thoughts, and the final update to a channel.</summary>
 internal sealed class AndroidStreamingChatCallback(
-	AndroidChatProvider provider,
+	AndroidChatClient client,
 	ChannelWriter<ChatResponseUpdate> writer,
 	ChatOptions? options,
 	CancellationToken cancellationToken) :
@@ -95,13 +97,13 @@ internal sealed class AndroidStreamingChatCallback(
 	{
 		if (response is null)
 		{
-			OnError(new AndroidNative.NativeChatError($"{provider.DisplayName} returned no response.", 0, null));
+			OnError(new AndroidNative.NativeChatError($"{client.DisplayName} returned no response.", 0, null));
 			return;
 		}
 
 		try
 		{
-			writer.TryWrite(provider.CreateFinalUpdate(response, options));
+			writer.TryWrite(client.CreateFinalUpdate(response, options));
 			writer.TryComplete();
 		}
 		catch (Exception exception)
@@ -118,7 +120,7 @@ internal sealed class AndroidStreamingChatCallback(
 	{
 		try
 		{
-			writer.TryComplete(provider.CreateNativeException(error, cancellationToken));
+			writer.TryComplete(client.CreateNativeException(error, cancellationToken));
 		}
 		finally
 		{

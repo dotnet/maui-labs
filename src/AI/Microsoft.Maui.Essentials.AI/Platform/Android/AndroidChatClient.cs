@@ -1,35 +1,145 @@
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading.Channels;
 using AndroidNative = Com.Microsoft.Maui.Essentials.AI;
 using Microsoft.Extensions.AI;
 
 namespace Microsoft.Maui.Essentials.AI;
 
 /// <summary>
-/// Maps Microsoft.Extensions.AI requests and responses to the shared Android bridge DTOs
-/// (<c>NativeModels.kt</c>) for every on-device Android provider.
+/// The shared <see cref="IChatClient"/> for on-device Android providers. It runs requests through a provider's
+/// Kotlin bridge and maps Microsoft.Extensions.AI requests and responses to the shared bridge DTOs
+/// (<c>NativeModels.kt</c>).
 /// </summary>
 /// <remarks>
-/// The mapping, validation, and response rules are shared; a provider overrides only the hooks
-/// where its runtime genuinely differs. Messages name the provider so errors stay actionable.
+/// The public provider clients delegate to a subclass. The request flow, mapping, validation, and response
+/// rules are shared; a subclass starts native generation and overrides only the hooks where its runtime
+/// genuinely differs. Messages name the provider so errors stay actionable.
 /// </remarks>
-internal abstract class AndroidChatProvider
+internal abstract class AndroidChatClient : IChatClient
 {
 	internal const int TextPart = 0;
 	internal const int ImagePart = 1;
 	internal const int FunctionCallPart = 2;
 	internal const int FunctionResultPart = 3;
 
-	protected AndroidChatProvider(string displayName, string finishReasonPrefix)
+	private readonly string _finishReasonPrefix;
+	private readonly string _objectName;
+	private readonly ChatClientMetadata _metadata;
+	private int _disposed;
+
+	/// <param name="displayName">The provider name used in error messages.</param>
+	/// <param name="finishReasonPrefix">The prefix for native finish reasons without an MEAI equivalent.</param>
+	/// <param name="publicType">The public client type, named in <see cref="ObjectDisposedException"/>.</param>
+	/// <param name="metadata">The metadata the public client reports.</param>
+	protected AndroidChatClient(string displayName, string finishReasonPrefix, Type publicType, ChatClientMetadata metadata)
 	{
 		DisplayName = displayName;
-		FinishReasonPrefix = finishReasonPrefix;
+		_finishReasonPrefix = finishReasonPrefix;
+		_objectName = publicType.FullName!;
+		_metadata = metadata;
 	}
 
 	/// <summary>Gets the provider name used in error messages.</summary>
 	internal string DisplayName { get; }
 
-	private string FinishReasonPrefix { get; }
+	/// <summary>Starts native generation for a mapped request and reports through the callback.</summary>
+	protected abstract AndroidNative.NativeCancellation StartGeneration(
+		AndroidNative.NativeChatRequest request, ChatOptions? options, bool streaming, AndroidNative.INativeChatCallback callback);
+
+	/// <summary>Cancels native work and releases native resources.</summary>
+	protected abstract void CloseNative();
+
+	/// <summary>Creates the managed exception for a native error.</summary>
+	internal abstract Exception CreateNativeException(AndroidNative.NativeChatError? error, CancellationToken cancellationToken);
+
+	/// <summary>Applies provider settings to a mapped request, such as a validated response schema.</summary>
+	protected virtual void ConfigureRequest(AndroidNative.NativeChatRequest request, string? responseSchema)
+	{
+	}
+
+	public async Task<ChatResponse> GetResponseAsync(
+		IEnumerable<ChatMessage> messages,
+		ChatOptions? options = null,
+		CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(messages);
+		cancellationToken.ThrowIfCancellationRequested();
+		ThrowIfDisposed();
+
+		using var request = ToNative(messages, options);
+		using var callback = new AndroidChatResponseCallback(this, cancellationToken);
+		using var cancellation = StartGeneration(request, options, streaming: false, callback);
+		using var registration = cancellationToken.Register(() => cancellation.Cancel());
+
+		var nativeResponse = await callback.Response.ConfigureAwait(false);
+		return FromNative(nativeResponse, options);
+	}
+
+	public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+		IEnumerable<ChatMessage> messages,
+		ChatOptions? options = null,
+		[EnumeratorCancellation] CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(messages);
+		cancellationToken.ThrowIfCancellationRequested();
+		ThrowIfDisposed();
+
+		AndroidNative.NativeCancellation? nativeCancellation = null;
+		AndroidStreamingChatCallback? callback = null;
+		try
+		{
+			using var request = ToNative(messages, options);
+			var channel = Channel.CreateUnbounded<ChatResponseUpdate>(new()
+			{
+				SingleReader = true,
+				SingleWriter = false,
+			});
+
+			callback = new AndroidStreamingChatCallback(this, channel.Writer, options, cancellationToken);
+			nativeCancellation = StartGeneration(request, options, streaming: true, callback);
+			using var registration = cancellationToken.Register(() => nativeCancellation.Cancel());
+
+			await foreach (var update in channel.Reader.ReadAllAsync().ConfigureAwait(false))
+				yield return update;
+		}
+		finally
+		{
+			if (nativeCancellation is not null && callback is not null)
+			{
+				nativeCancellation.Cancel();
+				await callback.Terminated.ConfigureAwait(false);
+			}
+
+			nativeCancellation?.Dispose();
+			callback?.Dispose();
+		}
+	}
+
+	// The public client answers for its own type; this reports only shared services.
+	public object? GetService(Type serviceType, object? serviceKey = null)
+	{
+		ArgumentNullException.ThrowIfNull(serviceType);
+		return serviceKey is null && serviceType == typeof(ChatClientMetadata) ? _metadata : null;
+	}
+
+	/// <summary>Cancels outstanding requests and releases native resources.</summary>
+	public void Dispose()
+	{
+		if (Interlocked.Exchange(ref _disposed, 1) != 0)
+			return;
+
+		CloseNative();
+		// Keep the Java peer alive for requests racing with Dispose; the bridge
+		// rejects them after Close and its peer is released by normal GC.
+	}
+
+	internal void ThrowIfDisposed()
+	{
+		if (Volatile.Read(ref _disposed) != 0)
+			throw new ObjectDisposedException(_objectName);
+	}
 
 	/// <summary>Gets a value indicating whether images may appear in Assistant history as well as User messages.</summary>
 	protected virtual bool AllowsAssistantImages => false;
@@ -63,13 +173,11 @@ internal abstract class AndroidChatProvider
 	/// <summary>Validates sampling ranges, which differ between runtimes.</summary>
 	protected abstract void ValidateSampling(ChatOptions options);
 
-	/// <summary>Creates the managed exception for a native error.</summary>
-	internal abstract Exception CreateNativeException(AndroidNative.NativeChatError? error, CancellationToken cancellationToken);
-
 	internal AndroidNative.NativeChatRequest ToNative(IEnumerable<ChatMessage> messages, ChatOptions? options)
 	{
 		ArgumentNullException.ThrowIfNull(messages);
 		ValidateOptions(options);
+		var responseSchema = GetConstraintSchema(options);
 
 		var toolsJson = SerializeTools(options);
 		var nativeTools = AlwaysUsesNativeToolHistory || toolsJson is not null;
@@ -110,7 +218,17 @@ internal abstract class AndroidChatProvider
 		{
 			ToolsJson = toolsJson,
 		};
-		return new(nativeMessages.ToArray(), nativeOptions);
+		var request = new AndroidNative.NativeChatRequest(nativeMessages.ToArray(), nativeOptions);
+		try
+		{
+			ConfigureRequest(request, responseSchema);
+		}
+		catch
+		{
+			request.Dispose();
+			throw;
+		}
+		return request;
 	}
 
 	internal string? GetConstraintSchema(ChatOptions? options)
@@ -309,7 +427,7 @@ internal abstract class AndroidChatProvider
 		};
 	}
 
-	internal ChatResponseUpdate CreateFinalUpdate(AndroidNative.NativeChatResponse nativeResponse, ChatOptions? options)
+	internal ChatResponseUpdate CreateFinalUpdate(AndroidNative.NativeChatResponse nativeResponse, ChatOptions? options = null)
 	{
 		var calls = FromNativeCalls(nativeResponse, options);
 		List<AIContent> contents = [.. calls];
@@ -348,7 +466,7 @@ internal abstract class AndroidChatProvider
 			1 => ChatFinishReason.Length,
 			-100 => new ChatFinishReason("other"),
 			int.MinValue => null,
-			_ => new ChatFinishReason($"{FinishReasonPrefix}:{finishReason}"),
+			_ => new ChatFinishReason($"{_finishReasonPrefix}:{finishReason}"),
 		};
 
 	private List<FunctionCallContent> FromNativeCalls(AndroidNative.NativeChatResponse response, ChatOptions? options)

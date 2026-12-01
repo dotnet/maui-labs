@@ -379,7 +379,7 @@ public class LiteRtLmProviderTests(ITestOutputHelper output)
 			new(ChatRole.Tool, [new FunctionResultContent("call-1", new Dictionary<string, object?> { ["value"] = 42 })]),
 			new(new ChatRole("developer"), "ignored"),
 		];
-		var request = LiteRtLmChatClient.ToNative(messages, new ChatOptions { Instructions = "options", Tools = [function], TopP = 0.5f });
+		var request = AndroidChatMapping.LiteRtLm.ToNativeRequest(messages, new ChatOptions { Instructions = "options", Tools = [function], TopP = 0.5f });
 		using var native = request.Request;
 		var nativeMessages = native.GetMessages();
 		Assert.Equal(["system", "system", "user", "assistant", "tool"], nativeMessages.Select(message => message.Role));
@@ -400,16 +400,16 @@ public class LiteRtLmProviderTests(ITestOutputHelper output)
 	[Fact]
 	public void ToNative_RejectsTrailingAssistantUnmatchedResultsAndRequiredTools()
 	{
-		Assert.Throws<NotSupportedException>(() => LiteRtLmChatClient.ToNative(
+		Assert.Throws<NotSupportedException>(() => AndroidChatMapping.LiteRtLm.ToNativeRequest(
 			[new(ChatRole.User, "hi"), new(ChatRole.Assistant, "Hello")], null));
-		Assert.Throws<ArgumentException>(() => LiteRtLmChatClient.ToNative(
+		Assert.Throws<ArgumentException>(() => AndroidChatMapping.LiteRtLm.ToNativeRequest(
 			[new(ChatRole.User, "hi"), new(ChatRole.Tool, [new FunctionResultContent("missing", 1)])], null));
-		Assert.Throws<ArgumentException>(() => LiteRtLmChatClient.ToNative(
+		Assert.Throws<ArgumentException>(() => AndroidChatMapping.LiteRtLm.ToNativeRequest(
 			[new(ChatRole.Assistant, [new FunctionCallContent("same", "a"), new FunctionCallContent("same", "b")]),
 				new(ChatRole.User, "hi")], null));
 		foreach (var mode in new[] { ChatToolMode.RequireAny, ChatToolMode.RequireSpecific("lookup") })
-			Assert.Throws<NotSupportedException>(() => LiteRtLmChatClient.ToNative([new(ChatRole.User, "hi")], new() { ToolMode = mode }));
-		Assert.Throws<ArgumentException>(() => LiteRtLmChatClient.ToNative([new(ChatRole.System, "only")], null));
+			Assert.Throws<NotSupportedException>(() => AndroidChatMapping.LiteRtLm.ToNativeRequest([new(ChatRole.User, "hi")], new() { ToolMode = mode }));
+		Assert.Throws<ArgumentException>(() => AndroidChatMapping.LiteRtLm.ToNativeRequest([new(ChatRole.System, "only")], null));
 	}
 
 	[Fact]
@@ -420,10 +420,10 @@ public class LiteRtLmProviderTests(ITestOutputHelper output)
 			new() { Temperature = -1 }, new() { Temperature = float.NaN }, new() { TopP = 1.5f }, new() { TopK = 0 },
 			new() { MaxOutputTokens = 0 }, new() { Seed = long.MaxValue },
 		})
-			Assert.Throws<ArgumentOutOfRangeException>(() => LiteRtLmChatClient.ToNative([new(ChatRole.User, "hi")], options));
+			Assert.Throws<ArgumentOutOfRangeException>(() => AndroidChatMapping.LiteRtLm.ToNativeRequest([new(ChatRole.User, "hi")], options));
 
 		var schema = AIJsonUtilities.CreateJsonSchema(typeof(SimpleResponse));
-		var request = LiteRtLmChatClient.ToNative([new(ChatRole.User, "hi")],
+		var request = AndroidChatMapping.LiteRtLm.ToNativeRequest([new(ChatRole.User, "hi")],
 			new() { ResponseFormat = ChatResponseFormat.ForJsonSchema(schema), Temperature = 2 });
 		using var native = request.Request;
 		Assert.Equal(schema.GetRawText(), request.Schema);
@@ -439,14 +439,14 @@ public class LiteRtLmProviderTests(ITestOutputHelper output)
 		using var native = new AndroidNative.NativeChatResponse("", [], int.MinValue, "Qwen3-0.6B", 12) { OutputTokens = 3 };
 		native.SetFunctionCalls([new AndroidNative.NativeFunctionCall("id", "lookup", """{"key":"orchard"}""")]);
 		IList<AIContent> contents = streaming
-			? LiteRtLmChatClient.CreateFinalUpdate(native, options).Contents
-			: LiteRtLmChatClient.FromNative(native, options).Messages.Single().Contents;
+			? AndroidChatMapping.LiteRtLm.CreateFinalUpdate(native, options).Contents
+			: AndroidChatMapping.LiteRtLm.FromNative(native, options).Messages.Single().Contents;
 		var call = Assert.Single(contents.OfType<FunctionCallContent>());
 		Assert.Equal("orchard", Assert.IsType<JsonElement>(call.Arguments!["key"]).GetString());
-		Assert.Throws<InvalidOperationException>(() => LiteRtLmChatClient.FromNative(native, null));
+		Assert.Throws<InvalidOperationException>(() => AndroidChatMapping.LiteRtLm.FromNative(native, null));
 
 		using var answer = new AndroidNative.NativeChatResponse("answer", [], int.MinValue, "Qwen3-0.6B", 12) { OutputTokens = 3 };
-		var response = LiteRtLmChatClient.FromNative(answer, null);
+		var response = AndroidChatMapping.LiteRtLm.FromNative(answer, null);
 		Assert.Null(response.FinishReason);
 		Assert.Null(response.ResponseId);
 		Assert.Null(response.CreatedAt);
@@ -455,8 +455,8 @@ public class LiteRtLmProviderTests(ITestOutputHelper output)
 		Assert.Equal(15, response.Usage.TotalTokenCount);
 
 		using var unknown = new AndroidNative.NativeChatResponse("answer", [], int.MinValue, "Qwen3-0.6B", -1);
-		Assert.Null(LiteRtLmChatClient.FromNative(unknown, null).Usage);
-		Assert.Empty(LiteRtLmChatClient.CreateFinalUpdate(unknown).Contents);
+		Assert.Null(AndroidChatMapping.LiteRtLm.FromNative(unknown, null).Usage);
+		Assert.Empty(AndroidChatMapping.LiteRtLm.CreateFinalUpdate(unknown).Contents);
 	}
 
 	[Fact]

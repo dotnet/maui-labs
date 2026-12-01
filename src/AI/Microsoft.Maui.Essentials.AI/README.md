@@ -19,7 +19,7 @@ Supports .NET 10 and .NET 11 with matching MAUI workloads.
 | macOS 26+ | Apple Intelligence, with tools and structured responses | OS 27+ | NaturalLanguage, macOS 10.15+ |
 | Windows 11 24H2+ | Windows AI on Copilot+ hardware, with structured responses | Not supported | Not supported |
 | Android API 26+ | Gemini Nano on supported AICore hardware, with structured responses; tools on capable models | In-memory images | Not supported |
-| Android API 26+ (arm64, x86_64) | LiteRT-LM (with the `Microsoft.Maui.Essentials.AI.LiteRtLm` package) and an app-supplied `.litertlm` model, on the GPU or CPU, with structured responses; tools and thinking on capable models | Vision models | Not supported |
+| Android API 26+ (arm64, x86_64) | LiteRT-LM (with the `Microsoft.Maui.Essentials.AI.LiteRtLm` package) and an app-supplied `.litertlm` model, on the GPU or CPU, with structured responses; tools and thinking on capable models | Vision models | LiteRT-LM with an app-supplied `.litertlm` embedding model |
 
 Requires .NET 10 and the matching MAUI workloads.
 
@@ -112,7 +112,8 @@ To run open models such as Qwen3.5 or Gemma 4 on any arm64 or x86_64 Android
 device, including emulators, add the opt-in
 [Microsoft.Maui.Essentials.AI.LiteRtLm](https://www.nuget.org/packages/Microsoft.Maui.Essentials.AI.LiteRtLm)
 package. It provides `LiteRtLmChatClient`, which runs an app-supplied `.litertlm`
-model on the GPU or CPU. It is a separate package because it adds about 20 MB of
+model on the GPU or CPU, and `LiteRtLmEmbeddingGenerator` for `.litertlm`
+embedding models such as EmbeddingGemma. It is a separate package because it adds about 20 MB of
 native libraries per ABI. See the
 [LiteRT-LM guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/litert-lm-android.md).
 
@@ -265,6 +266,10 @@ var embeddings = await generator.GenerateAsync(["sunset beach", "mountain hiking
 The default generator uses English sentence embeddings. Pass an `NLLanguage` to
 the constructor for another supported language, or wrap an existing
 `NLEmbedding`. The language's model asset must be installed.
+
+On Android, `LiteRtLmEmbeddingGenerator` from the opt-in LiteRT-LM package runs
+an app-supplied `.litertlm` embedding model, such as EmbeddingGemma. See the
+[LiteRT-LM guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/litert-lm-android.md#embeddings).
 
 ## Guides and samples
 

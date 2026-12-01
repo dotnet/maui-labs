@@ -111,6 +111,46 @@ fun checkLiteRtLmStatus(modelPath: String, callback: NativeCheckStatusCallback):
     return NativeCancellation(job)
 }
 
+internal fun requireModelFile(modelPath: String) =
+    check(File(modelPath).isFile) {
+        "The LiteRT-LM model file '$modelPath' does not exist. Download or copy it before using it."
+    }
+
+/**
+ * Creates a model runtime on the requested backend. Auto tries the GPU when the model supports it, checks it
+ * with [probe] (a GPU runtime can initialize and still fail on first use), and falls back to the CPU.
+ */
+internal fun <T : AutoCloseable> loadOnBestBackend(
+    modelPath: String,
+    backend: Int,
+    gpuSupported: Boolean,
+    create: (Int) -> T,
+    probe: (T) -> Unit,
+): Pair<T, Int> {
+    val candidates = when (backend) {
+        LITERTLM_BACKEND_GPU -> listOf(LITERTLM_BACKEND_GPU)
+        LITERTLM_BACKEND_CPU -> listOf(LITERTLM_BACKEND_CPU)
+        else -> if (gpuSupported) listOf(LITERTLM_BACKEND_GPU, LITERTLM_BACKEND_CPU) else listOf(LITERTLM_BACKEND_CPU)
+    }
+    val failures = mutableListOf<String>()
+    for (candidate in candidates) {
+        var runtime: T? = null
+        try {
+            runtime = create(candidate)
+            if (candidate == LITERTLM_BACKEND_GPU) probe(runtime)
+            return runtime to candidate
+        } catch (cause: CancellationException) {
+            runtime?.close()
+            throw cause
+        } catch (cause: Throwable) {
+            runtime?.close()
+            val name = if (candidate == LITERTLM_BACKEND_GPU) "GPU" else "CPU"
+            failures += "$name: ${cause.message ?: cause}"
+        }
+    }
+    throw IllegalStateException("LiteRT-LM could not load '${File(modelPath).name}' (${failures.joinToString("; ")}).")
+}
+
 interface NativeLoadCallback {
     fun onComplete(backend: Int)
     fun onError(error: NativeChatError)
@@ -241,35 +281,19 @@ class LiteRtLmNativeClient(
 
     private fun ensureLoaded(): LoadedEngine {
         loaded?.let { return it }
-        check(File(modelPath).isFile) {
-            "The LiteRT-LM model file '$modelPath' does not exist. Download or copy it before generating."
-        }
+        requireModelFile(modelPath)
         val capabilities = readCapabilities(modelPath)
-        val candidates = when (backend) {
-            LITERTLM_BACKEND_GPU -> listOf(LITERTLM_BACKEND_GPU)
-            LITERTLM_BACKEND_CPU -> listOf(LITERTLM_BACKEND_CPU)
-            else -> if (capabilities.gpu) listOf(LITERTLM_BACKEND_GPU, LITERTLM_BACKEND_CPU) else listOf(LITERTLM_BACKEND_CPU)
+        val (engine, active) = loadOnBestBackend(
+            modelPath,
+            backend,
+            capabilities.gpu,
+            create = { createEngine(it, capabilities) },
+            probe = ::probe,
+        )
+        return LoadedEngine(engine, active, capabilities).also {
+            loaded = it
+            activeBackend = active
         }
-        val failures = mutableListOf<String>()
-        for (candidate in candidates) {
-            var engine: Engine? = null
-            try {
-                engine = createEngine(candidate, capabilities)
-                // A GPU engine can initialize and still fail on its first reply.
-                if (candidate == LITERTLM_BACKEND_GPU) probe(engine)
-                return LoadedEngine(engine, candidate, capabilities).also {
-                    loaded = it
-                    activeBackend = candidate
-                }
-            } catch (cause: CancellationException) {
-                engine?.close()
-                throw cause
-            } catch (cause: Throwable) {
-                engine?.close()
-                failures += "${backendName(candidate)}: ${cause.message ?: cause}"
-            }
-        }
-        throw IllegalStateException("LiteRT-LM could not load '${File(modelPath).name}' (${failures.joinToString("; ")}).")
     }
 
     private fun createEngine(backend: Int, capabilities: LiteRtLmModelCapabilities): Engine {
@@ -408,7 +432,6 @@ class LiteRtLmNativeClient(
         }
     }
 
-    private fun backendName(backend: Int) = if (backend == LITERTLM_BACKEND_GPU) "GPU" else "CPU"
 }
 
 /** Describes a tool to the model; the .NET caller executes the calls the model returns. */
