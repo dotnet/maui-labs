@@ -17,24 +17,22 @@ internal sealed class LiteRtLmLoadCallback(CancellationToken cancellationToken)
 		_completed.TrySetException(LiteRtLmChatClient.CreateNativeException(error, cancellationToken));
 
 	/// <summary>Starts a native model load and waits for it, or until <paramref name="cancellationToken"/> is cancelled.</summary>
+	/// <remarks>
+	/// Native loading can't be interrupted, so cancellation only stops waiting: the load completes and later
+	/// requests use it. The callback and cancellation handle stay alive until the native side reports.
+	/// </remarks>
 	internal static async Task LoadAsync(
 		Func<LiteRtLmNative.INativeLoadCallback, AndroidNative.NativeCancellation> load,
 		CancellationToken cancellationToken)
 	{
-		var callback = new LiteRtLmLoadCallback(cancellationToken);
+		var callback = new LiteRtLmLoadCallback(CancellationToken.None);
 		var cancellation = load(callback);
-		// Native loading can't be interrupted; keep the callback alive until it reports, but stop waiting on cancellation.
 		_ = callback.Completed.ContinueWith(completed =>
 		{
 			_ = completed.Exception;
 			cancellation.Dispose();
 			callback.Dispose();
 		}, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-		using var registration = cancellationToken.Register(() =>
-		{
-			if (!callback.Completed.IsCompleted)
-				cancellation.Cancel();
-		});
 		await callback.Completed.WaitAsync(cancellationToken).ConfigureAwait(false);
 	}
 }

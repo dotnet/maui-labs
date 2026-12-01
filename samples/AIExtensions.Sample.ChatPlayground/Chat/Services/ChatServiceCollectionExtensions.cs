@@ -131,7 +131,7 @@ internal static class ChatServiceCollectionExtensions
             .UseDescriptor(new ChatClientDescriptor(
                 "litert-lm-chat",
                 "LiteRT-LM",
-                "Runs an open model file on the device with LiteRT-LM, on the GPU when it can and otherwise the CPU. " +
+                "Runs an open model file on the device with LiteRT-LM, on the backend the model declares as its default. " +
                     "Use Download above the composer to fetch the selected model; it is checked against a pinned SHA-256 " +
                     "and kept in app data. The first request loads the model, which takes a few seconds. " +
                     "Tool calling and reasoning depend on the model. Structured JSON uses constrained decoding. " +

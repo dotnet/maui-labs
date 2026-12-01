@@ -118,9 +118,10 @@ public sealed class LiteRtLmChatClient : IChatClient
 		return new(availability, capabilities);
 	}
 
-	// LiteRT-LM ships native libraries for arm64-v8a and x86_64 only.
+	// The package ships LiteRT-LM native libraries for arm64-v8a and x86_64 only; a 32-bit process can't load them.
 	private static bool IsSupportedAbi() =>
-		global::Android.OS.Build.SupportedAbis?.Any(abi => abi is "arm64-v8a" or "x86_64") == true;
+		System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture is
+			System.Runtime.InteropServices.Architecture.Arm64 or System.Runtime.InteropServices.Architecture.X64;
 
 	/// <summary>
 	/// Loads the model now rather than on the first request, and waits until it is ready.

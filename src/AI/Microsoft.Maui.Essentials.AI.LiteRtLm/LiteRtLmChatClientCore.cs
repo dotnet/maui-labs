@@ -16,8 +16,6 @@ internal sealed class LiteRtLmChatClientCore(LiteRtLmNative.LiteRtLmNativeClient
 	typeof(LiteRtLmChatClient),
 	new ChatClientMetadata(providerName: "litert-lm", defaultModelId: modelId))
 {
-	internal readonly record struct NativeRequest(AndroidNative.NativeChatRequest Request, Java.Lang.Float? TopP, string? Schema);
-
 	internal LiteRtLmNative.LiteRtLmNativeClient Native { get; } = native;
 
 	protected override bool SendsImageMediaType => true;
@@ -25,10 +23,6 @@ internal sealed class LiteRtLmChatClientCore(LiteRtLmNative.LiteRtLmNativeClient
 	protected override bool AlwaysUsesNativeToolHistory => true;
 
 	protected override bool AllowsTrailingAssistant => false;
-
-	/// <summary>Maps a request with the settings LiteRT-LM takes outside the shared request DTO.</summary>
-	internal NativeRequest ToNativeRequest(IEnumerable<ChatMessage> messages, ChatOptions? options) =>
-		new(ToNative(messages, options), ToTopP(options), GetConstraintSchema(options));
 
 	protected override AndroidNative.NativeCancellation StartGeneration(
 		AndroidNative.NativeChatRequest request, ChatOptions? options, bool streaming, AndroidNative.INativeChatCallback callback) =>
@@ -54,6 +48,7 @@ internal sealed class LiteRtLmChatClientCore(LiteRtLmNative.LiteRtLmNativeClient
 			throw new ArgumentOutOfRangeException(nameof(options.Seed), "LiteRT-LM seeds are 32-bit integers.");
 	}
 
-	private static Java.Lang.Float? ToTopP(ChatOptions? options) =>
+	// LiteRT-LM takes TopP and the response schema beside the shared request DTO.
+	internal static Java.Lang.Float? ToTopP(ChatOptions? options) =>
 		options?.TopP is { } topP ? Java.Lang.Float.ValueOf(topP) : null;
 }

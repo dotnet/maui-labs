@@ -149,9 +149,18 @@ internal sealed class LiteRtLmModelSwitchingChatClient : IChatClient
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
         GetClient(options?.ModelId).GetStreamingResponseAsync(messages, options, cancellationToken);
 
-    public object? GetService(Type serviceType, object? serviceKey = null) =>
-        serviceKey is null && serviceType.IsInstanceOfType(this) ? this
-            : ((IChatClient)GetClient(null)).GetService(serviceType, serviceKey);
+    // Service lookups (logging asks for metadata) must not load or switch models.
+    public object? GetService(Type serviceType, object? serviceKey = null)
+    {
+        if (serviceKey is null && serviceType.IsInstanceOfType(this))
+            return this;
+        if (serviceKey is null && serviceType == typeof(ChatClientMetadata))
+            return new ChatClientMetadata("litert-lm", defaultModelId: LiteRtLmModels.All[0].Id);
+        LiteRtLmChatClient? client;
+        lock (_gate)
+            client = _client;
+        return ((IChatClient?)client)?.GetService(serviceType, serviceKey);
+    }
 
     public void Dispose()
     {

@@ -440,15 +440,19 @@ To build and test the bridges directly (set `ANDROID_HOME` first):
 ## Validation
 
 - Native JVM tests: `LiteRtLmTurnTest` covers instruction hoisting, history,
-  tool call/result replay, sampling defaults, and capability rejections.
-- Device tests (`Tests/Android/LiteRtLmChatClientTests.cs`) bind the shared
-  suites through a wrapper that shares one loaded client across the run (each
-  client loads the model's weights), plus provider tests for status, lifetime,
-  backend selection, and JNI mapping. `LiteRtLmModelMatrixTests` produces the
-  tables above.
+  tool call/result replay, sampling defaults, and capability rejections;
+  `LiteRtLmEmbeddingsTest` covers backend selection, vector flattening, and
+  invalid-vector rejection.
+- Device tests (`Tests/Android/LiteRtLmChatClientTests.cs` and
+  `LiteRtLmEmbeddingGeneratorTests.cs`) bind the shared chat and embedding
+  suites through wrappers that share one loaded client or generator across the
+  run (each loads the model's weights), plus provider tests for status,
+  lifetime, backend selection, and JNI mapping. `LiteRtLmModelMatrixTests` and
+  `LiteRtLmEmbeddingMatrixTests` produce the tables above.
 
-The device test project references both packages. Copy a model into the debug
-test app before running live tests:
+The device test project references both packages. Copy models into the debug
+test app before running live tests: chat models into `files/models`, embedding
+models into `files/embedding-models`.
 
 ```sh
 adb exec-in run-as com.microsoft.maui.ai.devicetests \
@@ -456,46 +460,18 @@ adb exec-in run-as com.microsoft.maui.ai.devicetests \
   < Qwen3.5-0.8B_mixed48_h1024.litertlm
 ```
 
-With several models present, `files/models/test-model.txt` names the one the
-shared suites use; the matrix runs every model. `RequiresModel=true` tests need a
-model file.
+With several models present, `test-model.txt` in each folder names the one the
+shared suites use; the matrices run every model. `RequiresModel=true` tests need
+a model file.
 
-Results with LiteRT-LM 0.20.0:
-
-| Device | Model | Tests | Result |
-|---|---|---|---|
-| Pixel 10 | Gemma 4 E2B | All LiteRT-LM device tests (shared suites, provider, mapping, image input) | 249/249 passed; the later load-cancellation test passed in a 29-test provider/cancellation rerun |
-| Pixel 10 | Qwen3.5 0.8B | Same | 237/249: the failures are model quality (no tool call where one was needed, a trailing instruction ignored, weak JSON content) and one LiteRT-LM constrained-decoding defect (a raw newline inside a JSON string) |
-| Pixel 10 | — | Gemini Nano device tests (regression check for the shared bridge types) | 309/309 passed |
-| Emulator | Qwen2.5 1.5B | Response, streaming, usage, cancellation, and provider tests | 38/38 passed |
-| Emulator | — | Model-free LiteRT-LM tests | 104/104 passed |
-| JVM | — | Kotlin bridge tests | 52/52 passed |
-
-After moving LiteRT-LM into its own package (same client code, new bridge
-package and shared bridge types):
+Latest results with LiteRT-LM 0.20.0 (`Default` backends):
 
 | Device | Model | Tests | Result |
 |---|---|---|---|
-| Emulator | Qwen2.5 1.5B | All LiteRT-LM device tests except the long tool-calling and schema suites | 145/146 passed; the failure is the model ignoring a trailing system instruction, which Gemma 4 E2B passed |
-| Emulator | Qwen2.5 1.5B | Model matrix (chat, tool call, constrained and prompted JSON) | All scenarios passed |
-| Emulator | — | Model-free Gemini Nano tests (base package with public shared types) | 156/157; the failure is AICore missing on the emulator |
-| JVM | — | Kotlin bridge tests | 47 Essentials.AI + 5 LiteRT-LM passed |
-
-After sharing the managed request flow and mapping between both clients:
-
-| Device | Model | Tests | Result |
-|---|---|---|---|
-| Pixel 10 | Gemma 4 E2B | All LiteRT-LM device tests | 251/251 passed |
-| Pixel 10 | — | All Gemini Nano device tests | 306/309. The same 3 fail on the commit before the refactor: the device's AICore now reports tool calling for the default model, and Nano drops a mid-conversation system instruction |
-| Pixel 10 | EmbeddingGemma 2 text 270M, Granite, LFM2.5 | All LiteRT-LM embedding tests, including the embedding matrix | 37/37 passed |
-
-With `Default` backends (the model's declared default, no fallback):
-
-| Device | Model | Tests | Result |
-|---|---|---|---|
-| Pixel 10 | Gemma 4 E2B, EmbeddingGemma 2 text 270M | All LiteRT-LM chat and embedding device tests | 252/252 and 37/37 passed |
-| Pixel 10 | — | All Gemini Nano device tests | 308/309 in the full run; the remaining profile test passed after the 606 status fix (profile tests 6/6) |
+| Pixel 10 | Gemma 4 E2B, EmbeddingGemma 2 text 270M | All LiteRT-LM chat and embedding device tests, including the embedding matrix (three models) | 252/252 and 37/37 passed |
+| Pixel 10 | Qwen3.5 0.8B | All LiteRT-LM chat device tests (earlier GPU run) | 237/249: model quality (no tool call where one was needed, a trailing instruction ignored, weak JSON content) and one LiteRT-LM constrained-decoding defect (a raw newline inside a JSON string) |
+| Pixel 10 | — | All Gemini Nano device tests (regression check for the shared client and bridge types) | 308/309 in the full run; the remaining profile test passed after the 606 status fix |
 | Emulator | Qwen2.5 1.5B, EmbeddingGemma 2 text 270M | LiteRT-LM chat (except the long tool-calling and schema suites) and all embedding tests | 124/125 (the model ignored a trailing system instruction) and 37/37 passed |
+| Emulator | Qwen2.5 1.5B | Long tool-calling and schema suites | Model quality: wrong content in 8 schema-constrained answers, including 2 after tool calls |
+| Emulator | — | Gemini Nano device tests | Only the model-free tests can pass; the emulator has no AICore |
 | JVM | — | Kotlin bridge tests | 47 Essentials.AI + 10 LiteRT-LM passed |
-| Emulator | Qwen2.5 1.5B | All LiteRT-LM device tests | 242/251: the failures are model quality (wrong content in 8 schema-constrained answers, including 2 after tool calls, and a trailing instruction ignored) |
-| Emulator | — | All Gemini Nano device tests | Only the model-free tests can pass; every failure is AICore missing or Nano not ready |

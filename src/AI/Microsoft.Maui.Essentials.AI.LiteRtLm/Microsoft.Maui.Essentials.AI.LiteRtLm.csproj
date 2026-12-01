@@ -94,6 +94,10 @@
     <Copy SourceFiles="@(_EssentialsAIAndroidBridgeAar)"
           DestinationFiles="../AndroidNative/LiteRtLm/build/essentials-ai/EssentialsAI-release.aar"
           SkipUnchangedFiles="true" />
+    <!-- The SDK's Gradle inputs are source files only; rebuild the bridge when the shared JNI types change. -->
+    <ItemGroup>
+      <_GradleInputs Include="../AndroidNative/LiteRtLm/build/essentials-ai/EssentialsAI-release.aar" />
+    </ItemGroup>
   </Target>
   <Target Name="CollectLiteRtLmAndroidLibraries"
           AfterTargets="_BuildAndroidGradleProjects"
