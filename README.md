@@ -211,7 +211,8 @@ This repository is also a marketplace for distributable agent skills for .NET MA
 
 | Plugin | Description |
 |--------|-------------|
-| [`dotnet-maui`](plugins/dotnet-maui/) | MAUI development: DevFlow automation, profiling, accessibility, platform bindings, diagnostics, session review |
+| [`dotnet-maui`](plugins/dotnet-maui/) | .NET MAUI app development, including architecture, UI, accessibility, testing, and migration |
+| [`dotnet-maui-tooling`](plugins/dotnet-maui-tooling/) | DevFlow automation, session review, platform bindings, and workload diagnostics |
 
 ```bash
 # Preview recommended setup and exact scopes for VS Code
@@ -234,14 +235,7 @@ maui ai add mcp maui-devflow --env Claude --yes
 
 `--yes`/`-y` accepts prompts; `--force` separately authorizes replacement. Copilot CLI MCP registration is user-wide; other supported MCP destinations are project-scoped. See the [CLI guide](src/Cli/README.md#ai-command-scope-and-options) for targeting, provenance, and safety semantics.
 
-Direct plugin installation remains available for agent runtimes that support plugin marketplaces:
-
-```bash
-/plugin marketplace add dotnet/maui-labs
-/plugin install dotnet-maui@dotnet-maui-labs
-```
-
-See [plugins/](plugins/) for the full catalog and [plugins/CONTRIBUTING.md](plugins/CONTRIBUTING.md) for how to add skills.
+See the [plugin catalog and installation guide](plugins/README.md#installation) for client-specific commands and [Contributing Skills](plugins/CONTRIBUTING.md) for how to add skills.
 
 ## Nightly Builds
 
