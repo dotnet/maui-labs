@@ -13,10 +13,14 @@ class NativeEmbeddings(
     val values: FloatArray,
 )
 
-/** Rejects vectors a backend computed wrongly: some GPU kernels return NaN for every value without failing. */
-internal fun checkVector(vector: FloatArray) {
+/**
+ * Rejects vectors a backend computed wrongly rather than returning them: a model can run on a backend
+ * without failing yet produce NaN for every value (LFM2.5 on a Pixel 10 GPU, whose float16 activations overflow).
+ */
+internal fun checkVector(vector: FloatArray, backend: Int) {
     check(vector.isNotEmpty() && vector.all { it.isFinite() } && vector.any { it != 0f }) {
-        "The backend returned an invalid embedding (empty, all zero, or not finite)."
+        "LiteRT-LM returned an invalid embedding (empty, all zero, or not finite) on the ${backendName(backend)}; " +
+            "the model may not run correctly on this backend."
     }
 }
 

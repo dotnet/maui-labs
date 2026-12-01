@@ -170,7 +170,7 @@ with LiteRT-LM on supported systems.
   Nano V4 profiles.
   Model download is explicit and observable.
 - **Android LiteRT-LM (opt-in package):** open `.litertlm` models (Qwen, Gemma,
-  and others) on any arm64/x86_64 device or emulator, GPU with CPU fallback, with
+  and others) on any arm64/x86_64 device or emulator, on the CPU or GPU, with
   streaming, structured responses, token usage, and tools/thinking on capable models.
 
 See [Essentials.AI](src/AI/README.md) for documentation and samples.

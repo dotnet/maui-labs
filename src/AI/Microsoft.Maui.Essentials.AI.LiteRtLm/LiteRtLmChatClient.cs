@@ -10,8 +10,8 @@ namespace Microsoft.Maui.Essentials.AI;
 /// </summary>
 /// <remarks>
 /// The client loads one <c>.litertlm</c> model file supplied by the app; it never downloads models.
-/// The model loads on first use, or earlier with <see cref="LoadModelAsync(CancellationToken)"/>, on the GPU
-/// when it can run the model and otherwise on the CPU. Requests run one at a time, each in a fresh native
+/// The model loads on first use, or earlier with <see cref="LoadModelAsync(CancellationToken)"/>, on the backend
+/// the model declares as its default unless <see cref="LiteRtLmChatClientOptions.Backend"/> names one. Requests run one at a time, each in a fresh native
 /// conversation built from the supplied history, so the client holds no conversation state.
 /// Tool calls are returned for Microsoft.Extensions.AI function invocation middleware to execute.
 /// JSON schemas are enforced with LiteRT-LM constrained decoding. ChatOptions.ModelId is ignored:
@@ -42,7 +42,7 @@ public sealed class LiteRtLmChatClient : IChatClient
 
 		Core = new(new LiteRtLmNative.LiteRtLmNativeClient(
 			modelPath,
-			(int)(options?.Backend ?? LiteRtLmBackend.Auto),
+			(int)(options?.Backend ?? LiteRtLmBackend.Default),
 			cacheDirectory,
 			options?.MaxContextTokens is { } tokens ? Java.Lang.Integer.ValueOf(tokens) : null,
 			ModelId), ModelId);
@@ -123,7 +123,7 @@ public sealed class LiteRtLmChatClient : IChatClient
 		global::Android.OS.Build.SupportedAbis?.Any(abi => abi is "arm64-v8a" or "x86_64") == true;
 
 	/// <summary>
-	/// Loads the model now rather than on the first request, choosing the backend, and waits until it is ready.
+	/// Loads the model now rather than on the first request, and waits until it is ready.
 	/// Loading a model takes seconds and its weights stay in memory until the client is disposed.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels waiting; a load in progress completes so later requests can use it.</param>

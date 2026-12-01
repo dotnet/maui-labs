@@ -44,10 +44,6 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal const val LITERTLM_BACKEND_AUTO = 0
-internal const val LITERTLM_BACKEND_GPU = 1
-internal const val LITERTLM_BACKEND_CPU = 2
-
 // NativeModelStatus.status values for LiteRT-LM model files.
 internal const val LITERTLM_STATUS_UNAVAILABLE = 0
 internal const val LITERTLM_STATUS_MISSING = 1
@@ -67,7 +63,7 @@ internal fun readCapabilities(modelPath: String): LiteRtLmModelCapabilities =
             toolCalling = llm.supportsFunctionCalling(),
             thinking = llm.supportsThinking(),
             vision = info.inputModalities().vision,
-            gpu = backends.isEmpty() || BackendType.GPU in backends,
+            backends = backends.toBackendIds(),
             sampler = llm.defaultSamplerParams()?.let {
                 LiteRtLmSampler(it.topK, it.topP.toDouble(), it.temperature.toDouble(), 0)
             },
@@ -111,45 +107,29 @@ fun checkLiteRtLmStatus(modelPath: String, callback: NativeCheckStatusCallback):
     return NativeCancellation(job)
 }
 
+internal fun List<BackendType>.toBackendIds(): List<Int> = mapNotNull {
+    when (it) {
+        BackendType.GPU -> LITERTLM_BACKEND_GPU
+        BackendType.CPU -> LITERTLM_BACKEND_CPU
+        else -> null
+    }
+}
+
 internal fun requireModelFile(modelPath: String) =
     check(File(modelPath).isFile) {
         "The LiteRT-LM model file '$modelPath' does not exist. Download or copy it before using it."
     }
 
-/**
- * Creates a model runtime on the requested backend. Auto tries the GPU when the model supports it, checks it
- * with [probe] (a GPU runtime can initialize and still fail on first use), and falls back to the CPU.
- */
-internal fun <T : AutoCloseable> loadOnBestBackend(
-    modelPath: String,
-    backend: Int,
-    gpuSupported: Boolean,
-    create: (Int) -> T,
-    probe: (T) -> Unit,
-): Pair<T, Int> {
-    val candidates = when (backend) {
-        LITERTLM_BACKEND_GPU -> listOf(LITERTLM_BACKEND_GPU)
-        LITERTLM_BACKEND_CPU -> listOf(LITERTLM_BACKEND_CPU)
-        else -> if (gpuSupported) listOf(LITERTLM_BACKEND_GPU, LITERTLM_BACKEND_CPU) else listOf(LITERTLM_BACKEND_CPU)
+/** Creates a model runtime on [backend], naming the model and backend if it fails. */
+internal fun <T> loadOn(modelPath: String, backend: Int, create: (Int) -> T): T =
+    try {
+        create(backend)
+    } catch (cause: CancellationException) {
+        throw cause
+    } catch (cause: Throwable) {
+        throw IllegalStateException(
+            "LiteRT-LM could not load '${File(modelPath).name}' on the ${backendName(backend)}: ${cause.message ?: cause}", cause)
     }
-    val failures = mutableListOf<String>()
-    for (candidate in candidates) {
-        var runtime: T? = null
-        try {
-            runtime = create(candidate)
-            if (candidate == LITERTLM_BACKEND_GPU) probe(runtime)
-            return runtime to candidate
-        } catch (cause: CancellationException) {
-            runtime?.close()
-            throw cause
-        } catch (cause: Throwable) {
-            runtime?.close()
-            val name = if (candidate == LITERTLM_BACKEND_GPU) "GPU" else "CPU"
-            failures += "$name: ${cause.message ?: cause}"
-        }
-    }
-    throw IllegalStateException("LiteRT-LM could not load '${File(modelPath).name}' (${failures.joinToString("; ")}).")
-}
 
 interface NativeLoadCallback {
     fun onComplete(backend: Int)
@@ -188,9 +168,9 @@ class LiteRtLmNativeClient(
     private val gson = Gson()
     private var loaded: LoadedEngine? = null
 
-    /** The backend the engine runs on, or [LITERTLM_BACKEND_AUTO] before the model is loaded. */
+    /** The backend the engine runs on, or [LITERTLM_BACKEND_DEFAULT] before the model is loaded. */
     @Volatile
-    var activeBackend: Int = LITERTLM_BACKEND_AUTO
+    var activeBackend: Int = LITERTLM_BACKEND_DEFAULT
         private set
 
     fun load(callback: NativeLoadCallback): NativeCancellation {
@@ -274,7 +254,7 @@ class LiteRtLmNativeClient(
             mutex.withLock {
                 loaded?.engine?.close()
                 loaded = null
-                activeBackend = LITERTLM_BACKEND_AUTO
+                activeBackend = LITERTLM_BACKEND_DEFAULT
             }
         }
     }
@@ -283,13 +263,8 @@ class LiteRtLmNativeClient(
         loaded?.let { return it }
         requireModelFile(modelPath)
         val capabilities = readCapabilities(modelPath)
-        val (engine, active) = loadOnBestBackend(
-            modelPath,
-            backend,
-            capabilities.gpu,
-            create = { createEngine(it, capabilities) },
-            probe = ::probe,
-        )
+        val active = resolveBackend(backend, capabilities.backends)
+        val engine = loadOn(modelPath, active) { createEngine(it, capabilities) }
         return LoadedEngine(engine, active, capabilities).also {
             loaded = it
             activeBackend = active
@@ -323,10 +298,6 @@ class LiteRtLmNativeClient(
             }
         }
         return engine
-    }
-
-    private fun probe(engine: Engine) {
-        engine.createConversation(ConversationConfig(maxOutputToken = 1)).use { it.sendMessage("Hi") }
     }
 
     private suspend fun runTurn(

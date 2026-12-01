@@ -8,7 +8,7 @@ import org.junit.Test
 
 class LiteRtLmTurnTest {
     private val capabilities = LiteRtLmModelCapabilities(
-        toolCalling = true, thinking = false, vision = false, gpu = true,
+        toolCalling = true, thinking = false, vision = false, backends = listOf(LITERTLM_BACKEND_CPU, LITERTLM_BACKEND_GPU),
         sampler = LiteRtLmSampler(20, 0.95, 0.6, 0),
     )
 
@@ -106,7 +106,7 @@ class LiteRtLmTurnTest {
         assertEquals(7, greedy.seed)
 
         // Some model files declare greedy defaults (topK 0), which LiteRT-LM's SamplerConfig rejects.
-        val noDefaults = LiteRtLmModelCapabilities(false, false, false, true, LiteRtLmSampler(0, 0.0, 0.0, 0))
+        val noDefaults = LiteRtLmModelCapabilities(false, false, false, listOf(LITERTLM_BACKEND_CPU), LiteRtLmSampler(0, 0.0, 0.0, 0))
         val fallback = request(message("user", text("hi")), options = options(temperature = 0.3f))
             .toLiteRtLmTurn(noDefaults, null).sampler!!
         assertEquals(40, fallback.topK)

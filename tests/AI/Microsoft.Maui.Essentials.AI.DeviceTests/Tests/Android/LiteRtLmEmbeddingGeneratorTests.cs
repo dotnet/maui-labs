@@ -210,10 +210,11 @@ public class LiteRtLmEmbeddingProviderTests
 }
 
 /// <summary>
-/// Runs the same scenarios against every <c>.litertlm</c> embedding model pushed to the test folder and reports
-/// backend, load time, dimensions, batch time, how closely GPU and CPU vectors agree, and how many paraphrases
-/// rank among each query's two nearest texts (inputs carry no task prefixes, so models that expect them, such as
-/// LFM2.5, rank lower). Only loading and embedding are asserted: ranking is model quality, not client behavior.
+/// Runs the same scenarios against every <c>.litertlm</c> embedding model pushed to the test folder on the model's
+/// default backend, the GPU, and the CPU, and reports load time, batch time, how closely GPU and CPU vectors agree,
+/// and how many paraphrases rank among each query's two nearest texts (inputs carry no task prefixes, so models
+/// that expect them may rank lower). Only the default backend must load and embed: an explicit GPU may fail on
+/// some models, and ranking is model quality, not client behavior.
 /// The report is written to the test output and to <c>embedding-models/litertlm-embedding-matrix.md</c>.
 /// Filter with <c>--filter Category=LiteRtLmEmbeddingMatrix</c>.
 /// </summary>
@@ -244,7 +245,7 @@ public class LiteRtLmEmbeddingMatrixTests(ITestOutputHelper output)
 	[Fact]
 	[Trait(TestTraits.RequiresModel, TestTraits.True)]
 	[Trait("Category", "LiteRtLmEmbeddingMatrix")]
-	public async Task EveryPushedModel_EmbedsOnEveryBackend()
+	public async Task EveryPushedModel_EmbedsOnItsDefaultBackend()
 	{
 		var models = LiteRtLmTestEmbeddingModels.All;
 		Assert.NotEmpty(models);
@@ -254,36 +255,49 @@ public class LiteRtLmEmbeddingMatrixTests(ITestOutputHelper output)
 		var api = (int)global::Android.OS.Build.VERSION.SdkInt;
 		report.AppendLine($"Device: {device} (API {api})");
 		report.AppendLine();
-		report.AppendLine("| Model | Size | Dimensions | Auto: backend, load, batch of 8, batch of 64 long | CPU: load, batch of 8, batch of 64 long | Auto/CPU agreement | Ranking (auto / CPU) |");
-		report.AppendLine("|---|---|---|---|---|---|---|");
+		report.AppendLine("| Model | Size | Dimensions | Default | GPU: load, batch of 8, batch of 64 long | CPU: load, batch of 8, batch of 64 long | GPU/CPU agreement | Ranking (GPU / CPU) |");
+		report.AppendLine("|---|---|---|---|---|---|---|---|");
 
 		var failures = new List<string>();
 		foreach (var path in models)
 		{
 			var name = Path.GetFileNameWithoutExtension(path);
 			var size = $"{new FileInfo(path).Length / 1_000_000} MB";
-			string row;
-			try
-			{
-				var auto = await RunAsync(path, LiteRtLmBackend.Auto);
-				var cpu = await RunAsync(path, LiteRtLmBackend.Cpu);
-				var agreement = Enumerable.Range(0, Corpus.Length)
-					.Min(index => TensorPrimitives.CosineSimilarity(auto.Embeddings[index].Vector.Span, cpu.Embeddings[index].Vector.Span));
-				row = $"| {name} | {size} | {auto.Dimensions} | {auto.Backend}, {auto.Load.TotalSeconds:0.0}s, {auto.Batch.TotalMilliseconds:0}ms, {auto.LargeBatch.TotalMilliseconds:0}ms " +
-					$"| {cpu.Load.TotalSeconds:0.0}s, {cpu.Batch.TotalMilliseconds:0}ms, {cpu.LargeBatch.TotalMilliseconds:0}ms | {agreement:0.000} " +
-					$"| {Rank(auto.Embeddings)}/{Paraphrases.Length} / {Rank(cpu.Embeddings)}/{Paraphrases.Length} |";
-			}
-			catch (Exception error)
-			{
+			var (defaultError, defaultRun) = await TryRunAsync(path, LiteRtLmBackend.Default);
+			if (defaultRun is null)
 				failures.Add(name);
-				row = $"| {name} | {size} | failed: {error.GetType().Name}: {error.Message} | | | | |";
-			}
+			var (gpuError, gpu) = await TryRunAsync(path, LiteRtLmBackend.Gpu);
+			var (cpuError, cpu) = await TryRunAsync(path, LiteRtLmBackend.Cpu);
+			var agreement = gpu is not null && cpu is not null
+				? Enumerable.Range(0, Corpus.Length)
+					.Min(index => TensorPrimitives.CosineSimilarity(gpu.Embeddings[index].Vector.Span, cpu.Embeddings[index].Vector.Span)).ToString("0.000")
+				: "";
+			var row = $"| {name} | {size} | {defaultRun?.Dimensions.ToString() ?? "?"} | {defaultRun?.Backend ?? "failed: " + defaultError} " +
+				$"| {Describe(gpu, gpuError)} | {Describe(cpu, cpuError)} | {agreement} " +
+				$"| {(gpu is null ? "" : $"{Rank(gpu.Embeddings)}/{Paraphrases.Length}")} / {(cpu is null ? "" : $"{Rank(cpu.Embeddings)}/{Paraphrases.Length}")} |";
 			report.AppendLine(row);
 			output.WriteLine(row);
 			await File.WriteAllTextAsync(Path.Combine(LiteRtLmTestEmbeddingModels.Directory, "litertlm-embedding-matrix.md"), report.ToString());
 		}
 		output.WriteLine(report.ToString());
 		Assert.Empty(failures);
+	}
+
+	private static string Describe(Run? run, string? error) =>
+		run is null
+			? $"failed: {error}"
+			: $"{run.Load.TotalSeconds:0.0}s, {run.Batch.TotalMilliseconds:0}ms, {run.LargeBatch.TotalMilliseconds:0}ms";
+
+	private static async Task<(string? Error, Run? Run)> TryRunAsync(string path, LiteRtLmBackend backend)
+	{
+		try
+		{
+			return (null, await RunAsync(path, backend));
+		}
+		catch (Exception error)
+		{
+			return (error.Message.Replace('|', '/'), null);
+		}
 	}
 
 	private static async Task<Run> RunAsync(string path, LiteRtLmBackend backend)

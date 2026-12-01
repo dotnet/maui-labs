@@ -12,7 +12,9 @@ namespace Microsoft.Maui.Essentials.AI;
 /// <remarks>
 /// The generator loads one <c>.litertlm</c> embedding model file supplied by the app, such as EmbeddingGemma;
 /// it never downloads models. The model loads on first use, or earlier with
-/// <see cref="LoadModelAsync(CancellationToken)"/>, on the GPU when it can run the model and otherwise on the CPU.
+/// <see cref="LoadModelAsync(CancellationToken)"/>, on the backend the model declares as its default unless
+/// <see cref="LiteRtLmEmbeddingGeneratorOptions.Backend"/> names one. Vectors that are empty, all zero, or not
+/// finite are reported as errors: a model can run on a backend without failing and still compute them wrongly.
 /// Requests run one at a time and each batch is embedded in one native call. Inputs are embedded as given:
 /// models trained with task prefixes (for example EmbeddingGemma's <c>task: search result | query: </c>) expect
 /// the app to add them. EmbeddingGenerationOptions.Dimensions truncates vectors, which suits models trained with
@@ -48,7 +50,7 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 
 		_native = new LiteRtLmNative.LiteRtLmNativeEmbedder(
 			modelPath,
-			(int)(options?.Backend ?? LiteRtLmBackend.Auto),
+			(int)(options?.Backend ?? LiteRtLmBackend.Default),
 			cacheDirectory,
 			options?.MaxInputTokens is { } tokens ? Java.Lang.Integer.ValueOf(tokens) : null);
 	}
@@ -77,7 +79,7 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 	public int? Dimensions => _native.ModelInfo?.Dimensions is > 0 and var dimensions ? dimensions : null;
 
 	/// <summary>
-	/// Loads the model now rather than on the first request, choosing the backend, and waits until it is ready.
+	/// Loads the model now rather than on the first request, and waits until it is ready.
 	/// Loading a model takes seconds and its weights stay in memory until the generator is disposed.
 	/// </summary>
 	/// <param name="cancellationToken">Cancels waiting; a load in progress completes so later requests can use it.</param>

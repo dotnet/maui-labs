@@ -4,10 +4,10 @@ namespace Microsoft.Maui.Essentials.AI;
 public sealed class LiteRtLmEmbeddingGeneratorOptions
 {
 	/// <summary>
-	/// Gets or sets the hardware backend. The default, <see cref="LiteRtLmBackend.Auto"/>, tries the GPU and
-	/// falls back to the CPU when the GPU cannot load or run the model.
+	/// Gets or sets the hardware backend. The default, <see cref="LiteRtLmBackend.Default"/>, uses the backend the
+	/// model file declares as its default. An explicit backend is used as is, with no fallback.
 	/// </summary>
-	public LiteRtLmBackend Backend { get; set; } = LiteRtLmBackend.Auto;
+	public LiteRtLmBackend Backend { get; set; } = LiteRtLmBackend.Default;
 
 	/// <summary>
 	/// Gets or sets a writable directory where LiteRT-LM caches compiled model artifacts between launches.

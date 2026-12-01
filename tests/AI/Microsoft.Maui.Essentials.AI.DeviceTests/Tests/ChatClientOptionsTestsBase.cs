@@ -15,6 +15,12 @@ public abstract class ChatClientOptionsTestsBase<T>
 	protected virtual bool RequiresExplicitJsonSchema => false;
 	protected virtual bool SupportsReasoningEffortNone => false;
 
+	/// <summary>
+	/// Whether the model follows a System instruction supplied after earlier turns. When false, providers must cover
+	/// that the instruction reaches the native request in their own mapping tests.
+	/// </summary>
+	protected virtual bool FollowsSystemInstructionsAfterHistory => true;
+
 	private void ConfigureSamplingOptions(ChatOptions options)
 	{
 		if (SupportsReasoningEffortNone && options.Temperature is not null)
@@ -123,7 +129,8 @@ public abstract class ChatClientOptionsTestsBase<T>
 		Assert.NotNull(response);
 		Assert.NotEmpty(response.Messages);
 		Assert.Contains("ALPHA", response.Text, StringComparison.OrdinalIgnoreCase);
-		Assert.Contains("BETA", response.Text, StringComparison.OrdinalIgnoreCase);
+		if (!systemInMiddle || FollowsSystemInstructionsAfterHistory)
+			Assert.Contains("BETA", response.Text, StringComparison.OrdinalIgnoreCase);
 	}
 
 	[Fact]

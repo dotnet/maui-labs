@@ -3,8 +3,8 @@
 `LiteRtLmChatClient` adapts `Microsoft.Extensions.AI.IChatClient` to Google's
 [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) on-device LLM runtime.
 It runs an open `.litertlm` model file (Qwen, Gemma, SmolLM, and others) that the
-app supplies, on the GPU when the device can run the model and otherwise on the
-CPU. `LiteRtLmEmbeddingGenerator` adapts `IEmbeddingGenerator<string, Embedding<float>>`
+app supplies, on the backend the model declares as its default (the CPU for every
+model tested) or on the GPU or CPU the app selects. `LiteRtLmEmbeddingGenerator` adapts `IEmbeddingGenerator<string, Embedding<float>>`
 to LiteRT-LM's embedding engine the same way; see [Embeddings](#embeddings).
 
 It ships in the opt-in `Microsoft.Maui.Essentials.AI.LiteRtLm` package, because
@@ -105,11 +105,20 @@ where it runs.
 
 `LiteRtLmChatClientOptions.Backend` selects the hardware:
 
-- `Auto` (default) tries the GPU and falls back to the CPU. A GPU engine can
-  initialize and still fail on its first reply, so the bridge runs a one-token
-  probe before accepting it. Models whose metadata lists no GPU backend go
-  straight to the CPU.
-- `Gpu` or `Cpu` uses only that backend and fails if it can't load.
+- `Default` uses the model's default backend. A `.litertlm` file's metadata lists
+  the backends it supports for each modality "ordered by priority (first is
+  default)" (`ModelInfo.supportedBackends`), so the model author chooses. Every
+  model tested here declares `[CPU, GPU]`, so they run on the CPU by default.
+- `Gpu` or `Cpu` uses that backend as is, with no fallback: if it can't load,
+  the request fails with the native error. LiteRT-LM has no automatic backend
+  selection, and Google's samples choose the backend explicitly.
+
+Choose the GPU after measuring on your target devices. On a Pixel 10 the GPU
+generated chat replies at most about 10% faster than the CPU, but loaded models
+several times slower (Gemma 4 E2B: 54 s against 2.4 s), and some models that
+declare GPU support didn't work on it (see [Embeddings](#embeddings)). On the
+emulator, which has no OpenCL driver, LiteRT-LM uses OpenGL ES and the GPU
+engine fails on its first reply.
 
 `CacheDirectory` (default: a `litertlm` folder in the app cache) holds the
 compiled GPU programs and XNNPACK weight caches; the first GPU load of a model is
@@ -200,13 +209,13 @@ to schema-in-prompt instructions, so choose a model that handles it (the
 
 ## Tested models
 
-Each model ran the same scenarios through `LiteRtLmModelMatrixTests` with the
-`Auto` backend, temperature 0: a one-sentence answer, a `get_weather` tool call
+Each model ran the same scenarios through `LiteRtLmModelMatrixTests` on the GPU
+where it worked, and again on the CPU, at temperature 0: a one-sentence answer, a `get_weather` tool call
 through function invocation, a JSON schema with constrained decoding, and the
 same schema given only as instructions (not a provider feature; for comparison).
 "Reply" is output tokens over the whole request time, including prefill, for an
-8-token answer, so it understates decode speed. Load includes the GPU probe and,
-on first use, GPU program compilation.
+8-token answer, so it understates decode speed. GPU load includes, on first use,
+GPU program compilation.
 
 LiteRT-LM 0.20.0 with these files from
 [litert-community](https://huggingface.co/litert-community):
@@ -235,9 +244,9 @@ Gemma3-1B-IT is gated on Hugging Face (license acceptance) and was not tested.
 
 ### Android emulator (Pixel API 37, arm64 16 KB pages, 4 GB RAM)
 
-The emulator has no OpenCL driver; LiteRT-LM fell back to OpenGL ES, which failed
-on the first reply, so the probe chose the CPU for every model. Expect slow
-replies: the emulator's CPU inference runs largely on one thread.
+The emulator has no OpenCL driver; on the GPU, LiteRT-LM uses OpenGL ES, which
+failed on the first reply, so these runs are on the CPU. Expect slow replies: the
+emulator's CPU inference runs largely on one thread.
 
 | Model | Backend | Load | Reply | Tool call | Schema (constrained) | Schema (prompted) |
 |---|---|---|---|---|---|---|
@@ -281,10 +290,19 @@ var embeddings = await generator.GenerateAsync(["query: tallest mountain", "docu
   (`outputSize`), which suits models trained with nested (Matryoshka)
   dimensions. `LiteRtLmEmbeddingGeneratorOptions.Normalize` scales vectors to
   unit length; `null` keeps the model's default. `ModelId` in options is ignored.
-- **Backends:** `Auto` tries the GPU and falls back to the CPU, as for chat. The
-  GPU probe embeds one text and rejects an invalid vector (empty, all zero, or
-  not finite): on the Pixel 10's GPU, LFM2.5 loads and runs but returns NaN for
-  every value, so `Auto` must check the result, not only that the call succeeds.
+- **Backends:** as for chat, `Default` uses the model's declared default (the CPU
+  for every embedding model tested) and an explicit backend has no fallback.
+- **Invalid vectors are errors:** a model can run on a backend without failing
+  and still compute every value wrongly. On the Pixel 10's GPU, LFM2.5 returns
+  NaN for every value: the GPU computes in float16 by default, and LFM2.5's
+  activations overflow it (forced float32 activations give correct vectors, about
+  4× slower than the CPU). The generator therefore rejects empty, all-zero, or
+  non-finite vectors with an error that names the backend, rather than returning
+  them.
+- **Why the GPU is slower here:** LiteRT-LM embeds a batch one text at a time,
+  so each text pays the GPU's fixed per-run overhead. For EmbeddingGemma that was
+  about 110 ms per short text on the GPU against 60–70 ms on the CPU; the GPU
+  only won on a single long text (about 400 tokens: 300 ms against 400 ms).
 - **Interop:** the bridge returns all vectors in one row-major `float[]`
   (`NativeEmbeddings`), read through a getter. Each `Embedding<float>` is a slice
   of that one managed array, so vectors are copied once from Java and not again.
@@ -297,18 +315,23 @@ var embeddings = await generator.GenerateAsync(["query: tallest mountain", "docu
 
 ### Tested embedding models
 
-LiteRT-LM 0.20.0 on a Pixel 10 (Tensor G5, Android 17). Batches are 8 short
+LiteRT-LM 0.20.0 through `LiteRtLmEmbeddingMatrixTests`. Batches are 8 short
 texts and 64 passages of about 100 tokens. Ranking counts how many of 4
 paraphrases are among their query's two nearest texts, without task prefixes.
 
-| Model (litert-community) | Size | Dimensions | Auto backend | Load | Batch of 8 / 64 | CPU load, batch of 8 / 64 | GPU and CPU agree | Ranking |
-|---|---|---|---|---|---|---|---|---|
-| `embeddinggemma-2-text-270m.litertlm` | 165 MB | 768 | GPU | 0.9 s | 937 ms / 7.7 s | 0.5 s, 433 ms / 3.6 s | 0.997 | 4/4 |
-| `granite-embedding-311m-r2_wi8fc.litertlm` | 332 MB | 768 | CPU (no working GPU path; the load time includes a GPU attempt) | 3.4 s | 150 ms / 2.8 s | 1.7 s, 149 ms / 2.5 s | 1.000 | 4/4 |
-| `LFM2.5-Embedding-350M_wi8fc.litertlm` | 370 MB | 1024 | CPU (the GPU returns NaN) | 1.6 s | 337 ms / 4.9 s | 0.3 s, 376 ms / 5.3 s | 1.000 | 4/4 |
+Pixel 10 (Tensor G5, Android 17):
 
-On this device the GPU is about twice as slow as the CPU for EmbeddingGemma.
-Use `Backend = LiteRtLmBackend.Cpu` when that holds on your target devices.
+| Model (litert-community) | Size | Dimensions | `Default` | GPU: load, batch of 8 / 64 | CPU: load, batch of 8 / 64 | GPU and CPU agree | Ranking |
+|---|---|---|---|---|---|---|---|
+| `embeddinggemma-2-text-270m.litertlm` | 165 MB | 768 | CPU | 1.7 s, 923 ms / 7.4 s | 0.8 s, 864 ms / 5.4 s | 0.997 | 4/4 |
+| `granite-embedding-311m-r2_wi8fc.litertlm` | 332 MB | 768 | CPU | fails to load ("EmbeddingEngine is not initialized") | 3.7 s, 246 ms / 4.2 s | — | 4/4 |
+| `LFM2.5-Embedding-350M_wi8fc.litertlm` | 370 MB | 1024 | CPU | invalid (NaN) vectors, reported as an error | 1.0 s, 650 ms / 9.3 s | — | 4/4 |
+
+CPU times varied by up to 2× between runs as the phone warmed (a cooler run
+embedded the EmbeddingGemma batches in 433 ms / 3.6 s), but the CPU was never
+slower than the GPU. On the emulator, EmbeddingGemma's GPU engine fails to load
+and the CPU embedded the batches in 1.2 s / 9.5 s.
+
 EmbeddingGemma 2 text 270M is the smallest and is the test default; the
 SoC-suffixed files are NPU builds and are not supported by this package.
 
@@ -442,5 +465,14 @@ After sharing the managed request flow and mapping between both clients:
 | Pixel 10 | Gemma 4 E2B | All LiteRT-LM device tests | 251/251 passed |
 | Pixel 10 | — | All Gemini Nano device tests | 306/309. The same 3 fail on the commit before the refactor: the device's AICore now reports tool calling for the default model, and Nano drops a mid-conversation system instruction |
 | Pixel 10 | EmbeddingGemma 2 text 270M, Granite, LFM2.5 | All LiteRT-LM embedding tests, including the embedding matrix | 37/37 passed |
+
+With `Default` backends (the model's declared default, no fallback):
+
+| Device | Model | Tests | Result |
+|---|---|---|---|
+| Pixel 10 | Gemma 4 E2B, EmbeddingGemma 2 text 270M | All LiteRT-LM chat and embedding device tests | 252/252 and 37/37 passed |
+| Pixel 10 | — | All Gemini Nano device tests | 308/309 in the full run; the remaining profile test passed after the 606 status fix (profile tests 6/6) |
+| Emulator | Qwen2.5 1.5B, EmbeddingGemma 2 text 270M | LiteRT-LM chat (except the long tool-calling and schema suites) and all embedding tests | 124/125 (the model ignored a trailing system instruction) and 37/37 passed |
+| JVM | — | Kotlin bridge tests | 47 Essentials.AI + 10 LiteRT-LM passed |
 | Emulator | Qwen2.5 1.5B | All LiteRT-LM device tests | 242/251: the failures are model quality (wrong content in 8 schema-constrained answers, including 2 after tool calls, and a trailing instruction ignored) |
 | Emulator | — | All Gemini Nano device tests | Only the model-free tests can pass; every failure is AICore missing or Nano not ready |

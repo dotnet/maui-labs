@@ -3,7 +3,6 @@ package com.microsoft.maui.essentials.ai.litertlm
 import com.microsoft.maui.essentials.ai.*
 
 import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.BackendType
 import com.google.ai.edge.litertlm.EmbeddingEngine
 import com.google.ai.edge.litertlm.EmbeddingEngineConfig
 import com.google.ai.edge.litertlm.EmbeddingOptions
@@ -35,14 +34,13 @@ class NativeEmbeddingModelInfo(
     val dimensions: Int,
 )
 
-internal fun readEmbeddingInfo(modelPath: String): Pair<NativeEmbeddingModelInfo, Boolean> =
+internal fun readEmbeddingInfo(modelPath: String): Pair<NativeEmbeddingModelInfo, List<Int>> =
     ModelInfo.from(modelPath).use { info ->
         require(info.modelType == ModelType.EMBEDDING) {
             "'${File(modelPath).name}' is not a LiteRT-LM embedding model (model type ${info.modelType})."
         }
         val backends = info.supportedBackends(Modality.TEXT)
-        NativeEmbeddingModelInfo((info as ModelInfo.Embedding).dimension() ?: 0) to
-            (backends.isEmpty() || BackendType.GPU in backends)
+        NativeEmbeddingModelInfo((info as ModelInfo.Embedding).dimension() ?: 0) to backends.toBackendIds()
     }
 
 /**
@@ -61,9 +59,9 @@ class LiteRtLmNativeEmbedder(
     private val mutex = Mutex()
     private var engine: EmbeddingEngine? = null
 
-    /** The backend the engine runs on, or [LITERTLM_BACKEND_AUTO] before the model is loaded. */
+    /** The backend the engine runs on, or [LITERTLM_BACKEND_DEFAULT] before the model is loaded. */
     @Volatile
-    var activeBackend: Int = LITERTLM_BACKEND_AUTO
+    var activeBackend: Int = LITERTLM_BACKEND_DEFAULT
         private set
 
     /** The loaded model's metadata, or null before the model is loaded. */
@@ -93,7 +91,9 @@ class LiteRtLmNativeEmbedder(
                 val engine = ensureLoaded()
                 ensureActive()
                 val options = EmbeddingOptions(normalize, null, outputSize, null)
-                flatten(engine.computeEmbeddingBatch(texts.map { listOf(InputData.Text(it)) }, options).map { it.embedding })
+                val vectors = engine.computeEmbeddingBatch(texts.map { listOf(InputData.Text(it)) }, options).map { it.embedding }
+                vectors.forEach { checkVector(it, activeBackend) }
+                flatten(vectors)
             }
             return@launch { callback.onComplete(vectors) }
         }
@@ -105,7 +105,7 @@ class LiteRtLmNativeEmbedder(
             mutex.withLock {
                 engine?.close()
                 engine = null
-                activeBackend = LITERTLM_BACKEND_AUTO
+                activeBackend = LITERTLM_BACKEND_DEFAULT
             }
         }
     }
@@ -141,14 +141,9 @@ class LiteRtLmNativeEmbedder(
     private fun ensureLoaded(): EmbeddingEngine {
         engine?.let { return it }
         requireModelFile(modelPath)
-        val (info, gpuSupported) = readEmbeddingInfo(modelPath)
-        val (loaded, active) = loadOnBestBackend(
-            modelPath,
-            backend,
-            gpuSupported,
-            create = { createEngine(it) },
-            probe = { checkVector(it.computeEmbedding(listOf(InputData.Text("Hi"))).embedding) },
-        )
+        val (info, backends) = readEmbeddingInfo(modelPath)
+        val active = resolveBackend(backend, backends)
+        val loaded = loadOn(modelPath, active, ::createEngine)
         engine = loaded
         modelInfo = info
         activeBackend = active

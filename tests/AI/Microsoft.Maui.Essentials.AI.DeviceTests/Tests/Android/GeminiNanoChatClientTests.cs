@@ -75,6 +75,12 @@ public class GeminiNanoChatClientOptionsTests : ChatClientOptionsTestsBase<Gemin
 	protected override bool RejectsStatefulConversationOptions => true;
 	protected override bool SupportsReasoningEffortNone => true;
 
+	// ML Kit has one SystemInstruction slot, so both instructions are combined there in order
+	// (ToNative_PrependsInstructionsAndPreservesMarshalledPartsWithoutMutatingOrReenumerating covers the mapping).
+	// Nano V4, the default stable model on current AICore, then answers only from the first one when a turn
+	// precedes the second; Nano V3 answered from both.
+	protected override bool FollowsSystemInstructionsAfterHistory => false;
+
 	// Native structured output needs an explicit schema; schema-free JSON remains unsupported.
 	[Fact]
 	public override Task GetResponseAsync_WithResponseFormat_AcceptsJsonFormat() => RejectJsonAsync(false);
@@ -607,8 +613,10 @@ public class GeminiNanoChatClientInteropTests
 			Assert.Contains(ChatModelCapability.Streaming, status.Capabilities!);
 			Assert.Contains(ChatModelCapability.ImageInput, status.Capabilities!);
 			Assert.Contains(ChatModelCapability.TokenUsage, status.Capabilities!);
-			Assert.DoesNotContain(ChatModelCapability.ToolCalling, status.Capabilities!);
 		}
+		// Optional capabilities depend on the model AICore serves (Nano V4 adds tools); both reads must agree.
+		Assert.Equal(first.Availability, second.Availability);
+		Assert.Equal(first.Capabilities, second.Capabilities);
 	}
 
 	// Preserve ML Kit's code, unmodified message, and retry delay across the Java/managed boundary.

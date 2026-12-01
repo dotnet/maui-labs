@@ -15,7 +15,7 @@ use LiteRT-LM carry them.
 ## Features
 
 - `LiteRtLmChatClient`, an `IChatClient` for an app-supplied `.litertlm` model file
-- GPU inference with automatic CPU fallback, on devices and emulators
+- CPU or GPU inference on devices and emulators, defaulting to the backend the model declares
 - Streaming, token usage, and JSON-schema structured output (constrained decoding)
 - Tool calling and thinking on models that support them; image input on vision models
 - Model status from the file's metadata, without loading it
@@ -69,8 +69,8 @@ if (status.Availability == ChatModelAvailability.NotReady)
 }
 ```
 
-The model loads on the first request, or earlier with `LoadModelAsync`, on the GPU
-when it can run the model and otherwise on the CPU:
+The model loads on the first request, or earlier with `LoadModelAsync`, on the
+backend the model declares as its default (set `Backend` in the options to choose):
 
 ```csharp
 var response = await chat.GetResponseAsync("Suggest a walking route in Seattle.");

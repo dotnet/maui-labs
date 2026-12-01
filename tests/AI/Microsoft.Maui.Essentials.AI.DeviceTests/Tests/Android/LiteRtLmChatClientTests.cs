@@ -322,17 +322,22 @@ public class LiteRtLmProviderTests(ITestOutputHelper output)
 		await Assert.ThrowsAsync<ObjectDisposedException>(() => client.LoadModelAsync());
 	}
 
-	// A client owns its engine; loading picks a backend (GPU when it can reply, otherwise CPU).
-	[Fact]
+	// A client owns its engine. Default runs on the model's declared default backend; an explicit backend is used as is.
+	[Theory]
+	[InlineData(LiteRtLmBackend.Default)]
+	[InlineData(LiteRtLmBackend.Cpu)]
 	[Trait(TestTraits.RequiresModel, TestTraits.True)]
-	public async Task LoadModelAsync_ChoosesABackendAndAnswers()
+	public async Task LoadModelAsync_RunsOnTheSelectedBackendAndAnswers(LiteRtLmBackend backend)
 	{
 		var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-		using var client = new LiteRtLmChatClient(LiteRtLmTestModels.DefaultModelPath);
+		using var client = new LiteRtLmChatClient(LiteRtLmTestModels.DefaultModelPath, new() { Backend = backend });
+		Assert.Null(client.ActiveBackend);
 		await client.LoadModelAsync();
 		var loaded = stopwatch.Elapsed;
 		Assert.NotNull(client.ActiveBackend);
-		Assert.NotEqual(LiteRtLmBackend.Auto, client.ActiveBackend);
+		Assert.NotEqual(LiteRtLmBackend.Default, client.ActiveBackend);
+		if (backend != LiteRtLmBackend.Default)
+			Assert.Equal(backend, client.ActiveBackend);
 
 		stopwatch.Restart();
 		var response = await client.GetResponseAsync("Reply with exactly one word: hello.", new ChatOptions { Temperature = 0 });

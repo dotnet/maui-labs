@@ -22,9 +22,23 @@ class LiteRtLmEmbeddingsTest {
 
     @Test
     fun checkVectorRejectsWhatABrokenBackendReturns() {
-        checkVector(floatArrayOf(0f, 0.5f, -0.25f))
+        checkVector(floatArrayOf(0f, 0.5f, -0.25f), LITERTLM_BACKEND_GPU)
         for (invalid in listOf(floatArrayOf(), floatArrayOf(0f, 0f), floatArrayOf(Float.NaN, Float.NaN), floatArrayOf(1f, Float.POSITIVE_INFINITY))) {
-            assertThrows(IllegalStateException::class.java) { checkVector(invalid) }
+            val error = assertThrows(IllegalStateException::class.java) { checkVector(invalid, LITERTLM_BACKEND_GPU) }
+            assertTrue(error.message!!.contains("GPU"))
         }
+    }
+
+    @Test
+    fun defaultBackendIsTheFirstOneTheModelDeclares() {
+        assertEquals(LITERTLM_BACKEND_CPU, resolveBackend(LITERTLM_BACKEND_DEFAULT, listOf(LITERTLM_BACKEND_CPU, LITERTLM_BACKEND_GPU)))
+        assertEquals(LITERTLM_BACKEND_GPU, resolveBackend(LITERTLM_BACKEND_DEFAULT, listOf(LITERTLM_BACKEND_GPU, LITERTLM_BACKEND_CPU)))
+        assertEquals(LITERTLM_BACKEND_CPU, resolveBackend(LITERTLM_BACKEND_DEFAULT, emptyList()))
+    }
+
+    @Test
+    fun explicitBackendIsUsedEvenWhenTheModelDoesNotDeclareIt() {
+        assertEquals(LITERTLM_BACKEND_GPU, resolveBackend(LITERTLM_BACKEND_GPU, listOf(LITERTLM_BACKEND_CPU)))
+        assertEquals(LITERTLM_BACKEND_CPU, resolveBackend(LITERTLM_BACKEND_CPU, listOf(LITERTLM_BACKEND_GPU)))
     }
 }

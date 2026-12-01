@@ -15,7 +15,8 @@ internal class LiteRtLmModelCapabilities(
     val toolCalling: Boolean,
     val thinking: Boolean,
     val vision: Boolean,
-    val gpu: Boolean,
+    /** The backends the model declares for text, by priority, as LITERTLM_BACKEND_* values. */
+    val backends: List<Int>,
     val sampler: LiteRtLmSampler?,
 )
 

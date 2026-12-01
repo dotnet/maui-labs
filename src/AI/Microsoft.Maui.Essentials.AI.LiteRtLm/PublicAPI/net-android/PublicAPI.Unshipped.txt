@@ -1,6 +1,6 @@
 ﻿#nullable enable
 [MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmBackend
-[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmBackend.Auto = 0 -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend
+[MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmBackend.Default = 0 -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend
 [MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmBackend.Cpu = 2 -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend
 [MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmBackend.Gpu = 1 -> Microsoft.Maui.Essentials.AI.LiteRtLmBackend
 [MAUIAI0001]Microsoft.Maui.Essentials.AI.LiteRtLmChatClient
