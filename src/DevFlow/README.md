@@ -107,8 +107,12 @@ MauiAgentInspection.RegisterType<MyCustomControl>();
 MauiAgentInspection.RegisterType<MyCustomPropertyObject>();
 ```
 
+`[DevFlowAction]` methods are kept for the agent's reflection: in projects that
+reference the MAUI agent, a source generator roots each one with `[DynamicDependency]`.
+Elsewhere, root them yourself (`[DynamicDependency]`) or prefer extension routes.
+
 This is not a guarantee that every reflection-based feature is trim-safe.
-Automatic `[DevFlowAction]` assembly scanning, arbitrary generic/async method
+Arbitrary generic/async method
 invocation, custom `TypeConverter` discovery, the legacy reflection-only Comet
 adapter, and native-handler reflection fallbacks still need application-specific
 metadata/code preservation. Their linker warnings are not suppressed. Prefer
