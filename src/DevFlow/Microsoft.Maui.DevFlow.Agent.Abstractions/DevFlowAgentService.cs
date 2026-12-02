@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text.Json;
 
@@ -172,15 +173,44 @@ public partial class DevFlowAgentService : IDisposable, IMarkerPublisher
     {
         if (_disposed || !_options.Enabled) return;
         _dispatcher = dispatcher ?? _dispatcher;
+        var requestedPort = _options.Port;
+        // A port the broker handed out is the one clients will use: no fallback there, the failure is reported.
+        var brokerAssigned = _brokerRegistration?.AssignedPort == requestedPort;
         try
         {
-            _server.Start();
+            _server.Start(fallbackToFreePort: !brokerAssigned);
+            if (_server.Port != requestedPort)
+            {
+                _options.Port = _server.Port;
+                if (_brokerRegistration != null)
+                    _brokerRegistration.CurrentPort = _server.Port;
+                Console.WriteLine(PortInUseMessage(requestedPort, _server.Port));
+            }
             Console.WriteLine($"[Microsoft.Maui.DevFlow.Agent] HTTP server started on port {_options.Port}");
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            Console.WriteLine(PortInUseMessage(requestedPort, fallbackPort: null));
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[Microsoft.Maui.DevFlow.Agent] Failed to start HTTP server: {ex.Message}");
+            Console.WriteLine($"[Microsoft.Maui.DevFlow.Agent] Failed to start HTTP server on port {requestedPort}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// What to log when the agent's port is taken, most often by another app's agent (apps on one Android emulator or
+    /// device, or on one Mac, share the loopback ports): requests to that port reach the other app.
+    /// </summary>
+    internal static string PortInUseMessage(int requestedPort, int? fallbackPort)
+    {
+        var where = fallbackPort is { } port
+            ? $"listening on port {port} instead"
+                + (OperatingSystem.IsAndroid() ? $" (adb forward tcp:{port} tcp:{port})" : "")
+            : "this agent is not reachable";
+        return $"[Microsoft.Maui.DevFlow.Agent] Port {requestedPort} is already in use, probably by another app's DevFlow agent: "
+            + $"{where}. Requests to port {requestedPort} reach that other app. "
+            + "Give each app its own port with -p:MauiDevFlowPort=<port> or a .mauidevflow file, or run the DevFlow broker to assign ports.";
     }
 
     // ── Status / capabilities ─────────────────────────────────────────────

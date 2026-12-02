@@ -18,7 +18,7 @@ public class AgentHttpServer : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
     private bool _disposed;
-    private readonly int _port;
+    private int _port;
     private readonly Dictionary<string, RouteHandler> _getRoutes = new();
     private readonly Dictionary<string, RouteHandler> _postRoutes = new();
     private readonly Dictionary<string, RouteHandler> _putRoutes = new();
@@ -26,6 +26,7 @@ public class AgentHttpServer : IDisposable
     private readonly Dictionary<string, Func<TcpClient, NetworkStream, HttpRequest, CancellationToken, Task>> _wsRoutes = new();
     private readonly SemaphoreSlim _mutationAdmissionGate = new(1, 1);
 
+    /// <summary>The port the server listens on: after a fallback (<see cref="Start(bool)"/>), the one the system picked.</summary>
     public int Port => _port;
     public bool IsRunning => _listenTask != null && !_listenTask.IsCompleted;
     internal Func<HttpRequest, Task<MutationLeaseStatus>>? MutationLeaseValidator { get; set; }
@@ -79,14 +80,32 @@ public class AgentHttpServer : IDisposable
     public void MapWebSocket(string path, Func<TcpClient, NetworkStream, HttpRequest, CancellationToken, Task> handler)
         => _wsRoutes[path.TrimEnd('/')] = handler;
 
-    public void Start()
+    public void Start() => Start(fallbackToFreePort: false);
+
+    /// <summary>
+    /// Starts listening. When <paramref name="fallbackToFreePort"/> is true and another process already uses the
+    /// port, listens on a free port the system picks instead; <see cref="Port"/> then answers that port.
+    /// </summary>
+    public void Start(bool fallbackToFreePort)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(AgentHttpServer));
         if (IsRunning) return;
 
+        var listener = new TcpListener(IPAddress.Loopback, _port);
+        try
+        {
+            listener.Start();
+        }
+        catch (SocketException ex) when (fallbackToFreePort && ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            listener.Stop();
+            listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            _port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+
         _cts = new CancellationTokenSource();
-        _listener = new TcpListener(IPAddress.Loopback, _port);
-        _listener.Start();
+        _listener = listener;
         _listenTask = AcceptLoop(_cts.Token);
     }
 
