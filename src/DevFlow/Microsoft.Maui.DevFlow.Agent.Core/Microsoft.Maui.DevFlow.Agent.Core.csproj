@@ -34,18 +34,19 @@
   </ItemGroup>
 
   <!-- Pack the DevFlow analyzers/source generators into the analyzers folder so NuGet consumers
-       (MAUI apps) run the XAML source-map generator against their own .xaml files. -->
-  <PropertyGroup>
-    <GetTargetPathDependsOn>$(GetTargetPathDependsOn);_ResolveDevFlowAnalyzerPath</GetTargetPathDependsOn>
-  </PropertyGroup>
-
-  <Target Name="_ResolveDevFlowAnalyzerPath" AfterTargets="ResolveProjectReferences">
+       (MAUI apps) run the XAML source-map generator against their own .xaml files. Pack runs in the
+       outer, multi-targeted build, where project references are not resolved: ask the analyzer
+       project for its assembly there. -->
+  <Target Name="_PackDevFlowAnalyzers" BeforeTargets="_GetPackageFiles">
+    <MSBuild Projects="..\Microsoft.Maui.DevFlow.Analyzers\Microsoft.Maui.DevFlow.Analyzers.csproj"
+             Targets="GetTargetPath"
+             RemoveProperties="TargetFramework;RuntimeIdentifier">
+      <Output TaskParameter="TargetOutputs" ItemName="_DevFlowAnalyzerAssembly" />
+    </MSBuild>
+    <Error Condition="!Exists('@(_DevFlowAnalyzerAssembly)')"
+           Text="The DevFlow analyzers (@(_DevFlowAnalyzerAssembly)) are not built: the package would ship without them." />
     <ItemGroup>
-      <None Include="@(Analyzer)"
-            Condition="'%(Analyzer.NuGetPackageId)' == '' and '%(Filename)' == 'Microsoft.Maui.DevFlow.Analyzers'"
-            Pack="true"
-            PackagePath="analyzers/dotnet/cs"
-            Visible="false" />
+      <None Include="@(_DevFlowAnalyzerAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     </ItemGroup>
   </Target>
 
