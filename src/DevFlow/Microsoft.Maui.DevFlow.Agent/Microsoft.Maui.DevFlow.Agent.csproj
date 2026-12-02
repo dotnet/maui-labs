@@ -41,6 +41,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="Microsoft.Maui.Controls" VersionOverride="$(DevFlowMauiMinVersion)" />
+    <PackageReference Include="Microsoft.Maui.Core" VersionOverride="$(DevFlowMauiMinVersion)" />
+    <PackageReference Include="Microsoft.Maui.Essentials" VersionOverride="$(DevFlowMauiMinVersion)" />
   </ItemGroup>
 
   <!-- Include .targets files in NuGet package for MSBuild port configuration -->

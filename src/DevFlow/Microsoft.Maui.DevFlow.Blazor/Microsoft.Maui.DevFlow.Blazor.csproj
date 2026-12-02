@@ -27,6 +27,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" VersionOverride="$(DevFlowMauiMinVersion)" />
+    <PackageReference Include="Microsoft.Maui.Core" VersionOverride="$(DevFlowMauiMinVersion)" />
+    <PackageReference Include="Microsoft.Maui.Essentials" VersionOverride="$(DevFlowMauiMinVersion)" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" VersionOverride="$(DevFlowMauiMinVersion)" PrivateAssets="all" />
   </ItemGroup>
 
