@@ -75,6 +75,12 @@ public class GeminiNanoChatClientOptionsTests : ChatClientOptionsTestsBase<Gemin
 	protected override bool RejectsStatefulConversationOptions => true;
 	protected override bool SupportsReasoningEffortNone => true;
 
+	// ML Kit has one SystemInstruction slot, so both instructions are combined there in order
+	// (ToNative_PrependsInstructionsAndPreservesMarshalledPartsWithoutMutatingOrReenumerating covers the mapping).
+	// Nano V4, the default stable model on current AICore, then answers only from the first one when a turn
+	// precedes the second; Nano V3 answered from both.
+	protected override bool FollowsSystemInstructionsAfterHistory => false;
+
 	// Native structured output needs an explicit schema; schema-free JSON remains unsupported.
 	[Fact]
 	public override Task GetResponseAsync_WithResponseFormat_AcceptsJsonFormat() => RejectJsonAsync(false);
@@ -169,14 +175,14 @@ public class GeminiNanoChatClientInteropTests
 			new(ChatRole.Tool, [new FunctionResultContent("call-1", "secret")]),
 		];
 		var options = new ChatOptions { Tools = [function], ModelId = "gemini-nano-preview-fast" };
-		using var request = GeminiNanoChatClient.ToNative(messages, options);
+		using var request = AndroidChatMapping.GeminiNano.ToNative(messages, options);
 		using var tools = JsonDocument.Parse(request.Options.ToolsJson!);
 		Assert.Equal("lookup", tools.RootElement[0].GetProperty("name").GetString());
 		Assert.True(JsonElement.DeepEquals(function.JsonSchema, tools.RootElement[0].GetProperty("parameters")));
 		Assert.Equal(2, request.GetMessages()[1].GetParts()[0].Kind);
 		Assert.Equal(3, request.GetMessages()[2].GetParts()[0].Kind);
 		options.ToolMode = new NoneChatToolMode();
-		using var none = GeminiNanoChatClient.ToNative(messages, options);
+		using var none = AndroidChatMapping.GeminiNano.ToNative(messages, options);
 		Assert.Null(none.Options.ToolsJson);
 		Assert.Equal(0, none.GetMessages()[1].GetParts()[0].Kind);
 		Assert.Same(function, Assert.Single(options.Tools));
@@ -186,7 +192,7 @@ public class GeminiNanoChatClientInteropTests
 	[Fact]
 	public void ToNative_DropsAssistantReasoningButRejectsItElsewhere()
 	{
-		using var request = GeminiNanoChatClient.ToNative(
+		using var request = AndroidChatMapping.GeminiNano.ToNative(
 		[
 			new(ChatRole.User, "hello"),
 			new(ChatRole.Assistant, [new TextReasoningContent("thinking"), new TextContent("hi")]),
@@ -198,7 +204,7 @@ public class GeminiNanoChatClientInteropTests
 		Assert.Equal("hi", Assert.Single(messages[1].GetParts()).Text);
 		Assert.Empty(messages[2].GetParts());
 
-		Assert.Throws<NotSupportedException>(() => GeminiNanoChatClient.ToNative(
+		Assert.Throws<NotSupportedException>(() => AndroidChatMapping.GeminiNano.ToNative(
 			[new(ChatRole.User, [new TextContent("hello"), new TextReasoningContent("thinking")])], null));
 	}
 
@@ -214,7 +220,7 @@ public class GeminiNanoChatClientInteropTests
 		var clock = AIFunctionFactory.Create(() => "12:00",
 			new AIFunctionFactoryOptions { Name = "clock", JsonSchemaCreateOptions = strict.JsonSchemaCreateOptions });
 		Assert.False(function.JsonSchema.GetProperty("additionalProperties").GetBoolean());
-		using var request = GeminiNanoChatClient.ToNative([new(ChatRole.User, "hello")], new ChatOptions { Tools = [function, clock] });
+		using var request = AndroidChatMapping.GeminiNano.ToNative([new(ChatRole.User, "hello")], new ChatOptions { Tools = [function, clock] });
 		var json = request.Options.ToolsJson!;
 		Assert.DoesNotContain("additionalProperties", json, StringComparison.Ordinal);
 		Assert.DoesNotContain("$schema", json, StringComparison.Ordinal);
@@ -226,7 +232,7 @@ public class GeminiNanoChatClientInteropTests
 
 		// Schema-valued additionalProperties (dictionaries) stay intact so the native bridge rejects them.
 		var dictionary = AIFunctionFactory.Create((Dictionary<string, int> values) => values.Count, "count");
-		using var dictionaryRequest = GeminiNanoChatClient.ToNative([new(ChatRole.User, "hello")], new ChatOptions { Tools = [dictionary] });
+		using var dictionaryRequest = AndroidChatMapping.GeminiNano.ToNative([new(ChatRole.User, "hello")], new ChatOptions { Tools = [dictionary] });
 		using var dictionaryTools = JsonDocument.Parse(dictionaryRequest.Options.ToolsJson!);
 		Assert.Equal("integer", dictionaryTools.RootElement[0].GetProperty("parameters").GetProperty("properties")
 			.GetProperty("values").GetProperty("additionalProperties").GetProperty("type").GetString());
@@ -244,24 +250,24 @@ public class GeminiNanoChatClientInteropTests
 		using var native = new AndroidNative.NativeChatResponse("", [], 0, "nano-v4-fast", 12);
 		native.SetFunctionCalls([new AndroidNative.NativeFunctionCall("id", "lookup", """{"key":"orchard"}""")]);
 		var contents = streaming
-			? GeminiNanoChatClient.CreateFinalUpdate(native, options).Contents
-			: GeminiNanoChatClient.FromNative(native, options).Messages.Single().Contents;
+			? AndroidChatMapping.GeminiNano.CreateFinalUpdate(native, options).Contents
+			: AndroidChatMapping.GeminiNano.FromNative(native, options).Messages.Single().Contents;
 		var call = Assert.Single(contents.OfType<FunctionCallContent>());
 		Assert.Equal("id", call.CallId);
 		Assert.Equal("lookup", call.Name);
 		Assert.Equal("orchard", Assert.IsType<JsonElement>(call.Arguments!["key"]).GetString());
 		Assert.Empty(contents.OfType<TextContent>());
-		Assert.Equal(ChatFinishReason.ToolCalls, GeminiNanoChatClient.FromNative(native, options).FinishReason);
-		Assert.Equal(ChatFinishReason.ToolCalls, GeminiNanoChatClient.CreateFinalUpdate(native, options).FinishReason);
+		Assert.Equal(ChatFinishReason.ToolCalls, AndroidChatMapping.GeminiNano.FromNative(native, options).FinishReason);
+		Assert.Equal(ChatFinishReason.ToolCalls, AndroidChatMapping.GeminiNano.CreateFinalUpdate(native, options).FinishReason);
 
-		Assert.Throws<InvalidOperationException>(() => GeminiNanoChatClient.FromNative(native, null));
+		Assert.Throws<InvalidOperationException>(() => AndroidChatMapping.GeminiNano.FromNative(native, null));
 		native.SetFunctionCalls([
 			new AndroidNative.NativeFunctionCall("id", "lookup", "{}"),
 			new AndroidNative.NativeFunctionCall("id", "lookup", "{}"),
 		]);
-		Assert.Throws<InvalidOperationException>(() => GeminiNanoChatClient.CreateFinalUpdate(native, options));
+		Assert.Throws<InvalidOperationException>(() => AndroidChatMapping.GeminiNano.CreateFinalUpdate(native, options));
 		options.AllowMultipleToolCalls = false;
-		Assert.Throws<InvalidOperationException>(() => GeminiNanoChatClient.FromNative(native, options));
+		Assert.Throws<InvalidOperationException>(() => AndroidChatMapping.GeminiNano.FromNative(native, options));
 	}
 
 	[Theory]
@@ -295,7 +301,7 @@ public class GeminiNanoChatClientInteropTests
 			foreach (var message in messages) yield return message;
 		}
 		var options = new ChatOptions { Instructions = "options" };
-		using var request = GeminiNanoChatClient.ToNative(Enumerate(), options);
+		using var request = AndroidChatMapping.GeminiNano.ToNative(Enumerate(), options);
 		var native = request.GetMessages();
 		Assert.Equal(["system", "system", "user", "assistant", "user"], native.Select(message => message.Role));
 		Assert.Equal("options", native[0].GetParts()[0].Text);
@@ -315,7 +321,7 @@ public class GeminiNanoChatClientInteropTests
 	[Fact]
 	public void ToNative_ToolReplayRetainsIdsNamesArgumentsResultsAndEncounterOrder()
 	{
-		using var request = GeminiNanoChatClient.ToNative(
+		using var request = AndroidChatMapping.GeminiNano.ToNative(
 		[
 			new(ChatRole.Assistant, [new TextContent("before"),
 				new FunctionCallContent("call-1", "actual-name", new Dictionary<string, object?> { ["x"] = 23 }),
@@ -357,7 +363,7 @@ public class GeminiNanoChatClientInteropTests
 	[Fact]
 	public void ToNative_CanonicalizesCaseInsensitiveStandardRoles()
 	{
-		using var request = GeminiNanoChatClient.ToNative(
+		using var request = AndroidChatMapping.GeminiNano.ToNative(
 		[
 			new(new ChatRole("SYSTEM"), "instructions"),
 			new(new ChatRole("ASSISTANT"), "history"),
@@ -379,7 +385,7 @@ public class GeminiNanoChatClientInteropTests
 	{
 		var content = new DataContent(malformed ? new byte[] { 1, 2, 3 } : [], "image/png");
 
-		Assert.Throws<ArgumentException>(() => GeminiNanoChatClient.ToNative(
+		Assert.Throws<ArgumentException>(() => AndroidChatMapping.GeminiNano.ToNative(
 			[new(new ChatRole(role), [content]), new(ChatRole.User, "Hello")], null));
 	}
 
@@ -397,7 +403,7 @@ public class GeminiNanoChatClientInteropTests
 			_ => new FunctionResultContent(" ", "result"),
 		};
 
-		Assert.Throws<ArgumentException>(() => GeminiNanoChatClient.ToNative(
+		Assert.Throws<ArgumentException>(() => AndroidChatMapping.GeminiNano.ToNative(
 			[new(new ChatRole(role), [content]), new(ChatRole.User, "Hello")], null));
 	}
 
@@ -415,7 +421,7 @@ public class GeminiNanoChatClientInteropTests
 			_ => new DataContent(Array.Empty<byte>(), "audio/wav"),
 		};
 
-		Assert.Throws<NotSupportedException>(() => GeminiNanoChatClient.ToNative(
+		Assert.Throws<NotSupportedException>(() => AndroidChatMapping.GeminiNano.ToNative(
 			[new(ChatRole.User, [content])], null));
 	}
 
@@ -435,7 +441,7 @@ public class GeminiNanoChatClientInteropTests
 			"text" => new TextContent("not a tool result"),
 			_ => new DataContent(Convert.FromBase64String(Png), "image/png"),
 		};
-		Assert.Throws<NotSupportedException>(() => GeminiNanoChatClient.ToNative(
+		Assert.Throws<NotSupportedException>(() => AndroidChatMapping.GeminiNano.ToNative(
 			[new(new ChatRole(role), [content]), new(ChatRole.User, "Hello")], null));
 	}
 
@@ -444,7 +450,7 @@ public class GeminiNanoChatClientInteropTests
 	public void ToNative_AssistantImages_PreserveOrderedTextAndImageParts()
 	{
 		var bytes = Convert.FromBase64String(Png);
-		using var request = GeminiNanoChatClient.ToNative(
+		using var request = AndroidChatMapping.GeminiNano.ToNative(
 			[new(ChatRole.Assistant, [new TextContent("before"), new DataContent(bytes, "image/png"),
 				new TextContent("after")])], null);
 
@@ -460,7 +466,7 @@ public class GeminiNanoChatClientInteropTests
 	[Fact]
 	public void ToNative_MapsNativeOptionsAndIgnoresUnsupportedOptionalControls()
 	{
-		using var request = GeminiNanoChatClient.ToNative([new(ChatRole.User, "hello")], new()
+		using var request = AndroidChatMapping.GeminiNano.ToNative([new(ChatRole.User, "hello")], new()
 		{
 			Temperature = 0.5f, TopK = 12, Seed = int.MinValue, MaxOutputTokens = 128,
 			TopP = 0.7f, FrequencyPenalty = 0.1f, PresencePenalty = 0.1f, ModelId = "gemini-nano-preview-fast",
@@ -485,7 +491,7 @@ public class GeminiNanoChatClientInteropTests
 	[InlineData("gemini-nano-preview-fast")]
 	public void ToNative_PreservesModelIdForNativeSelection(string? modelId)
 	{
-		using var request = GeminiNanoChatClient.ToNative([new(ChatRole.User, "Hello")],
+		using var request = AndroidChatMapping.GeminiNano.ToNative([new(ChatRole.User, "Hello")],
 			new ChatOptions { ModelId = modelId });
 		Assert.Equal(modelId, request.Options.ModelId);
 	}
@@ -516,7 +522,7 @@ public class GeminiNanoChatClientInteropTests
 	[InlineData(long.MinValue)]
 	[InlineData(long.MaxValue)]
 	public void ToNative_SeedOutsideNativeIntegerRange_Throws(long seed) =>
-		Assert.Throws<OverflowException>(() => GeminiNanoChatClient.ToNative(
+		Assert.Throws<OverflowException>(() => AndroidChatMapping.GeminiNano.ToNative(
 			[new(ChatRole.User, "hello")], new() { Seed = seed }));
 
 	// ML Kit has no native tool registration; Auto/None, including non-singletons, must omit definitions.
@@ -525,12 +531,12 @@ public class GeminiNanoChatClientInteropTests
 	{
 		foreach (var mode in new ChatToolMode?[] { null, new NoneChatToolMode(), new AutoChatToolMode() })
 		{
-			using var request = GeminiNanoChatClient.ToNative([new(ChatRole.User, "hello")],
+			using var request = AndroidChatMapping.GeminiNano.ToNative([new(ChatRole.User, "hello")],
 				new() { Tools = [new UnsupportedTool()], ToolMode = mode, AllowMultipleToolCalls = true });
 			Assert.Single(request.GetMessages());
 		}
 		foreach (var mode in new[] { ChatToolMode.RequireAny, ChatToolMode.RequireSpecific("actual-name") })
-			Assert.Throws<NotSupportedException>(() => GeminiNanoChatClient.ToNative(
+			Assert.Throws<NotSupportedException>(() => AndroidChatMapping.GeminiNano.ToNative(
 				[new(ChatRole.User, "hello")], new() { ToolMode = mode }));
 	}
 
@@ -543,7 +549,7 @@ public class GeminiNanoChatClientInteropTests
 			new() { Effort = ReasoningEffort.Medium }, new() { Output = ReasoningOutput.Summary },
 			new() { Effort = ReasoningEffort.None, Output = ReasoningOutput.Full },
 		})
-			Assert.Throws<NotSupportedException>(() => GeminiNanoChatClient.ToNative(
+			Assert.Throws<NotSupportedException>(() => AndroidChatMapping.GeminiNano.ToNative(
 				[new(ChatRole.User, "hello")], new() { Reasoning = reasoning }));
 	}
 
@@ -607,8 +613,10 @@ public class GeminiNanoChatClientInteropTests
 			Assert.Contains(ChatModelCapability.Streaming, status.Capabilities!);
 			Assert.Contains(ChatModelCapability.ImageInput, status.Capabilities!);
 			Assert.Contains(ChatModelCapability.TokenUsage, status.Capabilities!);
-			Assert.DoesNotContain(ChatModelCapability.ToolCalling, status.Capabilities!);
 		}
+		// Optional capabilities depend on the model AICore serves (Nano V4 adds tools); both reads must agree.
+		Assert.Equal(first.Availability, second.Availability);
+		Assert.Equal(first.Capabilities, second.Capabilities);
 	}
 
 	// Preserve ML Kit's code, unmodified message, and retry delay across the Java/managed boundary.
@@ -631,7 +639,7 @@ public class GeminiNanoChatClientInteropTests
 	public void NativeResponses_DoNotInventMetadataOrUnavailableTokenCounts()
 	{
 		using var native = new AndroidNative.NativeChatResponse("answer", ["thought"], 0, "actual-native-model", 12);
-		var response = GeminiNanoChatClient.FromNative(native, null);
+		var response = AndroidChatMapping.GeminiNano.FromNative(native, null);
 		Assert.Equal("answer", response.Text);
 		Assert.Equal("actual-native-model", response.ModelId);
 		Assert.Null(response.CreatedAt);
@@ -640,7 +648,7 @@ public class GeminiNanoChatClientInteropTests
 		Assert.Equal(12, response.Usage!.InputTokenCount);
 		Assert.Null(response.Usage.OutputTokenCount);
 		Assert.Null(response.Usage.TotalTokenCount);
-		var update = GeminiNanoChatClient.CreateFinalUpdate(native);
+		var update = AndroidChatMapping.GeminiNano.CreateFinalUpdate(native);
 		Assert.Equal("actual-native-model", update.ModelId);
 		Assert.Null(update.CreatedAt);
 		Assert.Null(update.ResponseId);
@@ -660,8 +668,8 @@ public class GeminiNanoChatClientInteropTests
 	public void NativeResponses_PreserveAbsentAndNativeFinishReasons(int nativeReason, string? expected)
 	{
 		using var native = new AndroidNative.NativeChatResponse("answer", [], nativeReason, "model", 1);
-		Assert.Equal(expected, GeminiNanoChatClient.FromNative(native, null).FinishReason?.Value);
-		Assert.Equal(expected, GeminiNanoChatClient.CreateFinalUpdate(native).FinishReason?.Value);
+		Assert.Equal(expected, AndroidChatMapping.GeminiNano.FromNative(native, null).FinishReason?.Value);
+		Assert.Equal(expected, AndroidChatMapping.GeminiNano.CreateFinalUpdate(native).FinishReason?.Value);
 	}
 
 	private sealed class CustomContent : AIContent;

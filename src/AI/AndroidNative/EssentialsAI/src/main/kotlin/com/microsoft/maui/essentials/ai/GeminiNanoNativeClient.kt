@@ -47,6 +47,9 @@ internal fun modelConfiguration(modelId: String?): GenerationConfig {
     }.build()
 }
 
+// AICore's preparation error for a model profile it doesn't offer (not an ML Kit GenAiException.ErrorCode constant).
+private const val AICORE_FEATURE_NOT_FOUND = 606
+
 fun checkStatus(
     modelId: String?,
     callback: NativeCheckStatusCallback,
@@ -60,15 +63,21 @@ fun checkStatus(
             val model = Generation.getClient(modelConfiguration(modelId))
             try {
                 ensureActive()
-                val featureStatus = model.checkStatus()
-                val features = if (featureStatus == FeatureStatus.AVAILABLE) model.getAvailableFeatures() else emptyList()
-                NativeModelStatus(
-                    featureStatus,
-                    Feature.THINKING_MODE in features,
-                    model.getBaseModelName(),
-                ).apply {
-                    toolCallingAvailable = Feature.FUNCTION_CALLING in features
-                    structuredOutputAvailable = Feature.STRUCTURED_OUTPUT in features
+                try {
+                    val featureStatus = model.checkStatus()
+                    val features = if (featureStatus == FeatureStatus.AVAILABLE) model.getAvailableFeatures() else emptyList()
+                    NativeModelStatus(
+                        featureStatus,
+                        Feature.THINKING_MODE in features,
+                        model.getBaseModelName(),
+                    ).apply {
+                        toolCallingAvailable = Feature.FUNCTION_CALLING in features
+                        structuredOutputAvailable = Feature.STRUCTURED_OUTPUT in features
+                    }
+                } catch (cause: GenAiException) {
+                    // AICore rejects a profile it doesn't offer on this device rather than reporting it unavailable.
+                    if (cause.errorCode != AICORE_FEATURE_NOT_FOUND) throw cause
+                    NativeModelStatus(FeatureStatus.UNAVAILABLE, false, null)
                 }
             } finally {
                 model.close()
