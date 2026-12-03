@@ -25,7 +25,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\platforms\Windows.WPF\src\Windows.WPF\Windows.WPF.csproj" />
     <ProjectReference Include="..\..\platforms\Windows.WPF\src\Windows.WPF.Essentials\Windows.WPF.Essentials.csproj" />
-    <ProjectReference Include="..\..\src\DevFlow\Microsoft.Maui.DevFlow.Agent.WPF\Microsoft.Maui.DevFlow.Agent.WPF.csproj" />
+    <ProjectReference Include="..\..\src\DevFlow\Microsoft.Maui.DevFlow.Agent.WPF\Microsoft.Maui.DevFlow.Agent.WPF.csproj"
+                      AdditionalProperties="DevFlowMauiMinVersion=$(MicrosoftMauiControlsVersion)" />
     <ProjectReference Include="..\..\src\DevFlow\Microsoft.Maui.DevFlow.Analyzers\Microsoft.Maui.DevFlow.Analyzers.csproj"
                       ReferenceOutputAssembly="false"
                       OutputItemType="Analyzer" />

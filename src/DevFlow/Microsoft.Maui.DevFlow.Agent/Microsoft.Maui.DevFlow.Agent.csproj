@@ -45,11 +45,6 @@
     <PackageReference Include="Microsoft.Maui.Essentials" VersionOverride="$(DevFlowMauiMinVersion)" />
   </ItemGroup>
 
-  <!-- The application owns the MAUI framework resources; this library has no Windows PRI content of its own. -->
-  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
-    <IncludeProjectPriFile>false</IncludeProjectPriFile>
-  </PropertyGroup>
-
   <!-- Include .targets files in NuGet package for MSBuild port configuration -->
   <ItemGroup>
     <None Include="build\**" Pack="true" PackagePath="build\" />

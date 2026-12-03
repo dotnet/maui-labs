@@ -20,8 +20,10 @@
     <ProjectReference Include="..\..\platforms\Linux.Gtk4\src\Linux.Gtk4\Linux.Gtk4.csproj" />
     <ProjectReference Include="..\..\platforms\Linux.Gtk4\src\Linux.Gtk4.BlazorWebView\Linux.Gtk4.BlazorWebView.csproj" />
     <ProjectReference Include="..\..\platforms\Linux.Gtk4\src\Linux.Gtk4.Essentials\Linux.Gtk4.Essentials.csproj" />
-    <ProjectReference Include="..\..\src\DevFlow\Microsoft.Maui.DevFlow.Agent.Gtk\Microsoft.Maui.DevFlow.Agent.Gtk.csproj" />
-    <ProjectReference Include="..\..\src\DevFlow\Microsoft.Maui.DevFlow.Blazor.Gtk\Microsoft.Maui.DevFlow.Blazor.Gtk.csproj" />
+    <ProjectReference Include="..\..\src\DevFlow\Microsoft.Maui.DevFlow.Agent.Gtk\Microsoft.Maui.DevFlow.Agent.Gtk.csproj"
+                      AdditionalProperties="DevFlowMauiMinVersion=$(MicrosoftMauiControlsVersion)" />
+    <ProjectReference Include="..\..\src\DevFlow\Microsoft.Maui.DevFlow.Blazor.Gtk\Microsoft.Maui.DevFlow.Blazor.Gtk.csproj"
+                      AdditionalProperties="DevFlowMauiMinVersion=$(MicrosoftMauiControlsVersion)" />
     <ProjectReference Include="..\..\src\DevFlow\Microsoft.Maui.DevFlow.Analyzers\Microsoft.Maui.DevFlow.Analyzers.csproj"
                       ReferenceOutputAssembly="false"
                       OutputItemType="Analyzer" />

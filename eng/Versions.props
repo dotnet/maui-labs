@@ -23,9 +23,8 @@
     <MicrosoftMauiControlsVersion>$(MicrosoftMauiControlsNet10Version)</MicrosoftMauiControlsVersion>
   </PropertyGroup>
   <PropertyGroup Label="Dotnet MAUI derived">
-    <!-- DevFlow's MAUI dependency floor: the MAUI major the app targets (mixing majors produces conflicting platform
-         resources), at its lowest release rather than the latest servicing. An app restores the version its workload's
-         $(MauiVersion) names (11.0.0 with the 11.0.100 SDK); a higher floor fails its restore with NU1605. -->
+    <!-- Package consumers get the MAUI major's lowest version so workload versions such as 11.0.0 can restore.
+         Source-referenced samples pass their app's central MAUI version to keep one version in the build graph. -->
     <DevFlowMauiMinVersion>11.0.0</DevFlowMauiMinVersion>
     <!-- Honor an explicit MAUI 10 override across every TFM, including multi-targeted test graphs. -->
     <DevFlowMauiMinVersion Condition="$(TargetFramework.StartsWith('net10.0')) or $(MicrosoftMauiControlsVersion.StartsWith('10.'))">$(MicrosoftMauiControlsVersion)</DevFlowMauiMinVersion>
