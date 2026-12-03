@@ -945,9 +945,9 @@ public partial class MainPage : ContentPage
         // Async with callback
         Com.Example.Mybinding.DotnetMyBinding.FetchDataAsync(new MyDataCallback(
             onSuccess: result => MainThread.BeginInvokeOnMainThread(() => 
-                DisplayAlert("Success", result, "OK")),
+                DisplayAlertAsync("Success", result, "OK")),
             onError: error => MainThread.BeginInvokeOnMainThread(() => 
-                DisplayAlert("Error", error, "OK"))
+                DisplayAlertAsync("Error", error, "OK"))
         ));
 #endif
     }

@@ -181,9 +181,15 @@ See [setup.md Step 5](setup.md#5-mac-catalyst-entitlements) for the full sandbox
 
 ```bash
 dotnet build -f net11.0-maccatalyst                          # build only
-dotnet build -f net11.0-maccatalyst -t:Run                   # build + run
+dotnet build -f net11.0-maccatalyst -t:Run                   # build + launch with `open`; returns immediately
+dotnet build -f net11.0-maccatalyst -t:Run -p:WaitForExit=true  # build + launch, block until the app exits
 open path/to/bin/Debug/net11.0-maccatalyst/maccatalyst-arm64/AppName.app  # run existing
 ```
+
+On Mac Catalyst, `-t:Run` calls `open -a <App>.app`, which doesn't wait by
+default. If the app is still running, `open` activates the running instance and
+your new build never starts. Quit the old instance before relaunching. Use
+`maui devflow agent status` to confirm the build you expect is the one running.
 
 ### iOS Simulator
 ```bash
@@ -194,7 +200,7 @@ maui apple simulator list --json
 dotnet build -f net11.0-ios -t:Run -p:_DeviceName=:v2:udid=<UDID>
 ```
 
-The `-t:Run` target keeps the process alive while the app runs — it **blocks until the app exits**.
+The iOS simulator `-t:Run` target keeps the process alive while the app runs. It **blocks until the app exits**.
 Always run in an async/background shell, then poll `maui devflow ui status` to detect when the
 app is ready. Do NOT wait for the process to finish.
 
