@@ -27,7 +27,8 @@
          resources), at its lowest release rather than the latest servicing. An app restores the version its workload's
          $(MauiVersion) names (11.0.0 with the 11.0.100 SDK); a higher floor fails its restore with NU1605. -->
     <DevFlowMauiMinVersion>11.0.0</DevFlowMauiMinVersion>
-    <DevFlowMauiMinVersion Condition="$(TargetFramework.StartsWith('net10.0'))">$(MicrosoftMauiControlsVersion)</DevFlowMauiMinVersion>
+    <!-- Honor an explicit MAUI 10 override across every TFM, including multi-targeted test graphs. -->
+    <DevFlowMauiMinVersion Condition="$(TargetFramework.StartsWith('net10.0')) or $(MicrosoftMauiControlsVersion.StartsWith('10.'))">$(MicrosoftMauiControlsVersion)</DevFlowMauiMinVersion>
     <MicrosoftMauiEssentialsVersion>$(MicrosoftMauiControlsVersion)</MicrosoftMauiEssentialsVersion>
     <MicrosoftAspNetCoreComponentsWebViewVersion>11.0.0</MicrosoftAspNetCoreComponentsWebViewVersion>
     <MicrosoftAspNetCoreComponentsWebViewVersion Condition="$(TargetFramework.StartsWith('net10.0'))">$(MicrosoftAspNetCoreComponentsWebViewNet10Version)</MicrosoftAspNetCoreComponentsWebViewVersion>
