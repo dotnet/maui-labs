@@ -23,11 +23,10 @@
     <MicrosoftMauiControlsVersion>$(MicrosoftMauiControlsNet10Version)</MicrosoftMauiControlsVersion>
   </PropertyGroup>
   <PropertyGroup Label="Dotnet MAUI derived">
-    <!-- Package consumers get the MAUI major's lowest version so workload versions such as 11.0.0 can restore.
-         Source-referenced samples pass their app's central MAUI version to keep one version in the build graph. -->
-    <DevFlowMauiMinVersion>11.0.0</DevFlowMauiMinVersion>
-    <!-- Honor an explicit MAUI 10 override across every TFM, including multi-targeted test graphs. -->
-    <DevFlowMauiMinVersion Condition="$(TargetFramework.StartsWith('net10.0')) or $(MicrosoftMauiControlsVersion.StartsWith('10.'))">$(MicrosoftMauiControlsVersion)</DevFlowMauiMinVersion>
+    <!-- Source builds use the central version so project references share one MAUI resource set.
+         Packed net11 packages keep the 11.0.0 floor for apps using the GA workload. -->
+    <DevFlowMauiMinVersion>$(MicrosoftMauiControlsVersion)</DevFlowMauiMinVersion>
+    <DevFlowMauiMinVersion Condition="('$(Pack)' == 'true' or '$(_IsPacking)' == 'true') and !$(TargetFramework.StartsWith('net10.0')) and !$(MicrosoftMauiControlsVersion.StartsWith('10.'))">11.0.0</DevFlowMauiMinVersion>
     <MicrosoftMauiEssentialsVersion>$(MicrosoftMauiControlsVersion)</MicrosoftMauiEssentialsVersion>
     <MicrosoftAspNetCoreComponentsWebViewVersion>11.0.0</MicrosoftAspNetCoreComponentsWebViewVersion>
     <MicrosoftAspNetCoreComponentsWebViewVersion Condition="$(TargetFramework.StartsWith('net10.0'))">$(MicrosoftAspNetCoreComponentsWebViewNet10Version)</MicrosoftAspNetCoreComponentsWebViewVersion>
