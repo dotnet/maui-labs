@@ -23,10 +23,9 @@
     <MicrosoftMauiControlsVersion>$(MicrosoftMauiControlsNet10Version)</MicrosoftMauiControlsVersion>
   </PropertyGroup>
   <PropertyGroup Label="Dotnet MAUI derived">
-    <!-- Source builds use the central version so project references share one MAUI resource set.
-         Packed net11 packages keep the 11.0.0 floor for apps using the GA workload. -->
+    <!-- Source builds share the central MAUI version; packed net11 agents support the GA workload. -->
     <DevFlowMauiMinVersion>$(MicrosoftMauiControlsVersion)</DevFlowMauiMinVersion>
-    <DevFlowMauiMinVersion Condition="('$(Pack)' == 'true' or '$(_IsPacking)' == 'true') and !$(TargetFramework.StartsWith('net10.0')) and !$(MicrosoftMauiControlsVersion.StartsWith('10.'))">11.0.0</DevFlowMauiMinVersion>
+    <DevFlowMauiPackageFloor>11.0.0</DevFlowMauiPackageFloor>
     <MicrosoftMauiEssentialsVersion>$(MicrosoftMauiControlsVersion)</MicrosoftMauiEssentialsVersion>
     <MicrosoftAspNetCoreComponentsWebViewVersion>11.0.0</MicrosoftAspNetCoreComponentsWebViewVersion>
     <MicrosoftAspNetCoreComponentsWebViewVersion Condition="$(TargetFramework.StartsWith('net10.0'))">$(MicrosoftAspNetCoreComponentsWebViewNet10Version)</MicrosoftAspNetCoreComponentsWebViewVersion>

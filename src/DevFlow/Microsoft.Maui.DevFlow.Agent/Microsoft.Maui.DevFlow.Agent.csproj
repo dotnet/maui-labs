@@ -51,4 +51,5 @@
     <None Include="buildTransitive\**" Pack="true" PackagePath="buildTransitive\" />
   </ItemGroup>
 
+  <Import Project="..\DevFlowMauiPack.targets" />
 </Project>

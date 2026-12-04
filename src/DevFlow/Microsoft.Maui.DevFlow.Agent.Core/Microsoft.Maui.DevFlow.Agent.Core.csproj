@@ -64,4 +64,5 @@
     <None Include="buildTransitive\Microsoft.Maui.DevFlow.Agent.Core.targets" Pack="true" PackagePath="buildTransitive\" />
   </ItemGroup>
 
+  <Import Project="..\DevFlowMauiPack.targets" />
 </Project>

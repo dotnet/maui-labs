@@ -90,4 +90,5 @@
     <IncludeProjectPriFile>false</IncludeProjectPriFile>
   </PropertyGroup>
 
+  <Import Project="..\DevFlowMauiPack.targets" />
 </Project>
