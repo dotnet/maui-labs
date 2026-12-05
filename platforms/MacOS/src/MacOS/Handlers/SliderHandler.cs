@@ -87,8 +87,7 @@ public partial class SliderHandler : MacOSViewHandler<ISlider, NSSlider>
 
     public static void MapMinimumTrackColor(SliderHandler handler, ISlider slider)
     {
-        // NSSlider doesn't natively support separate min track color tinting
-        // A production implementation would use a custom NSSliderCell
+        handler.PlatformView.TrackFillColor = slider.MinimumTrackColor?.ToPlatformColor();
     }
 
     public static void MapMaximumTrackColor(SliderHandler handler, ISlider slider)

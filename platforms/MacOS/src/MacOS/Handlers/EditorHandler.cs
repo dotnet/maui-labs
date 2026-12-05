@@ -23,6 +23,7 @@ public class EditorNSView : NSScrollView
             VerticallyResizable = true,
             HorizontallyResizable = false,
             AutoresizingMask = NSViewResizingMask.WidthSizable,
+            TextContainerInset = new CGSize(0, 6),
         };
         TextView.TextContainer!.WidthTracksTextView = true;
 
@@ -32,7 +33,7 @@ public class EditorNSView : NSScrollView
     // Don't override IntrinsicContentSize — querying the layout manager
     // (GetUsedRect / EnsureLayoutForTextContainer) during an AppKit layout
     // pass re-invalidates the view, causing an infinite recursion.
-    // MAUI controls sizing via HeightRequest and the layout system instead.
+    // EditorHandler measures a detached attributed string instead.
 }
 
 public class PlaceholderNSTextView : NSTextView
@@ -97,6 +98,35 @@ public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
 
     protected override EditorNSView CreatePlatformView() => new();
 
+    public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
+    {
+        if (VirtualView is not { } editor || PlatformView?.TextView is not { } textView)
+            return Size.Zero;
+
+        widthConstraint = LabelHandler.Narrow(widthConstraint, editor.Width, editor.MinimumWidth, editor.MaximumWidth);
+        heightConstraint = LabelHandler.Narrow(heightConstraint, editor.Height, editor.MinimumHeight, editor.MaximumHeight);
+        var width = double.IsFinite(widthConstraint) ? Math.Max(0, widthConstraint) : 120;
+        var inset = textView.TextContainerInset;
+        var padding = textView.TextContainer?.LineFragmentPadding ?? 0;
+        var text = textView.Value;
+        if (string.IsNullOrEmpty(text))
+            text = editor.Placeholder;
+        if (string.IsNullOrEmpty(text) || text.EndsWith('\n'))
+            text += "X";
+        using var attributed = new NSAttributedString(text, new NSStringAttributes
+        {
+            Font = textView.Font ?? NSFont.SystemFontOfSize(NSFont.SystemFontSize),
+            KerningAdjustment = (float)editor.CharacterSpacing,
+        });
+        // Detached measurement avoids layout-manager invalidation inside AppKit's layout pass.
+        var bounds = attributed.BoundingRectWithSize(new CGSize(Math.Max(1, width - 2 * inset.Width - 2 * padding), 100_000),
+            NSStringDrawingOptions.UsesLineFragmentOrigin | NSStringDrawingOptions.UsesFontLeading);
+        return new Size(
+            LabelHandler.Resolve(width, widthConstraint, editor.Width, editor.MinimumWidth, editor.MaximumWidth),
+            LabelHandler.Resolve(Math.Ceiling((double)bounds.Height) + 2 * inset.Height,
+                heightConstraint, editor.Height, editor.MinimumHeight, editor.MaximumHeight));
+    }
+
     protected override void ConnectHandler(EditorNSView platformView)
     {
         base.ConnectHandler(platformView);
@@ -119,6 +149,7 @@ public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
         {
             VirtualView.Text = PlatformView.TextView.Value ?? string.Empty;
             PlatformView.TextView.NeedsDisplay = true;
+            VirtualView.InvalidateMeasure();
         }
         finally
         {
@@ -133,6 +164,7 @@ public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
 
         handler.PlatformView.TextView.Value = editor.Text ?? string.Empty;
         handler.PlatformView.TextView.NeedsDisplay = true;
+        editor.InvalidateMeasure();
     }
 
     public static void MapTextColor(EditorHandler handler, IEditor editor)
@@ -145,6 +177,7 @@ public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
     {
         handler.PlatformView.TextView.Font = editor.Font.ToNSFont();
         handler.PlatformView.InvalidateIntrinsicContentSize();
+        editor.InvalidateMeasure();
     }
 
     public static void MapPlaceholder(EditorHandler handler, IEditor editor)
