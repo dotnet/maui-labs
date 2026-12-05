@@ -2,7 +2,7 @@ using Foundation;
 using LiteRtLm.CApi;
 using UIKit;
 
-namespace LiteRtLm.CatalystProbe;
+namespace LiteRtLm.AppleProbe;
 
 public static class Program
 {

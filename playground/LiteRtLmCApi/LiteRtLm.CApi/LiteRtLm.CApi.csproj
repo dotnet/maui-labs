@@ -19,7 +19,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="LiteRtLm.Console" />
     <InternalsVisibleTo Include="LiteRtLm.AndroidProbe" />
-    <InternalsVisibleTo Include="LiteRtLm.CatalystProbe" />
+    <InternalsVisibleTo Include="LiteRtLm.AppleProbe" />
     <InternalsVisibleTo Include="Microsoft.Maui.Essentials.AI.DeviceTests" />
     <PackageReference Include="Microsoft.Extensions.AI" />
     <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj" />
