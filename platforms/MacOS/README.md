@@ -30,7 +30,13 @@ Shell displays native segmented tabs for a `TabBar` (including a single tab) and
 `FlyoutItem`s with multiple visible sections. The strip scrolls horizontally when
 the tabs do not fit a narrow window. Section titles, enabled/visible state, collection
 changes and selection update the strip without creating inactive pages.
-`Shell.TabBarIsVisible` on the displayed page hides the strip.
+`Shell.TabBarIsVisible` on the displayed page or its ShellContent, Tab, ShellItem
+or Shell hides the strip; the most specific explicitly set value wins. Shell
+also presents `FlyoutContent`, `FlyoutHeader` and `FlyoutFooter` in the native sidebar.
+Shell and current-page `MenuBarItems` are merged into the native menu bar with
+live items, accelerators, enabled state and navigation changes. View
+`ContextFlyout` menus update on opening; secondary `ToolbarItems` appear in a
+More menu and font icons render as native toolbar images.
 
 Portable presentation tests run with
 `dotnet test platforms/MacOS/tests/MacOS.Tests/MacOS.Tests.csproj`.

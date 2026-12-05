@@ -1,0 +1,17 @@
+{
+  "name": "menus-toolbar",
+  "expectedCases": 5,
+  "expectedAssertions": 31,
+  "evidence": ["initial-menu.json", "window.png"],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/MenuBarManager.cs",
+    "replace": {
+      "old": "        UpdateMenuBar(items, mergeDefaults: true);",
+      "new": "        UpdateMenuBar(null);"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "menus-toolbar.shell-missing",
+    "message": "BASELINE_MENU: Shell.MenuBarItems are missing from the native menu bar."
+  }
+}

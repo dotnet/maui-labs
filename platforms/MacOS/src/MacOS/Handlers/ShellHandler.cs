@@ -25,6 +25,9 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			[nameof(Shell.FlyoutBackgroundColor)] = MapFlyoutBackground,
 			[nameof(Shell.FlyoutHeaderTemplate)] = MapFlyoutHeader,
 			[nameof(Shell.FlyoutHeader)] = MapFlyoutHeader,
+			[nameof(Shell.FlyoutFooter)] = MapFlyoutHeader,
+			[nameof(Shell.FlyoutFooterTemplate)] = MapFlyoutHeader,
+			[nameof(Shell.FlyoutContent)] = MapFlyoutHeader,
 			[nameof(Shell.Items)] = MapItems,
 			[nameof(Shell.FlyoutItems)] = MapFlyoutItems,
 			[nameof(IFlyoutView.FlyoutBehavior)] = MapFlyoutBehavior,
@@ -40,6 +43,13 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	NSView? _sidebarView;
 	NSView? _contentView;
 	NSObject? _contentFrameChangedObserver;
+	NSObject? _sidebarFrameChangedObserver;
+	View? _flyoutContent;
+	View? _flyoutHeader;
+	View? _flyoutFooter;
+	NSView? _nativeFlyoutContent;
+	NSView? _nativeFlyoutHeader;
+	NSView? _nativeFlyoutFooter;
 	NSView? _currentPageView;
 	Page? _currentPage;
 	int _pageRenderGeneration;
@@ -94,6 +104,9 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			Material = NSVisualEffectMaterial.Sidebar,
 			State = NSVisualEffectState.FollowsWindowActiveState,
 		};
+		_sidebarView.PostsFrameChangedNotifications = true;
+		_sidebarFrameChangedObserver = NSNotificationCenter.DefaultCenter.AddObserver(
+			NSView.FrameChangedNotification, _ => LayoutSidebarChrome(), _sidebarView);
 
 		if (_useNativeSidebar)
 		{
@@ -211,6 +224,11 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			NSNotificationCenter.DefaultCenter.RemoveObserver(_contentFrameChangedObserver);
 			_contentFrameChangedObserver = null;
 		}
+		if (_sidebarFrameChangedObserver != null)
+		{
+			NSNotificationCenter.DefaultCenter.RemoveObserver(_sidebarFrameChangedObserver);
+			_sidebarFrameChangedObserver = null;
+		}
 		base.DisconnectHandler(platformView);
 	}
 
@@ -276,6 +294,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 		if (!_useNativeSidebar)
 			LayoutSidebarContent();
+		LayoutSidebarChrome();
 
 		if (_currentPageView != null)
 		{
@@ -343,6 +362,87 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			BuildNativeSidebar();
 		else
 			BuildCustomSidebar();
+		UpdateFlyoutChrome();
+	}
+
+	void UpdateFlyoutChrome()
+	{
+		if (_shell == null || _sidebarView == null || MauiContext == null)
+			return;
+
+		_nativeFlyoutContent?.RemoveFromSuperview();
+		_nativeFlyoutHeader?.RemoveFromSuperview();
+		_nativeFlyoutFooter?.RemoveFromSuperview();
+		_flyoutContent = _shell.FlyoutContent as View;
+		_flyoutHeader = GetFlyoutView(_shell.FlyoutHeader, _shell.FlyoutHeaderTemplate);
+		_flyoutFooter = GetFlyoutView(_shell.FlyoutFooter, _shell.FlyoutFooterTemplate);
+		_nativeFlyoutContent = _flyoutContent?.ToMacOSPlatform(MauiContext);
+		_nativeFlyoutHeader = _flyoutHeader?.ToMacOSPlatform(MauiContext);
+		_nativeFlyoutFooter = _flyoutFooter?.ToMacOSPlatform(MauiContext);
+		if (_nativeSidebarScrollView != null)
+			_nativeSidebarScrollView.Hidden = _flyoutContent != null;
+		if (_sidebarScrollView != null)
+			_sidebarScrollView.Hidden = _flyoutContent != null;
+		foreach (var view in new[] { _nativeFlyoutContent, _nativeFlyoutHeader, _nativeFlyoutFooter })
+			if (view != null)
+				_sidebarView.AddSubview(view);
+		LayoutSidebarChrome();
+	}
+
+	static View? GetFlyoutView(object? content, DataTemplate? template)
+	{
+		if (content is View view)
+			return view;
+		if (template?.CreateContent() is View templated)
+		{
+			templated.BindingContext = content;
+			return templated;
+		}
+		return content is string text ? new Label { Text = text } : null;
+	}
+
+	void LayoutSidebarChrome()
+	{
+		if (_sidebarView == null)
+			return;
+		var bounds = _sidebarView.Bounds;
+		if (bounds.Width <= 0 || bounds.Height <= 0)
+			return;
+		var width = (double)bounds.Width;
+		var height = (double)bounds.Height;
+		var titlebarInset = _flyoutContent != null || _flyoutHeader != null
+			? Math.Max(0, (double)(_sidebarView.Window?.Frame.Height -
+				_sidebarView.Window?.ContentLayoutRect.Height ?? 0))
+			: 0;
+		var top = _flyoutHeader?.Measure(width, height).Height ?? 0;
+		top = Math.Min(height - titlebarInset, Math.Max(0, top));
+		var bottom = LayoutFlyoutPart(_flyoutFooter, _nativeFlyoutFooter, width, 0, height);
+		if (top > 0)
+			LayoutFlyoutPart(_flyoutHeader, _nativeFlyoutHeader, width, height - titlebarInset - top, top);
+		var available = Math.Max(0, height - titlebarInset - top - bottom);
+		if (_flyoutContent != null && _nativeFlyoutContent != null)
+		{
+			_flyoutContent.Measure(width, available);
+			_flyoutContent.Arrange(new Rect(0, bottom, width, available));
+			_nativeFlyoutContent.SetLayoutFrame(new CGRect(0, bottom, width, available));
+		}
+		else
+		{
+			var scroll = _nativeSidebarScrollView ?? _sidebarScrollView;
+			if (scroll != null)
+				scroll.Frame = new CGRect(0, bottom, width, available);
+		}
+	}
+
+	static double LayoutFlyoutPart(View? source, NSView? native, double width, double y, double height)
+	{
+		if (source == null || native == null)
+			return 0;
+		var desired = source.Measure(width, height);
+		var partHeight = Math.Min(height, Math.Max(0, desired.Height));
+		source.Arrange(new Rect(0, y, width, partHeight));
+		native.SetLayoutFrame(new CGRect(0, y, width, partHeight));
+		return partHeight;
 	}
 
 	void BuildNativeSidebar()
@@ -733,16 +833,17 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	public static void MapFlyoutBackground(ShellHandler handler, Shell shell)
 	{
-		if (handler._sidebarView != null && shell.FlyoutBackgroundColor != null)
+		if (handler._sidebarView != null)
 		{
 			handler._sidebarView.WantsLayer = true;
-			handler._sidebarView.Layer!.BackgroundColor = shell.FlyoutBackgroundColor.ToPlatformColor().CGColor;
+			handler._sidebarView.Layer!.BackgroundColor =
+				shell.FlyoutBackgroundColor?.ToPlatformColor().CGColor;
 		}
 	}
 
 	public static void MapFlyoutHeader(ShellHandler handler, Shell shell)
 	{
-		// Header support could be added via FlyoutHeaderTemplate
+		handler.UpdateFlyoutChrome();
 	}
 
 	public static void MapItems(ShellHandler handler, Shell shell)

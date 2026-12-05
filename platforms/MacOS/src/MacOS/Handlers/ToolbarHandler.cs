@@ -25,6 +25,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     const string SearchId = "MauiSearchItem";
     const string ShellSearchId = "MauiShellSearchItem";
     const string MenuIdPrefix = "MauiMenu_";
+    const string SecondaryMenuId = "MauiSecondaryMenu";
     const string GroupIdPrefix = "MauiGroup_";
     const string ShareId = "MauiShareItem";
     const string PopUpIdPrefix = "MauiPopUp_";
@@ -50,6 +51,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     NSToolbar? _toolbar;
     readonly List<ToolbarItem> _items = new();
     readonly List<ToolbarItem> _sidebarItems = new();
+    readonly List<ToolbarItem> _secondaryItems = new();
     readonly List<string> _itemIdentifiers = new();
     Page? _currentPage;
     FlyoutPage? _flyoutPage;
@@ -92,6 +94,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
 
     public void SetPage(Page? page)
     {
+        MenuBarRefresh.Request();
         if (_currentPage != null)
         {
             UnsubscribeCommands();
@@ -175,6 +178,8 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         foreach (var item in _items)
             item.PropertyChanged -= OnToolbarItemPropertyChanged;
         foreach (var item in _sidebarItems)
+            item.PropertyChanged -= OnToolbarItemPropertyChanged;
+        foreach (var item in _secondaryItems)
             item.PropertyChanged -= OnToolbarItemPropertyChanged;
     }
 
@@ -299,6 +304,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         UnsubscribeCommands();
         _items.Clear();
         _sidebarItems.Clear();
+        _secondaryItems.Clear();
         _itemIdentifiers.Clear();
 
         bool hasBackButton = ShouldShowBackButton();
@@ -401,7 +407,11 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                     continue;
 
                 if (item.Order == ToolbarItemOrder.Secondary)
+                {
+                    _secondaryItems.Add(item);
+                    item.PropertyChanged += OnToolbarItemPropertyChanged;
                     continue;
+                }
 
                 // Items claimed by an explicit layout are handled in the layout walk
                 if (explicitItems.Contains(item))
@@ -438,7 +448,8 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         bool hasSpecialItems = _searchItem != null || HasVisibleShellSearchHandler() || _menuItems.Count > 0
             || _groupItems.Count > 0 || _shareItem != null || _popUpItems.Count > 0
             || _viewItems.Count > 0;
-        bool hasContentItems = contentItems.Count > 0 || hasExplicitContentLayout || hasSpecialItems;
+        bool hasContentItems = contentItems.Count > 0 || hasExplicitContentLayout || hasSpecialItems
+            || _secondaryItems.Count > 0;
         bool hasSidebarItems = hasExplicitSidebarLayout
             || sidebarLeading.Count > 0 || sidebarCenter.Count > 0 || sidebarTrailing.Count > 0;
         bool hasToolbarItems = hasContentItems || hasSidebarItems;
@@ -714,6 +725,8 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                     _itemIdentifiers.Add($"{ViewIdPrefix}{vi}");
         }
 
+        if (_secondaryItems.Count > 0)
+            _itemIdentifiers.Add(SecondaryMenuId);
 
         // Attach toolbar if not already attached
         if (_window != null && _window.Toolbar == null && _toolbar != null)
@@ -791,6 +804,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
             // MacOSToolbarItem.IsVisible changes take effect without
             // removing/re-inserting items.
             SyncItemVisibility();
+            SyncSecondaryMenu();
             SyncBackButton();
             SyncSearchItem();
 
@@ -978,7 +992,13 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     {
         if (_toolbar != null)
         {
+            if (e.PropertyName == nameof(ToolbarItem.Order) && _currentPage != null)
+            {
+                RefreshToolbar(_currentPage.ToolbarItems);
+                return;
+            }
             SyncItemVisibility();
+            SyncSecondaryMenu();
             _toolbar.ValidateVisibleItems();
         }
     }
@@ -987,6 +1007,19 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     [Export("toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:")]
     public NSToolbarItem ToolbarItemForIdentifier(NSToolbar toolbar, string itemIdentifier, bool willBeInserted)
     {
+        if (itemIdentifier == SecondaryMenuId)
+        {
+            var more = new NSMenuToolbarItem(SecondaryMenuId)
+            {
+                Label = "More",
+                PaletteLabel = "More",
+                ToolTip = "More",
+                Image = NSImage.GetSystemSymbol("ellipsis.circle", null),
+                ShowsIndicator = false,
+            };
+            more.Menu = CreateSecondaryMenu();
+            return more;
+        }
         // Tracking separator — divides sidebar area from content area
         if (itemIdentifier == TrackingSeparatorId && _splitView != null)
         {
@@ -1199,6 +1232,10 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         if (iconSource is FileImageSource fileSource && !string.IsNullOrEmpty(fileSource.File))
             image = NSImage.GetSystemSymbol(fileSource.File, null)
                 ?? ImageHandler.FindBundleImage(fileSource.File);
+        else if (iconSource is FontImageSource fontSource)
+            image = FontImageSourceHelper.CreateImage(fontSource,
+                mauiItem.Handler?.MauiContext ?? _currentPage?.Handler?.MauiContext,
+                18, template: true);
 
         if (image != null)
         {
@@ -1240,6 +1277,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
             BackButtonId, SidebarToggleId, TitleId, TrackingSeparatorId,
             SearchId,
             ShellSearchId,
+            SecondaryMenuId,
             NSToolbar.NSToolbarToggleSidebarItemIdentifier,
             NSToolbar.NSToolbarToggleInspectorItemIdentifier,
             NSToolbar.NSToolbarCloudSharingItemIdentifier,
@@ -1555,6 +1593,32 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     }
 
     // ── Menu Toolbar Item ──────────────────────────────────────────────
+
+    void SyncSecondaryMenu()
+    {
+        if (_toolbar?.Items.FirstOrDefault(item => item.Identifier == SecondaryMenuId)
+            is NSMenuToolbarItem more)
+            more.Menu = CreateSecondaryMenu();
+    }
+
+    NSMenu CreateSecondaryMenu()
+    {
+        var menu = new NSMenu { AutoEnablesItems = false };
+        foreach (var item in _secondaryItems)
+        {
+            var native = new NSMenuItem(item.Text ?? string.Empty)
+            {
+                Enabled = item.IsEnabled,
+            };
+            native.Activated += (_, _) =>
+            {
+                if (item.IsEnabled)
+                    ((IMenuItemController)item).Activate();
+            };
+            menu.AddItem(native);
+        }
+        return menu;
+    }
 
     NSToolbarItem CreateMenuToolbarItem(string identifier, MacOSMenuToolbarItem menuItem)
     {
