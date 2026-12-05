@@ -10,7 +10,7 @@ static class Registration
     [ModuleInitializer]
     public static void Register() =>
         ScenarioRegistry.Register(new("web-view-app-package", 3, context => new WebViewAppPackageScenario().CreateDelegate(context),
-            ExpectedAssertions: 5));
+            ExpectedAssertions: 6));
 }
 
 /// <summary>
@@ -79,6 +79,12 @@ sealed class WebViewAppPackageScenario : MauiRuntimeScenario
         evidence.Assert(link.StartsWith("file://") && link.EndsWith("/webapp/next.html"),
             $"Its relative links resolve inside the app package; got '{link}'.",
             "web-view-app-package.link");
+
+        var query = await LoadAsync(new UrlWebViewSource { Url = "webapp/index.html?q=1#intro" },
+            "location.search + '|' + location.hash + '|' + document.title");
+        evidence.Assert(query == "?q=1|#intro|App package page",
+            $"A query and a fragment are looked up as part of the URL, not the file name; got '{query}'.",
+            "web-view-app-package.query-fragment");
         evidence.Pass("links");
 
         var html = await LoadAsync(new HtmlWebViewSource

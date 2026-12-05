@@ -56,9 +56,9 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
         if (html == null)
             return;
 
-        var resolved = ResolveBaseUrl(baseUrl);
-        // A simulated request, unlike LoadHtmlString, lets a page with a file base URL read the files next to it.
-        if (resolved.IsFileUrl)
+        var resolved = ResolveBaseUrl(baseUrl, out var inAppPackage);
+        // A simulated request, unlike LoadHtmlString, lets a page based in the app package read the files next to it.
+        if (inAppPackage)
             PlatformView.LoadSimulatedRequest(new NSUrlRequest(resolved), html);
         else
             PlatformView.LoadHtmlString(html, resolved);
@@ -66,57 +66,78 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
 
     public void LoadUrl(string? url)
     {
-        if (url == null)
+        if (string.IsNullOrEmpty(url))
             return;
 
-        // A file URL or a relative path names a file of the app package, which WKWebView only loads as a file.
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.IsFile)
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && !uri.IsFile)
         {
-            var resources = NSBundle.MainBundle.ResourcePath;
-            var file = FindAppPackageFile(resources, uri?.LocalPath ?? url);
-            if (file != null && File.Exists(file))
-            {
-                // Read access covers the page's own links and style sheets.
-                var readAccess = resources != null && file.StartsWith(resources.TrimEnd('/') + "/", StringComparison.Ordinal)
-                    ? resources
-                    : Path.GetDirectoryName(file)!;
-                PlatformView.LoadFileUrl(NSUrl.FromFilename(file), NSUrl.FromFilename(readAccess));
-                return;
-            }
+            PlatformView.LoadRequest(new NSUrlRequest(new NSUrl(url)));
+            return;
         }
 
-        var nsUrl = new NSUrl(url);
-        var request = new NSUrlRequest(nsUrl);
-        PlatformView.LoadRequest(request);
+        // A relative path names a file of the app package, and so may a file URL; WKWebView only loads files by file URL.
+        // Nothing outside the package loads: WebKit gives a page read access to the whole folder of the file it is given
+        // and cannot be narrowed to the file, so a file elsewhere is not exposed with its neighbors.
+        var root = AppPackageFiles.Root;
+        string? file;
+        string suffix;
+        if (uri != null)
+        {
+            file = AppPackageFiles.Canonical(uri.LocalPath);
+            suffix = uri.Query + uri.Fragment;
+        }
+        else
+        {
+            var (path, rest) = AppPackageFiles.Split(url);
+            file = AppPackageFiles.Find(Uri.UnescapeDataString(path));
+            suffix = rest;
+        }
+
+        var allowed = file != null && AppPackageFiles.IsInside(file, root);
+        var fileUrl = allowed && File.Exists(file) ? AppPackageFiles.FileUrl(file!, suffix) : null;
+        if (fileUrl == null)
+        {
+            VirtualView?.Navigated(WebNavigationEvent.NewPage, url, WebNavigationResult.Failure);
+            return;
+        }
+
+        // Read access covers the page's own links and style sheets.
+        PlatformView.LoadFileUrl(fileUrl, NSUrl.FromFilename(root!));
     }
 
-    // Like MAUI's iOS WebView, a page without a base URL resolves its relative links against the app package.
-    static NSUrl ResolveBaseUrl(string? baseUrl)
+    // Like MAUI's iOS WebView, a page without a base URL resolves its relative links against the app package: iOS uses
+    // the bundle root, where its MauiAsset files are, which on macOS is the bundle's Resources folder. A file base URL
+    // only gives the page access to its folder when it is in the package; a relative one that does not resolve there
+    // is not read as a path of the process's current directory.
+    static NSUrl ResolveBaseUrl(string? baseUrl, out bool inAppPackage)
     {
-        var resources = NSBundle.MainBundle.ResourcePath;
+        inAppPackage = false;
+        var root = AppPackageFiles.Root;
         if (string.IsNullOrEmpty(baseUrl))
-            return resources != null ? new NSUrl(resources, true) : new NSUrl("about:blank");
+        {
+            inAppPackage = root != null;
+            return root != null ? new NSUrl(root, true) : new NSUrl("about:blank");
+        }
 
-        if (NSUrl.FromString(baseUrl) is { Scheme.Length: > 0 } url)
-            return url;
+        string? local;
+        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri))
+        {
+            if (!uri.IsFile)
+                return NSUrl.FromString(baseUrl) ?? new NSUrl("about:blank");
+
+            local = AppPackageFiles.Canonical(uri.LocalPath);
+        }
+        else
+        {
+            local = AppPackageFiles.Find(Uri.UnescapeDataString(baseUrl));
+        }
+
+        if (local == null)
+            return new NSUrl("about:blank");
 
         // A folder URL ends in a slash, or relative links would resolve beside the folder.
-        var path = FindAppPackageFile(resources, baseUrl) ?? baseUrl;
-        return new NSUrl(path, Directory.Exists(path));
-    }
-
-    // Resolves a path to an existing file or folder of the app bundle's resources, where MauiAsset files are packaged.
-    static string? FindAppPackageFile(string? resources, string path)
-    {
-        if (Path.IsPathRooted(path))
-            return File.Exists(path) || Directory.Exists(path) ? path : null;
-
-        if (string.IsNullOrEmpty(resources))
-            return null;
-
-        var full = Path.GetFullPath(Path.Combine(resources, path.Replace('\\', '/')));
-        var inResources = full.StartsWith(resources.TrimEnd('/') + "/", StringComparison.Ordinal);
-        return inResources && (File.Exists(full) || Directory.Exists(full)) ? full : null;
+        inAppPackage = AppPackageFiles.IsInside(local, root);
+        return new NSUrl(local, Directory.Exists(local));
     }
 
     static void MapSource(WebViewHandler handler, IWebView webView)
