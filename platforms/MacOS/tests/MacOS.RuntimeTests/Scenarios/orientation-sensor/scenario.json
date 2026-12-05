@@ -1,0 +1,19 @@
+{
+  "name": "orientation-sensor",
+  "expectedCases": 1,
+  "expectedAssertions": 6,
+  "evidence": [
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS.Essentials/EssentialsExtensions.cs",
+    "replace": {
+      "old": "        builder.Services.TryAddSingleton<IOrientationSensor, OrientationSensorImplementation>();\n",
+      "new": ""
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "orientation-sensor.unregistered",
+    "message": "BASELINE_SENSOR: OrientationSensor.Default has no implementation."
+  }
+}
