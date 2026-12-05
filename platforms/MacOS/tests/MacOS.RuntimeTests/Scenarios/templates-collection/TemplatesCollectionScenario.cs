@@ -241,7 +241,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
 
         var indicatorPlatform = _indicatorView.Handler?.PlatformView as NSView
             ?? throw new InvalidOperationException("IndicatorView has no PlatformView.");
-        var indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Layout;
+        var indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Microsoft.Maui.Controls.Layout;
         var indicatorTemplatedOk = indicatorLayout != null &&
                                    indicatorPlatform.Subviews.Length == 1 &&
                                    indicatorLayout.Children.Count == 4;
@@ -359,7 +359,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         _indicatorView.Position = 2;
         _indicatorItems.Add("E");
         await SettleAsync();
-        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Layout;
+        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Microsoft.Maui.Controls.Layout;
         var thirdChild = indicatorLayout?.Children.Count == 5 ? indicatorLayout.Children[2] as VisualElement : null;
         var prevChild = indicatorLayout?.Children.Count == 5 ? indicatorLayout.Children[0] as VisualElement : null;
         var indUpdatedOk = indicatorLayout?.Children.Count == 5 &&
@@ -381,7 +381,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             ?? throw new InvalidOperationException("Reconnected IndicatorView has no PlatformView.");
         _indicatorView.Position = 1;
         await SettleAsync();
-        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Layout;
+        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Microsoft.Maui.Controls.Layout;
         var reconnectedItem1 = indicatorLayout?.Children.Count == 5 ? indicatorLayout.Children[1] as VisualElement : null;
         var reconnectedItem2 = indicatorLayout?.Children.Count == 5 ? indicatorLayout.Children[2] as VisualElement : null;
         var reconnectPositionOk = reconnectedItem1?.WidthRequest == 24 &&
@@ -397,7 +397,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         var replacementItems = new[] { "X1", "X2", "X3", "X4", "X5" };
         _indicatorView.ItemsSource = replacementItems;
         await SettleAsync();
-        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Layout;
+        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Microsoft.Maui.Controls.Layout;
         var reboundContexts = indicatorLayout?.Children.OfType<BindableObject>().Select(c => c.BindingContext as string).ToArray();
         var rebindSameLengthOk = reboundContexts != null && reboundContexts.SequenceEqual(replacementItems);
         evidence.Assert(rebindSameLengthOk,
@@ -407,7 +407,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         // Template A -> B -> null
         _indicatorView.IndicatorTemplate = _indicatorTemplateB;
         await SettleAsync();
-        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Layout;
+        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Microsoft.Maui.Controls.Layout;
         var templateBOk = indicatorLayout?.Children.Count == 5 &&
                           (indicatorLayout.Children[0] as VisualElement)?.HeightRequest == 14;
         evidence.Assert(templateBOk,
