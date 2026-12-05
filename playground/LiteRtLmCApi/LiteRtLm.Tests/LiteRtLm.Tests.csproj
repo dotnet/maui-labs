@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the shared device-test provider suites against the C API client on the host OS. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsTestProject>true</IsTestProject>
+    <NoWarn>$(NoWarn);MEAI001;CA1416</NoWarn>
+    <LiteRtLmNativeDir Condition="'$(LiteRtLmNativeDir)' == ''">$(HOME)/litert-spike/capi/lib/macos_arm64</LiteRtLmNativeDir>
+    <SharedTests>..\..\..\tests\AI\Microsoft.Maui.Essentials.AI.DeviceTests\</SharedTests>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LiteRtLm.CApi\LiteRtLm.CApi.csproj" />
+    <PackageReference Include="Microsoft.Extensions.AI" />
+    <PackageReference Include="xunit" />
+    <Compile Include="$(SharedTests)TestTraits.cs" Link="Shared\TestTraits.cs" />
+    <Compile Include="$(SharedTests)Tests\ChatClient*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="$(SharedTests)Tests\EmbeddingGenerator*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <None Include="$(LiteRtLmNativeDir)/*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

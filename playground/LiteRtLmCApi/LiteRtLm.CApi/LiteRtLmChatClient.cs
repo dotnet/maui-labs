@@ -1,0 +1,534 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using Microsoft.Extensions.AI;
+
+namespace LiteRtLm.CApi;
+
+/// <summary>Options for <see cref="LiteRtLmChatClient"/>.</summary>
+public sealed class LiteRtLmChatClientOptions
+{
+	public LiteRtLmBackend Backend { get; set; }
+	public string? CacheDirectory { get; set; }
+	public int? MaxContextTokens { get; set; }
+	public string? ModelId { get; set; }
+}
+
+/// <summary>
+/// An <see cref="IChatClient"/> over a <c>.litertlm</c> model through the LiteRT-LM C API. Same request rules as
+/// the Kotlin-bridge client in Microsoft.Maui.Essentials.AI.LiteRtLm: stateless (each request builds a fresh
+/// native conversation from the history), tool calls returned for MEAI middleware, explicit JSON schemas
+/// enforced with constrained decoding, and Required tool modes forced with the native <c>tool_choice</c>.
+/// </summary>
+public sealed class LiteRtLmChatClient : IChatClient
+{
+	private const string Name = "LiteRT-LM";
+	private const int DefaultTopK = 40;
+	private const float DefaultTopP = 0.95f;
+	private const float DefaultTemperature = 0.8f;
+
+	private readonly LiteRtLmChatClientOptions _options;
+	private readonly ChatClientMetadata _metadata;
+	private readonly SemaphoreSlim _loadGate = new(1, 1);
+	private readonly CancellationTokenSource _disposed = new();
+	private LiteRtLmEngine? _engine;
+
+	public LiteRtLmChatClient(string modelPath, LiteRtLmChatClientOptions? options = null)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(modelPath);
+		if (!Path.IsPathFullyQualified(modelPath))
+			throw new ArgumentException("The LiteRT-LM model path must be absolute.", nameof(modelPath));
+		if (options?.MaxContextTokens is <= 0)
+			throw new ArgumentOutOfRangeException(nameof(options), "MaxContextTokens must be positive.");
+		if (options is not null && !Enum.IsDefined(options.Backend))
+			throw new ArgumentOutOfRangeException(nameof(options), options.Backend, "Unknown LiteRT-LM backend.");
+
+		ModelPath = modelPath;
+		_options = options ?? new();
+		ModelId = string.IsNullOrWhiteSpace(_options.ModelId) ? Path.GetFileNameWithoutExtension(modelPath) : _options.ModelId;
+		_metadata = new ChatClientMetadata("litert-lm", defaultModelId: ModelId);
+	}
+
+	public string ModelPath { get; }
+	public string ModelId { get; }
+
+	/// <summary>The backend the loaded model runs on, or <see langword="null"/> before it loads.</summary>
+	public LiteRtLmBackend? ActiveBackend => Volatile.Read(ref _engine)?.Backend;
+
+	/// <summary>How long the native engine took to load, or <see langword="null"/> before it loads.</summary>
+	public TimeSpan? LoadTime => Volatile.Read(ref _engine)?.LoadTime;
+
+	/// <summary>Native measurements of the last turn: time to first token and prefill/decode rates.</summary>
+	public (double? TimeToFirstTokenSeconds, double? PrefillTokensPerSecond, double? DecodeTokensPerSecond, long? PrefillTokens, long? DecodeTokens) LastTurnStats { get; private set; }
+
+	public async Task LoadModelAsync(CancellationToken cancellationToken = default) =>
+		await GetEngineAsync(cancellationToken).ConfigureAwait(false);
+
+	private async Task<LiteRtLmEngine> GetEngineAsync(CancellationToken cancellationToken)
+	{
+		if (Volatile.Read(ref _engine) is { } engine)
+			return engine;
+		await _loadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+		try
+		{
+			ObjectDisposedException.ThrowIf(_disposed.IsCancellationRequested, this);
+			if (_engine is not null)
+				return _engine;
+			var cache = _options.CacheDirectory ?? Path.Combine(Path.GetTempPath(), "litertlm");
+			// Loading blocks in native code; a load in progress completes so later requests can use it.
+			var loaded = await Task.Run(() => LiteRtLmEngine.Create(ModelPath, _options.Backend, cache, _options.MaxContextTokens), CancellationToken.None)
+				.WaitAsync(cancellationToken).ConfigureAwait(false);
+			Volatile.Write(ref _engine, loaded);
+			return loaded;
+		}
+		finally
+		{
+			_loadGate.Release();
+		}
+	}
+
+	public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(messages);
+		ObjectDisposedException.ThrowIf(_disposed.IsCancellationRequested, this);
+		cancellationToken.ThrowIfCancellationRequested();
+		var request = Validate(messages.ToList(), options);
+		var result = await GenerateAsync(request, options, null, cancellationToken).ConfigureAwait(false);
+		return ToResponse(result, options);
+	}
+
+	public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+		IEnumerable<ChatMessage> messages, ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(messages);
+		ObjectDisposedException.ThrowIf(_disposed.IsCancellationRequested, this);
+		cancellationToken.ThrowIfCancellationRequested();
+		var request = Validate(messages.ToList(), options);
+		var includeThoughts = options?.Reasoning?.Output == ReasoningOutput.Full;
+		var channel = Channel.CreateUnbounded<ChatResponseUpdate>(new() { SingleReader = true });
+		using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		var generation = Task.Run(async () =>
+		{
+			try
+			{
+				var result = await GenerateAsync(request, options, (delta, thought) =>
+				{
+					if (thought && !includeThoughts)
+						return;
+					channel.Writer.TryWrite(thought
+						? new ChatResponseUpdate(ChatRole.Assistant, [new TextReasoningContent(delta)]) { ModelId = ModelId }
+						: new ChatResponseUpdate(ChatRole.Assistant, delta) { ModelId = ModelId });
+				}, linked.Token).ConfigureAwait(false);
+				var final = ToResponse(result, options, streamed: true);
+				List<AIContent> contents = [.. final.Messages[0].Contents.OfType<FunctionCallContent>()];
+				if (final.Usage is { } usage)
+					contents.Add(new UsageContent(usage));
+				channel.Writer.TryWrite(new ChatResponseUpdate
+				{
+					Role = ChatRole.Assistant,
+					ModelId = ModelId,
+					FinishReason = final.FinishReason,
+					Contents = contents,
+				});
+				channel.Writer.TryComplete();
+			}
+			catch (Exception exception)
+			{
+				channel.Writer.TryComplete(exception);
+			}
+		}, CancellationToken.None);
+
+		try
+		{
+			await foreach (var update in channel.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
+				yield return update;
+		}
+		finally
+		{
+			linked.Cancel();
+			await generation.ConfigureAwait(false);
+		}
+	}
+
+	private async Task<LiteRtLmTurnResult> GenerateAsync(Request request, ChatOptions? options, Action<string, bool>? onDelta, CancellationToken cancellationToken)
+	{
+		using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposed.Token);
+		try
+		{
+			var engine = await GetEngineAsync(linked.Token).ConfigureAwait(false);
+			if (request.Thinking && !engine.Info.Thinking)
+				throw new NotSupportedException("The LiteRT-LM model does not support thinking output.");
+			if (request.HasImages && !engine.Info.Vision)
+				throw new NotSupportedException("The LiteRT-LM model does not accept image input.");
+
+			LiteRtLmTurnResult result;
+			if (request.Schema is not null && request.Tools is not null)
+			{
+				// A JSON-constrained turn can't call tools: decide on tools without the schema, then constrain the answer.
+				var toolTurn = await engine.RunAsync(CreateTurn(engine, request, options, schema: false), null, linked.Token).ConfigureAwait(false);
+				if (toolTurn.ToolCalls.Count > 0)
+				{
+					if (toolTurn.Thoughts.Length > 0) onDelta?.Invoke(toolTurn.Thoughts, true);
+					if (toolTurn.Text.Length > 0) onDelta?.Invoke(toolTurn.Text, false);
+					result = toolTurn;
+				}
+				else
+				{
+					result = await engine.RunAsync(CreateTurn(engine, request, options, schema: true), onDelta, linked.Token).ConfigureAwait(false);
+					result.PrefillTokens += toolTurn.PrefillTokens;
+					result.DecodeTokens += toolTurn.DecodeTokens;
+				}
+			}
+			else
+			{
+				result = await engine.RunAsync(CreateTurn(engine, request, options, schema: true), onDelta, linked.Token).ConfigureAwait(false);
+			}
+			LastTurnStats = (result.TimeToFirstTokenSeconds, result.PrefillTokensPerSecond, result.DecodeTokensPerSecond, result.PrefillTokens, result.DecodeTokens);
+			return result;
+		}
+		catch (OperationCanceledException) when (_disposed.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+		{
+			throw new ObjectDisposedException(GetType().FullName);
+		}
+		catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested && exception.CancellationToken != cancellationToken)
+		{
+			throw new OperationCanceledException(exception.Message, exception, cancellationToken);
+		}
+	}
+
+	private static LiteRtLmTurn CreateTurn(LiteRtLmEngine engine, Request request, ChatOptions? options, bool schema)
+	{
+		(int, float, float, int)? sampler = null;
+		if (options is not null && (options.Temperature is not null || options.TopK is not null || options.TopP is not null || options.Seed is not null))
+		{
+			var info = engine.Info;
+			sampler = (
+				options.TopK ?? (info.DefaultTopK is int k and > 0 ? k : DefaultTopK),
+				options.TopP ?? (info.DefaultTopP is float p and > 0 and <= 1 ? p : DefaultTopP),
+				options.Temperature ?? (info.DefaultTemperature is float t and >= 0 ? t : DefaultTemperature),
+				(int)(options.Seed ?? 0));
+		}
+		return new LiteRtLmTurn
+		{
+			SystemMessageJson = request.SystemJson,
+			HistoryJson = request.HistoryJson,
+			MessageJson = request.MessageJson,
+			ToolsJson = request.Tools,
+			Sampler = sampler,
+			MaxOutputTokens = options?.MaxOutputTokens,
+			Thinking = request.Thinking,
+			ResponseSchema = schema ? request.Schema : null,
+			ToolChoiceJson = request.ToolChoice,
+		};
+	}
+
+	private ChatResponse ToResponse(LiteRtLmTurnResult result, ChatOptions? options, bool streamed = false)
+	{
+		var calls = ToCalls(result, options);
+		var contents = new List<AIContent>();
+		if (!streamed)
+		{
+			if (options?.Reasoning?.Output == ReasoningOutput.Full && result.Thoughts.Length > 0)
+				contents.Add(new TextReasoningContent(result.Thoughts));
+			if (result.Text.Length > 0)
+				contents.Add(new TextContent(result.Text));
+		}
+		contents.AddRange(calls);
+		UsageDetails? usage = result.PrefillTokens is null && result.DecodeTokens is null ? null : new()
+		{
+			InputTokenCount = result.PrefillTokens,
+			OutputTokenCount = result.DecodeTokens,
+			TotalTokenCount = result.PrefillTokens + result.DecodeTokens,
+		};
+		return new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))
+		{
+			ModelId = ModelId,
+			FinishReason = calls.Count > 0 ? ChatFinishReason.ToolCalls : null,
+			Usage = usage,
+		};
+	}
+
+	private static List<FunctionCallContent> ToCalls(LiteRtLmTurnResult result, ChatOptions? options)
+	{
+		var calls = new List<FunctionCallContent>();
+		if (result.ToolCalls.Count == 0)
+			return calls;
+		if (options?.AllowMultipleToolCalls == false && result.ToolCalls.Count > 1)
+			throw new InvalidOperationException($"{Name} returned multiple function calls when AllowMultipleToolCalls was false.");
+		var names = options?.ToolMode is not NoneChatToolMode && options?.Tools is { } tools
+			? tools.OfType<AIFunctionDeclaration>().Select(f => f.Name).ToHashSet(StringComparer.Ordinal)
+			: [];
+		foreach (var call in result.ToolCalls)
+		{
+			var function = call.GetProperty("function");
+			var name = function.GetProperty("name").GetString();
+			if (string.IsNullOrWhiteSpace(name) || !names.Contains(name))
+				throw new InvalidOperationException($"{Name} returned a call to unregistered function '{name}'.");
+			var arguments = function.TryGetProperty("arguments", out var args) && args.ValueKind == JsonValueKind.Object
+				? args.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone(), StringComparer.Ordinal)
+				: new Dictionary<string, object?>();
+			calls.Add(new FunctionCallContent(Guid.NewGuid().ToString(), name, arguments));
+		}
+		return calls;
+	}
+
+	private sealed record Request(string? SystemJson, string? HistoryJson, string MessageJson, string? Tools, string? ToolChoice, string? Schema, bool Thinking, bool HasImages);
+
+	private static Request Validate(List<ChatMessage> messages, ChatOptions? options)
+	{
+		ValidateOptions(options);
+		string? schema = null;
+		if (options?.ResponseFormat is ChatResponseFormatJson format)
+		{
+			if (format.Schema is not { } s)
+				throw new NotSupportedException($"{Name} structured output requires an explicit JSON schema; schema-free JSON and typed prompt fallback are not supported.");
+			schema = s.GetRawText();
+		}
+
+		var (tools, toolChoice) = SerializeTools(options);
+		var instructions = new List<string>();
+		if (!string.IsNullOrWhiteSpace(options?.Instructions))
+			instructions.Add(options.Instructions);
+		var turns = new List<JsonObject>();
+		var callNames = new Dictionary<string, string>(StringComparer.Ordinal);
+		var hasImages = false;
+
+		foreach (var message in messages)
+		{
+			ArgumentNullException.ThrowIfNull(message);
+			if (message.Role == ChatRole.System)
+			{
+				var text = string.Concat(message.Contents.Select(c => c is TextContent t ? t.Text
+					: throw new NotSupportedException($"{Name} system instructions support text only.")));
+				if (!string.IsNullOrWhiteSpace(text))
+					instructions.Add(text);
+			}
+			else if (message.Role == ChatRole.User)
+			{
+				var content = new JsonArray();
+				foreach (var part in message.Contents)
+				{
+					switch (part)
+					{
+						case TextContent text:
+							content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = text.Text ?? "" });
+							break;
+						case DataContent data:
+							if (!data.HasTopLevelMediaType("image"))
+								throw new NotSupportedException($"{Name} does not support DataContent media type '{data.MediaType}'.");
+							if (data.Data.IsEmpty)
+								throw new ArgumentException("Image DataContent requires a nonempty payload.", nameof(messages));
+							content.Add((JsonNode)new JsonObject { ["type"] = "image", ["blob"] = Convert.ToBase64String(data.Data.Span) });
+							hasImages = true;
+							break;
+						default:
+							throw Unsupported(part, message.Role);
+					}
+				}
+				if (content.Count == 0)
+					content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = "" });
+				turns.Add(new JsonObject { ["role"] = "user", ["content"] = content });
+			}
+			else if (message.Role == ChatRole.Assistant)
+			{
+				var content = new JsonArray();
+				var calls = new JsonArray();
+				foreach (var part in message.Contents)
+				{
+					switch (part)
+					{
+						case TextContent text:
+							content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = text.Text ?? "" });
+							break;
+						case FunctionCallContent call:
+							if (string.IsNullOrWhiteSpace(call.CallId) || string.IsNullOrWhiteSpace(call.Name))
+								throw new ArgumentException("FunctionCallContent requires a nonempty CallId and Name.", nameof(messages));
+							if (!callNames.TryAdd(call.CallId, call.Name))
+								throw new ArgumentException($"Duplicate function call ID '{call.CallId}' in history.", nameof(messages));
+							calls.Add((JsonNode)new JsonObject
+							{
+								["type"] = "function",
+								["function"] = new JsonObject
+								{
+									["name"] = call.Name,
+									["arguments"] = ToNode(call.Arguments ?? new Dictionary<string, object?>()),
+								},
+							});
+							break;
+						case TextReasoningContent:
+							// The model's own reasoning has no native input part; replayed history drops it.
+							break;
+						default:
+							throw Unsupported(part, message.Role);
+					}
+				}
+				if (content.Count == 0 && calls.Count == 0)
+					content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = "" });
+				var turn = new JsonObject { ["role"] = "assistant", ["content"] = content };
+				if (calls.Count > 0)
+					turn["tool_calls"] = calls;
+				turns.Add(turn);
+			}
+			else if (message.Role == ChatRole.Tool)
+			{
+				var content = new JsonArray();
+				foreach (var part in message.Contents)
+				{
+					if (part is not FunctionResultContent result)
+						throw new NotSupportedException($"{Name} Tool history requires FunctionResultContent, not {part.GetType().Name}.");
+					if (string.IsNullOrWhiteSpace(result.CallId))
+						throw new ArgumentException("FunctionResultContent requires a nonempty CallId.", nameof(messages));
+					if (!callNames.TryGetValue(result.CallId, out var name))
+						throw new ArgumentException($"Tool result '{result.CallId}' has no matching function call in history.", nameof(messages));
+					content.Add((JsonNode)new JsonObject
+					{
+						["type"] = "tool_response",
+						["name"] = name,
+						["response"] = ToNode(result.Result),
+					});
+				}
+				turns.Add(new JsonObject { ["role"] = "tool", ["content"] = content });
+			}
+		}
+
+		if (!turns.Any(t => (string?)t["role"] is "user" or "assistant"))
+			throw new ArgumentException("At least one user or assistant message is required.", nameof(messages));
+		if ((string?)turns[^1]["role"] == "assistant")
+			throw new NotSupportedException($"{Name} replies to a trailing User or Tool message; the conversation ends with an Assistant message.");
+
+		var last = turns[^1];
+		turns.RemoveAt(turns.Count - 1);
+		var history = new JsonArray();
+		foreach (var turn in turns)
+			history.Add((JsonNode)turn);
+
+		return new Request(
+			instructions.Count > 0 ? new JsonArray((JsonNode)new JsonObject { ["type"] = "text", ["text"] = string.Join("\n\n", instructions) }).ToJsonString() : null,
+			history.Count > 0 ? history.ToJsonString() : null,
+			last.ToJsonString(),
+			tools,
+			toolChoice,
+			schema,
+			options?.Reasoning?.Output == ReasoningOutput.Full,
+			hasImages);
+	}
+
+	private static JsonNode? ToNode(object? value) =>
+		JsonSerializer.SerializeToNode(value, AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(object)));
+
+	private static Exception Unsupported(AIContent content, ChatRole role) => content switch
+	{
+		UriContent uri => new NotSupportedException($"{Name} does not support UriContent media type '{uri.MediaType}'; supply in-memory images."),
+		DataContent data => new NotSupportedException($"{Name} does not support DataContent media type '{data.MediaType}' in '{role}' history; in-memory images are supported only in User messages."),
+		FunctionCallContent => new NotSupportedException($"{Name} FunctionCallContent is supported only in Assistant history."),
+		FunctionResultContent => new NotSupportedException($"{Name} FunctionResultContent is supported only in Tool history."),
+		_ => new NotSupportedException($"Content type '{content.GetType().Name}' is not supported by {Name} in '{role}' history."),
+	};
+
+	private static (string? Tools, string? ToolChoice) SerializeTools(ChatOptions? options)
+	{
+		if (options?.ToolMode is NoneChatToolMode || options?.Tools is not { Count: > 0 } tools)
+		{
+			if (options?.ToolMode is RequiredChatToolMode)
+				throw new ArgumentException($"{Name} required tool mode needs at least one function tool.", nameof(options));
+			return (null, null);
+		}
+
+		var functions = tools.OfType<AIFunctionDeclaration>().ToArray();
+		if (functions.Length == 0)
+			return (null, null);
+		if (functions.Any(f => string.IsNullOrWhiteSpace(f.Name)))
+			throw new ArgumentException($"{Name} tool names must be nonempty.", nameof(options));
+		if (functions.Select(f => f.Name).Distinct(StringComparer.Ordinal).Count() != functions.Length)
+			throw new ArgumentException($"{Name} tool names must be unique.", nameof(options));
+
+		var array = new JsonArray();
+		foreach (var function in functions)
+		{
+			array.Add((JsonNode)new JsonObject
+			{
+				["type"] = "function",
+				["function"] = new JsonObject
+				{
+					["name"] = function.Name,
+					["description"] = function.Description ?? "",
+					["parameters"] = JsonNode.Parse(function.JsonSchema.GetRawText()),
+				},
+			});
+		}
+
+		string? choice = options.ToolMode switch
+		{
+			RequiredChatToolMode { RequiredFunctionName: { } name } when functions.Any(f => f.Name == name) =>
+				new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = name } }.ToJsonString(),
+			RequiredChatToolMode { RequiredFunctionName: { } name } =>
+				throw new ArgumentException($"{Name} required function '{name}' is not a registered tool.", nameof(options)),
+			RequiredChatToolMode => "\"required\"",
+			_ => null,
+		};
+		return (array.ToJsonString(), choice);
+	}
+
+	private static void ValidateOptions(ChatOptions? options)
+	{
+		if (options is null)
+			return;
+		if (options.ResponseFormat is not null and not ChatResponseFormatText and not ChatResponseFormatJson)
+			throw new NotSupportedException($"{Name} supports text or explicit JSON schema response formats.");
+		// The official prebuilts build no tool-call constraint for tool_choice (Qwen and generic models: none;
+		// Gemma: only "auto" without the separate constraint-provider library), so a Required mode can't be honored.
+		if (options.ToolMode is RequiredChatToolMode && Environment.GetEnvironmentVariable("LITERTLM_REQUIRED_TOOLS") != "1")
+			throw new NotSupportedException($"{Name} cannot honor required ToolMode invocation.");
+		if (options.ConversationId is not null)
+			throw new NotSupportedException($"{Name} does not support ConversationId.");
+#pragma warning disable MEAI001
+		if (options.ContinuationToken is not null)
+			throw new NotSupportedException($"{Name} does not support ContinuationToken.");
+		if (options.AllowBackgroundResponses == true)
+			throw new NotSupportedException($"{Name} does not support AllowBackgroundResponses.");
+#pragma warning restore MEAI001
+		if (options.Temperature is { } temperature && (!float.IsFinite(temperature) || temperature < 0))
+			throw new ArgumentOutOfRangeException(nameof(options.Temperature), $"{Name} temperature must be finite and nonnegative.");
+		if (options.TopP is { } topP && (!float.IsFinite(topP) || topP is < 0 or > 1))
+			throw new ArgumentOutOfRangeException(nameof(options.TopP), $"{Name} TopP must be between 0 and 1.");
+		if (options.Seed is < int.MinValue or > int.MaxValue)
+			throw new ArgumentOutOfRangeException(nameof(options.Seed), $"{Name} seeds are 32-bit integers.");
+		if (options.TopK is <= 0)
+			throw new ArgumentOutOfRangeException(nameof(options.TopK), $"{Name} TopK must be positive.");
+		if (options.MaxOutputTokens is <= 0)
+			throw new ArgumentOutOfRangeException(nameof(options.MaxOutputTokens), $"{Name} MaxOutputTokens must be positive.");
+		if (options.Reasoning is { } reasoning &&
+			(reasoning.Effort is not null and not ReasoningEffort.None ||
+			 reasoning.Output is not null and not ReasoningOutput.None and not ReasoningOutput.Full ||
+			 reasoning.Effort == ReasoningEffort.None && reasoning.Output == ReasoningOutput.Full))
+			throw new NotSupportedException($"{Name} supports full thinking output, not effort levels or summaries. Set Reasoning.Output to Full without an effort level.");
+	}
+
+	object? IChatClient.GetService(Type serviceType, object? serviceKey)
+	{
+		ArgumentNullException.ThrowIfNull(serviceType);
+		if (serviceKey is not null)
+			return null;
+		if (serviceType.IsInstanceOfType(this))
+			return this;
+		return serviceType == typeof(ChatClientMetadata) ? _metadata : null;
+	}
+
+	public void Dispose()
+	{
+		if (_disposed.IsCancellationRequested)
+			return;
+		_disposed.Cancel();
+		_loadGate.Wait();
+		try
+		{
+			_engine?.Dispose();
+			_engine = null;
+		}
+		finally
+		{
+			_loadGate.Release();
+		}
+	}
+}
