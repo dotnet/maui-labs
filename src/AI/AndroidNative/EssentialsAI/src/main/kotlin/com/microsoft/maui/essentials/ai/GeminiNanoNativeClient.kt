@@ -47,6 +47,9 @@ internal fun modelConfiguration(modelId: String?): GenerationConfig {
     }.build()
 }
 
+// AICore's error for a model profile it doesn't offer on this device (not an ML Kit GenAiException.ErrorCode constant).
+internal const val AICORE_FEATURE_NOT_FOUND = 606
+
 fun checkStatus(
     modelId: String?,
     callback: NativeCheckStatusCallback,
@@ -60,15 +63,21 @@ fun checkStatus(
             val model = Generation.getClient(modelConfiguration(modelId))
             try {
                 ensureActive()
-                val featureStatus = model.checkStatus()
-                val features = if (featureStatus == FeatureStatus.AVAILABLE) model.getAvailableFeatures() else emptyList()
-                NativeModelStatus(
-                    featureStatus,
-                    Feature.THINKING_MODE in features,
-                    model.getBaseModelName(),
-                ).apply {
-                    toolCallingAvailable = Feature.FUNCTION_CALLING in features
-                    structuredOutputAvailable = Feature.STRUCTURED_OUTPUT in features
+                try {
+                    val featureStatus = model.checkStatus()
+                    val features = if (featureStatus == FeatureStatus.AVAILABLE) model.getAvailableFeatures() else emptyList()
+                    NativeModelStatus(
+                        featureStatus,
+                        Feature.THINKING_MODE in features,
+                        model.getBaseModelName(),
+                    ).apply {
+                        toolCallingAvailable = Feature.FUNCTION_CALLING in features
+                        structuredOutputAvailable = Feature.STRUCTURED_OUTPUT in features
+                    }
+                } catch (cause: GenAiException) {
+                    // AICore rejects a profile it doesn't offer (from checkStatus or the later feature and
+                    // model-name reads) instead of reporting it unavailable.
+                    unofferedProfileStatus(cause) ?: throw cause
                 }
             } finally {
                 model.close()
@@ -124,6 +133,9 @@ fun downloadModel(
     job.invokeOnCompletion { cause -> if (cause != null) fail(cause) }
     return NativeCancellation(job)
 }
+
+internal fun unofferedProfileStatus(cause: GenAiException): NativeModelStatus? =
+    if (cause.errorCode == AICORE_FEATURE_NOT_FOUND) NativeModelStatus(FeatureStatus.UNAVAILABLE, false, null) else null
 
 private fun toNativeError(exception: Throwable): NativeChatError = when (exception) {
     is GenAiException -> NativeChatError(

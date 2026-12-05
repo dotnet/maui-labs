@@ -688,6 +688,14 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   summaries or unneeded tool calls, gets its own hook
   (`ReasoningContentIsGuaranteed`, `AvoidsUnneededToolCalls`) so the remaining
   assertions still run.
+- Separate what the provider controls from what the model does with it. A
+  live assertion that an on-device model *follows* an input (for example a
+  System instruction after earlier turns) depends on the model version the OS
+  serves. Pair it with a model-free contract check that the input reaches the
+  native request: providers that can observe their native request override the
+  matching hook (`GetNativeSystemInstruction`), which adds the contract check
+  and makes `ModelQuality.Check` log the live observation instead of failing.
+  Without the hook, the live assertion remains a hard check.
 
 ### Model-free rejection and live inference
 

@@ -85,7 +85,7 @@ public sealed class GeminiNanoStructuredOutputTests(ITestOutputHelper output)
 		var calls = 0;
 		var options = new ChatOptions
 		{
-			ModelId = "gemini-nano-preview-fast",
+			ModelId = GeminiNanoTestProfiles.Select(ChatModelCapability.ToolCalling, ChatModelCapability.StructuredOutput),
 			Temperature = 0,
 			MaxOutputTokens = 32,
 			ResponseFormat = ChatResponseFormat.ForJsonSchema<Reply>(JsonSerializerOptions.Web),
