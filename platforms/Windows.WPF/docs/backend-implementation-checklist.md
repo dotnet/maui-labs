@@ -106,7 +106,7 @@
 | [x] **StackLayout** | ✅ | Legacy — routed through same `LayoutHandler` |
 | [x] **ScrollView** | ✅ | `ScrollViewHandler` — WPF `ScrollViewer` wrapping child content |
 | [x] **ContentView** | ✅ | `ContentViewHandler` — WPF `ContentControl` |
-| [x] **Border** | ✅ | `BorderHandler` — WPF `Border` with `CornerRadius`, `BorderBrush`, `BorderThickness` |
+| [x] **Border** | ✅ | `BorderHandler` — `MauiBorderView` (WPF `Border` subclass) draws background/stroke from `StrokeShape` behind the content (no extra layout inset) and clips content inside the stroke, like WinUI |
 | [x] **Frame** | ✅ | Registered as `BorderHandler` alias in `AddMauiControlsHandlers()`; `HasShadow` applies default `DropShadowEffect` |
 
 > **Key Concept:** MAUI's layout engine (StackLayout, Grid, FlexLayout, AbsoluteLayout) is entirely cross-platform. The `LayoutHandler` just needs to create a native container, add/remove children, and call `Measure`/`Arrange` using MAUI-computed bounds.
@@ -391,7 +391,7 @@ Every handler inherits these property mappings from `RemapForControls()` in `App
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| [x] **Border style mapping** | ✅ | `StrokeDashPattern`, `StrokeLineCap`, `StrokeLineJoin` mappers added to `BorderHandler` |
+| [x] **Border style mapping** | ✅ | `StrokeDashPattern`, `StrokeDashOffset`, `StrokeLineCap`, `StrokeLineJoin`, `StrokeMiterLimit` rendered by `MauiBorderView` |
 | [x] **View state mapping** | ✅ | `IsVisible`, `IsEnabled`, `Opacity` mapped in base `ViewMapper` |
 | [x] **Automation mapping** | ✅ | `AutomationId` → `AutomationProperties.SetAutomationId()`, Semantics → Name/HelpText |
 
