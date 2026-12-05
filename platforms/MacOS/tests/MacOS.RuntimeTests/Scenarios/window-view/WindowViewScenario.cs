@@ -369,7 +369,7 @@ sealed class WindowViewScenario : MauiRuntimeScenario
         return context.CaptureWindowBitmap(window, name);
     }
 
-    static void SetScene(Window window, Layout layout)
+    static void SetScene(Window window, Microsoft.Maui.Controls.Layout layout)
     {
         var page = (ContentPage)window.Page!;
         page.Content = layout;
