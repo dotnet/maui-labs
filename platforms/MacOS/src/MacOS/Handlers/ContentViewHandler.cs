@@ -83,13 +83,5 @@ public partial class ContentViewHandler : MacOSViewHandler<IContentView, MacOSCo
     }
 
     public static void MapBackground(ContentViewHandler handler, IContentView contentView)
-    {
-        if (handler.PlatformView.Layer == null)
-            return;
-
-        if (contentView.Background is Graphics.SolidPaint solidPaint && solidPaint.Color != null)
-            handler.PlatformView.Layer.BackgroundColor = solidPaint.Color.ToPlatformColor().CGColor;
-        else
-            handler.PlatformView.Layer.BackgroundColor = null;
-    }
+        => MacOSViewHandler<IContentView, MacOSContainerView>.MapBackground(handler, contentView);
 }

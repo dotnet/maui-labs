@@ -21,6 +21,7 @@ public static partial class AppHostBuilderExtensions
         this MauiAppBuilder builder)
         where TApp : class, IApplication
     {
+        MacOSViewMappings.Initialize();
         builder.UseMauiApp<TApp>();
         builder.SetupDefaults();
         return builder;

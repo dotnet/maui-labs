@@ -29,6 +29,25 @@ internal static class MacOSViewGeometry
         return Handlers.TryGetValue(view, out var reference) && reference.TryGetTarget(out handler);
     }
 
+    internal static bool IsRightToLeft(IView view) =>
+        view is IVisualElementController controller
+            ? controller.EffectiveFlowDirection.HasFlag(EffectiveFlowDirection.RightToLeft)
+            : view.FlowDirection == FlowDirection.RightToLeft;
+
+    internal static CGRect AdjustForFlowDirection(this NSView view, IView virtualView, CGRect frame)
+    {
+        if (view.Superview is { } parent &&
+            (virtualView as IElement)?.Parent is IView parentView &&
+            parentView is ILayout or IContentView or IBorderView &&
+            IsRightToLeft(parentView))
+        {
+            // MAUI's layout managers supply LTR frames even when the child explicitly requests LTR in an RTL parent.
+            frame.X = parent.Bounds.Width - frame.GetMaxX();
+        }
+
+        return frame;
+    }
+
     // Native layout owners supply logical rectangles, just like MAUI layout does.
     internal static void SetLayoutFrame(this NSView view, CGRect frame)
     {

@@ -172,6 +172,7 @@ public abstract class MacOSMauiApplication : NSApplicationDelegate, IPlatformApp
         windowHandler.SetVirtualView(virtualWindow);
 
         virtualWindow.Created();
+        windowHandler.StartReportingFrame();
         virtualWindow.Activated();
     }
 

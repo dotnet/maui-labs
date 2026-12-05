@@ -10,6 +10,12 @@ Dialog registration supports both the nested MAUI 10.0.41-10.0.60 subscription
 interface and the top-level interface in 10.0.70+. An unrecognized contract fails
 during registration instead of leaving alert, prompt, or action-sheet tasks pending.
 
+AppKit reports the native window frame after creation and on move and resize,
+with positions relative to the primary screen's top left. Layouts and content
+views support linear and radial backgrounds, measure content within size requests,
+and mirror child frames in right-to-left layouts. Frame-managed views support
+anchored 2D rotation and views use native AppKit shadows.
+
 > **Inspiration:** Originally based on the
 > [shinyorg/mauiplatforms](https://github.com/shinyorg/mauiplatforms) project. The Xamarin.Forms
 > [`Xamarin.Forms.Platform.MacOS`](https://github.com/xamarin/Xamarin.Forms/tree/5.0.0/Xamarin.Forms.ControlGallery.MacOS)

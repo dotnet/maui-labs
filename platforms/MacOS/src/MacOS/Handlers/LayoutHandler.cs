@@ -171,15 +171,7 @@ public partial class LayoutHandler : MacOSViewHandler<ILayout, MacOSContainerVie
         => handler.Clear();
 
     public static void MapBackground(LayoutHandler handler, ILayout layout)
-    {
-        if (handler.PlatformView.Layer == null)
-            return;
-
-        if (layout.Background is Graphics.SolidPaint solidPaint && solidPaint.Color != null)
-            handler.PlatformView.Layer.BackgroundColor = solidPaint.Color.ToPlatformColor().CGColor;
-        else
-            handler.PlatformView.Layer.BackgroundColor = null;
-    }
+        => MacOSViewHandler<ILayout, MacOSContainerView>.MapBackground(handler, layout);
 
     public static void MapClipsToBounds(LayoutHandler handler, ILayout layout)
     {

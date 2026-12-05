@@ -8,6 +8,8 @@ namespace Microsoft.Maui.Platforms.MacOS.Platform;
 
 public class MacOSContainerView : NSView
 {
+    bool _measuredByParent;
+
     public Func<double, double, Graphics.Size>? CrossPlatformMeasure { get; set; }
     public Func<Graphics.Rect, Graphics.Size>? CrossPlatformArrange { get; set; }
 
@@ -129,6 +131,7 @@ public class MacOSContainerView : NSView
         }
 
         var result = CrossPlatformMeasure(width, height);
+        _measuredByParent = true;
 
         if (ShouldApplySafeArea())
         {
@@ -164,8 +167,10 @@ public class MacOSContainerView : NSView
 
             // Measure pass must happen before arrange — MAUI's layout engine
             // requires IView.Measure() to be called (which sets DesiredSize) before
-            // IView.Arrange() can produce correct results.
-            CrossPlatformMeasure?.Invoke(measureWidth, measureHeight);
+            // IView.Arrange() can produce correct results. If the parent already measured,
+            // reuse that measurement instead of measuring again against the arranged bounds.
+            if (!_measuredByParent || !IsMeasuredBySuperView())
+                CrossPlatformMeasure?.Invoke(measureWidth, measureHeight);
 
             if (applySafeArea)
             {
@@ -188,6 +193,11 @@ public class MacOSContainerView : NSView
             Console.Error.WriteLine($"[MacOSContainerView.Layout] {ex}");
         }
     }
+
+    bool IsMeasuredBySuperView() => Superview is
+        MacOSContainerView { CrossPlatformMeasure: not null } or
+        BorderNSView { CrossPlatformMeasure: not null } or
+        FlippedDocumentView;
 
     public override CGSize IntrinsicContentSize => new CGSize(NSView.NoIntrinsicMetric, NSView.NoIntrinsicMetric);
 
