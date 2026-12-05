@@ -16,6 +16,8 @@ public partial class FrameHandler : MacOSViewHandler<IContentView, BorderNSView>
 {
     const float DefaultCornerRadius = 5;
 
+    bool? _hasBorder;
+
     public static readonly IPropertyMapper<IContentView, FrameHandler> Mapper =
         new PropertyMapper<IContentView, FrameHandler>(ViewMapper)
         {
@@ -49,7 +51,8 @@ public partial class FrameHandler : MacOSViewHandler<IContentView, BorderNSView>
         platformView.CrossPlatformMeasure = null;
         platformView.CrossPlatformArrange = null;
         platformView.AppearanceProvider = null;
-        platformView.BorderLayers.Clear(platformView);
+        platformView.BorderLayers.Clear(platformView.ContentHost);
+        _hasBorder = null;
         base.DisconnectHandler(platformView);
     }
 
@@ -121,11 +124,12 @@ public partial class FrameHandler : MacOSViewHandler<IContentView, BorderNSView>
         if (handler.PlatformView is null || handler.MauiContext is null)
             return;
 
-        foreach (var subview in handler.PlatformView.Subviews)
+        var host = handler.PlatformView.ContentHost;
+        foreach (var subview in host.Subviews)
             subview.RemoveFromSuperview();
 
         if (frame.PresentedContent is IView content)
-            handler.PlatformView.AddSubview(content.ToMacOSPlatform(handler.MauiContext));
+            host.AddSubview(content.ToMacOSPlatform(handler.MauiContext));
 
         handler.PlatformView.InvalidateIntrinsicContentSize();
         handler.PlatformView.NeedsLayout = true;
@@ -134,7 +138,20 @@ public partial class FrameHandler : MacOSViewHandler<IContentView, BorderNSView>
 
     public static void MapBackground(FrameHandler handler, IContentView frame) => handler.UpdateFrame();
 
-    public static void MapBorderColor(FrameHandler handler, IContentView frame) => handler.UpdateFrame();
+    public static void MapBorderColor(FrameHandler handler, IContentView frame)
+    {
+        // MAUI insets a Frame's content by 1 point only while it has a BorderColor, but doesn't measure it again.
+        var hasBorder = frame is Microsoft.Maui.Controls.Frame { BorderColor: not null };
+        if (handler._hasBorder is { } hadBorder && hadBorder != hasBorder)
+        {
+            frame.InvalidateMeasure();
+            if (handler.PlatformView is { } platformView)
+                platformView.NeedsLayout = true;
+        }
+
+        handler._hasBorder = hasBorder;
+        handler.UpdateFrame();
+    }
 
     public static void MapCornerRadius(FrameHandler handler, IContentView frame) => handler.UpdateFrame();
 

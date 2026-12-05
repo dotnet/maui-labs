@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using CoreGraphics;
 using System.Numerics;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -15,6 +16,11 @@ namespace Microsoft.Maui.Platforms.MacOS.Handlers;
 /// </summary>
 internal class ShapeNSView : MacOSGraphicsView
 {
+    /// <summary>Set for a drawing view added inside a custom platform view, which keeps receiving the clicks.</summary>
+    internal bool PassesHitsThrough { get; init; }
+
+    public override NSView? HitTest(CGPoint point) => PassesHitsThrough ? null : base.HitTest(point);
+
     public override bool AcceptsFirstResponder() => true;
 
     public override void MouseDown(NSEvent theEvent) => base.MouseDown(theEvent);
@@ -84,33 +90,74 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
         };
 
     readonly ShapeDrawable _drawable = new();
+    readonly ShapeViewDrawable _shapeDrawable;
     PointCollection? _subscribedPoints;
+    ShapeNSView? _drawingSubview;
 
     public ShapeViewHandler() : base(Mapper)
     {
+        _shapeDrawable = new(this);
     }
 
     protected override NSView CreatePlatformView()
     {
-        return new ShapeNSView { Drawable = new ShapeViewDrawable(this) };
+        return new ShapeNSView();
     }
 
     protected override void ConnectHandler(NSView platformView)
     {
         base.ConnectHandler(platformView);
+
+        // The shape is drawn here rather than in CreatePlatformView, so a subclass that creates its own graphics
+        // view still draws it, and one that creates any other view gets a drawing view inside it.
+        if (platformView is MacOSGraphicsView graphicsView)
+        {
+            if (graphicsView.Drawable is null or ShapeViewDrawable)
+                graphicsView.Drawable = _shapeDrawable;
+        }
+        else
+        {
+            _drawingSubview = new ShapeNSView
+            {
+                Drawable = _shapeDrawable,
+                PassesHitsThrough = true,
+                Frame = platformView.Bounds,
+                AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
+            };
+            platformView.AddSubview(_drawingSubview, NSWindowOrderingMode.Below, null);
+        }
+
         UpdatePointsSubscription();
     }
 
     protected override void DisconnectHandler(NSView platformView)
     {
         SubscribeToPoints(null);
+        if (platformView is MacOSGraphicsView { Drawable: ShapeViewDrawable } graphicsView)
+            graphicsView.Drawable = null;
+        if (_drawingSubview is { } drawingSubview)
+        {
+            drawingSubview.RemoveFromSuperview();
+            drawingSubview.Drawable = null;
+            _drawingSubview = null;
+        }
         base.DisconnectHandler(platformView);
+    }
+
+    public override void PlatformArrange(Graphics.Rect rect)
+    {
+        base.PlatformArrange(rect);
+        if (_drawingSubview is { } drawingSubview && (this as IViewHandler).PlatformView is NSView platformView &&
+            drawingSubview.Frame != platformView.Bounds)
+            drawingSubview.Frame = platformView.Bounds;
     }
 
     /// <summary>Redraws the shape.</summary>
     void Invalidate()
     {
-        if ((this as IViewHandler).PlatformView is MacOSGraphicsView view)
+        if (_drawingSubview is { } drawingSubview)
+            drawingSubview.Invalidate();
+        else if ((this as IViewHandler).PlatformView is MacOSGraphicsView { Drawable: ShapeViewDrawable } view)
             view.Invalidate();
     }
 
@@ -132,16 +179,13 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
     }
 
     /// <summary>
-    /// Like iOS: a shape fills with its Background when it has no Fill; only with both does the Background paint the
-    /// view behind the shape.
+    /// Like iOS: a shape fills with its Background when it has no Fill; with both, the Background paints the whole view
+    /// behind the shape. Either way it's drawn with the shape: a background layer (a gradient sublayer in particular)
+    /// would cover what the view draws.
     /// </summary>
     public static void MapBackground(ShapeViewHandler handler, IShapeView shapeView)
     {
-        if (shapeView.Background is not null && shapeView.Fill is not null)
-        {
-            MacOSViewHandler<IShapeView, NSView>.MapBackground(handler, shapeView);
-        }
-        else if (handler.PlatformView.Layer is { } layer)
+        if (handler.PlatformView.Layer is { } layer)
         {
             layer.BackgroundColor = null;
             foreach (var sublayer in layer.Sublayers?.Where(sublayer => sublayer.Name == "MauiGradientLayer").ToArray() ?? [])
@@ -186,6 +230,14 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
         {
             if ((handler as IViewHandler).VirtualView is not IShapeView shapeView)
                 return;
+
+            if (shapeView.Background is { } background && shapeView.Fill is not null)
+            {
+                canvas.SaveState();
+                canvas.SetFillPaint(background, dirtyRect);
+                canvas.FillRectangle(dirtyRect);
+                canvas.RestoreState();
+            }
 
             var drawable = handler._drawable;
             drawable.UpdateShapeView(shapeView);

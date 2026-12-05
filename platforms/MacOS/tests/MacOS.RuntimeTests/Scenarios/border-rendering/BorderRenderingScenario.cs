@@ -7,6 +7,7 @@ using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platforms.MacOS.Handlers;
 
 namespace MacOS.RuntimeTests.Scenarios.BorderRendering;
@@ -20,14 +21,16 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("border-rendering", 7, context => new BorderRenderingScenario().CreateDelegate(context),
-            ExpectedAssertions: 28));
+        ScenarioRegistry.Register(new("border-rendering", 15, context => new BorderRenderingScenario().CreateDelegate(context),
+            ExpectedAssertions: 45));
 }
 
 /// <summary>
-/// Border, Frame and shape rendering, checked on a WindowServer capture: a Border inside a .NET MAUI layout keeps its
+/// Border, Frame and shape rendering, checked on WindowServer captures: a Border inside a .NET MAUI layout keeps its
 /// parent's measure, paints gradient backgrounds and strokes inside its shape, casts a shadow that its shape doesn't
-/// clip while its content stays clipped, a Frame draws like iOS, and shapes honour Aspect and their bounds' origin.
+/// clip while its content stays clipped (whatever the content's own Clip and transforms), follows bounds-only changes,
+/// a Frame draws like iOS and re-insets its content when BorderColor comes and goes, and shapes honour Aspect, their
+/// bounds' origin, MAUI's stroke inset, a gradient Background behind the Fill, and custom platform views.
 /// </summary>
 sealed class BorderRenderingScenario : MauiRuntimeScenario
 {
@@ -55,6 +58,49 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
     MauiFrame _frame = null!;
     Border _ellipse = null!;
     MauiPath _path = null!;
+    Border _clippedChild = null!;
+    Border _translatedChild = null!;
+    BoxView _translatedContent = null!;
+    Border _boundsChanged = null!;
+    MauiFrame _toggleFrame = null!;
+    BoxView _toggleContent = null!;
+    Ellipse _backgroundShape = null!;
+    Ellipse _unstroked = null!;
+    PlainViewRectangle _plainViewShape = null!;
+    GraphicsViewRectangle _graphicsViewShape = null!;
+
+    /// <summary>A 60 x 40 rectangle.</summary>
+    abstract class FixedRectangle : Shape
+    {
+        public override PathF GetPath()
+        {
+            var path = new PathF();
+            path.AppendRectangle(0, 0, 60, 40);
+            return path;
+        }
+    }
+
+    /// <summary>A shape whose handler creates a plain NSView.</summary>
+    sealed class PlainViewRectangle : FixedRectangle;
+
+    /// <summary>A shape whose handler creates a graphics view without a drawable.</summary>
+    sealed class GraphicsViewRectangle : FixedRectangle;
+
+    sealed class PlainViewShapeHandler : ShapeViewHandler
+    {
+        protected override NSView CreatePlatformView() => new() { WantsLayer = true };
+    }
+
+    sealed class GraphicsViewShapeHandler : ShapeViewHandler
+    {
+        protected override NSView CreatePlatformView() => new MacOSGraphicsView();
+    }
+
+    public override void Configure(MauiAppBuilder builder) => builder.ConfigureMauiHandlers(handlers =>
+    {
+        handlers.AddHandler<PlainViewRectangle, PlainViewShapeHandler>();
+        handlers.AddHandler<GraphicsViewRectangle, GraphicsViewShapeHandler>();
+    });
 
     static NSView Native(IView view) =>
         view.Handler?.PlatformView as NSView
@@ -70,14 +116,21 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         var heights = _probe.HeightConstraints.ToArray();
         context.WriteJson("measure.json", new { heightConstraints = heights.Select(h => double.IsInfinity(h) ? "Infinity" : h.ToString("0.##")) });
         context.Assert(heights.Length > 0, "The Border's parent measured its content.", "border-rendering.measured");
-        if (heights.Any(double.IsFinite))
+
+        // The baseline restores three regressions together: the re-measure, a stroke centred on the edge (half of it
+        // clipped) and a Path that ignores its Aspect.
+        var remeasured = heights.Any(double.IsFinite);
+        var strokeClipped = !IsGreen(Sample(image, nativeWindow, _strokeInset, 6, 40));
+        var aspectIgnored = !IsBlue(Sample(image, nativeWindow, _path, 60, 30));
+        if (remeasured && strokeClipped && aspectIgnored)
         {
-            context.Assert(true, "Unfixed AppKit measures a Border's content again against the Border's arranged size.");
-            context.BaselineFailure("border-rendering.remeasured",
-                "BASELINE_BORDER_MEASURE: the Border measured its content again against its arranged size.");
+            context.Assert(true, "Unfixed AppKit re-measures the Border, clips half its stroke and ignores a Path's Aspect.");
+            context.BaselineFailure("border-rendering.baseline",
+                "BASELINE_BORDER: the Border measured its content again, clipped half its stroke, and the Path ignored its Aspect.");
             return;
         }
-        context.Assert(true, "The Border's native layout kept its parent's measure.", "border-rendering.remeasured");
+
+        context.Assert(!remeasured, "The Border's native layout kept its parent's measure.", "border-rendering.remeasured");
         context.Pass("parent-measure");
 
         // A gradient background, masked to the rounded shape.
@@ -131,6 +184,120 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         context.Assert(IsBlue(Sample(image, nativeWindow, _path, 60, 55)), "A Uniform Path fills the view's height.", "border-rendering.path-bottom");
         context.Assert(IsWhite(Sample(image, nativeWindow, _path, 10, 30)), "A Uniform Path keeps its aspect ratio, centred.", "border-rendering.path-aspect");
         context.Pass("shape-geometry");
+
+        // The clip lives on a stationary host: a child with its own (rectangular) Clip is still clipped to the
+        // border's rounded top-left corner, the clip isn't flipped, and a translated child is clipped where the
+        // border is rather than where the child moved.
+        context.Assert(IsWhite(Sample(image, nativeWindow, _clippedChild, 3, 3)), "A child with its own Clip is clipped to the rounded corner.", "border-rendering.child-clip-corner");
+        context.Assert(IsRed(Sample(image, nativeWindow, _clippedChild, 157, 3)), "The square top-right corner shows the child.", "border-rendering.child-clip-top-right");
+        context.Assert(IsRed(Sample(image, nativeWindow, _clippedChild, 3, 77)), "The square bottom-left corner shows the child.", "border-rendering.child-clip-bottom-left");
+        context.Pass("content-host-clip");
+
+        // A shape's gradient Background paints behind its Fill rather than over it.
+        var behind = Sample(image, nativeWindow, _backgroundShape, 2, 2);
+        context.Assert(IsBlue(Sample(image, nativeWindow, _backgroundShape, 60, 30)), "The Fill shows over a gradient Background.", "border-rendering.background-under-fill");
+        context.Assert(behind.R > 200 && behind.B < 80, $"The gradient Background paints the view behind the shape ({behind}).", "border-rendering.background-behind");
+        context.Pass("shape-background");
+
+        // MAUI 11 only insets a standalone shape for a stroke it draws; MAUI 10 always does.
+        var edge = Sample(image, nativeWindow, _unstroked, 2, 30);
+#if NET11_0_OR_GREATER
+        context.Assert(IsBlue(edge), $"An unstroked Ellipse fills its bounds on MAUI 11 ({edge}).", "border-rendering.unstroked-inset");
+#else
+        context.Assert(IsWhite(edge), $"An Ellipse is inset by its StrokeThickness on MAUI 10 ({edge}).", "border-rendering.unstroked-inset");
+#endif
+        context.Pass("standalone-inset");
+
+        // Handlers that create their own platform view still draw the shape.
+        context.Assert(IsGreen(Sample(image, nativeWindow, _plainViewShape, 30, 20)), "A plain NSView platform view draws the shape.", "border-rendering.custom-nsview");
+        context.Assert(IsGreen(Sample(image, nativeWindow, _graphicsViewShape, 30, 20)), "A graphics view without a drawable draws the shape.", "border-rendering.custom-graphics-view");
+        context.Pass("custom-platform-views");
+
+        // A bounds-only change (the frame stays) redraws the border for its new bounds: the logical size halves, so
+        // AppKit scales the bounds up to the unchanged frame, and the border must still fill exactly that frame.
+        var boundsView = Native(_boundsChanged);
+        var frameBefore = boundsView.Frame;
+        boundsView.Bounds = new CGRect(0, 0, frameBefore.Width / 2, frameBefore.Height / 2);
+        // Translating a child afterwards (as an animation does) moves it within the border's stationary clip.
+        _translatedContent.TranslationX = 30;
+        var rescaled = await CaptureAsync(context, nativeWindow, "bounds-changed.png");
+        var inside = SampleInParent(rescaled, nativeWindow, boundsView, frameBefore.Width - 10, frameBefore.Height / 2);
+        var outside = SampleInParent(rescaled, nativeWindow, boundsView, frameBefore.Width + 10, frameBefore.Height / 2);
+        var below = SampleInParent(rescaled, nativeWindow, boundsView, frameBefore.Width / 2, frameBefore.Height + 10);
+        var boundsState = new
+        {
+            frameBefore = frameBefore.ToString(),
+            frameAfter = boundsView.Frame.ToString(),
+            boundsAfter = boundsView.Bounds.ToString(),
+            inside = inside.ToString(),
+            outside = outside.ToString(),
+            below = below.ToString(),
+        };
+        context.WriteJson("bounds.json", boundsState);
+        context.Assert(IsBlue(inside), $"The border still fills its frame after a bounds-only change ({inside}).", "border-rendering.bounds-inside");
+        context.Assert(IsWhite(outside) && IsWhite(below), $"The border doesn't paint past its frame after a bounds-only change ({outside}, {below}).", "border-rendering.bounds-outside");
+        context.Pass("bounds-change");
+
+        context.Assert(IsWhite(Sample(rescaled, nativeWindow, _translatedChild, 15, 40)), "The translated child moved right.", "border-rendering.translated-moved");
+        context.Assert(IsRed(Sample(rescaled, nativeWindow, _translatedChild, 100, 40)), "The translated child shows inside the border.", "border-rendering.translated-inside");
+        context.Assert(IsWhite(Sample(rescaled, nativeWindow, _translatedChild, 157, 3)), "The translated child is clipped to the border's corner.", "border-rendering.translated-corner");
+        context.Assert(IsWhite(Sample(rescaled, nativeWindow, _translatedChild, 175, 40)), "The translated child is clipped at the border's edge.", "border-rendering.translated-edge");
+        context.Pass("translated-content");
+
+        // A Frame's content moves 1 point in when it gets a BorderColor.
+        var contentBefore = ContentOffset(_toggleContent, _toggleFrame);
+        _toggleFrame.BorderColor = Color.FromRgb(0, 160, 0);
+        await CaptureAsync(context, nativeWindow, "changed.png");
+        var contentAfter = ContentOffset(_toggleContent, _toggleFrame);
+        context.WriteJson("frame-toggle.json", new { contentBefore = contentBefore.ToString(), contentAfter = contentAfter.ToString() });
+        context.Assert(Math.Abs(contentBefore.X - 10) < 0.01, $"Without a BorderColor the Frame's content sits at its Padding ({contentBefore}).", "border-rendering.frame-toggle-before");
+        context.Assert(Math.Abs(contentAfter.X - 11) < 0.01, $"With a BorderColor the Frame's content moves 1 point in ({contentAfter}).", "border-rendering.frame-toggle-after");
+        context.Pass("frame-border-toggle");
+
+        // A click on the content reaches the Border's gesture recognizer through the content host.
+        var measuredView = Native(_measured);
+        await SendClickAsync(nativeWindow, measuredView.ConvertPointToView(new CGPoint(measuredView.Bounds.Width / 2, measuredView.Bounds.Height / 2), null), 1);
+        context.Assert(_measuredTaps == 1, $"A click on the content taps the Border ({_measuredTaps}).", "border-rendering.tap-content");
+        context.Pass("border-tap");
+    }
+
+    int _measuredTaps;
+
+    static async Task SendClickAsync(NSWindow window, CGPoint point, double time)
+    {
+        window.MakeKeyAndOrderFront(null);
+        NSApplication.SharedApplication.ActivateIgnoringOtherApps(true);
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var monitor = NSEvent.AddLocalMonitorForEventsMatchingMask(NSEventMask.LeftMouseUp, mouseEvent =>
+        {
+            dispatched.TrySetResult();
+            return mouseEvent;
+        });
+        try
+        {
+            using var downEvent = NSEvent.MouseEvent(NSEventType.LeftMouseDown, point, 0, time, window.WindowNumber, window.GraphicsContext, 1, 1, 1);
+            using var upEvent = NSEvent.MouseEvent(NSEventType.LeftMouseUp, point, 0, time + 0.05, window.WindowNumber, window.GraphicsContext, 2, 1, 0);
+            NSApplication.SharedApplication.PostEvent(downEvent, false);
+            NSApplication.SharedApplication.PostEvent(upEvent, false);
+            await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            NSEvent.RemoveMonitor(monitor);
+        }
+        await RuntimeTestContext.FlushMainQueueAsync();
+    }
+
+    static CGPoint ContentOffset(View content, View container) =>
+        Native(content).ConvertPointToView(CGPoint.Empty, Native(container));
+
+    // Samples a point given in the view's frame coordinates, so a change of its bounds doesn't move it.
+    static Rgb SampleInParent(RuntimeBitmap image, NSWindow window, NSView view, double x, double y)
+    {
+        var parent = view.Superview ?? throw new InvalidOperationException("The view has no superview.");
+        var frame = view.Frame;
+        var point = parent.ConvertPointToView(new CGPoint(frame.X + x, parent.IsFlipped ? frame.Y + y : frame.Bottom - y), null);
+        return SampleWindowPoint(image, window, point);
     }
 
     async Task<RuntimeBitmap> CaptureAsync(RuntimeTestContext context, NSWindow window, string name)
@@ -172,9 +339,11 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
     static Rgb Sample(RuntimeBitmap image, NSWindow window, IView view, double x, double y) =>
         Sample(image, window, Native(view), x, y);
 
-    static Rgb Sample(RuntimeBitmap image, NSWindow window, NSView view, double x, double y)
+    static Rgb Sample(RuntimeBitmap image, NSWindow window, NSView view, double x, double y) =>
+        SampleWindowPoint(image, window, view.ConvertPointToView(new CGPoint(x, y), null));
+
+    static Rgb SampleWindowPoint(RuntimeBitmap image, NSWindow window, CGPoint point)
     {
-        var point = view.ConvertPointToView(new CGPoint(x, y), null);
         var scaleX = image.Width / window.Frame.Width;
         var scaleY = image.Height / window.Frame.Height;
         var px = Math.Clamp((int)(point.X * scaleX), 0, image.Width - 1);
@@ -210,6 +379,9 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
             HorizontalOptions = LayoutOptions.Start,
             Content = _probe,
         };
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, _) => _measuredTaps++;
+        _measured.GestureRecognizers.Add(tap);
 
         _gradientBackground = CreateBorder();
         _gradientBackground.StrokeShape = new RoundRectangle { CornerRadius = 30 };
@@ -267,6 +439,77 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
             Data = (Geometry)new PathGeometryConverter().ConvertFromInvariantString("M0,0 L10,0 L10,10 L0,10 Z")!,
         };
 
+        _clippedChild = CreateBorder();
+        _clippedChild.StrokeShape = new RoundRectangle { CornerRadius = new CornerRadius(40, 0, 0, 0) };
+        _clippedChild.Content = new BoxView
+        {
+            Color = Colors.Red,
+            Clip = new RectangleGeometry { Rect = new Rect(0, 0, SampleWidth, SampleHeight) },
+        };
+
+        _translatedChild = CreateBorder();
+        _translatedChild.StrokeShape = new RoundRectangle { CornerRadius = 30 };
+        _translatedContent = new BoxView { Color = Colors.Red };
+        _translatedChild.Content = _translatedContent;
+
+        _boundsChanged = CreateBorder();
+        _boundsChanged.StrokeShape = new RoundRectangle { CornerRadius = 4 };
+        _boundsChanged.Background = Colors.Blue;
+
+        _toggleContent = new BoxView { Color = Colors.Red };
+#pragma warning disable CS0618
+        _toggleFrame = new MauiFrame
+        {
+            WidthRequest = SampleWidth,
+            HeightRequest = SampleHeight,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions = LayoutOptions.Start,
+            Padding = 10,
+            HasShadow = false,
+            BackgroundColor = Colors.White,
+            Content = _toggleContent,
+        };
+#pragma warning restore CS0618
+
+        _backgroundShape = new Ellipse
+        {
+            WidthRequest = 120,
+            HeightRequest = 60,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions = LayoutOptions.Start,
+            Fill = Colors.Blue,
+            Background = new LinearGradientBrush(
+                [new GradientStop(Colors.Red, 0), new GradientStop(Color.FromRgb(255, 0, 40), 1)], new Point(0, 0), new Point(0, 1)),
+        };
+
+        _unstroked = new Ellipse
+        {
+            WidthRequest = 120,
+            HeightRequest = 60,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions = LayoutOptions.Start,
+            Fill = Colors.Blue,
+            StrokeThickness = 10,
+        };
+
+        _plainViewShape = new PlainViewRectangle
+        {
+            WidthRequest = 60,
+            HeightRequest = 40,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions = LayoutOptions.Start,
+            Fill = Color.FromRgb(0, 160, 0),
+        };
+
+        _graphicsViewShape = new GraphicsViewRectangle
+        {
+            WidthRequest = 60,
+            HeightRequest = 40,
+            HorizontalOptions = LayoutOptions.End,
+            VerticalOptions = LayoutOptions.Start,
+            Fill = Color.FromRgb(0, 160, 0),
+        };
+
         static View Cell(View view, int row, int column)
         {
             Grid.SetRow(view, row);
@@ -281,24 +524,36 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
             Content = new Grid
             {
                 RowDefinitions = [new(120), new(120), new(120), new(120)],
-                ColumnDefinitions = [new(220), new(220)],
+                ColumnDefinitions = [new(200), new(200), new(200), new(200)],
                 Children =
                 {
                     Cell(new VerticalStackLayout { Children = { _measured } }, 0, 0),
                     Cell(_gradientBackground, 0, 1),
-                    Cell(_strokeInset, 1, 0),
-                    Cell(_gradientStroke, 1, 1),
-                    Cell(_shadowed, 2, 0),
-                    Cell(_frame, 2, 1),
-                    Cell(_ellipse, 3, 0),
-                    Cell(_path, 3, 1),
+                    Cell(_strokeInset, 0, 2),
+                    Cell(_gradientStroke, 0, 3),
+                    Cell(_shadowed, 1, 0),
+                    Cell(_frame, 1, 1),
+                    Cell(_ellipse, 1, 2),
+                    Cell(_path, 1, 3),
+                    Cell(_clippedChild, 2, 0),
+                    Cell(_translatedChild, 2, 1),
+                    Cell(_boundsChanged, 2, 2),
+                    Cell(_toggleFrame, 2, 3),
+                    Cell(_backgroundShape, 3, 0),
+                    Cell(_unstroked, 3, 1),
+                    Cell(new Grid
+                    {
+                        WidthRequest = SampleWidth,
+                        HorizontalOptions = LayoutOptions.Start,
+                        Children = { _plainViewShape, _graphicsViewShape },
+                    }, 3, 2),
                 },
             },
         })
         {
             Title = "AppKit border rendering regression",
-            Width = 480,
-            Height = 560,
+            Width = 800,
+            Height = 520,
         };
     }
 }

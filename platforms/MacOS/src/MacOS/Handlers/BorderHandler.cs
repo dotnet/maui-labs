@@ -9,19 +9,46 @@ namespace Microsoft.Maui.Platforms.MacOS.Handlers;
 
 public class BorderNSView : NSView
 {
+    readonly MacOSBorderContentView? _contentHost;
+    Func<double, double, Size>? _crossPlatformMeasure;
     bool _measuredByParent;
     bool _appearanceValid;
     CGRect _appearanceBounds;
 
-    public BorderNSView()
+    public BorderNSView() : this(isContentHost: false)
+    {
+    }
+
+    internal BorderNSView(bool isContentHost)
     {
         WantsLayer = true;
+        if (!isContentHost)
+        {
+            // The content lives in a host view filling the border, so the border's clip is stationary and separate
+            // from the content's own mask and transforms, while the border's own layer stays unmasked for its shadow.
+            _contentHost = new MacOSBorderContentView { Frame = Bounds };
+            AddSubview(_contentHost);
+        }
     }
 
     public override bool IsFlipped => true;
 
-    public Func<double, double, Size>? CrossPlatformMeasure { get; set; }
+    public Func<double, double, Size>? CrossPlatformMeasure
+    {
+        get => _crossPlatformMeasure;
+        set
+        {
+            _crossPlatformMeasure = value;
+            // The host reports the same .NET MAUI measure, so views inside it know a .NET MAUI parent measures them.
+            if (_contentHost is not null)
+                _contentHost.CrossPlatformMeasure = value;
+        }
+    }
+
     public Func<Rect, Size>? CrossPlatformArrange { get; set; }
+
+    /// <summary>The view the content is added to: a host filling the border, clipped to the border's shape.</summary>
+    internal NSView ContentHost => _contentHost ?? this;
 
     /// <summary>Supplies what the view draws for its current bounds.</summary>
     internal Func<MacOSBorderAppearance?>? AppearanceProvider { get; set; }
@@ -42,8 +69,12 @@ public class BorderNSView : NSView
     public override void Layout()
     {
         base.Layout();
+        if (_contentHost is null)
+            return;
 
         var bounds = Bounds;
+        if (_contentHost.Frame != bounds)
+            _contentHost.Frame = bounds;
         if (bounds.Width <= 0 || bounds.Height <= 0)
             return;
 
@@ -65,27 +96,57 @@ public class BorderNSView : NSView
         }
     }
 
+    // A bounds change with an unchanged frame (a scaled view's logical size) doesn't always lay the view out again.
+    public override void SetFrameSize(CGSize newSize)
+    {
+        base.SetFrameSize(newSize);
+        OnBoundsChanged();
+    }
+
+    public override void SetBoundsSize(CGSize newSize)
+    {
+        base.SetBoundsSize(newSize);
+        OnBoundsChanged();
+    }
+
+    public override CGRect Bounds
+    {
+        set
+        {
+            base.Bounds = value;
+            OnBoundsChanged();
+        }
+    }
+
+    void OnBoundsChanged()
+    {
+        if (_contentHost is null || Bounds == _appearanceBounds)
+            return;
+
+        _contentHost.Frame = Bounds;
+        NeedsLayout = true;
+        UpdateAppearance(force: false);
+    }
+
     public override void ViewDidChangeEffectiveAppearance()
     {
         base.ViewDidChangeEffectiveAppearance();
-        UpdateAppearance(force: true);
+        if (_contentHost is not null)
+            UpdateAppearance(force: true);
     }
 
-    /// <summary>
-    /// Redraws the background and stroke when they changed or the view was resized, and keeps the content clipped.
-    /// </summary>
+    /// <summary>Redraws the background, stroke and content clip when they changed or the view was resized.</summary>
     internal void UpdateAppearance(bool force)
     {
+        if (_contentHost is null)
+            return;
+
         var bounds = Bounds;
         if (force || !_appearanceValid || bounds != _appearanceBounds)
         {
-            BorderLayers.Update(this, AppearanceProvider?.Invoke());
+            BorderLayers.Update(this, _contentHost, AppearanceProvider?.Invoke());
             _appearanceValid = bounds.Width > 0 && bounds.Height > 0;
             _appearanceBounds = bounds;
-        }
-        else
-        {
-            BorderLayers.UpdateContentClip(this);
         }
     }
 
@@ -93,6 +154,24 @@ public class BorderNSView : NSView
         MacOSContainerView { CrossPlatformMeasure: not null } or
         BorderNSView { CrossPlatformMeasure: not null } or
         FlippedDocumentView;
+}
+
+/// <summary>
+/// Hosts a border's content, filling the border, clipped to its shape. It is a <see cref="BorderNSView"/> with the
+/// border's measure so the content still knows a .NET MAUI parent measured it; it neither measures nor draws, and
+/// leaves clicks outside the content to the border.
+/// </summary>
+internal sealed class MacOSBorderContentView : BorderNSView
+{
+    public MacOSBorderContentView() : base(isContentHost: true)
+    {
+    }
+
+    public override NSView? HitTest(CGPoint point)
+    {
+        var hit = base.HitTest(point);
+        return hit == this ? null : hit;
+    }
 }
 
 public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
@@ -138,7 +217,7 @@ public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
         platformView.CrossPlatformMeasure = null;
         platformView.CrossPlatformArrange = null;
         platformView.AppearanceProvider = null;
-        platformView.BorderLayers.Clear(platformView);
+        platformView.BorderLayers.Clear(platformView.ContentHost);
         base.DisconnectHandler(platformView);
     }
 
@@ -173,7 +252,7 @@ public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
 
         return new MacOSBorderAppearance
         {
-            Outline = shape is null ? null : MacOSShapePaths.PathForBounds(shape, rect),
+            Outline = shape is null ? null : MacOSShapePaths.PathForBounds(shape, rect, includeStroke: true),
             ContentClip = shape is null ? null : GetContentClip(shape, rect, thickness),
             Background = border.Background,
             Stroke = border.Stroke,
@@ -203,12 +282,12 @@ public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
                 Math.Max(0, (float)clipBounds.Width - t), Math.Max(0, (float)clipBounds.Height - t),
                 (float)Math.Max(0, radius.TopLeft - t), (float)Math.Max(0, radius.TopRight - t),
                 (float)Math.Max(0, radius.BottomLeft - t), (float)Math.Max(0, radius.BottomRight - t));
-            if (MacOSShapePaths.GetAspectTransform(shape, path, clipBounds) is { } transform)
+            if (MacOSShapePaths.GetAspectTransform(shape, path, clipBounds, includeStroke: true) is { } transform)
                 path.Transform(transform);
         }
         else
         {
-            path = MacOSShapePaths.PathForBounds(shape, clipBounds);
+            path = MacOSShapePaths.PathForBounds(shape, clipBounds, includeStroke: true);
         }
 
         path?.Transform(System.Numerics.Matrix3x2.CreateTranslation((float)(bounds.X + thickness), (float)(bounds.Y + thickness)));
@@ -226,13 +305,14 @@ public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
         if (handler.PlatformView is null || handler.MauiContext is null)
             return;
 
-        foreach (var subview in handler.PlatformView.Subviews)
+        var host = handler.PlatformView.ContentHost;
+        foreach (var subview in host.Subviews)
             subview.RemoveFromSuperview();
 
         if (border.PresentedContent is IView content)
         {
             var platformView = content.ToMacOSPlatform(handler.MauiContext);
-            handler.PlatformView.AddSubview(platformView);
+            host.AddSubview(platformView);
         }
 
         handler.PlatformView.InvalidateIntrinsicContentSize();

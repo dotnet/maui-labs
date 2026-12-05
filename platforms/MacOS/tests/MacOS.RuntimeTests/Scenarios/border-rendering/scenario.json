@@ -1,22 +1,46 @@
 {
   "name": "border-rendering",
-  "expectedCases": 7,
-  "expectedAssertions": 28,
+  "expectedCases": 15,
+  "expectedAssertions": 45,
   "evidence": [
     "borders.png",
     "measure.json",
     "capture-state.json",
     "assertions.txt"
   ],
+  "fixedEvidence": [
+    "bounds-changed.png",
+    "changed.png",
+    "bounds.json",
+    "frame-toggle.json"
+  ],
   "baseline": {
-    "source": "platforms/MacOS/src/MacOS/Handlers/BorderHandler.cs",
-    "replace": {
-      "old": "            if (!_measuredByParent || !IsMeasuredBySuperView())\n                CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);\n",
-      "new": "            CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);\n"
-    },
+    "overlays": [
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/BorderHandler.cs",
+        "replace": {
+          "old": "            if (!_measuredByParent || !IsMeasuredBySuperView())\n                CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);\n",
+          "new": "            CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);\n"
+        }
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Platform/MacOSBorderLayers.cs",
+        "replace": {
+          "old": "            LineWidth = (nfloat)(2 * thickness),\n",
+          "new": "            LineWidth = (nfloat)thickness,\n"
+        }
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/ShapeViewHandler.cs",
+        "replace": {
+          "old": "            drawable.UpdateRenderTransform(GetTransform(shapeView, dirtyRect));\n",
+          "new": "            drawable.UpdateRenderTransform(null);\n"
+        }
+      }
+    ],
     "exitCode": 42,
     "outcome": "regression",
-    "failureId": "border-rendering.remeasured",
-    "message": "BASELINE_BORDER_MEASURE: the Border measured its content again against its arranged size."
+    "failureId": "border-rendering.baseline",
+    "message": "BASELINE_BORDER: the Border measured its content again, clipped half its stroke, and the Path ignored its Aspect."
   }
 }

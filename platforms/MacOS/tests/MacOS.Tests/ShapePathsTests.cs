@@ -50,11 +50,27 @@ public class ShapePathsTests
     }
 
     [Fact]
-    public void PathForBounds_RoundRectangleIsInsetByHalfItsStroke()
+    public void PathForBounds_BorderOutlineIsInsetByHalfTheShapesStroke()
     {
-        var bounds = Bounds(new RoundRectangle { CornerRadius = 12, StrokeThickness = 4 }, new Rect(0, 0, 100, 50));
+        var shape = new RoundRectangle { CornerRadius = 12, StrokeThickness = 4 };
 
-        AssertBounds(new RectF(2, 2, 96, 46), bounds);
+        AssertBounds(new RectF(2, 2, 96, 46),
+            MacOSShapePaths.PathForBounds(shape, new Rect(0, 0, 100, 50), includeStroke: true)!.GetBoundsByFlattening(1));
+    }
+
+    [Fact]
+    public void PathForBounds_StandaloneShapeIsInsetForItsStrokeLikeMaui()
+    {
+        var stroked = new RoundRectangle { CornerRadius = 12, StrokeThickness = 4, Stroke = Colors.Black };
+        var unstroked = new RoundRectangle { CornerRadius = 12, StrokeThickness = 4 };
+
+        AssertBounds(new RectF(2, 2, 96, 46), Bounds(stroked, new Rect(0, 0, 100, 50)));
+#if NET11_0_OR_GREATER
+        // MAUI 11 only insets a standalone shape for a stroke it draws.
+        AssertBounds(new RectF(0, 0, 100, 50), Bounds(unstroked, new Rect(0, 0, 100, 50)));
+#else
+        AssertBounds(new RectF(2, 2, 96, 46), Bounds(unstroked, new Rect(0, 0, 100, 50)));
+#endif
     }
 
     [Fact]

@@ -80,11 +80,13 @@ assertions as `appkit-runtime-shell-sections-default`. See the
 
 `Border` draws like iOS: its background (solid or gradient) fills the stroke shape, the stroke
 (solid or gradient, dashed in multiples of `StrokeThickness`) lies inside the bounds, and the
-content is clipped inside the stroke. A `Shadow` uses `NSView.Shadow` and follows the shape; the
-border's own layer is never masked, so the shadow is not clipped. The obsolete `Frame` renders as
+content is clipped inside the stroke by a host view filling the border, independent of the content's own
+`Clip` and transforms. A `Shadow` uses `NSView.Shadow` and follows the shape; the border's own layer is
+never masked, so the shadow is not clipped. The obsolete `Frame` renders as
 on iOS (5-point default `CornerRadius`, 1-point `BorderColor`, `HasShadow`). Shapes draw with
-MAUI's `ShapeDrawable`, including gradient fills and strokes, `FillRule`, and `Aspect`, which MAUI
-only applies in its platform builds and the backend applies itself. The `border-rendering` native
+MAUI's `ShapeDrawable`, including gradient fills and strokes, `FillRule`, a `Background` behind the
+`Fill`, and `Aspect` and the stroke inset (MAUI 10 and 11 semantics), which MAUI only applies in its
+platform builds and the backend applies itself. The `border-rendering` native
 scenario covers these.
 
 ## Prerequisites
