@@ -51,6 +51,12 @@ foreach ($id in $PackageIds) {
         if ($groups.Count -eq 0) {
             throw "$id has no $framework dependency group."
         }
+        # Windows produces the full shipping package, including AppKit.
+        if ($ConsumerFramework -like 'net11.0-windows*' -and $framework -eq 'net11.0' -and
+            $id -in @('Microsoft.Maui.DevFlow.Agent', 'Microsoft.Maui.DevFlow.Blazor') -and
+            @($groups | Where-Object { $_.targetFramework -like 'net11.0-macos*' }).Count -eq 0) {
+            throw "$id has no net11.0-macos dependency group."
+        }
         foreach ($group in $groups) {
             $expected = if ($framework -eq 'net10.0') {
                 $net10Version
@@ -100,7 +106,8 @@ Microsoft.Maui.DevFlow.Agent.AgentServiceExtensions.AddMauiDevFlowAgent(builder)
         return builder.Build();
 '@
         Set-Content $program ($source.Replace($marker, $registration))
-        dotnet restore $project --configfile (Join-Path $repo 'NuGet.config') `
+        # Persistent build servers can lock the temporary packages on Windows.
+        dotnet restore $project --disable-build-servers --configfile (Join-Path $repo 'NuGet.config') `
             --packages (Join-Path $work 'packages') "-p:RestoreAdditionalProjectSources=$packageSource" `
             "-p:TargetFrameworks=$ConsumerFramework" -p:Configuration=Release -p:MauiVersion=11.0.0
         $assets = Get-Content (Join-Path $app 'obj/project.assets.json') -Raw | ConvertFrom-Json -AsHashtable
@@ -135,7 +142,7 @@ Microsoft.Maui.DevFlow.Agent.AgentServiceExtensions.AddMauiDevFlowAgent(builder)
                 }
             }
         }
-        dotnet build $project -c Release -f $ConsumerFramework --no-restore `
+        dotnet build $project -c Release -f $ConsumerFramework --no-restore --disable-build-servers `
             "-p:TargetFrameworks=$ConsumerFramework" -p:MauiVersion=11.0.0
         Write-Host "PASS: MAUI 11.0.0 $ConsumerFramework consumer built with the packaged Agent and Blazor."
     } finally {
