@@ -62,6 +62,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     bool _isUpdatingSelection;
     bool _isMeasuringItem;
     bool _relayoutScheduled;
+    int _disconnectGeneration;
 
     static readonly Action<VisualElement, bool>? s_setIsItemSelected = CreateIsItemSelectedSetter();
 
@@ -123,12 +124,14 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
     protected override void DisconnectHandler(NSScrollView platformView)
     {
+        _disconnectGeneration++;
+        _relayoutScheduled = false;
         UnsubscribeScroll();
         UnsubscribeCollection();
         SubscribeItemsLayout(null);
-        if (VirtualView is ItemsView itemsView)
+        if (((IElementHandler)this).VirtualView is ItemsView itemsView)
             itemsView.ScrollToRequested -= OnScrollToRequested;
-        if (VirtualView is SelectableItemsView selectable)
+        if (((IElementHandler)this).VirtualView is SelectableItemsView selectable)
             selectable.SelectionChanged -= OnVirtualSelectionChanged;
 
         ClearRealizedAndPooledViews();
@@ -144,7 +147,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
     void ClearRealizedAndPooledViews()
     {
-        var parent = VirtualView as Element;
+        var parent = ((IElementHandler)this).VirtualView as Element;
         foreach (var kvp in _visibleViews)
             DetachView(kvp.Value.mauiView, kvp.Value.platformView, parent, disconnectHandler: true);
         _visibleViews.Clear();
@@ -583,13 +586,19 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             return;
 
         _relayoutScheduled = true;
+        var generation = _disconnectGeneration;
         CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
         {
             _relayoutScheduled = false;
-            if (VirtualView == null || PlatformView == null || _isInLayout || _isReloading)
+            if (generation != _disconnectGeneration ||
+                ((IElementHandler)this).VirtualView is null ||
+                ((IElementHandler)this).PlatformView is not NSScrollView platformView ||
+                _isInLayout || _isReloading)
+            {
                 return;
+            }
 
-            var bounds = PlatformView.Bounds;
+            var bounds = platformView.Bounds;
             if (bounds.Width <= 0 || bounds.Height <= 0)
                 return;
 
@@ -990,7 +999,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         if (_emptyView != null)
         {
             _emptyView.RemoveFromSuperview();
-            if (_emptyMauiView is Element elem && VirtualView is Element parent && elem.Parent == parent)
+            if (_emptyMauiView is Element elem && ((IElementHandler)this).VirtualView is Element parent && elem.Parent == parent)
                 parent.RemoveLogicalChild(elem);
             _emptyMauiView?.Handler?.DisconnectHandler();
             _emptyView = null;

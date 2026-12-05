@@ -16,7 +16,7 @@ static class Registration
     public static void Register() =>
         ScenarioRegistry.Register(new("templates-collection", 4,
             context => new TemplatesCollectionScenario().CreateDelegate(context),
-            ExpectedAssertions: 24));
+            ExpectedAssertions: 27));
 }
 
 sealed class TemplatesCollectionScenario : MauiRuntimeScenario
@@ -37,8 +37,10 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
 
     RadioButton _nativeRb1 = null!;
     RadioButton _nativeRb2 = null!;
+    RadioButton _nativeOtherGroupRb = null!;
     RadioButton _templatedRb1 = null!;
     RadioButton _templatedRb2 = null!;
+    RadioButton _templatedOtherGroupRb = null!;
     RadioButton _implicitStyledRb = null!;
     RadioButton _viewContentRb = null!;
 
@@ -325,6 +327,21 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         evidence.Assert(viewContentOk,
             "RadioButton with View Content renders using RadioButton.DefaultTemplate inside NSButton.",
             "radio.view-content");
+
+        var otherTemplatedNs = (NSButton)_templatedOtherGroupRb.Handler!.PlatformView!;
+        var templatedCrossGroupOk = _templatedOtherGroupRb.IsChecked && AccessibilityIntValue(otherTemplatedNs) == 1;
+        evidence.Assert(templatedCrossGroupOk,
+            "Templated RadioButtons sharing a superview in a different GroupName keep IsChecked and AccessibilityValue.",
+            "radio.templated-cross-group");
+
+        await SendClickAsync((NSView)_nativeRb2.Handler!.PlatformView!, nativeWindow);
+        await SettleAsync();
+        var nativeOtherNs = (NSButton)_nativeOtherGroupRb.Handler!.PlatformView!;
+        var nativeCrossGroupOk = _nativeRb2.IsChecked && !_nativeRb1.IsChecked &&
+                                 _nativeOtherGroupRb.IsChecked && nativeOtherNs.State == NSCellStateValue.On;
+        evidence.Assert(nativeCrossGroupOk,
+            "Untemplated NSButton radios sharing a superview in a different GroupName keep native Checked state on click.",
+            "radio.native-cross-group");
         evidence.Pass("radio-button-templates");
 
         // === Case 2: IndicatorView IndicatorTemplate A -> B -> null + same-length ItemsSource rebind ===
@@ -353,6 +370,29 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         evidence.Assert(indUpdatedOk,
             "IndicatorView updates templated children when Position and ItemsSource/Count change.",
             "indicator.template-position-count");
+
+        var indicatorParent = (VerticalStackLayout)_indicatorView.Parent!;
+        indicatorParent.Remove(_indicatorView);
+        _indicatorView.Handler?.DisconnectHandler();
+        await SettleAsync();
+        indicatorParent.Add(_indicatorView);
+        await SettleAsync();
+        indicatorPlatform = _indicatorView.Handler?.PlatformView as NSView
+            ?? throw new InvalidOperationException("Reconnected IndicatorView has no PlatformView.");
+        _indicatorView.Position = 1;
+        await SettleAsync();
+        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Layout;
+        var reconnectedItem1 = indicatorLayout?.Children.Count == 5 ? indicatorLayout.Children[1] as VisualElement : null;
+        var reconnectedItem2 = indicatorLayout?.Children.Count == 5 ? indicatorLayout.Children[2] as VisualElement : null;
+        var reconnectPositionOk = reconnectedItem1?.WidthRequest == 24 &&
+                                  reconnectedItem1?.BackgroundColor == Colors.DodgerBlue &&
+                                  reconnectedItem2?.WidthRequest == 8 &&
+                                  reconnectedItem2?.BackgroundColor == Colors.Gray;
+        evidence.Assert(reconnectPositionOk,
+            "IndicatorView templated indicators continue restyling on Position changes after DisconnectHandler and reconnect.",
+            "indicator.reconnect-position");
+        _indicatorView.Position = 2;
+        await SettleAsync();
 
         var replacementItems = new[] { "X1", "X2", "X3", "X4", "X5" };
         _indicatorView.ItemsSource = replacementItems;
@@ -532,11 +572,13 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             "Template without Selected VSM background gets native selection tint when selected and restores template BackgroundColor when cleared.",
             "cv.plain-native-tint");
 
+        // Queue a deferred MeasureInvalidated relayout right before DisconnectHandler to ensure no crash.
+        plainAlpha.HeightRequest = 44;
         _plainCv.Handler?.DisconnectHandler();
         await SettleAsync();
         var logicalChildrenAfterDisconnect = ((IVisualTreeElement)_plainCv).GetVisualChildren().Count;
         evidence.Assert(logicalChildrenAfterDisconnect == 0,
-            "DisconnectHandler removes realized CollectionView children from the logical tree.",
+            "DisconnectHandler removes realized CollectionView children from the logical tree and safely ignores pending relayouts.",
             "cv.disconnect-cleanup");
         evidence.Pass("collection-view-selection-vsm");
 
@@ -548,8 +590,11 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             radioA11yRoleValue = a11yRoleAndValueOk,
             radioA11yPress = a11yPressOk && disabledPressBlocked,
             radioViewContent = viewContentOk,
+            radioTemplatedCrossGroup = templatedCrossGroupOk,
+            radioNativeCrossGroup = nativeCrossGroupOk,
             indicatorInit = indInitOk,
             indicatorUpdated = indUpdatedOk,
+            indicatorReconnectPosition = reconnectPositionOk,
             indicatorRebindSameLength = rebindSameLengthOk,
             indicatorTemplateAToB = templateBOk,
             indicatorNativeRestored = nativeDotsOk,
@@ -571,9 +616,11 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
 
         _nativeRb1 = new RadioButton { Content = "Native A", GroupName = "native", IsChecked = true };
         _nativeRb2 = new RadioButton { Content = "Native B", GroupName = "native" };
+        _nativeOtherGroupRb = new RadioButton { Content = "Other", GroupName = "nativeOther", IsChecked = true };
 
         _templatedRb1 = new RadioButton { Content = new Label { Text = "Card 1" }, GroupName = "cards", ControlTemplate = cardTemplate, IsChecked = true };
         _templatedRb2 = new RadioButton { Content = new Label { Text = "Card 2" }, GroupName = "cards", ControlTemplate = cardTemplate };
+        _templatedOtherGroupRb = new RadioButton { Content = new Label { Text = "Other" }, GroupName = "otherCards", ControlTemplate = cardTemplate, IsChecked = true };
 
         var implicitContainer = new HorizontalStackLayout { Spacing = 8 };
         var implicitStyle = new Style(typeof(RadioButton));
@@ -694,8 +741,8 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             Spacing = 8,
             Children =
             {
-                new HorizontalStackLayout { Spacing = 8, Children = { _nativeRb1, _nativeRb2 } },
-                new HorizontalStackLayout { Spacing = 8, Children = { _templatedRb1, _templatedRb2 } },
+                new HorizontalStackLayout { Spacing = 8, Children = { _nativeRb1, _nativeRb2, _nativeOtherGroupRb } },
+                new HorizontalStackLayout { Spacing = 8, Children = { _templatedRb1, _templatedRb2, _templatedOtherGroupRb } },
                 implicitContainer,
                 _viewContentRb,
                 _indicatorView,

@@ -55,8 +55,8 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 	protected override void ConnectHandler(NSView platformView)
 	{
 		base.ConnectHandler(platformView);
-		if (VirtualView != null)
-			SubscribeItemsSource(VirtualView.ItemsSource);
+		if (((IElementHandler)this).VirtualView is IndicatorView virtualView)
+			SubscribeItemsSource(virtualView.ItemsSource);
 	}
 
 	protected override void DisconnectHandler(NSView platformView)
@@ -65,8 +65,8 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 		foreach (var dot in _dots)
 			dot.RemoveFromSuperview();
 		_dots.Clear();
-		NeutralizeLayout(_templatedLayout);
 		_templatedView?.RemoveFromSuperview();
+		_templatedLayout?.Handler?.DisconnectHandler();
 		_templatedView = null;
 		_templatedLayout = null;
 		_lastTemplatedItemsSource = null;
@@ -115,13 +115,13 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 	void RebindTemplatedIndicators(bool force = false)
 	{
 		var layout = TemplatedLayout;
-		if (layout == null || VirtualView == null)
+		if (layout == null || ((IElementHandler)this).VirtualView is not IndicatorView virtualView)
 		{
 			_lastTemplatedItemsSource = null;
 			return;
 		}
 
-		var itemsSource = VirtualView.ItemsSource;
+		var itemsSource = virtualView.ItemsSource;
 		if (!force && ReferenceEquals(_lastTemplatedItemsSource, itemsSource))
 			return;
 
@@ -142,7 +142,7 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 		}
 	}
 
-	ILayout? TemplatedLayout => (VirtualView as ITemplatedIndicatorView)?.IndicatorsLayoutOverride;
+	ILayout? TemplatedLayout => (((IElementHandler)this).VirtualView as ITemplatedIndicatorView)?.IndicatorsLayoutOverride;
 
 	public override void PlatformArrange(Rect rect)
 	{
@@ -175,13 +175,13 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 	{
 		if (_container == null) return;
 
-		if (VirtualView == null)
+		if (((IElementHandler)this).VirtualView is not IndicatorView virtualView)
 		{
 			foreach (var dot in _dots)
 				dot.RemoveFromSuperview();
 			_dots.Clear();
-			NeutralizeLayout(_templatedLayout);
 			_templatedView?.RemoveFromSuperview();
+			_templatedLayout?.Handler?.DisconnectHandler();
 			_templatedView = null;
 			_templatedLayout = null;
 			_lastTemplatedItemsSource = null;
@@ -191,7 +191,12 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 		var layout = TemplatedLayout;
 		if (layout == null || !ReferenceEquals(layout, _templatedLayout))
 		{
-			NeutralizeLayout(_templatedLayout);
+			// Only remove/unsubscribe an outgoing layout that no longer belongs to IndicatorView.
+			if (_templatedLayout != null && !ReferenceEquals(_templatedLayout, virtualView.IndicatorLayout))
+				NeutralizeLayout(_templatedLayout);
+			else
+				_templatedLayout?.Handler?.DisconnectHandler();
+
 			_templatedView?.RemoveFromSuperview();
 			_templatedView = null;
 			_templatedLayout = null;
@@ -216,7 +221,7 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 			_container.NeedsLayout = true;
 			if (PlatformView.Bounds.Width > 0 && PlatformView.Bounds.Height > 0)
 				ArrangeTemplatedLayout(new Rect(0, 0, PlatformView.Bounds.Width, PlatformView.Bounds.Height), layout);
-			VirtualView.InvalidateMeasure();
+			virtualView.InvalidateMeasure();
 			return;
 		}
 
@@ -224,17 +229,17 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 			dot.RemoveFromSuperview();
 		_dots.Clear();
 
-		var count = VirtualView.Count;
-		var maxVisible = VirtualView.MaximumVisible > 0 ? VirtualView.MaximumVisible : int.MaxValue;
-		var visibleCount = (count <= 0 || (count == 1 && VirtualView.HideSingle))
+		var count = virtualView.Count;
+		var maxVisible = virtualView.MaximumVisible > 0 ? virtualView.MaximumVisible : int.MaxValue;
+		var visibleCount = (count <= 0 || (count == 1 && virtualView.HideSingle))
 			? 0
 			: Math.Min(count, maxVisible);
-		var position = VirtualView.Position;
+		var position = virtualView.Position;
 		var selectedIndex = visibleCount > 0 ? Math.Clamp(position, 0, visibleCount - 1) : -1;
-		var size = VirtualView.IndicatorSize > 0 ? VirtualView.IndicatorSize : 8;
-		var normalColor = VirtualView.IndicatorColor ?? Colors.LightGray;
-		var selectedColor = VirtualView.SelectedIndicatorColor ?? Colors.DarkGray;
-		var isSquare = VirtualView.IndicatorsShape == IndicatorShape.Square;
+		var size = virtualView.IndicatorSize > 0 ? virtualView.IndicatorSize : 8;
+		var normalColor = virtualView.IndicatorColor ?? Colors.LightGray;
+		var selectedColor = virtualView.SelectedIndicatorColor ?? Colors.DarkGray;
+		var isSquare = virtualView.IndicatorsShape == IndicatorShape.Square;
 
 		for (int i = 0; i < visibleCount; i++)
 		{
@@ -252,14 +257,15 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 
 		_container.InvalidateIntrinsicContentSize();
 		_container.NeedsLayout = true;
-		VirtualView.InvalidateMeasure();
+		virtualView.InvalidateMeasure();
 	}
 
 	void LayoutDots(Rect rect)
 	{
 		if (_dots.Count == 0) return;
 
-		var size = VirtualView?.IndicatorSize > 0 ? VirtualView.IndicatorSize : 8;
+		var virtualView = ((IElementHandler)this).VirtualView as IndicatorView;
+		var size = virtualView?.IndicatorSize > 0 ? virtualView.IndicatorSize : 8;
 		var spacing = size * 0.75;
 		var totalWidth = _dots.Count * size + (_dots.Count - 1) * spacing;
 		var startX = (rect.Width - totalWidth) / 2;
@@ -276,10 +282,11 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 		if (TemplatedLayout is { } layout)
 			return layout.Measure(widthConstraint, heightConstraint);
 
-		var size = VirtualView?.IndicatorSize > 0 ? VirtualView.IndicatorSize : 8;
-		var count = VirtualView?.Count ?? 0;
-		var maxVisible = VirtualView is { MaximumVisible: > 0 } ? VirtualView.MaximumVisible : int.MaxValue;
-		var visibleCount = (count <= 0 || (count == 1 && (VirtualView?.HideSingle ?? true)))
+		var virtualView = ((IElementHandler)this).VirtualView as IndicatorView;
+		var size = virtualView?.IndicatorSize > 0 ? virtualView.IndicatorSize : 8;
+		var count = virtualView?.Count ?? 0;
+		var maxVisible = virtualView is { MaximumVisible: > 0 } ? virtualView.MaximumVisible : int.MaxValue;
+		var visibleCount = (count <= 0 || (count == 1 && (virtualView?.HideSingle ?? true)))
 			? 0
 			: Math.Min(count, maxVisible);
 		var spacing = size * 0.75;

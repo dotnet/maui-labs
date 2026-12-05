@@ -1,7 +1,7 @@
 {
   "name": "templates-collection",
   "expectedCases": 4,
-  "expectedAssertions": 24,
+  "expectedAssertions": 27,
   "evidence": [
     "results.json",
     "assertions.txt"
@@ -21,7 +21,7 @@
       {
         "source": "platforms/MacOS/src/MacOS/Handlers/IndicatorViewHandler.cs",
         "replace": {
-          "old": "\tILayout? TemplatedLayout => (VirtualView as ITemplatedIndicatorView)?.IndicatorsLayoutOverride;",
+          "old": "\tILayout? TemplatedLayout => (((IElementHandler)this).VirtualView as ITemplatedIndicatorView)?.IndicatorsLayoutOverride;",
           "new": "\tILayout? TemplatedLayout => null;"
         }
       },
