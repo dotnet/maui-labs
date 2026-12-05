@@ -31,6 +31,7 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
     bool _updating;
     bool _rightToLeft;
     TextFlowDirectionObserver? _directionObserver;
+    IView? _directionView;
 
     public EntryHandler() : base(Mapper)
     {
@@ -52,8 +53,27 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         platformView.Changed += OnTextChanged;
         platformView.EditingEnded += OnEditingEnded;
         platformView.EditingBegan += OnEditingBegan;
+        ObserveDirection();
+    }
+
+    void ObserveDirection()
+    {
+        _directionView = VirtualView;
         _directionObserver = new(VirtualView, () => MapHorizontalTextAlignment(this, VirtualView));
         _directionObserver.Observe();
+    }
+
+    public override void SetVirtualView(IView view)
+    {
+        if (!ReferenceEquals(_directionView, view))
+        {
+            _directionObserver?.Dispose();
+            _directionObserver = null;
+            _directionView = null;
+        }
+        base.SetVirtualView(view);
+        if (_directionObserver is null)
+            ObserveDirection();
     }
 
     protected override void DisconnectHandler(NSTextField platformView)
@@ -63,6 +83,7 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         platformView.EditingBegan -= OnEditingBegan;
         _directionObserver?.Dispose();
         _directionObserver = null;
+        _directionView = null;
         base.DisconnectHandler(platformView);
     }
 
@@ -258,17 +279,19 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         if (entry is ITextStyle textStyle)
         {
             var text = handler.PlatformView.StringValue ?? string.Empty;
-            var attrStr = new NSAttributedString(text, new NSStringAttributes
+            var attributes = new NSStringAttributes
             {
                 Font = textStyle.Font.ToNSFont(),
                 ForegroundColor = textStyle.TextColor?.ToPlatformColor() ?? NSColor.ControlText,
-                KerningAdjustment = (float)textStyle.CharacterSpacing,
                 ParagraphStyle = new NSMutableParagraphStyle
                 {
                     Alignment = TextFlowDirection.Alignment(entry, entry.HorizontalTextAlignment),
                     BaseWritingDirection = NSWritingDirection.Natural,
                 },
-            });
+            };
+            if (textStyle.CharacterSpacing != 0)
+                attributes.KerningAdjustment = (float)textStyle.CharacterSpacing;
+            var attrStr = new NSAttributedString(text, attributes);
             handler.PlatformView.AttributedStringValue = attrStr;
         }
     }

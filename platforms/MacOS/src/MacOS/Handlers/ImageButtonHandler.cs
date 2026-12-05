@@ -119,13 +119,14 @@ public partial class ImageButtonHandler : MacOSViewHandler<IImageButton, NSButto
 
     public static void MapCornerRadius(ImageButtonHandler handler, IImageButton imageButton)
     {
-        if (imageButton is IButtonStroke stroke && stroke.CornerRadius >= 0)
+        if (imageButton is IButtonStroke stroke)
         {
+            var radius = Math.Max(0, stroke.CornerRadius);
             handler.PlatformView.WantsLayer = true;
-            handler.PlatformView.Layer!.CornerRadius = (nfloat)stroke.CornerRadius;
-            handler.PlatformView.Layer.MasksToBounds = true;
+            handler.PlatformView.Layer!.CornerRadius = (nfloat)radius;
+            MacOSViewShadow.SetBoundsClip(handler.PlatformView, radius > 0);
             if (handler.PlatformView is MauiNSButton button)
-                button._cornerRadius = stroke.CornerRadius;
+                button._cornerRadius = radius;
         }
     }
 

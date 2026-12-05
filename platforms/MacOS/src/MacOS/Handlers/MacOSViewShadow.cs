@@ -12,7 +12,7 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
     static readonly ConditionalWeakTable<NSView, MacOSViewShadow> States = new();
     const string BoundsMaskName = "MauiShadowBoundsClip";
     static readonly string[] PlacementKeys = ["superview", "window", "layer"];
-    static readonly string[] GeometryKeys = ["bounds", "position", "anchorPoint", "transform", "zPosition", "opacity", "hidden"];
+    static readonly string[] GeometryKeys = ["bounds", "position", "anchorPoint", "transform", "zPosition", "opacity", "hidden", "cornerRadius"];
     readonly NSView _view = view;
     ShadowObserver? _placementObserver;
     ShadowObserver? _geometryObserver;
@@ -226,12 +226,19 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
                 layer.Mask = new CAShapeLayer { Name = BoundsMaskName };
             using var rectangle = layer.Mask is not CAShapeLayer || layer.Mask.Name == BoundsMaskName
                 ? CGPath.FromRect(layer.Bounds) : null;
+            var radius = layer.Mask is CAShapeLayer { Name: BoundsMaskName }
+                ? (nfloat)Math.Min((double)layer.CornerRadius,
+                    Math.Min((double)layer.Bounds.Width, (double)layer.Bounds.Height) / 2)
+                : 0;
+            using var rounded = radius > 0 ? CGPath.FromRoundedRect(layer.Bounds, radius, radius) : null;
             if (layer.Mask is CAShapeLayer { Name: BoundsMaskName } boundsMask)
             {
                 boundsMask.Frame = layer.Bounds;
-                boundsMask.Path = rectangle;
+                boundsMask.Path = rounded ?? rectangle;
+                caster.ShadowPath = rounded ?? rectangle;
             }
-            caster.ShadowPath = (layer.Mask as CAShapeLayer)?.Path ?? rectangle;
+            else
+                caster.ShadowPath = (layer.Mask as CAShapeLayer)?.Path ?? rectangle;
         }
         finally
         {

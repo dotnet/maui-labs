@@ -271,13 +271,15 @@ public partial class ButtonHandler : MacOSViewHandler<IButton, NSButton>
             var field = handler.PlatformView;
             field.Font = textStyle.Font.ToNSFont();
             field.ContentTintColor = textStyle.TextColor?.ToPlatformColor();
-            field.AttributedTitle = new NSAttributedString(text.Text ?? string.Empty, new NSStringAttributes
+            var attributes = new NSStringAttributes
             {
                 Font = field.Font,
                 ForegroundColor = textStyle.TextColor?.ToPlatformColor() ?? NSColor.ControlText,
-                KerningAdjustment = (float)textStyle.CharacterSpacing,
                 ParagraphStyle = new NSMutableParagraphStyle { Alignment = NSTextAlignment.Center },
-            });
+            };
+            if (textStyle.CharacterSpacing != 0)
+                attributes.KerningAdjustment = (float)textStyle.CharacterSpacing;
+            field.AttributedTitle = new NSAttributedString(text.Text ?? string.Empty, attributes);
             field.NeedsDisplay = true;
             field.InvalidateIntrinsicContentSize();
         }
