@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using AppKit;
 using CoreGraphics;
+using Foundation;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -15,7 +16,7 @@ static class Registration
     public static void Register() =>
         ScenarioRegistry.Register(new("templates-collection", 4,
             context => new TemplatesCollectionScenario().CreateDelegate(context),
-            ExpectedAssertions: 16));
+            ExpectedAssertions: 24));
 }
 
 sealed class TemplatesCollectionScenario : MauiRuntimeScenario
@@ -43,17 +44,21 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
 
     IndicatorView _indicatorView = null!;
     ObservableCollection<string> _indicatorItems = null!;
+    DataTemplate _indicatorTemplateB = null!;
 
     CollectionView _headerFooterCv = null!;
     Label _headerViewLabel = null!;
     Label? _footerTemplateLabel;
+    Border? _hfRowRoot;
 
     CollectionView _vsmSingleCv = null!;
     CollectionView _vsmMultipleCv = null!;
     CollectionView _plainCv = null!;
+    CollectionView _equalItemsCv = null!;
     readonly Dictionary<string, Border> _vsmSingleRoots = new();
     readonly Dictionary<string, Border> _vsmMultipleRoots = new();
     readonly Dictionary<string, Border> _plainRoots = new();
+    readonly List<Border> _equalItemRoots = new();
 
     static ControlTemplate CreateCardRadioTemplate() => new(() =>
     {
@@ -85,14 +90,14 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         return border;
     });
 
-    static DataTemplate CreateVsmItemTemplate(Dictionary<string, Border> roots) => new(() =>
+    static DataTemplate CreateVsmItemTemplate(Dictionary<string, Border>? roots, List<Border>? orderedRoots = null) => new(() =>
     {
         var label = new Label { VerticalOptions = LayoutOptions.Center, Margin = new Thickness(8, 0) };
         label.SetBinding(Label.TextProperty, ".");
 
         var border = new Border
         {
-            HeightRequest = 32,
+            HeightRequest = 30,
             StrokeThickness = 0,
             BackgroundColor = VsmNormalColor,
             Content = label,
@@ -103,15 +108,24 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         normalState.Setters.Add(new Setter { Property = VisualElement.BackgroundColorProperty, Value = VsmNormalColor });
         var selectedState = new VisualState { Name = VisualStateManager.CommonStates.Selected };
         selectedState.Setters.Add(new Setter { Property = VisualElement.BackgroundColorProperty, Value = VsmSelectedColor });
+        var disabledState = new VisualState { Name = VisualStateManager.CommonStates.Disabled };
+        disabledState.Setters.Add(new Setter { Property = VisualElement.BackgroundColorProperty, Value = Colors.DarkGray });
         group.States.Add(normalState);
         group.States.Add(selectedState);
+        group.States.Add(disabledState);
         VisualStateManager.SetVisualStateGroups(border, new VisualStateGroupList { group });
 
-        border.BindingContextChanged += (_, _) =>
+        if (roots != null)
         {
-            if (border.BindingContext is string key)
-                roots[key] = border;
-        };
+            border.BindingContextChanged += (_, _) =>
+            {
+                if (border.BindingContext is string key)
+                    roots[key] = border;
+            };
+        }
+
+        if (orderedRoots != null && !orderedRoots.Contains(border))
+            orderedRoots.Add(border);
 
         return border;
     });
@@ -123,7 +137,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
 
         var border = new Border
         {
-            HeightRequest = 32,
+            HeightRequest = 30,
             StrokeThickness = 0,
             BackgroundColor = Colors.Teal,
             Content = label,
@@ -166,6 +180,9 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         return !ColorsMatch(bg, expected);
     }
 
+    static int AccessibilityIntValue(NSView view) =>
+        view.AccessibilityValue is NSNumber num ? num.Int32Value : -1;
+
     protected override void Prepare(RuntimeTestContext context)
     {
         NSApplication.SharedApplication.ActivationPolicy = NSApplicationActivationPolicy.Regular;
@@ -190,7 +207,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
 
         try
         {
-            var t = Foundation.NSProcessInfo.ProcessInfo.SystemUptime;
+            var t = NSProcessInfo.ProcessInfo.SystemUptime;
 #pragma warning disable CA1422
             using var downEvent = NSEvent.MouseEvent(
                 NSEventType.LeftMouseDown, point, 0, t, window.WindowNumber, window.GraphicsContext,
@@ -215,10 +232,10 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         var nativeWindow = (_nativeRb1.Handler?.PlatformView as NSView)?.Window
             ?? throw new InvalidOperationException("Window is not attached to AppKit.");
 
-        var templatedPlatform = _templatedRb1.Handler?.PlatformView as NSView;
-        var templatedOk = templatedPlatform is not NSButton && templatedPlatform?.Subviews.Length > 0;
-        var implicitTemplatedOk = _implicitStyledRb.Handler?.PlatformView is not NSButton &&
-                                  (_implicitStyledRb.Handler?.PlatformView as NSView)?.Subviews.Length > 0;
+        var templatedButton = _templatedRb1.Handler?.PlatformView as NSButton;
+        var templatedOk = templatedButton != null && templatedButton.Transparent && templatedButton.Subviews.Length > 0;
+        var implicitTemplatedOk = _implicitStyledRb.Handler?.PlatformView is NSButton { Transparent: true } implicitBtn &&
+                                  implicitBtn.Subviews.Length > 0;
 
         var indicatorPlatform = _indicatorView.Handler?.PlatformView as NSView
             ?? throw new InvalidOperationException("IndicatorView has no PlatformView.");
@@ -227,10 +244,13 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
                                    indicatorPlatform.Subviews.Length == 1 &&
                                    indicatorLayout.Children.Count == 4;
 
+        var headerFooterBaselineOk = _headerViewLabel.Text == "Initial Header" &&
+                                     _footerTemplateLabel?.Text == "Initial Footer";
+
         var betaRoot = _vsmSingleRoots.GetValueOrDefault("Beta");
         var vsmInitialOk = betaRoot != null && betaRoot.BackgroundColor == VsmSelectedColor;
 
-        if (!templatedOk || !implicitTemplatedOk || !indicatorTemplatedOk || !vsmInitialOk)
+        if (!templatedOk || !implicitTemplatedOk || !indicatorTemplatedOk || !headerFooterBaselineOk || !vsmInitialOk)
         {
             evidence.WriteJson("results.json", new
             {
@@ -238,22 +258,24 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
                 templatedOk,
                 implicitTemplatedOk,
                 indicatorTemplatedOk,
+                headerFooterBaselineOk,
                 vsmInitialOk,
-                templatedPlatformType = templatedPlatform?.GetType().Name,
+                headerText = _headerViewLabel.Text,
+                footerText = _footerTemplateLabel?.Text,
                 indicatorSubviewCount = indicatorPlatform.Subviews.Length,
                 betaBackground = betaRoot?.BackgroundColor?.ToHex(),
             });
-            evidence.Assert(!templatedOk && !indicatorTemplatedOk && !vsmInitialOk,
-                "Baseline reproduces pre-fix templated RadioButton, IndicatorTemplate, and CollectionView VSM regressions.",
+            evidence.Assert(!templatedOk && !indicatorTemplatedOk && !headerFooterBaselineOk && !vsmInitialOk,
+                "Baseline reproduces pre-fix templated RadioButton, IndicatorTemplate, Header/Footer BindingContext, and CollectionView VSM regressions.",
                 "templates-collection.baseline-regression");
             evidence.BaselineFailure("templates-collection.baseline-regression",
-                "BASELINE_TEMPLATES_COLLECTION: templated RadioButton, IndicatorTemplate, or CollectionView VSM selection failed.");
+                "BASELINE_TEMPLATES_COLLECTION: templated RadioButton, IndicatorTemplate, Header/Footer BindingContext, or CollectionView VSM selection failed.");
             return;
         }
 
-        // === Case 1: RadioButton ControlTemplate, Content, GroupName, VSM ===
-        var nativeOk = _nativeRb1.Handler?.PlatformView is NSButton { State: NSCellStateValue.On } &&
-                       _nativeRb2.Handler?.PlatformView is NSButton { State: NSCellStateValue.Off };
+        // === Case 1: RadioButton ControlTemplate, Content, GroupName, VSM, NSButton Accessibility ===
+        var nativeOk = _nativeRb1.Handler?.PlatformView is NSButton { Transparent: false, State: NSCellStateValue.On } &&
+                       _nativeRb2.Handler?.PlatformView is NSButton { Transparent: false, State: NSCellStateValue.Off };
         evidence.Assert(nativeOk, "Untemplated RadioButton keeps native NSButton radio with Checked/Off state.", "radio.native");
 
         var rb1Root = (_templatedRb1 as IContentView).PresentedContent as Border;
@@ -262,7 +284,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
                                 rb1Root?.BackgroundColor == TemplateCheckedColor &&
                                 rb2Root?.BackgroundColor == TemplateUncheckedColor;
         evidence.Assert(initialTemplateOk,
-            "Templated RadioButton (explicit ControlTemplate and implicit Style) renders template root with initial Checked/Unchecked VSM states.",
+            "Templated RadioButton keeps NSButton PlatformView, renders explicit and implicit ControlTemplates, and sets Checked/Unchecked VSM states.",
             "radio.templated-initial");
 
         await SendClickAsync((NSView)_templatedRb2.Handler!.PlatformView!, nativeWindow);
@@ -274,15 +296,38 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             "Clicking a templated RadioButton updates IsChecked, GroupName siblings, and Checked/Unchecked visual states.",
             "radio.templated-click-group");
 
-        var viewContentOk = _viewContentRb.Handler?.PlatformView is not NSButton &&
+        var rb1Ns = (NSButton)_templatedRb1.Handler!.PlatformView!;
+        var rb2Ns = (NSButton)_templatedRb2.Handler!.PlatformView!;
+        var a11yRoleAndValueOk = rb1Ns.AccessibilityRole == NSAccessibilityRoles.RadioButtonRole &&
+                                 rb2Ns.AccessibilityRole == NSAccessibilityRoles.RadioButtonRole &&
+                                 AccessibilityIntValue(rb2Ns) == 1 &&
+                                 AccessibilityIntValue(rb1Ns) == 0;
+        evidence.Assert(a11yRoleAndValueOk,
+            "Templated RadioButton exposes RadioButton accessibility role and live AccessibilityValue from IsChecked.",
+            "radio.accessibility-role-value");
+
+        var pressAccepted = rb1Ns.AccessibilityPerformPress();
+        await SettleAsync();
+        var a11yPressOk = pressAccepted && _templatedRb1.IsChecked && !_templatedRb2.IsChecked &&
+                          AccessibilityIntValue(rb1Ns) == 1 && AccessibilityIntValue(rb2Ns) == 0;
+        _templatedRb2.IsEnabled = false;
+        await SettleAsync();
+        var disabledPressBlocked = !rb2Ns.AccessibilityPerformPress() && !_templatedRb2.IsChecked;
+        _templatedRb2.IsEnabled = true;
+        await SettleAsync();
+        evidence.Assert(a11yPressOk && disabledPressBlocked,
+            "Templated RadioButton AccessibilityPerformPress toggles IsChecked when enabled and ignores disabled buttons.",
+            "radio.accessibility-press");
+
+        var viewContentOk = _viewContentRb.Handler?.PlatformView is NSButton { Transparent: true } &&
                             _viewContentRb.ControlTemplate != null &&
                             (_viewContentRb as IContentView).PresentedContent != null;
         evidence.Assert(viewContentOk,
-            "RadioButton with View Content renders using RadioButton.DefaultTemplate instead of collapsing to string title.",
+            "RadioButton with View Content renders using RadioButton.DefaultTemplate inside NSButton.",
             "radio.view-content");
         evidence.Pass("radio-button-templates");
 
-        // === Case 2: IndicatorView IndicatorTemplate + clearing + Position/Count ===
+        // === Case 2: IndicatorView IndicatorTemplate A -> B -> null + same-length ItemsSource rebind ===
         var firstChild = indicatorLayout!.Children[0] as VisualElement;
         var secondChild = indicatorLayout.Children[1] as VisualElement;
         var indInitOk = indicatorTemplatedOk &&
@@ -309,14 +354,35 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             "IndicatorView updates templated children when Position and ItemsSource/Count change.",
             "indicator.template-position-count");
 
+        var replacementItems = new[] { "X1", "X2", "X3", "X4", "X5" };
+        _indicatorView.ItemsSource = replacementItems;
+        await SettleAsync();
+        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Layout;
+        var reboundContexts = indicatorLayout?.Children.OfType<BindableObject>().Select(c => c.BindingContext as string).ToArray();
+        var rebindSameLengthOk = reboundContexts != null && reboundContexts.SequenceEqual(replacementItems);
+        evidence.Assert(rebindSameLengthOk,
+            "Replacing IndicatorView.ItemsSource with a different same-length list rebinds templated indicator BindingContexts.",
+            "indicator.template-rebind-same-length");
+
+        // Template A -> B -> null
+        _indicatorView.IndicatorTemplate = _indicatorTemplateB;
+        await SettleAsync();
+        indicatorLayout = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride as Layout;
+        var templateBOk = indicatorLayout?.Children.Count == 5 &&
+                          (indicatorLayout.Children[0] as VisualElement)?.HeightRequest == 14;
+        evidence.Assert(templateBOk,
+            "Replacing IndicatorTemplate A with B swaps the hosted indicator layout immediately.",
+            "indicator.template-a-to-b");
+
         _indicatorView.IndicatorTemplate = null;
         await SettleAsync();
-        var nativeDotsOk = (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride == null &&
+        var nativeDotsOk = _indicatorView.IndicatorTemplate == null &&
+                           (_indicatorView as ITemplatedIndicatorView).IndicatorsLayoutOverride == null &&
                            indicatorPlatform.Subviews.Length == 5 &&
                            ColorsMatch(indicatorPlatform.Subviews[2].Layer?.BackgroundColor, Colors.DodgerBlue) &&
                            ColorsMatch(indicatorPlatform.Subviews[0].Layer?.BackgroundColor, Colors.Gray);
         evidence.Assert(nativeDotsOk,
-            "Clearing IndicatorTemplate back to null removes the templated layout and restores native indicator dots.",
+            "Clearing IndicatorTemplate after A -> B -> null removes the templated layout and restores native indicator dots.",
             "indicator.template-cleared");
 
         _indicatorView.Position = 4;
@@ -328,7 +394,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             "indicator.native-position-after-clear");
         evidence.Pass("indicator-view-template");
 
-        // === Case 3: CollectionView Header & Footer BindingContext ===
+        // === Case 3: CollectionView Header & Footer BindingContext + dynamic size relayout ===
         var initialHfOk = _headerViewLabel.Text == "Initial Header" &&
                           _footerTemplateLabel?.Text == "Initial Footer";
         evidence.Assert(initialHfOk,
@@ -342,6 +408,18 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         evidence.Assert(updatedHfOk,
             "CollectionView Header view and FooterTemplate update when CollectionView BindingContext changes.",
             "cv.header-footer-updated");
+
+        var rowYBefore = (_hfRowRoot?.Handler?.PlatformView as NSView)?.Frame.Y ?? -1;
+        var headerHeightBefore = (_headerViewLabel.Handler?.PlatformView as NSView)?.Frame.Height ?? 0;
+        _headerViewLabel.HeightRequest = 56;
+        await SettleAsync();
+        var headerHeightAfter = (_headerViewLabel.Handler?.PlatformView as NSView)?.Frame.Height ?? 0;
+        var rowYAfter = (_hfRowRoot?.Handler?.PlatformView as NSView)?.Frame.Y ?? -1;
+        var dynamicMeasureOk = headerHeightAfter > headerHeightBefore + 15 &&
+                               rowYBefore >= 0 && rowYAfter > rowYBefore + 15;
+        evidence.Assert(dynamicMeasureOk,
+            "Dynamic MeasureInvalidated on a realized CollectionView header remeasures it and shifts adjacent rows.",
+            "cv.dynamic-measure-invalidated");
 
         _headerFooterCv.HeaderTemplate = new DataTemplate(() =>
         {
@@ -359,7 +437,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             "cv.header-template-explicit");
         evidence.Pass("collection-view-header-footer-binding");
 
-        // === Case 4: CollectionView Selection VSM + native tint suppression ===
+        // === Case 4: CollectionView Selection VSM, fixed-size SelectedItems, equal items, disable/re-enable, disconnect ===
         var alphaRoot = _vsmSingleRoots["Alpha"];
         evidence.Assert(betaRoot!.BackgroundColor == VsmSelectedColor &&
                         !LayerHasNonExpectedTint(betaRoot, VsmSelectedColor),
@@ -385,25 +463,61 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             "Re-clicking an already selected item preserves the template's Selected background without native tint override.",
             "cv.vsm-single-reclick");
 
+        alphaRoot.IsEnabled = false;
+        await SettleAsync();
+        var disabledColorOk = alphaRoot.BackgroundColor == Colors.DarkGray;
+        alphaRoot.IsEnabled = true;
+        await SettleAsync();
+        var reenabledSelectedOk = disabledColorOk && alphaRoot.BackgroundColor == VsmSelectedColor;
+        evidence.Assert(reenabledSelectedOk,
+            "Disabling and re-enabling a selected CollectionView item returns it to Selected VSM state.",
+            "cv.vsm-disable-reenable");
+
+        int multiChangedCount = 0;
+        _vsmMultipleCv.SelectionChanged += (_, _) => multiChangedCount++;
+        _vsmMultipleCv.SelectedItems = new object[] { "Beta" };
+        await SettleAsync();
+        multiChangedCount = 0;
+
         var mAlpha = _vsmMultipleRoots["Alpha"];
-        var mGamma = _vsmMultipleRoots["Gamma"];
+        var mBeta = _vsmMultipleRoots["Beta"];
         await SendClickAsync((NSView)mAlpha.Handler!.PlatformView!, nativeWindow);
         await SettleAsync();
-        await SendClickAsync((NSView)mGamma.Handler!.PlatformView!, nativeWindow);
-        await SettleAsync();
-        var multiSelectOk = _vsmMultipleCv.SelectedItems.Contains("Alpha") &&
-                            _vsmMultipleCv.SelectedItems.Contains("Gamma") &&
+        var afterFixedAdd = multiChangedCount == 1 &&
+                            _vsmMultipleCv.SelectedItems.Contains("Alpha") &&
+                            _vsmMultipleCv.SelectedItems.Contains("Beta") &&
                             mAlpha.BackgroundColor == VsmSelectedColor &&
-                            mGamma.BackgroundColor == VsmSelectedColor;
+                            mBeta.BackgroundColor == VsmSelectedColor;
         await SendClickAsync((NSView)mAlpha.Handler!.PlatformView!, nativeWindow);
         await SettleAsync();
-        var multiDeselectOk = !_vsmMultipleCv.SelectedItems.Contains("Alpha") &&
-                              _vsmMultipleCv.SelectedItems.Contains("Gamma") &&
-                              mAlpha.BackgroundColor == VsmNormalColor &&
-                              mGamma.BackgroundColor == VsmSelectedColor;
-        evidence.Assert(multiSelectOk && multiDeselectOk,
-            "Multiple-mode clicks toggle Selected and Normal VSM states across selected items.",
-            "cv.vsm-multiple");
+        var afterFixedRemove = multiChangedCount == 2 &&
+                               !_vsmMultipleCv.SelectedItems.Contains("Alpha") &&
+                               _vsmMultipleCv.SelectedItems.Contains("Beta") &&
+                               mAlpha.BackgroundColor == VsmNormalColor &&
+                               mBeta.BackgroundColor == VsmSelectedColor;
+        evidence.Assert(afterFixedAdd && afterFixedRemove,
+            "Multiple-mode clicks normalize fixed-size SelectedItems arrays without throwing and raise one SelectionChanged per click.",
+            "cv.vsm-multiple-fixed-array");
+
+        var eq0 = _equalItemRoots[0];
+        var eq1 = _equalItemRoots[1];
+        await SendClickAsync((NSView)eq1.Handler!.PlatformView!, nativeWindow);
+        await SettleAsync();
+        var equalSingleOk = eq1.BackgroundColor == VsmSelectedColor && eq0.BackgroundColor == VsmNormalColor;
+        _equalItemsCv.SelectionMode = SelectionMode.Multiple;
+        await SettleAsync();
+        await SendClickAsync((NSView)eq1.Handler!.PlatformView!, nativeWindow);
+        await SettleAsync();
+        var equalMultiFirstOk = eq1.BackgroundColor == VsmSelectedColor && eq0.BackgroundColor == VsmNormalColor;
+        await SendClickAsync((NSView)eq0.Handler!.PlatformView!, nativeWindow);
+        await SettleAsync();
+        var equalMultiBothOk = eq0.BackgroundColor == VsmSelectedColor && eq1.BackgroundColor == VsmSelectedColor;
+        await SendClickAsync((NSView)eq0.Handler!.PlatformView!, nativeWindow);
+        await SettleAsync();
+        var equalMultiDeselectOk = eq0.BackgroundColor == VsmNormalColor && eq1.BackgroundColor == VsmSelectedColor;
+        evidence.Assert(equalSingleOk && equalMultiFirstOk && equalMultiBothOk && equalMultiDeselectOk,
+            "Clicking equal items in Single and Multiple selection tracks the exact clicked row index.",
+            "cv.vsm-equal-items");
 
         var plainAlpha = _plainRoots["Alpha"];
         await SendClickAsync((NSView)plainAlpha.Handler!.PlatformView!, nativeWindow);
@@ -417,6 +531,13 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         evidence.Assert(plainSelectedHasTint && plainRestoredColor,
             "Template without Selected VSM background gets native selection tint when selected and restores template BackgroundColor when cleared.",
             "cv.plain-native-tint");
+
+        _plainCv.Handler?.DisconnectHandler();
+        await SettleAsync();
+        var logicalChildrenAfterDisconnect = ((IVisualTreeElement)_plainCv).GetVisualChildren().Count;
+        evidence.Assert(logicalChildrenAfterDisconnect == 0,
+            "DisconnectHandler removes realized CollectionView children from the logical tree.",
+            "cv.disconnect-cleanup");
         evidence.Pass("collection-view-selection-vsm");
 
         evidence.WriteJson("results.json", new
@@ -424,14 +545,22 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             radioNative = nativeOk,
             radioTemplatedInitial = initialTemplateOk,
             radioTemplatedClicked = clickedTemplateOk,
+            radioA11yRoleValue = a11yRoleAndValueOk,
+            radioA11yPress = a11yPressOk && disabledPressBlocked,
             radioViewContent = viewContentOk,
             indicatorInit = indInitOk,
             indicatorUpdated = indUpdatedOk,
+            indicatorRebindSameLength = rebindSameLengthOk,
+            indicatorTemplateAToB = templateBOk,
             indicatorNativeRestored = nativeDotsOk,
             headerFooterUpdated = updatedHfOk,
+            dynamicMeasure = dynamicMeasureOk,
             vsmSingleReclick = reclickOk,
-            vsmMultiple = multiSelectOk && multiDeselectOk,
+            vsmDisableReenable = reenabledSelectedOk,
+            vsmMultipleFixedArray = afterFixedAdd && afterFixedRemove,
+            vsmEqualItems = equalSingleOk && equalMultiFirstOk && equalMultiBothOk && equalMultiDeselectOk,
             plainTint = plainSelectedHasTint && plainRestoredColor,
+            disconnectCleaned = logicalChildrenAfterDisconnect == 0,
         });
         evidence.Capture(nativeWindow, "final.png");
     }
@@ -460,7 +589,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             Content = new HorizontalStackLayout { Spacing = 4, Children = { new Label { Text = "ViewContent" } } }
         };
 
-        var indicatorTemplate = new DataTemplate(() =>
+        var indicatorTemplateA = new DataTemplate(() =>
         {
             var dot = new Border
             {
@@ -478,6 +607,14 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             return dot;
         });
 
+        _indicatorTemplateB = new DataTemplate(() => new Border
+        {
+            WidthRequest = 14,
+            HeightRequest = 14,
+            Margin = new Thickness(2, 0),
+            StrokeThickness = 0,
+        });
+
         _indicatorItems = new ObservableCollection<string> { "A", "B", "C", "D" };
         _indicatorView = new IndicatorView
         {
@@ -485,7 +622,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             Position = 0,
             IndicatorColor = Colors.Gray,
             SelectedIndicatorColor = Colors.DodgerBlue,
-            IndicatorTemplate = indicatorTemplate,
+            IndicatorTemplate = indicatorTemplateA,
             HorizontalOptions = LayoutOptions.Start,
         };
 
@@ -493,7 +630,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         _headerViewLabel.SetBinding(Label.TextProperty, nameof(HeaderFooterVm.HeaderText));
         _headerFooterCv = new CollectionView
         {
-            HeightRequest = 100,
+            HeightRequest = 120,
             BindingContext = new HeaderFooterVm("Initial Header", "Initial Footer"),
             ItemsSource = new[] { "Row 1" },
             Header = _headerViewLabel,
@@ -504,12 +641,16 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
                 _footerTemplateLabel = l;
                 return l;
             }),
-            ItemTemplate = new DataTemplate(() => new Label { Text = "Item" }),
+            ItemTemplate = new DataTemplate(() =>
+            {
+                _hfRowRoot = new Border { Content = new Label { Text = "Item" } };
+                return _hfRowRoot;
+            }),
         };
 
         _vsmSingleCv = new CollectionView
         {
-            HeightRequest = 100,
+            HeightRequest = 96,
             SelectionMode = SelectionMode.Single,
             ItemsSource = new ObservableCollection<string> { "Alpha", "Beta", "Gamma" },
             SelectedItem = "Beta",
@@ -518,15 +659,23 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
 
         _vsmMultipleCv = new CollectionView
         {
-            HeightRequest = 100,
+            HeightRequest = 96,
             SelectionMode = SelectionMode.Multiple,
             ItemsSource = new ObservableCollection<string> { "Alpha", "Beta", "Gamma" },
             ItemTemplate = CreateVsmItemTemplate(_vsmMultipleRoots),
         };
 
+        _equalItemsCv = new CollectionView
+        {
+            HeightRequest = 64,
+            SelectionMode = SelectionMode.Single,
+            ItemsSource = new ObservableCollection<string> { "Untitled", "Untitled" },
+            ItemTemplate = CreateVsmItemTemplate(null, _equalItemRoots),
+        };
+
         _plainCv = new CollectionView
         {
-            HeightRequest = 44,
+            HeightRequest = 36,
             SelectionMode = SelectionMode.Single,
             ItemsSource = new ObservableCollection<string> { "Alpha" },
             ItemTemplate = CreatePlainItemTemplate(_plainRoots),
@@ -554,7 +703,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         }, 0, 0);
 
         rootGrid.Add(_headerFooterCv, 1, 0);
-        rootGrid.Add(_vsmSingleCv, 0, 1);
+        rootGrid.Add(new VerticalStackLayout { Spacing = 8, Children = { _vsmSingleCv, _equalItemsCv } }, 0, 1);
         rootGrid.Add(new VerticalStackLayout { Spacing = 8, Children = { _vsmMultipleCv, _plainCv } }, 1, 1);
 
         return new(new ContentPage

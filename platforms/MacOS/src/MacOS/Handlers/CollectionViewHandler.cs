@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using CoreGraphics;
 using Microsoft.Maui.Controls;
@@ -51,12 +52,29 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     // Virtualization state
     readonly List<ItemInfo> _flatItems = new();
     readonly Dictionary<int, (IView mauiView, NSView platformView)> _visibleViews = new();
+    readonly Dictionary<VisualElement, int> _realizedIndices = new();
     readonly Dictionary<DataTemplate, Queue<IView>> _recyclePool = new();
     nfloat _estimatedItemHeight = 44;
     bool _positionsCalculated;
     readonly HashSet<int> _selectedIndices = new();
     readonly ConditionalWeakTable<VisualElement, StrongBox<bool>> _shownSelected = new();
+    int? _lastUserSelectedIndex;
     bool _isUpdatingSelection;
+    bool _isMeasuringItem;
+    bool _relayoutScheduled;
+
+    static readonly Action<VisualElement, bool>? s_setIsItemSelected = CreateIsItemSelectedSetter();
+
+    static Action<VisualElement, bool>? CreateIsItemSelectedSetter()
+    {
+        var prop = typeof(VisualElement).GetProperty(
+            "IsItemSelected",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        var setter = prop?.GetSetMethod(nonPublic: true);
+        return setter != null
+            ? (Action<VisualElement, bool>)Delegate.CreateDelegate(typeof(Action<VisualElement, bool>), setter)
+            : null;
+    }
 
     // Header/Footer/EmptyView
     NSView? _emptyView;
@@ -112,7 +130,60 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             itemsView.ScrollToRequested -= OnScrollToRequested;
         if (VirtualView is SelectableItemsView selectable)
             selectable.SelectionChanged -= OnVirtualSelectionChanged;
+
+        ClearRealizedAndPooledViews();
+        RemoveEmptyView();
+        _flatItems.Clear();
+        _selectedIndices.Clear();
+        _lastUserSelectedIndex = null;
+        _positionsCalculated = false;
+        _remainingThresholdFired = false;
+
         base.DisconnectHandler(platformView);
+    }
+
+    void ClearRealizedAndPooledViews()
+    {
+        var parent = VirtualView as Element;
+        foreach (var kvp in _visibleViews)
+            DetachView(kvp.Value.mauiView, kvp.Value.platformView, parent, disconnectHandler: true);
+        _visibleViews.Clear();
+        _realizedIndices.Clear();
+
+        foreach (var pool in _recyclePool.Values)
+        {
+            while (pool.Count > 0)
+            {
+                var pooled = pool.Dequeue();
+                if (pooled is VisualElement ve)
+                {
+                    ve.MeasureInvalidated -= OnItemMeasureInvalidated;
+                    ve.PropertyChanged -= OnItemPropertyChanged;
+                    _shownSelected.Remove(ve);
+                }
+                if (pooled is Element elem && parent != null && elem.Parent == parent)
+                    parent.RemoveLogicalChild(elem);
+                pooled.Handler?.DisconnectHandler();
+            }
+        }
+        _recyclePool.Clear();
+    }
+
+    void DetachView(IView mauiView, NSView platformView, Element? parent, bool disconnectHandler)
+    {
+        if (mauiView is VisualElement ve)
+        {
+            ve.MeasureInvalidated -= OnItemMeasureInvalidated;
+            ve.PropertyChanged -= OnItemPropertyChanged;
+            _realizedIndices.Remove(ve);
+        }
+
+        platformView.RemoveFromSuperview();
+        if (mauiView is Element elem && parent != null && elem.Parent == parent)
+            parent.RemoveLogicalChild(elem);
+
+        if (disconnectHandler)
+            mauiView.Handler?.DisconnectHandler();
     }
 
     void OnVirtualSelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -391,9 +462,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         foreach (var idx in toRemove)
         {
             var (mauiView, platformView) = _visibleViews[idx];
-            platformView.RemoveFromSuperview();
-            if (mauiView is Element elem && VirtualView is Element parent && elem.Parent == parent)
-                parent.RemoveLogicalChild(elem);
+            DetachView(mauiView, platformView, VirtualView as Element, disconnectHandler: false);
             RecycleView(idx, mauiView);
             _visibleViews.Remove(idx);
         }
@@ -423,6 +492,17 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                 _visibleViews[idx] = (mauiView, platformView);
                 if (mauiView is Element elem && VirtualView is Element parent && elem.Parent != parent)
                     parent.AddLogicalChild(elem);
+                if (mauiView is VisualElement ve)
+                {
+                    _realizedIndices[ve] = idx;
+                    ve.MeasureInvalidated -= OnItemMeasureInvalidated;
+                    ve.MeasureInvalidated += OnItemMeasureInvalidated;
+                    if (s_setIsItemSelected == null)
+                    {
+                        ve.PropertyChanged -= OnItemPropertyChanged;
+                        ve.PropertyChanged += OnItemPropertyChanged;
+                    }
+                }
                 if (!info.IsGroupHeader && !info.IsGroupFooter && !info.IsHeader && !info.IsFooter)
                     UpdateSelectionVisual(idx, _selectedIndices.Contains(idx));
             }
@@ -440,9 +520,18 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                     : containerHeight;
                 if (availableHeight < 20)
                     availableHeight = 20;
-                var measuredSize = isHorizontal
-                    ? MeasureItemWidth(platformView, availableHeight)
-                    : MeasureItemHeight(platformView, availableWidth);
+                nfloat measuredSize;
+                _isMeasuringItem = true;
+                try
+                {
+                    measuredSize = isHorizontal
+                        ? MeasureItemWidth(platformView, availableHeight)
+                        : MeasureItemHeight(platformView, availableWidth);
+                }
+                finally
+                {
+                    _isMeasuringItem = false;
+                }
 
                 if (Math.Abs(measuredSize - info.Size) > 1)
                 {
@@ -457,7 +546,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             }
 
             PositionItem(platformView, info, idx, isHorizontal, span, containerWidth, containerHeight,
-                (nfloat)GetItemSpacing(layout), (nfloat)GetLineSpacing(layout));
+                itemSpacing, lineSpacing);
         }
 
         // If any measurements changed, recalculate positions and reposition all visible items,
@@ -466,14 +555,71 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         {
             var rect = new Rect(0, 0, PlatformView.Bounds.Width, PlatformView.Bounds.Height);
             CalculatePositions(rect);
+            var updatedWidth = (nfloat)_itemsContainer.Frame.Width;
+            var updatedHeight = (nfloat)_itemsContainer.Frame.Height;
             foreach (var kvp in _visibleViews)
             {
                 PositionItem(kvp.Value.platformView, _flatItems[kvp.Key], kvp.Key,
-                    isHorizontal, span, containerWidth, containerHeight,
+                    isHorizontal, span, updatedWidth, updatedHeight,
                     itemSpacing, lineSpacing);
             }
             // Items shrank — more items may now fit in the viewport; re-run once
             UpdateVisibleItems(viewportOverride);
+        }
+    }
+
+    void OnItemMeasureInvalidated(object? sender, EventArgs e)
+    {
+        if (_isInLayout || _isReloading || _isMeasuringItem || sender is not VisualElement ve)
+            return;
+
+        if (!_realizedIndices.TryGetValue(ve, out var idx) || idx < 0 || idx >= _flatItems.Count)
+            return;
+
+        _flatItems[idx].Measured = false;
+        _positionsCalculated = false;
+
+        if (_relayoutScheduled)
+            return;
+
+        _relayoutScheduled = true;
+        CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
+        {
+            _relayoutScheduled = false;
+            if (VirtualView == null || PlatformView == null || _isInLayout || _isReloading)
+                return;
+
+            var bounds = PlatformView.Bounds;
+            if (bounds.Width <= 0 || bounds.Height <= 0)
+                return;
+
+            _isInLayout = true;
+            try
+            {
+                var rect = new Rect(0, 0, bounds.Width, bounds.Height);
+                CalculatePositions(rect);
+                UpdateVisibleItems(rect);
+            }
+            finally
+            {
+                _isInLayout = false;
+            }
+        });
+    }
+
+    void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != VisualElement.IsEnabledProperty.PropertyName ||
+            sender is not VisualElement ve ||
+            !_realizedIndices.TryGetValue(ve, out var idx))
+        {
+            return;
+        }
+
+        if (_selectedIndices.Contains(idx))
+        {
+            _shownSelected.Remove(ve);
+            UpdateSelectionVisual(idx, true);
         }
     }
 
@@ -561,6 +707,12 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
     void RecycleView(int index, IView mauiView)
     {
+        if (mauiView is VisualElement ve)
+        {
+            s_setIsItemSelected?.Invoke(ve, false);
+            _shownSelected.Remove(ve);
+        }
+
         if (index < 0 || index >= _flatItems.Count)
             return;
 
@@ -577,6 +729,8 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         // Keep a reasonable pool size
         if (pool.Count < 20)
             pool.Enqueue(mauiView);
+        else
+            mauiView.Handler?.DisconnectHandler();
     }
 
     #endregion
@@ -641,6 +795,13 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
     static nfloat MeasureItemHeight(NSView subview, nfloat width)
     {
+        if (MacOSViewGeometry.TryGetHandler(subview, out var handler))
+        {
+            var desired = handler.GetDesiredSize((double)width, double.PositiveInfinity);
+            if (desired.Height > 0 && desired.Height < 10000)
+                return (nfloat)desired.Height;
+        }
+
         var fittingSize = subview switch
         {
             MacOSContainerView container => container.SizeThatFits(new CGSize(width, nfloat.MaxValue)),
@@ -654,6 +815,13 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
     static nfloat MeasureItemWidth(NSView subview, nfloat height)
     {
+        if (MacOSViewGeometry.TryGetHandler(subview, out var handler))
+        {
+            var desired = handler.GetDesiredSize(double.PositiveInfinity, (double)height);
+            if (desired.Width > 0 && desired.Width < 10000)
+                return (nfloat)desired.Width;
+        }
+
         var fittingSize = subview switch
         {
             MacOSContainerView container => container.SizeThatFits(new CGSize(nfloat.MaxValue, height)),
@@ -822,8 +990,9 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         if (_emptyView != null)
         {
             _emptyView.RemoveFromSuperview();
-            if (_emptyMauiView is Element elem && VirtualView is Element parent)
+            if (_emptyMauiView is Element elem && VirtualView is Element parent && elem.Parent == parent)
                 parent.RemoveLogicalChild(elem);
+            _emptyMauiView?.Handler?.DisconnectHandler();
             _emptyView = null;
             _emptyMauiView = null;
         }
@@ -853,63 +1022,6 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
     void UpdateHeaderFooter()
         => ReloadItems();
-
-    static ItemInfo? CreateHeaderFooterItemInfo(object? content, DataTemplate? template, bool isHeader, nfloat estimatedSize)
-    {
-        if (template != null)
-        {
-            return new ItemInfo
-            {
-                DataItem = content,
-                Template = template,
-                IsHeader = isHeader,
-                IsFooter = !isHeader,
-                InheritCollectionBindingContext = content is null,
-                Size = estimatedSize,
-            };
-        }
-
-        if (content is View view)
-        {
-            return new ItemInfo
-            {
-                DataItem = view,
-                DirectView = view,
-                IsHeader = isHeader,
-                IsFooter = !isHeader,
-                InheritCollectionBindingContext = true,
-                Size = estimatedSize,
-            };
-        }
-
-        if (content is string text)
-        {
-            return new ItemInfo
-            {
-                DataItem = text,
-                Template = new DataTemplate(() => new Label { Text = text, FontAttributes = FontAttributes.Bold, Margin = new Thickness(8) }),
-                IsHeader = isHeader,
-                IsFooter = !isHeader,
-                InheritCollectionBindingContext = true,
-                Size = estimatedSize,
-            };
-        }
-
-        if (content != null)
-        {
-            return new ItemInfo
-            {
-                DataItem = content,
-                Template = new DataTemplate(() => new Label { Text = content.ToString(), Margin = new Thickness(8) }),
-                IsHeader = isHeader,
-                IsFooter = !isHeader,
-                InheritCollectionBindingContext = true,
-                Size = estimatedSize,
-            };
-        }
-
-        return null;
-    }
 
     #endregion
 
@@ -1075,17 +1187,10 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
         UnsubscribeCollection();
 
-        // Clear all visible views
-        foreach (var kvp in _visibleViews)
-        {
-            kvp.Value.platformView.RemoveFromSuperview();
-            if (kvp.Value.mauiView is Element elem && VirtualView is Element parent && elem.Parent == parent)
-                parent.RemoveLogicalChild(elem);
-        }
-        _visibleViews.Clear();
-        _recyclePool.Clear();
+        ClearRealizedAndPooledViews();
         _flatItems.Clear();
         _selectedIndices.Clear();
+        _lastUserSelectedIndex = null;
         _positionsCalculated = false;
         _remainingThresholdFired = false;
         RemoveEmptyView();
@@ -1212,24 +1317,35 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
             if (currentMode == SelectionMode.Single)
             {
-                selectable.SelectedItem = item;
-                SyncSelectionFromVirtualView();
+                _lastUserSelectedIndex = flatIndex;
+                _isUpdatingSelection = true;
+                try
+                {
+                    selectable.SelectedItem = item;
+                }
+                finally
+                {
+                    _isUpdatingSelection = false;
+                }
+                SyncSelectionFromVirtualView(preferredIndex: flatIndex);
             }
             else if (currentMode == SelectionMode.Multiple)
             {
-                if (_selectedIndices.Contains(flatIndex))
+                var wasSelected = _selectedIndices.Contains(flatIndex);
+                _isUpdatingSelection = true;
+                try
                 {
-                    selectable.SelectedItems?.Remove(item);
-                }
-                else
-                {
-                    if (selectable.SelectedItems is { } selectedList)
-                        selectedList.Add(item);
+                    if (wasSelected)
+                        RemoveFromSelectedItems(selectable, item);
                     else
-                        selectable.SelectedItems = new List<object> { item };
+                        AddToSelectedItems(selectable, item);
+                }
+                finally
+                {
+                    _isUpdatingSelection = false;
                 }
 
-                SyncSelectionFromVirtualView();
+                SyncSelectionFromVirtualView(toggledIndex: flatIndex, toggledSelected: !wasSelected);
             }
         });
 
@@ -1241,7 +1357,74 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         platformView.AddGestureRecognizer(clickRecognizer);
     }
 
-    void SyncSelectionFromVirtualView()
+    static void AddToSelectedItems(SelectableItemsView selectable, object item)
+    {
+        if (selectable.SelectedItems is not { } selectedList)
+        {
+            selectable.SelectedItems = new List<object> { item };
+            return;
+        }
+
+        if (!selectedList.IsReadOnly)
+        {
+            try
+            {
+                selectedList.Add(item);
+                return;
+            }
+            catch (NotSupportedException)
+            {
+                // SelectionList.IsReadOnly returns false even when wrapping a fixed-size array.
+            }
+        }
+
+        var updated = new List<object>(selectedList) { item };
+        selectable.SelectedItems = updated;
+    }
+
+    static void RemoveFromSelectedItems(SelectableItemsView selectable, object item)
+    {
+        if (selectable.SelectedItems is not { } selectedList)
+            return;
+
+        var removeAt = FindMatchingListIndex(selectedList, item);
+        if (removeAt < 0)
+            return;
+
+        if (!selectedList.IsReadOnly)
+        {
+            try
+            {
+                selectedList.RemoveAt(removeAt);
+                return;
+            }
+            catch (NotSupportedException)
+            {
+                // SelectionList.IsReadOnly returns false even when wrapping a fixed-size array.
+            }
+        }
+
+        var updated = new List<object>(selectedList);
+        updated.RemoveAt(removeAt);
+        selectable.SelectedItems = updated;
+    }
+
+    static int FindMatchingListIndex(IList<object> list, object item)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (ReferenceEquals(list[i], item))
+                return i;
+        }
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (Equals(list[i], item))
+                return i;
+        }
+        return -1;
+    }
+
+    void SyncSelectionFromVirtualView(int? preferredIndex = null, int? toggledIndex = null, bool? toggledSelected = null)
     {
         if (_isUpdatingSelection)
             return;
@@ -1259,34 +1442,76 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                     var selectedItem = selectable.SelectedItem;
                     if (selectedItem != null)
                     {
-                        for (int i = 0; i < _flatItems.Count; i++)
+                        var candidate = preferredIndex ?? _lastUserSelectedIndex;
+                        if (candidate is int idx &&
+                            IsSelectableDataItem(idx) &&
+                            (preferredIndex.HasValue
+                                ? Equals(_flatItems[idx].DataItem, selectedItem)
+                                : ReferenceEquals(_flatItems[idx].DataItem, selectedItem) || Equals(_flatItems[idx].DataItem, selectedItem)))
                         {
-                            var info = _flatItems[i];
-                            if (info.IsHeader || info.IsFooter || info.IsGroupHeader || info.IsGroupFooter)
-                                continue;
-                            if (Equals(info.DataItem, selectedItem))
-                            {
-                                _selectedIndices.Add(i);
-                                break;
-                            }
+                            _selectedIndices.Add(idx);
+                            _lastUserSelectedIndex = idx;
                         }
+                        else
+                        {
+                            _lastUserSelectedIndex = null;
+                            int? matched = FindFirstMatchingDataIndex(selectedItem, preferReference: true)
+                                           ?? FindFirstMatchingDataIndex(selectedItem, preferReference: false);
+                            if (matched is int m)
+                                _selectedIndices.Add(m);
+                        }
+                    }
+                    else
+                    {
+                        _lastUserSelectedIndex = null;
                     }
                 }
                 else if (selectable.SelectionMode == SelectionMode.Multiple)
                 {
+                    _lastUserSelectedIndex = null;
                     var selectedItems = selectable.SelectedItems;
                     if (selectedItems != null && selectedItems.Count > 0)
                     {
-                        for (int i = 0; i < _flatItems.Count; i++)
+                        var remaining = new List<object>(selectedItems);
+
+                        if (toggledIndex is int ti && toggledSelected == true && IsSelectableDataItem(ti))
                         {
-                            var info = _flatItems[i];
-                            if (info.IsHeader || info.IsFooter || info.IsGroupHeader || info.IsGroupFooter)
+                            var matchIdx = FindMatchingListIndex(remaining, _flatItems[ti].DataItem!);
+                            if (matchIdx >= 0)
+                            {
+                                _selectedIndices.Add(ti);
+                                remaining.RemoveAt(matchIdx);
+                            }
+                        }
+
+                        foreach (var prev in previousSelected.OrderBy(x => x))
+                        {
+                            if (toggledIndex == prev && toggledSelected == false)
                                 continue;
-                            if (selectedItems.Contains(info.DataItem))
-                                _selectedIndices.Add(i);
+                            if (!IsSelectableDataItem(prev) || _selectedIndices.Contains(prev))
+                                continue;
+
+                            var matchIdx = FindMatchingListIndex(remaining, _flatItems[prev].DataItem!);
+                            if (matchIdx >= 0)
+                            {
+                                _selectedIndices.Add(prev);
+                                remaining.RemoveAt(matchIdx);
+                            }
+                        }
+
+                        foreach (var entry in remaining)
+                        {
+                            var matched = FindUnselectedMatchingDataIndex(entry, preferReference: true)
+                                          ?? FindUnselectedMatchingDataIndex(entry, preferReference: false);
+                            if (matched is int m)
+                                _selectedIndices.Add(m);
                         }
                     }
                 }
+            }
+            else
+            {
+                _lastUserSelectedIndex = null;
             }
 
             foreach (var prev in previousSelected)
@@ -1304,6 +1529,94 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         }
     }
 
+    bool IsSelectableDataItem(int idx) =>
+        idx >= 0 && idx < _flatItems.Count &&
+        !_flatItems[idx].IsHeader && !_flatItems[idx].IsFooter &&
+        !_flatItems[idx].IsGroupHeader && !_flatItems[idx].IsGroupFooter;
+
+    int? FindFirstMatchingDataIndex(object target, bool preferReference)
+    {
+        for (int i = 0; i < _flatItems.Count; i++)
+        {
+            if (!IsSelectableDataItem(i))
+                continue;
+            var item = _flatItems[i].DataItem;
+            if (preferReference ? ReferenceEquals(item, target) : Equals(item, target))
+                return i;
+        }
+        return null;
+    }
+
+    int? FindUnselectedMatchingDataIndex(object target, bool preferReference)
+    {
+        for (int i = 0; i < _flatItems.Count; i++)
+        {
+            if (!IsSelectableDataItem(i) || _selectedIndices.Contains(i))
+                continue;
+            var item = _flatItems[i].DataItem;
+            if (preferReference ? ReferenceEquals(item, target) : Equals(item, target))
+                return i;
+        }
+        return null;
+    }
+
+    static ItemInfo? CreateHeaderFooterItemInfo(object? content, DataTemplate? template, bool isHeader, nfloat estimatedSize)
+    {
+        if (template != null)
+        {
+            return new ItemInfo
+            {
+                DataItem = content,
+                Template = template,
+                IsHeader = isHeader,
+                IsFooter = !isHeader,
+                InheritCollectionBindingContext = content is null,
+                Size = estimatedSize,
+            };
+        }
+
+        if (content is View view)
+        {
+            return new ItemInfo
+            {
+                DataItem = view,
+                DirectView = view,
+                IsHeader = isHeader,
+                IsFooter = !isHeader,
+                InheritCollectionBindingContext = true,
+                Size = estimatedSize,
+            };
+        }
+
+        if (content is string text)
+        {
+            return new ItemInfo
+            {
+                DataItem = text,
+                Template = new DataTemplate(() => new Label { Text = text, FontAttributes = FontAttributes.Bold, Margin = new Thickness(8) }),
+                IsHeader = isHeader,
+                IsFooter = !isHeader,
+                InheritCollectionBindingContext = true,
+                Size = estimatedSize,
+            };
+        }
+
+        if (content != null)
+        {
+            return new ItemInfo
+            {
+                DataItem = content,
+                Template = new DataTemplate(() => new Label { Text = content.ToString(), Margin = new Thickness(8) }),
+                IsHeader = isHeader,
+                IsFooter = !isHeader,
+                InheritCollectionBindingContext = true,
+                Size = estimatedSize,
+            };
+        }
+
+        return null;
+    }
+
     void UpdateSelectionVisual(int flatIndex, bool selected)
     {
         if (!_visibleViews.TryGetValue(flatIndex, out var entry))
@@ -1315,14 +1628,21 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
         if (visualElement != null)
         {
-            var shown = _shownSelected.GetValue(visualElement, _ => new StrongBox<bool>(false));
-            if (shown.Value != selected)
+            if (s_setIsItemSelected != null)
             {
-                shown.Value = selected;
-                var targetState = selected
-                    ? VisualStateManager.CommonStates.Selected
-                    : (visualElement.IsEnabled ? VisualStateManager.CommonStates.Normal : VisualStateManager.CommonStates.Disabled);
-                VisualStateManager.GoToState(visualElement, targetState);
+                s_setIsItemSelected(visualElement, selected);
+            }
+            else
+            {
+                var shown = _shownSelected.GetValue(visualElement, _ => new StrongBox<bool>(false));
+                if (shown.Value != selected)
+                {
+                    shown.Value = selected;
+                    var targetState = selected
+                        ? VisualStateManager.CommonStates.Selected
+                        : (visualElement.IsEnabled ? VisualStateManager.CommonStates.Normal : VisualStateManager.CommonStates.Disabled);
+                    VisualStateManager.GoToState(visualElement, targetState);
+                }
             }
         }
 

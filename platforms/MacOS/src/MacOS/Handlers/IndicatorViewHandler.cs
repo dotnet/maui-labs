@@ -1,3 +1,6 @@
+using System.Collections;
+using System.Collections.Specialized;
+using System.Reflection;
 using CoreGraphics;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -23,15 +26,22 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 			[nameof(IndicatorView.IndicatorSize)] = MapIndicators,
 			[nameof(IndicatorView.IndicatorsShape)] = MapIndicators,
 			[nameof(IndicatorView.IndicatorTemplate)] = MapIndicators,
+			[nameof(IndicatorView.IndicatorLayout)] = MapIndicators,
 			[nameof(ITemplatedIndicatorView.IndicatorsLayoutOverride)] = MapIndicators,
+			[nameof(IndicatorView.ItemsSource)] = MapItemsSource,
 			[nameof(IndicatorView.MaximumVisible)] = MapIndicators,
 			[nameof(IndicatorView.HideSingle)] = MapIndicators,
 		};
+
+	static MethodInfo? s_indicatorStackLayoutRemove;
+	static MethodInfo? s_indicatorStackLayoutResetIndicators;
 
 	MacOSContainerView? _container;
 	readonly List<NSView> _dots = new();
 	NSView? _templatedView;
 	ILayout? _templatedLayout;
+	INotifyCollectionChanged? _observableItemsSource;
+	IEnumerable? _lastTemplatedItemsSource;
 
 	public IndicatorViewHandler() : base(Mapper) { }
 
@@ -42,15 +52,94 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 		return _container;
 	}
 
+	protected override void ConnectHandler(NSView platformView)
+	{
+		base.ConnectHandler(platformView);
+		if (VirtualView != null)
+			SubscribeItemsSource(VirtualView.ItemsSource);
+	}
+
 	protected override void DisconnectHandler(NSView platformView)
 	{
+		SubscribeItemsSource(null);
 		foreach (var dot in _dots)
 			dot.RemoveFromSuperview();
 		_dots.Clear();
+		NeutralizeLayout(_templatedLayout);
 		_templatedView?.RemoveFromSuperview();
 		_templatedView = null;
 		_templatedLayout = null;
+		_lastTemplatedItemsSource = null;
 		base.DisconnectHandler(platformView);
+	}
+
+	void SubscribeItemsSource(IEnumerable? itemsSource)
+	{
+		if (ReferenceEquals(_observableItemsSource, itemsSource))
+			return;
+
+		if (_observableItemsSource != null)
+		{
+			_observableItemsSource.CollectionChanged -= OnItemsSourceCollectionChanged;
+			_observableItemsSource = null;
+		}
+
+		if (itemsSource is INotifyCollectionChanged observable)
+		{
+			_observableItemsSource = observable;
+			_observableItemsSource.CollectionChanged += OnItemsSourceCollectionChanged;
+		}
+	}
+
+	void OnItemsSourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+	{
+		RebindTemplatedIndicators(force: true);
+		UpdateIndicators();
+	}
+
+	static void NeutralizeLayout(ILayout? layout)
+	{
+		if (layout == null)
+			return;
+
+		var removeMethod = s_indicatorStackLayoutRemove ??= layout.GetType().GetMethod(
+			"Remove",
+			BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+			binder: null,
+			types: Type.EmptyTypes,
+			modifiers: null);
+		removeMethod?.Invoke(layout, null);
+		layout.Handler?.DisconnectHandler();
+	}
+
+	void RebindTemplatedIndicators(bool force = false)
+	{
+		var layout = TemplatedLayout;
+		if (layout == null || VirtualView == null)
+		{
+			_lastTemplatedItemsSource = null;
+			return;
+		}
+
+		var itemsSource = VirtualView.ItemsSource;
+		if (!force && ReferenceEquals(_lastTemplatedItemsSource, itemsSource))
+			return;
+
+		_lastTemplatedItemsSource = itemsSource;
+		var resetMethod = s_indicatorStackLayoutResetIndicators ??= layout.GetType().GetMethod(
+			"ResetIndicators",
+			BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+			binder: null,
+			types: Type.EmptyTypes,
+			modifiers: null);
+		if (resetMethod != null)
+		{
+			resetMethod.Invoke(layout, null);
+		}
+		else if (layout is BindableObject bo)
+		{
+			BindableLayout.SetItemsSource(bo, itemsSource);
+		}
 	}
 
 	ILayout? TemplatedLayout => (VirtualView as ITemplatedIndicatorView)?.IndicatorsLayoutOverride;
@@ -75,6 +164,13 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 		handler.UpdateIndicators();
 	}
 
+	public static void MapItemsSource(IndicatorViewHandler handler, IndicatorView view)
+	{
+		handler.SubscribeItemsSource(view.ItemsSource);
+		handler.RebindTemplatedIndicators();
+		handler.UpdateIndicators();
+	}
+
 	void UpdateIndicators()
 	{
 		if (_container == null) return;
@@ -84,18 +180,22 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 			foreach (var dot in _dots)
 				dot.RemoveFromSuperview();
 			_dots.Clear();
+			NeutralizeLayout(_templatedLayout);
 			_templatedView?.RemoveFromSuperview();
 			_templatedView = null;
 			_templatedLayout = null;
+			_lastTemplatedItemsSource = null;
 			return;
 		}
 
 		var layout = TemplatedLayout;
 		if (layout == null || !ReferenceEquals(layout, _templatedLayout))
 		{
+			NeutralizeLayout(_templatedLayout);
 			_templatedView?.RemoveFromSuperview();
 			_templatedView = null;
 			_templatedLayout = null;
+			_lastTemplatedItemsSource = null;
 		}
 
 		if (layout != null)
@@ -111,6 +211,7 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 				_container.AddSubview(_templatedView);
 			}
 
+			RebindTemplatedIndicators();
 			_container.InvalidateIntrinsicContentSize();
 			_container.NeedsLayout = true;
 			if (PlatformView.Bounds.Width > 0 && PlatformView.Bounds.Height > 0)
