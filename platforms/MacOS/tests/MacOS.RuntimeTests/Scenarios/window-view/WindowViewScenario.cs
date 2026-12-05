@@ -17,8 +17,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("window-view", 8, context => new WindowViewScenario().CreateDelegate(context),
-            ExpectedAssertions: 29));
+        ScenarioRegistry.Register(new("window-view", 9, context => new WindowViewScenario().CreateDelegate(context),
+            ExpectedAssertions: 33));
 }
 
 sealed class WindowViewScenario : MauiRuntimeScenario
@@ -209,6 +209,7 @@ sealed class WindowViewScenario : MauiRuntimeScenario
         context.Pass("container-constraints");
 
         await VerifyNarrowSlotAsync(context, window);
+        await VerifyClampedContainerRequestsAsync(context, window);
         await VerifyNativeFramesAsync(context, window);
         await VerifyCompositingAsync(context, window, nativeWindow);
     }
@@ -225,30 +226,81 @@ sealed class WindowViewScenario : MauiRuntimeScenario
         SetScene(window, host);
         await SettleAsync();
 
-        static Size MeasureInNarrowSlot(IView view)
-        {
-            var native = (Microsoft.Maui.Platforms.MacOS.Platform.MacOSContainerView)Native(view);
-            var original = native.CrossPlatformMeasure;
-            var constraint = Size.Zero;
-            try
-            {
-                native.CrossPlatformMeasure = (width, height) => constraint = new Size(width, height);
-                view.Handler!.GetDesiredSize(200, 90);
-            }
-            finally
-            {
-                native.CrossPlatformMeasure = original;
-            }
-            return constraint;
-        }
-
-        var layoutConstraint = MeasureInNarrowSlot(layout);
+        var (layoutConstraint, _) = MeasureContainer(layout, new Size(200, 90));
         context.Assert(layoutConstraint == new Size(300, 120),
             $"Layout measured at {layoutConstraint} instead of its explicit size.", "window-view.explicit-layout");
-        var contentConstraint = MeasureInNarrowSlot(content);
+        var (contentConstraint, _) = MeasureContainer(content, new Size(200, 90));
         context.Assert(contentConstraint == new Size(300, 120),
             $"ContentView measured at {contentConstraint} instead of its explicit size.", "window-view.explicit-content");
         context.Pass("explicit-container-constraints");
+    }
+
+    static async Task VerifyClampedContainerRequestsAsync(RuntimeTestContext context, Window window)
+    {
+        var label = new Label
+        {
+            Text = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen.",
+            LineBreakMode = LineBreakMode.WordWrap,
+        };
+        var outer = new VerticalStackLayout
+        {
+            WidthRequest = 300,
+            MaximumWidthRequest = 120,
+            HorizontalOptions = LayoutOptions.Start,
+            Children = { new VerticalStackLayout { Children = { label } } },
+        };
+        var horizontal = new HorizontalStackLayout { Children = { new BoxView { WidthRequest = 40, HeightRequest = 200 } } };
+        var content = new ContentView
+        {
+            HeightRequest = 300,
+            MaximumHeightRequest = 120,
+            Content = horizontal,
+        };
+        SetScene(window, new VerticalStackLayout { Children = { outer, content } });
+        await SettleAsync();
+
+        var narrowHeight = ((IViewHandler)label.Handler!).GetDesiredSize(120, double.PositiveInfinity).Height;
+        var wideHeight = ((IViewHandler)label.Handler!).GetDesiredSize(300, double.PositiveInfinity).Height;
+        context.Assert(Near(outer.Width, 120) && Near(label.Width, 120),
+            $"The stack and label should arrange at 120 DIP, got {outer.Width} and {label.Width}.", "window-view.capped-layout-width");
+        context.Assert(narrowHeight > wideHeight && Near(label.Height, narrowHeight) && outer.Height >= label.Height - 0.5,
+            $"Nested wrapping needs {narrowHeight} DIP at 120 vs {wideHeight} at 300; layout and label arranged at {outer.Height} and {label.Height}.",
+            "window-view.capped-layout-wrap");
+
+        var (heightConstraint, heightResult) = MeasureContainer(content, new Size(300, 200));
+        context.Assert(Near(heightConstraint.Height, 120) && Near(heightResult.Height, 120) && Near(content.Height, 120),
+            $"ContentView should measure and arrange at the 120 DIP cap, got {heightConstraint.Height}, {heightResult.Height}, {content.Height}.",
+            "window-view.capped-content-height");
+
+        content.HeightRequest = 60;
+        content.MaximumHeightRequest = 200;
+        content.MinimumHeightRequest = 140;
+        var (minConstraint, minResult) = MeasureContainer(content, new Size(300, 90));
+        context.Assert(Near(minConstraint.Height, 140) && Near(minResult.Height, 140),
+            $"ContentView should measure and return the 140 DIP minimum, got {minConstraint.Height} and {minResult.Height}.",
+            "window-view.minimum-content-height");
+        context.Pass("clamped-container-requests");
+    }
+
+    static (Size Constraint, Size Result) MeasureContainer(IView view, Size available)
+    {
+        var native = (Microsoft.Maui.Platforms.MacOS.Platform.MacOSContainerView)Native(view);
+        var original = native.CrossPlatformMeasure!;
+        var constraint = Size.Zero;
+        try
+        {
+            native.CrossPlatformMeasure = (width, height) =>
+            {
+                constraint = new Size(width, height);
+                return original(width, height);
+            };
+            var result = ((IViewHandler)view.Handler!).GetDesiredSize(available.Width, available.Height);
+            return (constraint, result);
+        }
+        finally
+        {
+            native.CrossPlatformMeasure = original;
+        }
     }
 
     static async Task VerifyNativeFramesAsync(RuntimeTestContext context, Window window)

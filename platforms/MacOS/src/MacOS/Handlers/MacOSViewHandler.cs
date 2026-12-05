@@ -619,10 +619,19 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         // unconstrained rather than as a huge finite space.
         if (platformView is MacOSContainerView containerView)
         {
-            sizeThatFits = containerView.SizeThatFits(
-                new CGSize(
-                    ResolveMeasureConstraint(widthConstraint, VirtualView.Width, VirtualView.MaximumWidth),
-                    ResolveMeasureConstraint(heightConstraint, VirtualView.Height, VirtualView.MaximumHeight)));
+            var minWidth = VirtualView.MinimumWidth;
+            var maxWidth = VirtualView.MaximumWidth;
+            var minHeight = VirtualView.MinimumHeight;
+            var maxHeight = VirtualView.MaximumHeight;
+            var hasWidthRequest = IsExplicit(VirtualView.Width);
+            var hasHeightRequest = IsExplicit(VirtualView.Height);
+            var measureWidth = ClampContainerSize(hasWidthRequest ? VirtualView.Width : widthConstraint, minWidth, maxWidth);
+            var measureHeight = ClampContainerSize(hasHeightRequest ? VirtualView.Height : heightConstraint, minHeight, maxHeight);
+            sizeThatFits = containerView.SizeThatFits(new CGSize(measureWidth, measureHeight));
+
+            return new Size(
+                hasWidthRequest ? measureWidth : ClampContainerSize(Math.Min(sizeThatFits.Width, measureWidth), minWidth, maxWidth),
+                hasHeightRequest ? measureHeight : ClampContainerSize(Math.Min(sizeThatFits.Height, measureHeight), minHeight, maxHeight));
         }
         else if (platformView is BorderNSView borderView)
         {
@@ -669,13 +678,11 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         return new Size(finalWidth, finalHeight);
     }
 
-    static double ResolveMeasureConstraint(double available, double requested, double maximum)
+    static double ClampContainerSize(double size, double minimum, double maximum)
     {
         if (IsExplicit(maximum))
-            available = Math.Min(available, maximum);
-        if (IsExplicit(requested))
-            available = requested;
-        return available;
+            size = Math.Min(size, maximum);
+        return Math.Max(IsExplicit(minimum) ? minimum : 0, size);
     }
 
     static bool IsExplicit(double value)

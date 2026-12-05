@@ -1,7 +1,7 @@
 {
   "name": "window-view",
-  "expectedCases": 8,
-  "expectedAssertions": 29,
+  "expectedCases": 9,
+  "expectedAssertions": 33,
   "evidence": ["window.json", "assertions.txt"],
   "fixedEvidence": ["geometry.json", "paint.png", "rotation.png", "review-linear-and-clipped.png", "review-radial-and-moved.png", "review-shadow-removed.png"],
   "baseline": {
