@@ -1,6 +1,7 @@
 using Foundation;
 using Microsoft.Maui.Handlers;
 using AppKit;
+using CoreGraphics;
 
 using Microsoft.Maui.Platforms.MacOS.Platform;
 
@@ -28,6 +29,8 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         };
 
     bool _updating;
+    bool _rightToLeft;
+    TextFlowDirectionObserver? _directionObserver;
 
     public EntryHandler() : base(Mapper)
     {
@@ -48,14 +51,29 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         base.ConnectHandler(platformView);
         platformView.Changed += OnTextChanged;
         platformView.EditingEnded += OnEditingEnded;
+        platformView.EditingBegan += OnEditingBegan;
+        _directionObserver = new(VirtualView, () => MapHorizontalTextAlignment(this, VirtualView));
+        _directionObserver.Observe();
     }
 
     protected override void DisconnectHandler(NSTextField platformView)
     {
         platformView.Changed -= OnTextChanged;
         platformView.EditingEnded -= OnEditingEnded;
+        platformView.EditingBegan -= OnEditingBegan;
+        _directionObserver?.Dispose();
+        _directionObserver = null;
         base.DisconnectHandler(platformView);
     }
+
+    public override void PlatformArrange(Rect rect)
+    {
+        base.PlatformArrange(rect);
+        if (_rightToLeft != TextFlowDirection.IsRightToLeft(VirtualView))
+            MapHorizontalTextAlignment(this, VirtualView);
+    }
+
+    void OnEditingBegan(object? sender, EventArgs e) => MapHorizontalTextAlignment(this, VirtualView);
 
     internal void SetPlatformView(NSTextField newView)
     {
@@ -96,12 +114,13 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
 
         if (entry is ITextInput textInput)
             handler.PlatformView.StringValue = textInput.Text ?? string.Empty;
+        MapCharacterSpacing(handler, entry);
     }
 
     public static void MapTextColor(EntryHandler handler, IEntry entry)
     {
-        if (entry is ITextStyle textStyle && textStyle.TextColor != null)
-            handler.PlatformView.TextColor = textStyle.TextColor.ToPlatformColor();
+        handler.PlatformView.TextColor = entry.TextColor?.ToPlatformColor() ?? NSColor.ControlText;
+        MapCharacterSpacing(handler, entry);
     }
 
     public static void MapFont(EntryHandler handler, IEntry entry)
@@ -111,6 +130,7 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
             handler.PlatformView.Font = textStyle.Font.ToNSFont();
             handler.PlatformView.InvalidateIntrinsicContentSize();
         }
+        MapCharacterSpacing(handler, entry);
     }
 
     public static void MapPlaceholder(EntryHandler handler, IEntry entry)
@@ -150,6 +170,7 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         // Disconnect old view
         currentView.Changed -= handler.OnTextChanged;
         currentView.EditingEnded -= handler.OnEditingEnded;
+        currentView.EditingBegan -= handler.OnEditingBegan;
 
         NSTextField newView;
         if (entry.IsPassword)
@@ -191,12 +212,14 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         // Connect new view
         newView.Changed += handler.OnTextChanged;
         newView.EditingEnded += handler.OnEditingEnded;
+        newView.EditingBegan += handler.OnEditingBegan;
 
         // Update handler's platform view reference
         handler.SetPlatformView(newView);
         MacOSViewGeometry.Unregister(currentView, handler);
         MacOSViewGeometry.Register(newView, handler);
         handler.UpdateValue(nameof(IView.Scale));
+        MapHorizontalTextAlignment(handler, entry);
     }
 
     public static void MapIsReadOnly(EntryHandler handler, IEntry entry)
@@ -207,15 +230,17 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
 
     public static void MapHorizontalTextAlignment(EntryHandler handler, IEntry entry)
     {
-        if (entry is ITextAlignment textAlignment)
+        handler._rightToLeft = TextFlowDirection.IsRightToLeft(entry);
+        var field = handler.PlatformView;
+        field.Alignment = TextFlowDirection.Alignment(entry, entry.HorizontalTextAlignment);
+        field.BaseWritingDirection = handler._rightToLeft ? NSWritingDirection.RightToLeft : NSWritingDirection.LeftToRight;
+        MapCharacterSpacing(handler, entry);
+        if (field.CurrentEditor is NSTextView editor)
         {
-            handler.PlatformView.Alignment = textAlignment.HorizontalTextAlignment switch
-            {
-                TextAlignment.Center => NSTextAlignment.Center,
-                TextAlignment.End => NSTextAlignment.Right,
-                _ => NSTextAlignment.Left,
-            };
+            editor.Alignment = field.Alignment;
+            editor.BaseWritingDirection = field.BaseWritingDirection;
         }
+        field.NeedsDisplay = true;
     }
 
     public static void MapMaxLength(EntryHandler handler, IEntry entry)
@@ -230,12 +255,20 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
 
     public static void MapCharacterSpacing(EntryHandler handler, IEntry entry)
     {
-        if (entry is ITextStyle textStyle && textStyle.CharacterSpacing != 0)
+        if (entry is ITextStyle textStyle)
         {
             var text = handler.PlatformView.StringValue ?? string.Empty;
-            var attrStr = new NSMutableAttributedString(text);
-            attrStr.AddAttribute(NSStringAttributeKey.KerningAdjustment,
-                NSNumber.FromDouble(textStyle.CharacterSpacing), new NSRange(0, text.Length));
+            var attrStr = new NSAttributedString(text, new NSStringAttributes
+            {
+                Font = textStyle.Font.ToNSFont(),
+                ForegroundColor = textStyle.TextColor?.ToPlatformColor() ?? NSColor.ControlText,
+                KerningAdjustment = (float)textStyle.CharacterSpacing,
+                ParagraphStyle = new NSMutableParagraphStyle
+                {
+                    Alignment = TextFlowDirection.Alignment(entry, entry.HorizontalTextAlignment),
+                    BaseWritingDirection = TextFlowDirection.IsRightToLeft(entry) ? NSWritingDirection.RightToLeft : NSWritingDirection.LeftToRight,
+                },
+            });
             handler.PlatformView.AttributedStringValue = attrStr;
         }
     }

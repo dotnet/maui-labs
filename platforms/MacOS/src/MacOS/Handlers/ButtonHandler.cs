@@ -11,6 +11,7 @@ class MauiNSButton : NSButton
 {
     static readonly Thickness DefaultNonBorderedPadding = new Thickness(8, 4, 8, 4);
     Thickness _padding;
+    internal bool UsesDefaultPadding = true;
     internal Graphics.LinearGradientPaint? _linearGradient;
     internal Graphics.RadialGradientPaint? _radialGradient;
     internal int _cornerRadius = -1;
@@ -31,11 +32,11 @@ class MauiNSButton : NSButton
     {
         get
         {
-            if (_padding != default && !double.IsNaN(_padding.Left))
+            if (!double.IsNaN(_padding.Left) && (_padding != default || !UsesDefaultPadding))
                 return _padding;
             // When Bordered=false (custom background), native bezel padding is lost;
             // apply a default so content (especially images) doesn't sit flush at edges
-            if (!Bordered)
+            if (!Bordered && UsesDefaultPadding)
                 return DefaultNonBorderedPadding;
             return default;
         }
@@ -245,49 +246,40 @@ public partial class ButtonHandler : MacOSViewHandler<IButton, NSButton>
 
     public static void MapText(ButtonHandler handler, IButton button)
     {
-        if (button is IText textButton)
-        {
-            handler.PlatformView.Title = textButton.Text ?? string.Empty;
-            handler.PlatformView.InvalidateIntrinsicContentSize();
-        }
+        UpdateTitle(handler, button);
     }
 
     public static void MapTextColor(ButtonHandler handler, IButton button)
     {
-        if (button is ITextStyle textStyle && textStyle.TextColor != null)
-            handler.PlatformView.ContentTintColor = textStyle.TextColor.ToPlatformColor();
+        UpdateTitle(handler, button);
     }
 
     public static void MapFont(ButtonHandler handler, IButton button)
     {
-        if (button is ITextStyle textStyle)
-        {
-            handler.PlatformView.Font = textStyle.Font.ToNSFont();
-            handler.PlatformView.InvalidateIntrinsicContentSize();
-        }
+        UpdateTitle(handler, button);
     }
 
     public static void MapCharacterSpacing(ButtonHandler handler, IButton button)
     {
-        if (button is ITextStyle textStyle)
+        UpdateTitle(handler, button);
+    }
+
+    static void UpdateTitle(ButtonHandler handler, IButton button)
+    {
+        if (button is IText text && button is ITextStyle textStyle)
         {
-            var title = handler.PlatformView.Title ?? string.Empty;
-            var attributedTitle = new NSMutableAttributedString(title);
-            if (title.Length > 0)
+            var field = handler.PlatformView;
+            field.Font = textStyle.Font.ToNSFont();
+            field.ContentTintColor = textStyle.TextColor?.ToPlatformColor();
+            field.AttributedTitle = new NSAttributedString(text.Text ?? string.Empty, new NSStringAttributes
             {
-                var range = new NSRange(0, title.Length);
-                attributedTitle.AddAttribute(NSStringAttributeKey.KerningAdjustment,
-                    new NSNumber(textStyle.CharacterSpacing), range);
-
-                if (textStyle.TextColor != null)
-                    attributedTitle.AddAttribute(NSStringAttributeKey.ForegroundColor,
-                        textStyle.TextColor.ToPlatformColor(), range);
-
-                attributedTitle.AddAttribute(NSStringAttributeKey.Font,
-                    handler.PlatformView.Font, range);
-            }
-            handler.PlatformView.AttributedTitle = attributedTitle;
-            handler.PlatformView.InvalidateIntrinsicContentSize();
+                Font = field.Font,
+                ForegroundColor = textStyle.TextColor?.ToPlatformColor() ?? NSColor.ControlText,
+                KerningAdjustment = (float)textStyle.CharacterSpacing,
+                ParagraphStyle = new NSMutableParagraphStyle { Alignment = NSTextAlignment.Center },
+            });
+            field.NeedsDisplay = true;
+            field.InvalidateIntrinsicContentSize();
         }
     }
 
