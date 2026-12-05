@@ -1,0 +1,20 @@
+{
+  "name": "web-view-app-package",
+  "expectedCases": 3,
+  "expectedAssertions": 5,
+  "evidence": [
+    "pages.json",
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/WebViewHandler.cs",
+    "replace": {
+      "old": "    public void LoadHtml(string? html, string? baseUrl)\n    {\n        if (html == null)\n            return;\n\n        var resolved = ResolveBaseUrl(baseUrl);\n        // A simulated request, unlike LoadHtmlString, lets a page with a file base URL read the files next to it.\n        if (resolved.IsFileUrl)\n            PlatformView.LoadSimulatedRequest(new NSUrlRequest(resolved), html);\n        else\n            PlatformView.LoadHtmlString(html, resolved);\n    }\n\n    public void LoadUrl(string? url)\n    {\n        if (url == null)\n            return;\n\n        // A file URL or a relative path names a file of the app package, which WKWebView only loads as a file.\n        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.IsFile)\n        {\n            var resources = NSBundle.MainBundle.ResourcePath;\n            var file = FindAppPackageFile(resources, uri?.LocalPath ?? url);\n            if (file != null && File.Exists(file))\n            {\n                // Read access covers the page's own links and style sheets.\n                var readAccess = resources != null && file.StartsWith(resources.TrimEnd('/') + \"/\", StringComparison.Ordinal)\n                    ? resources\n                    : Path.GetDirectoryName(file)!;\n                PlatformView.LoadFileUrl(NSUrl.FromFilename(file), NSUrl.FromFilename(readAccess));\n                return;\n            }\n        }\n\n        var nsUrl = new NSUrl(url);\n        var request = new NSUrlRequest(nsUrl);\n        PlatformView.LoadRequest(request);\n    }\n\n",
+      "new": "    public void LoadHtml(string? html, string? baseUrl)\n    {\n        if (html != null)\n            PlatformView.LoadHtmlString(html, baseUrl != null ? new NSUrl(baseUrl) : new NSUrl(\"about:blank\"));\n    }\n\n    public void LoadUrl(string? url)\n    {\n        if (url != null)\n        {\n            var nsUrl = new NSUrl(url);\n            var request = new NSUrlRequest(nsUrl);\n            PlatformView.LoadRequest(request);\n        }\n    }\n\n"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "web-view-app-package.relative-source",
+    "message": "BASELINE_WEBVIEW: a relative Source did not load from the app package."
+  }
+}

@@ -53,18 +53,70 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
 
     public void LoadHtml(string? html, string? baseUrl)
     {
-        if (html != null)
-            PlatformView.LoadHtmlString(html, baseUrl != null ? new NSUrl(baseUrl) : new NSUrl("about:blank"));
+        if (html == null)
+            return;
+
+        var resolved = ResolveBaseUrl(baseUrl);
+        // A simulated request, unlike LoadHtmlString, lets a page with a file base URL read the files next to it.
+        if (resolved.IsFileUrl)
+            PlatformView.LoadSimulatedRequest(new NSUrlRequest(resolved), html);
+        else
+            PlatformView.LoadHtmlString(html, resolved);
     }
 
     public void LoadUrl(string? url)
     {
-        if (url != null)
+        if (url == null)
+            return;
+
+        // A file URL or a relative path names a file of the app package, which WKWebView only loads as a file.
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.IsFile)
         {
-            var nsUrl = new NSUrl(url);
-            var request = new NSUrlRequest(nsUrl);
-            PlatformView.LoadRequest(request);
+            var resources = NSBundle.MainBundle.ResourcePath;
+            var file = FindAppPackageFile(resources, uri?.LocalPath ?? url);
+            if (file != null && File.Exists(file))
+            {
+                // Read access covers the page's own links and style sheets.
+                var readAccess = resources != null && file.StartsWith(resources.TrimEnd('/') + "/", StringComparison.Ordinal)
+                    ? resources
+                    : Path.GetDirectoryName(file)!;
+                PlatformView.LoadFileUrl(NSUrl.FromFilename(file), NSUrl.FromFilename(readAccess));
+                return;
+            }
         }
+
+        var nsUrl = new NSUrl(url);
+        var request = new NSUrlRequest(nsUrl);
+        PlatformView.LoadRequest(request);
+    }
+
+    // Like MAUI's iOS WebView, a page without a base URL resolves its relative links against the app package.
+    static NSUrl ResolveBaseUrl(string? baseUrl)
+    {
+        var resources = NSBundle.MainBundle.ResourcePath;
+        if (string.IsNullOrEmpty(baseUrl))
+            return resources != null ? new NSUrl(resources, true) : new NSUrl("about:blank");
+
+        if (NSUrl.FromString(baseUrl) is { Scheme.Length: > 0 } url)
+            return url;
+
+        // A folder URL ends in a slash, or relative links would resolve beside the folder.
+        var path = FindAppPackageFile(resources, baseUrl) ?? baseUrl;
+        return new NSUrl(path, Directory.Exists(path));
+    }
+
+    // Resolves a path to an existing file or folder of the app bundle's resources, where MauiAsset files are packaged.
+    static string? FindAppPackageFile(string? resources, string path)
+    {
+        if (Path.IsPathRooted(path))
+            return File.Exists(path) || Directory.Exists(path) ? path : null;
+
+        if (string.IsNullOrEmpty(resources))
+            return null;
+
+        var full = Path.GetFullPath(Path.Combine(resources, path.Replace('\\', '/')));
+        var inResources = full.StartsWith(resources.TrimEnd('/') + "/", StringComparison.Ordinal);
+        return inResources && (File.Exists(full) || Directory.Exists(full)) ? full : null;
     }
 
     static void MapSource(WebViewHandler handler, IWebView webView)
@@ -136,12 +188,8 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
         }
     }
 
-    public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
-    {
-        var width = double.IsPositiveInfinity(widthConstraint) ? 400 : widthConstraint;
-        var height = double.IsPositiveInfinity(heightConstraint) ? 400 : heightConstraint;
-        return new Size(width, height);
-    }
+    public override Size GetDesiredSize(double widthConstraint, double heightConstraint) =>
+        WebViewSizing.Measure(VirtualView, widthConstraint, heightConstraint);
 
     class WebViewNavigationDelegate : WKNavigationDelegate
     {
