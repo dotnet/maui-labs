@@ -111,7 +111,8 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
         var field = handler.PlatformView;
         handler._rightToLeft = TextFlowDirection.IsRightToLeft(label);
         field.Alignment = TextFlowDirection.Alignment(label, label.HorizontalTextAlignment);
-        field.BaseWritingDirection = handler._rightToLeft ? NSWritingDirection.RightToLeft : NSWritingDirection.LeftToRight;
+        // Layout direction controls alignment; the text's first strong character controls bidi ordering.
+        field.BaseWritingDirection = NSWritingDirection.Natural;
         var mauiLabel = label as Label;
         var mode = mauiLabel?.LineBreakMode ?? LineBreakMode.WordWrap;
         var maxLines = mauiLabel?.MaxLines ?? -1;

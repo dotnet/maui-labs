@@ -232,9 +232,9 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
     {
         handler._rightToLeft = TextFlowDirection.IsRightToLeft(entry);
         var field = handler.PlatformView;
-        field.Alignment = TextFlowDirection.Alignment(entry, entry.HorizontalTextAlignment);
-        field.BaseWritingDirection = handler._rightToLeft ? NSWritingDirection.RightToLeft : NSWritingDirection.LeftToRight;
+        field.BaseWritingDirection = NSWritingDirection.Natural;
         MapCharacterSpacing(handler, entry);
+        field.Alignment = TextFlowDirection.Alignment(entry, entry.HorizontalTextAlignment);
         if (field.CurrentEditor is NSTextView editor)
         {
             editor.Alignment = field.Alignment;
@@ -266,7 +266,7 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
                 ParagraphStyle = new NSMutableParagraphStyle
                 {
                     Alignment = TextFlowDirection.Alignment(entry, entry.HorizontalTextAlignment),
-                    BaseWritingDirection = TextFlowDirection.IsRightToLeft(entry) ? NSWritingDirection.RightToLeft : NSWritingDirection.LeftToRight,
+                    BaseWritingDirection = NSWritingDirection.Natural,
                 },
             });
             handler.PlatformView.AttributedStringValue = attrStr;
