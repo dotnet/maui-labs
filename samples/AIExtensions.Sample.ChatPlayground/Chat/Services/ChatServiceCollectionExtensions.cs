@@ -37,6 +37,8 @@ internal static class ChatServiceCollectionExtensions
 #if IOS || MACCATALYST
         if (OperatingSystem.IsIOSVersionAtLeast(26) || OperatingSystem.IsMacCatalystVersionAtLeast(26))
             services.AddSingleton<IChatClient>(CreateAppleChatClient);
+        if (OperatingSystem.IsIOSVersionAtLeast(17) || OperatingSystem.IsMacCatalystVersionAtLeast(17))
+            services.AddSingleton<IChatClient>(CreateLiteRtLmChatClient);
 #endif
 #if ANDROID
         services.AddSingleton<IChatClient>(CreateGeminiChatClient);
@@ -124,6 +126,26 @@ internal static class ChatServiceCollectionExtensions
             .Build();
 
     [SupportedOSPlatform("android26.0")]
+    private static async Task DownloadGeminiModelAsync(
+        string? modelId, IProgress<ModelPreparationProgress> progress, CancellationToken cancellationToken)
+    {
+        long? totalBytes = null;
+        long? downloadedBytes = null;
+        await foreach (var update in GeminiNanoChatClient.DownloadModelAsync(modelId, cancellationToken))
+        {
+            if (update.BytesToDownload is { } total)
+                totalBytes = total;
+            if (update.BytesDownloaded is { } downloaded)
+                downloadedBytes = downloaded;
+            progress.Report(new ModelPreparationProgress(downloadedBytes, totalBytes));
+        }
+    }
+#endif
+
+#if ANDROID || IOS || MACCATALYST
+    [SupportedOSPlatform("android26.0")]
+    [SupportedOSPlatform("ios17.0")]
+    [SupportedOSPlatform("maccatalyst17.0")]
     private static IChatClient CreateLiteRtLmChatClient(IServiceProvider serviceProvider) =>
         new LiteRtLmModelSwitchingChatClient()
             .AsBuilder()
@@ -146,22 +168,6 @@ internal static class ChatServiceCollectionExtensions
             .UseLogging(serviceProvider.GetRequiredService<ILoggerFactory>())
             .UseFunctionInvocation(serviceProvider.GetRequiredService<ILoggerFactory>())
             .Build();
-
-    [SupportedOSPlatform("android26.0")]
-    private static async Task DownloadGeminiModelAsync(
-        string? modelId, IProgress<ModelPreparationProgress> progress, CancellationToken cancellationToken)
-    {
-        long? totalBytes = null;
-        long? downloadedBytes = null;
-        await foreach (var update in GeminiNanoChatClient.DownloadModelAsync(modelId, cancellationToken))
-        {
-            if (update.BytesToDownload is { } total)
-                totalBytes = total;
-            if (update.BytesDownloaded is { } downloaded)
-                downloadedBytes = downloaded;
-            progress.Report(new ModelPreparationProgress(downloadedBytes, totalBytes));
-        }
-    }
 #endif
 
     private static IChatClient CreateAzureChatClient(IServiceProvider serviceProvider, AISettings settings)

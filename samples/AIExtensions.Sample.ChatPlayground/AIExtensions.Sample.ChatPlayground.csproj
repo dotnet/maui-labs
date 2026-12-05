@@ -51,8 +51,27 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AI\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj" />
-    <ProjectReference Include="..\..\src\AI\Microsoft.Maui.Essentials.AI.LiteRtLm\Microsoft.Maui.Essentials.AI.LiteRtLm.csproj" />
+    <!-- Spike: LiteRT-LM through Google's C API (playground/LiteRtLmCApi) instead of the Kotlin package. -->
+    <ProjectReference Include="..\..\playground\LiteRtLmCApi\LiteRtLm.CApi\LiteRtLm.CApi.csproj" />
     <ProjectReference Include="..\..\src\DevFlow\Microsoft.Maui.DevFlow.Agent\Microsoft.Maui.DevFlow.Agent.csproj" />
+  </ItemGroup>
+
+  <!-- LiteRT-LM C API natives. A package would carry these under runtimes/<rid>/native (Android, macOS) and as a
+       framework (iOS); with a project reference the app adds them. -->
+  <PropertyGroup>
+    <LiteRtLmCApiDir Condition="'$(LiteRtLmCApiDir)' == ''">$(HOME)/litert-spike/capi/lib</LiteRtLmCApiDir>
+    <LiteRtLmXcframework Condition="'$(LiteRtLmXcframework)' == ''">$(HOME)/litert-spike/xcf_ios/CLiteRTLM.xcframework</LiteRtLmXcframework>
+  </PropertyGroup>
+  <ItemGroup Condition="$(TargetFramework.Contains('-android'))">
+    <AndroidNativeLibrary Include="$(LiteRtLmCApiDir)/android_arm64/liblitert-lm.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="$(LiteRtLmCApiDir)/android_x86_64/liblitert-lm.so" Abi="x86_64" />
+  </ItemGroup>
+  <ItemGroup Condition="$(TargetFramework.Contains('-maccatalyst'))">
+    <!-- No Catalyst slice exists: the macOS dylib is bundled and loaded by [LibraryImport], not linked. -->
+    <None Include="$(LiteRtLmCApiDir)/macos_arm64/liblitert-lm.dylib" CopyToOutputDirectory="PreserveNewest" PublishFolderType="Assembly" />
+  </ItemGroup>
+  <ItemGroup Condition="$(TargetFramework.Contains('-ios'))">
+    <NativeReference Include="$(LiteRtLmXcframework)" Kind="Framework" />
   </ItemGroup>
 
   <ItemGroup Condition="$(TargetFramework.Contains('-windows'))">
