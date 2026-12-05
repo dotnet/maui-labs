@@ -167,10 +167,13 @@ public class InsetLayoutTests(ITestOutputHelper output)
 				Assert.InRange(origin.X, 64.9, 65.1);
 				Assert.InRange(origin.Y, 4.9, 5.1);
 
-				// A negative margin larger than the view cannot be expressed as a WPF arrange slot;
-				// it must not throw (the inflated slot is clamped to zero).
+				// A negative margin larger than the view keeps the view's size and shifts it.
 				box.Margin = new Thickness(-60, 0, 0, 0);
 				MeasureAndArrange(panel, 400);
+				origin = native.TranslatePoint(default, panel);
+				output.WriteLine($"Large negative margin: frame={box.Frame}, native origin={origin}, width={native.ActualWidth}");
+				Assert.InRange(origin.X, -10.1, -9.9);
+				Assert.InRange(native.ActualWidth, 39.9, 40.1);
 			});
 		});
 	}
@@ -308,6 +311,170 @@ public class InsetLayoutTests(ITestOutputHelper output)
 				Assert.False(clip.FillContains(new System.Windows.Point(50, 2)));
 			});
 		});
+	}
+
+	[Fact]
+	public void Margin_NegativeInNestedStack_KeepsSiblingOverlap()
+	{
+		Run(context =>
+		{
+			var reference = new Label { Text = "Reference" };
+			var label = new Label { Text = "Overlapped", Margin = new Thickness(0, 0, 0, -15) };
+			var sibling = new Label { Text = "Sibling" };
+			var inner = new VerticalStackLayout { Children = { label } };
+			var root = new VerticalStackLayout { Children = { reference, inner, sibling } };
+			WithNativeLayout(root, context, panel =>
+			{
+				MeasureAndArrange(panel, 800);
+				var labelHeight = Native(label).ActualHeight;
+				var siblingY = Native(sibling).TranslatePoint(default, panel).Y;
+				var expected = reference.Frame.Height + labelHeight - 15;
+				output.WriteLine($"label height={labelHeight}, inner={inner.Frame}, sibling Y={siblingY} (expected {expected})");
+				Assert.InRange(siblingY, expected - 0.1, expected + 0.1);
+			});
+		});
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Margin_NegativeInContentView_KeepsMauiMeasurement(bool useBorder)
+	{
+		Run(context =>
+		{
+			var first = new Label { Text = "Wrapping words that need more than the hundred units", LineBreakMode = LineBreakMode.WordWrap };
+			var next = new Label { Text = "Next" };
+			var stack = new VerticalStackLayout { Margin = new Thickness(0, 0, -30, 0), Children = { first, next } };
+			View contentView = useBorder
+				? new Border { StrokeThickness = 0, WidthRequest = 100, HorizontalOptions = LayoutOptions.Start, Content = stack }
+				: new ContentView { WidthRequest = 100, HorizontalOptions = LayoutOptions.Start, Content = stack };
+			var root = new VerticalStackLayout { Children = { contentView } };
+			WithNativeLayout(root, context, panel =>
+			{
+				MeasureAndArrange(panel, 800);
+				var nextBottom = Native(next).TranslatePoint(new System.Windows.Point(0, Native(next).ActualHeight), Native(contentView));
+				output.WriteLine($"stack={stack.Frame}, first={first.Frame}, next={next.Frame}, contentView={contentView.Frame}, next bottom in view={nextBottom}");
+				Assert.InRange(stack.Frame.Width, 129.9, 130.1);
+				Assert.InRange(nextBottom.Y, 0, contentView.Frame.Height + 0.1);
+			});
+		});
+	}
+
+	[Fact]
+	public void Margin_NegativeLargerThanIntrinsicContent_DoesNotInflateMeasure()
+	{
+		Run(context =>
+		{
+			var reference = new Label { Text = "Intrinsic", HorizontalOptions = LayoutOptions.Start };
+			var label = new Label { Text = "Intrinsic", HorizontalOptions = LayoutOptions.Start, Margin = new Thickness(-200, 0, 0, 0) };
+			var wide = new Label { Text = "A much wider label that exceeds fifty", LineBreakMode = LineBreakMode.NoWrap, Margin = new Thickness(-60, 0, 0, 0) };
+			var root = new VerticalStackLayout { Children = { reference, label, wide } };
+			WithNativeLayout(root, context, panel =>
+			{
+				MeasureAndArrange(panel, 800);
+				var expected = reference.Handler!.GetDesiredSize(800, double.PositiveInfinity);
+				var actual = label.Handler!.GetDesiredSize(800, double.PositiveInfinity);
+				var constrained = wide.Handler!.GetDesiredSize(50, double.PositiveInfinity);
+				MeasureAndArrange(panel, 800);
+				var nativeReference = Native(reference);
+				var nativeLabel = Native(label);
+				var origin = nativeLabel.TranslatePoint(default, panel);
+				output.WriteLine($"Reference={expected}, negative margin={actual}, constrained to 50={constrained}; arranged width={nativeLabel.ActualWidth} (reference {nativeReference.ActualWidth}), origin={origin}");
+				Assert.InRange(actual.Width, expected.Width - 0.1, expected.Width + 0.1);
+				Assert.InRange(actual.Height, expected.Height - 0.1, expected.Height + 0.1);
+				Assert.InRange(constrained.Width, 0, 50.1);
+
+				// The arranged element keeps its own size and is shifted by the negative margin.
+				Assert.InRange(nativeLabel.ActualWidth, nativeReference.ActualWidth - 0.1, nativeReference.ActualWidth + 0.1);
+				Assert.InRange(origin.X, -200.1, -199.9);
+			});
+		});
+	}
+
+	[Fact]
+	public void Border_StrokeMiterLimit_IsNormalizedForWpfPen()
+	{
+		Run(context =>
+		{
+			Border Make(double miter) => new()
+			{
+				StrokeThickness = 2,
+				Stroke = Colors.Blue,
+				StrokeMiterLimit = miter,
+				WidthRequest = 50,
+				HeightRequest = 20,
+				HorizontalOptions = LayoutOptions.Start,
+			};
+			var small = Make(0.5);
+			var nan = Make(double.NaN);
+			var infinite = Make(double.PositiveInfinity);
+			var root = new VerticalStackLayout { Children = { small, nan, infinite } };
+			WithNativeLayout(root, context, panel =>
+			{
+				MeasureAndArrange(panel, 400);
+				var limits = new[] { small, nan, infinite }.Select(b => RenderedPen(Native(b))?.MiterLimit).ToArray();
+				output.WriteLine($"Miter limits: {string.Join(", ", limits)}");
+				Assert.Equal(new double?[] { 1, 10, 10 }, limits);
+			});
+		});
+	}
+
+	[Fact]
+	public void Border_RoundRectangleClip_FollowsShapeAspect()
+	{
+		Run(context =>
+		{
+			// A shape that has its own size keeps it under Aspect=None instead of filling the border.
+			var shape = new RoundRectangle { CornerRadius = 12, Aspect = Stretch.None, Frame = new Rect(0, 0, 100, 50) };
+			var border = new Border
+			{
+				StrokeThickness = 10,
+				Stroke = Colors.Blue,
+				BackgroundColor = Colors.Red,
+				StrokeShape = shape,
+				WidthRequest = 200,
+				HeightRequest = 100,
+				HorizontalOptions = LayoutOptions.Start,
+				Content = new BoxView { Color = Colors.Orange },
+			};
+			var root = new VerticalStackLayout { Children = { border } };
+			WithNativeLayout(root, context, panel =>
+			{
+				MeasureAndArrange(panel, 400);
+				var nativeBorder = Assert.IsAssignableFrom<System.Windows.Controls.Border>(Native(border));
+				var clip = Assert.IsAssignableFrom<System.Windows.Media.Geometry>(((System.Windows.UIElement)nativeBorder.Child).Clip);
+				var shapeGeometry = RenderedFillGeometry(nativeBorder);
+				output.WriteLine($"Shape size={shape.Width}x{shape.Height}, shape bounds={shapeGeometry?.Bounds}, clip bounds={clip.Bounds}");
+				Assert.NotNull(shapeGeometry);
+				var outer = shapeGeometry!.Bounds;
+				Assert.InRange(outer.Width, 99.5, 100.5);
+
+				// The clip is the shape's inside edge of the stroke: the path bounds deflated by half the stroke.
+				Assert.InRange(clip.Bounds.X, outer.X + 5 - 0.5, outer.X + 5 + 0.5);
+				Assert.InRange(clip.Bounds.Y, outer.Y + 5 - 0.5, outer.Y + 5 + 0.5);
+				Assert.InRange(clip.Bounds.Width, outer.Width - 10 - 0.5, outer.Width - 10 + 0.5);
+				Assert.InRange(clip.Bounds.Height, outer.Height - 10 - 0.5, outer.Height - 10 + 0.5);
+				Assert.True(clip.FillContains(new System.Windows.Point(outer.X + outer.Width / 2, outer.Y + outer.Height / 2)));
+				Assert.False(clip.FillContains(new System.Windows.Point(outer.Right - 2, outer.Y + outer.Height / 2)), "Content must not cover the right stroke.");
+				Assert.False(clip.FillContains(new System.Windows.Point(outer.X + outer.Width / 2, outer.Bottom - 2)), "Content must not cover the bottom stroke.");
+			});
+		});
+	}
+
+	static System.Windows.Media.Pen? RenderedPen(WElement element)
+		=> Drawings(System.Windows.Media.VisualTreeHelper.GetDrawing(element)).Select(g => g.Pen).FirstOrDefault(p => p != null);
+
+	static System.Windows.Media.Geometry? RenderedFillGeometry(WElement element)
+		=> Drawings(System.Windows.Media.VisualTreeHelper.GetDrawing(element)).FirstOrDefault(g => g.Brush != null)?.Geometry;
+
+	static IEnumerable<System.Windows.Media.GeometryDrawing> Drawings(System.Windows.Media.Drawing? drawing)
+	{
+		if (drawing is System.Windows.Media.GeometryDrawing geometry)
+			yield return geometry;
+		else if (drawing is System.Windows.Media.DrawingGroup group)
+			foreach (var child in group.Children)
+				foreach (var nested in Drawings(child))
+					yield return nested;
 	}
 
 	sealed class ClosedSquareThenArcShape : IShape
