@@ -1,7 +1,5 @@
-using System.Linq;
-using CoreAnimation;
-using CoreGraphics;
-using Foundation;
+using System.Collections.Specialized;
+using System.Numerics;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Handlers;
@@ -12,18 +10,11 @@ using Microsoft.Maui.Platforms.MacOS.Platform;
 namespace Microsoft.Maui.Platforms.MacOS.Handlers;
 
 /// <summary>
-/// NSView subclass for shape rendering that enables layer-backing and flipped coordinates.
+/// Graphics view that draws a shape (layer-backed, flipped), like .NET MAUI's MauiShapeView on iOS.
 /// Overrides mouse event methods to ensure gesture recognizers receive events.
 /// </summary>
-internal class ShapeNSView : NSView
+internal class ShapeNSView : MacOSGraphicsView
 {
-    public ShapeNSView()
-    {
-        WantsLayer = true;
-    }
-
-    public override bool IsFlipped => true;
-
     public override bool AcceptsFirstResponder() => true;
 
     public override void MouseDown(NSEvent theEvent) => base.MouseDown(theEvent);
@@ -78,11 +69,22 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
             [nameof(IShapeView.Stroke)] = MapStroke,
             [nameof(IShapeView.StrokeThickness)] = MapStrokeThickness,
             [nameof(IShapeView.StrokeDashPattern)] = MapStrokeDashPattern,
+            [nameof(IShapeView.StrokeDashOffset)] = MapStrokeDashOffset,
             [nameof(IShapeView.StrokeLineCap)] = MapStrokeLineCap,
             [nameof(IShapeView.StrokeLineJoin)] = MapStrokeLineJoin,
+            [nameof(IShapeView.StrokeMiterLimit)] = MapStrokeMiterLimit,
+            [nameof(IView.Background)] = MapBackground,
+            [nameof(IView.Shadow)] = MapShadow,
+            // Properties of the concrete shapes that change their geometry or fill rule.
+            [nameof(Microsoft.Maui.Controls.Shapes.Polygon.Points)] = MapPoints,
+            [nameof(Microsoft.Maui.Controls.Shapes.Polygon.FillRule)] = MapShape,
+            [nameof(Microsoft.Maui.Controls.Shapes.Path.RenderTransform)] = MapShape,
+            [nameof(BoxView.Color)] = MapShape,
+            [nameof(BoxView.CornerRadius)] = MapShape,
         };
 
-    CAShapeLayer? _shapeLayer;
+    readonly ShapeDrawable _drawable = new();
+    PointCollection? _subscribedPoints;
 
     public ShapeViewHandler() : base(Mapper)
     {
@@ -90,190 +92,140 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
 
     protected override NSView CreatePlatformView()
     {
-        return new ShapeNSView();
+        return new ShapeNSView { Drawable = new ShapeViewDrawable(this) };
     }
 
-    public static void MapFill(ShapeViewHandler handler, IShapeView shapeView)
+    protected override void ConnectHandler(NSView platformView)
     {
-        if (handler._shapeLayer != null)
+        base.ConnectHandler(platformView);
+        UpdatePointsSubscription();
+    }
+
+    protected override void DisconnectHandler(NSView platformView)
+    {
+        SubscribeToPoints(null);
+        base.DisconnectHandler(platformView);
+    }
+
+    /// <summary>Redraws the shape.</summary>
+    void Invalidate()
+    {
+        if ((this as IViewHandler).PlatformView is MacOSGraphicsView view)
+            view.Invalidate();
+    }
+
+    public static void MapShape(ShapeViewHandler handler, IShapeView shapeView) => handler.Invalidate();
+    public static void MapFill(ShapeViewHandler handler, IShapeView shapeView) => handler.Invalidate();
+    public static void MapAspect(ShapeViewHandler handler, IShapeView shapeView) => handler.Invalidate();
+    public static void MapStroke(ShapeViewHandler handler, IShapeView shapeView) => handler.Invalidate();
+    public static void MapStrokeThickness(ShapeViewHandler handler, IShapeView shapeView) => handler.Invalidate();
+    public static void MapStrokeDashPattern(ShapeViewHandler handler, IShapeView shapeView) => handler.Invalidate();
+    public static void MapStrokeDashOffset(ShapeViewHandler handler, IShapeView shapeView) => handler.Invalidate();
+    public static void MapStrokeLineCap(ShapeViewHandler handler, IShapeView shapeView) => handler.Invalidate();
+    public static void MapStrokeLineJoin(ShapeViewHandler handler, IShapeView shapeView) => handler.Invalidate();
+    public static void MapStrokeMiterLimit(ShapeViewHandler handler, IShapeView shapeView) => handler.Invalidate();
+
+    public static void MapPoints(ShapeViewHandler handler, IShapeView shapeView)
+    {
+        handler.UpdatePointsSubscription();
+        handler.Invalidate();
+    }
+
+    /// <summary>
+    /// Like iOS: a shape fills with its Background when it has no Fill; only with both does the Background paint the
+    /// view behind the shape.
+    /// </summary>
+    public static void MapBackground(ShapeViewHandler handler, IShapeView shapeView)
+    {
+        if (shapeView.Background is not null && shapeView.Fill is not null)
         {
-            if (shapeView.Fill is SolidPaint solidPaint && solidPaint.Color != null)
-                handler._shapeLayer.FillColor = solidPaint.Color.ToPlatformColor().CGColor;
-            else
-                handler._shapeLayer.FillColor = NSColor.Clear.CGColor;
+            MacOSViewHandler<IShapeView, NSView>.MapBackground(handler, shapeView);
         }
-        else
+        else if (handler.PlatformView.Layer is { } layer)
         {
-            if (shapeView.Fill is SolidPaint solidPaint && solidPaint.Color != null)
-            {
-                handler.PlatformView.WantsLayer = true;
-                handler.PlatformView.Layer!.BackgroundColor = solidPaint.Color.ToPlatformColor().CGColor;
-            }
-            else
-            {
-                handler.PlatformView.WantsLayer = true;
-                handler.PlatformView.Layer!.BackgroundColor = NSColor.Clear.CGColor;
-            }
+            layer.BackgroundColor = null;
+            foreach (var sublayer in layer.Sublayers?.Where(sublayer => sublayer.Name == "MauiGradientLayer").ToArray() ?? [])
+                sublayer.RemoveFromSuperLayer();
         }
+
+        handler.Invalidate();
     }
 
-    public static void MapShape(ShapeViewHandler handler, IShapeView shapeView)
-    {
-        handler.UpdateShape(shapeView);
-    }
+    public static void MapShadow(ShapeViewHandler handler, IShapeView shapeView) =>
+        MacOSShadows.Apply(handler.PlatformView, shapeView.Shadow);
 
-    public static void MapAspect(ShapeViewHandler handler, IShapeView shapeView)
+    void UpdatePointsSubscription() => SubscribeToPoints((this as IViewHandler).VirtualView switch
     {
-        handler.UpdateShape(shapeView);
-    }
+        Microsoft.Maui.Controls.Shapes.Polygon polygon => polygon.Points,
+        Microsoft.Maui.Controls.Shapes.Polyline polyline => polyline.Points,
+        _ => null,
+    });
 
-    void UpdateShape(IShapeView shapeView)
+    void SubscribeToPoints(PointCollection? points)
     {
-        var bounds = PlatformView.Bounds;
-        if (bounds.Width <= 0 || bounds.Height <= 0)
+        if (ReferenceEquals(_subscribedPoints, points))
             return;
 
-        var shape = shapeView.Shape;
-        if (shape == null)
-        {
-            _shapeLayer?.RemoveFromSuperLayer();
-            _shapeLayer = null;
-            return;
-        }
-
-        var pathBounds = new Graphics.Rect(0, 0, (double)bounds.Width, (double)bounds.Height);
-        var pathF = shape.PathForBounds(pathBounds);
-        if (pathF == null)
-            return;
-
-        if (_shapeLayer == null)
-        {
-            _shapeLayer = new CAShapeLayer();
-            PlatformView.WantsLayer = true;
-            PlatformView.Layer!.AddSublayer(_shapeLayer);
-            PlatformView.Layer.BackgroundColor = NSColor.Clear.CGColor;
-        }
-
-        _shapeLayer.Frame = bounds;
-        _shapeLayer.Path = PathFToCGPath(pathF);
-
-        if (shapeView.Fill is SolidPaint solidPaint && solidPaint.Color != null)
-            _shapeLayer.FillColor = solidPaint.Color.ToPlatformColor().CGColor;
-        else
-            _shapeLayer.FillColor = NSColor.Clear.CGColor;
-
-        // Apply stroke
-        if (shapeView.Stroke is SolidPaint strokePaint && strokePaint.Color != null)
-            _shapeLayer.StrokeColor = strokePaint.Color.ToPlatformColor().CGColor;
-        else
-            _shapeLayer.StrokeColor = NSColor.Clear.CGColor;
-
-        _shapeLayer.LineWidth = (nfloat)shapeView.StrokeThickness;
-
-        // Dash pattern
-        if (shapeView.StrokeDashPattern is { Length: > 0 } dashPattern)
-        {
-            _shapeLayer.LineDashPattern = dashPattern
-                .Select(d => NSNumber.FromFloat((float)(d * shapeView.StrokeThickness)))
-                .ToArray();
-        }
-        else
-        {
-            _shapeLayer.LineDashPattern = null;
-        }
-
-        // Line cap
-        _shapeLayer.LineCap = shapeView.StrokeLineCap switch
-        {
-            LineCap.Round => CAShapeLayer.CapRound,
-            LineCap.Square => CAShapeLayer.CapSquare,
-            _ => CAShapeLayer.CapButt,
-        };
-
-        // Line join
-        _shapeLayer.LineJoin = shapeView.StrokeLineJoin switch
-        {
-            LineJoin.Round => CAShapeLayer.JoinRound,
-            LineJoin.Bevel => CAShapeLayer.JoinBevel,
-            _ => CAShapeLayer.JoinMiter,
-        };
+        if (_subscribedPoints is not null)
+            _subscribedPoints.CollectionChanged -= OnPointsChanged;
+        _subscribedPoints = points;
+        if (points is not null)
+            points.CollectionChanged += OnPointsChanged;
     }
 
-    public static void MapStroke(ShapeViewHandler handler, IShapeView shapeView) => handler.UpdateShape(shapeView);
-    public static void MapStrokeThickness(ShapeViewHandler handler, IShapeView shapeView) => handler.UpdateShape(shapeView);
-    public static void MapStrokeDashPattern(ShapeViewHandler handler, IShapeView shapeView) => handler.UpdateShape(shapeView);
-    public static void MapStrokeLineCap(ShapeViewHandler handler, IShapeView shapeView) => handler.UpdateShape(shapeView);
-    public static void MapStrokeLineJoin(ShapeViewHandler handler, IShapeView shapeView) => handler.UpdateShape(shapeView);
+    void OnPointsChanged(object? sender, NotifyCollectionChangedEventArgs e) => Invalidate();
 
-    static CGPath PathFToCGPath(PathF pathF)
+    /// <summary>
+    /// Draws the shape with .NET MAUI's own <see cref="ShapeDrawable"/>, as .NET MAUI's iOS backend does, first fitting
+    /// it to the view as its Aspect asks (MAUI only applies Aspect in its platform builds; see
+    /// <see cref="MacOSShapePaths.GetAspectTransform"/>).
+    /// </summary>
+    sealed class ShapeViewDrawable(ShapeViewHandler handler) : IDrawable
     {
-        var cgPath = new CGPath();
-
-        var points = pathF.Points?.ToArray();
-        if (points == null || points.Length == 0)
-            return cgPath;
-
-        var segments = pathF.SegmentTypes?.ToArray();
-        if (segments == null || segments.Length == 0)
-            return cgPath;
-
-        // Walk through path operations
-        int index = 0;
-        foreach (var op in segments)
+        public void Draw(ICanvas canvas, RectF dirtyRect)
         {
-            switch (op)
+            if ((handler as IViewHandler).VirtualView is not IShapeView shapeView)
+                return;
+
+            var drawable = handler._drawable;
+            drawable.UpdateShapeView(shapeView);
+            drawable.UpdateWindingMode(GetWindingMode(shapeView));
+            drawable.UpdateRenderTransform(GetTransform(shapeView, dirtyRect));
+            drawable.Draw(canvas, dirtyRect);
+        }
+
+        static Matrix3x2? GetTransform(IShapeView shapeView, RectF bounds)
+        {
+            Matrix3x2? transform = null;
+            if (shapeView.Shape is { } shape && shape.PathForBounds(bounds) is { } path)
+                transform = MacOSShapePaths.GetAspectTransform(shape, path, bounds);
+
+            if (shapeView is Microsoft.Maui.Controls.Shapes.Path { RenderTransform.Value: var matrix })
             {
-                case PathOperation.Move:
-                    if (index < points.Length)
-                    {
-                        cgPath.MoveToPoint(points[index].X, points[index].Y);
-                        index++;
-                    }
-                    break;
-
-                case PathOperation.Line:
-                    if (index < points.Length)
-                    {
-                        cgPath.AddLineToPoint(points[index].X, points[index].Y);
-                        index++;
-                    }
-                    break;
-
-                case PathOperation.Quad:
-                    if (index + 1 < points.Length)
-                    {
-                        cgPath.AddQuadCurveToPoint(
-                            points[index].X, points[index].Y,
-                            points[index + 1].X, points[index + 1].Y);
-                        index += 2;
-                    }
-                    break;
-
-                case PathOperation.Cubic:
-                    if (index + 2 < points.Length)
-                    {
-                        cgPath.AddCurveToPoint(
-                            points[index].X, points[index].Y,
-                            points[index + 1].X, points[index + 1].Y,
-                            points[index + 2].X, points[index + 2].Y);
-                        index += 3;
-                    }
-                    break;
-
-                case PathOperation.Close:
-                    cgPath.CloseSubpath();
-                    break;
+                var render = new Matrix3x2(
+                    (float)matrix.M11, (float)matrix.M12,
+                    (float)matrix.M21, (float)matrix.M22,
+                    (float)matrix.OffsetX, (float)matrix.OffsetY);
+                transform = transform is { } aspect ? aspect * render : render;
             }
+
+            return transform;
         }
 
-        return cgPath;
-    }
-
-    public override void PlatformArrange(Graphics.Rect rect)
-    {
-        base.PlatformArrange(rect);
-
-        if (VirtualView != null && rect.Width > 0 && rect.Height > 0)
-            UpdateShape(VirtualView);
+        // As MAUI's platform handlers: Polygon and Polyline use their FillRule and a Path its geometry's (EvenOdd unless
+        // a PathGeometry or GeometryGroup says otherwise).
+        static WindingMode GetWindingMode(IShapeView shapeView)
+        {
+            var fillRule = shapeView switch
+            {
+                Microsoft.Maui.Controls.Shapes.Polygon polygon => polygon.FillRule,
+                Microsoft.Maui.Controls.Shapes.Polyline polyline => polyline.FillRule,
+                Microsoft.Maui.Controls.Shapes.Path { Data: Microsoft.Maui.Controls.Shapes.GeometryGroup group } => group.FillRule,
+                Microsoft.Maui.Controls.Shapes.Path { Data: Microsoft.Maui.Controls.Shapes.PathGeometry geometry } => geometry.FillRule,
+                Microsoft.Maui.Controls.Shapes.Path => Microsoft.Maui.Controls.Shapes.FillRule.EvenOdd,
+                _ => Microsoft.Maui.Controls.Shapes.FillRule.Nonzero,
+            };
+            return fillRule == Microsoft.Maui.Controls.Shapes.FillRule.EvenOdd ? WindingMode.EvenOdd : WindingMode.NonZero;
+        }
     }
 }

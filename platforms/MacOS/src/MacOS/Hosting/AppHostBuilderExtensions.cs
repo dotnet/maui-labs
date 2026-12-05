@@ -81,6 +81,7 @@ public static partial class AppHostBuilderExtensions
 
         // Register concrete Shape types to ensure our handler is used (not MAUI's built-in stub)
         handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Rectangle, Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler>();
+        handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.RoundRectangle, Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler>();
         handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Ellipse, Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler>();
         handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Line, Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler>();
         handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Polyline, Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler>();
