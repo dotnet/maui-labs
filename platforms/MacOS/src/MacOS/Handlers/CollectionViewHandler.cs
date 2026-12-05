@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using CoreGraphics;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -29,6 +30,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             [nameof(StructuredItemsView.FooterTemplate)] = MapHeaderFooter,
             [nameof(SelectableItemsView.SelectionMode)] = MapSelectionMode,
             [nameof(SelectableItemsView.SelectedItem)] = MapSelectedItem,
+            [nameof(SelectableItemsView.SelectedItems)] = MapSelectedItems,
             [nameof(GroupableItemsView.IsGrouped)] = MapIsGrouped,
             [nameof(GroupableItemsView.GroupHeaderTemplate)] = MapGroupHeaderTemplate,
             [nameof(GroupableItemsView.GroupFooterTemplate)] = MapGroupFooterTemplate,
@@ -53,6 +55,8 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     nfloat _estimatedItemHeight = 44;
     bool _positionsCalculated;
     readonly HashSet<int> _selectedIndices = new();
+    readonly ConditionalWeakTable<VisualElement, StrongBox<bool>> _shownSelected = new();
+    bool _isUpdatingSelection;
 
     // Header/Footer/EmptyView
     NSView? _emptyView;
@@ -95,6 +99,8 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         SubscribeItemsLayout((VirtualView as StructuredItemsView)?.ItemsLayout);
         if (VirtualView is ItemsView itemsView)
             itemsView.ScrollToRequested += OnScrollToRequested;
+        if (VirtualView is SelectableItemsView selectable)
+            selectable.SelectionChanged += OnVirtualSelectionChanged;
     }
 
     protected override void DisconnectHandler(NSScrollView platformView)
@@ -104,7 +110,15 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         SubscribeItemsLayout(null);
         if (VirtualView is ItemsView itemsView)
             itemsView.ScrollToRequested -= OnScrollToRequested;
+        if (VirtualView is SelectableItemsView selectable)
+            selectable.SelectionChanged -= OnVirtualSelectionChanged;
         base.DisconnectHandler(platformView);
+    }
+
+    void OnVirtualSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_isUpdatingSelection)
+            SyncSelectionFromVirtualView();
     }
 
     void OnScrollToRequested(object? sender, ScrollToRequestEventArgs args)
@@ -162,8 +176,10 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
     record ItemInfo
     {
-        public object DataItem { get; init; } = null!;
+        public object? DataItem { get; init; }
         public DataTemplate? Template { get; init; }
+        public IView? DirectView { get; init; }
+        public bool InheritCollectionBindingContext { get; init; }
         public bool IsGroupHeader { get; init; }
         public bool IsGroupFooter { get; init; }
         public bool IsHeader { get; init; }
@@ -376,7 +392,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         {
             var (mauiView, platformView) = _visibleViews[idx];
             platformView.RemoveFromSuperview();
-            if (mauiView is Element elem && VirtualView is Element parent)
+            if (mauiView is Element elem && VirtualView is Element parent && elem.Parent == parent)
                 parent.RemoveLogicalChild(elem);
             RecycleView(idx, mauiView);
             _visibleViews.Remove(idx);
@@ -405,8 +421,10 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                 (mauiView, platformView) = CreateOrReuseView(idx, info);
                 _itemsContainer.AddSubview(platformView);
                 _visibleViews[idx] = (mauiView, platformView);
-                if (mauiView is Element elem && VirtualView is Element parent)
+                if (mauiView is Element elem && VirtualView is Element parent && elem.Parent != parent)
                     parent.AddLogicalChild(elem);
+                if (!info.IsGroupHeader && !info.IsGroupFooter && !info.IsHeader && !info.IsFooter)
+                    UpdateSelectionVisual(idx, _selectedIndices.Contains(idx));
             }
 
             // Measure and position
@@ -505,25 +523,38 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         IView? mauiView = null;
         var template = info.Template;
 
-        // Try to reuse from recycle pool
-        if (template != null && _recyclePool.TryGetValue(template, out var pool) && pool.Count > 0)
+        if (info.DirectView != null)
         {
-            mauiView = pool.Dequeue();
-            if (mauiView is View v)
-                v.BindingContext = info.DataItem;
+            mauiView = info.DirectView;
+        }
+        else
+        {
+            // Try to reuse from recycle pool
+            if (template != null && !info.IsHeader && !info.IsFooter && !info.IsGroupHeader && !info.IsGroupFooter &&
+                _recyclePool.TryGetValue(template, out var pool) && pool.Count > 0)
+            {
+                mauiView = pool.Dequeue();
+                if (mauiView is View v)
+                    v.BindingContext = info.DataItem;
+            }
+
+            if (mauiView == null)
+                mauiView = CreateItemView(info.DataItem, info.Template, VirtualView, info.InheritCollectionBindingContext);
         }
 
         if (mauiView == null)
-            mauiView = CreateItemView(info.DataItem, info.Template, VirtualView);
-
-        if (mauiView == null)
             throw new InvalidOperationException("The collection item template did not create a view.");
+
+        // Parent Header/Footer views that inherit CollectionView's BindingContext before creating
+        // the platform tree so bindings resolve before initial measurement.
+        if (info.InheritCollectionBindingContext && mauiView is Element elem && VirtualView is Element parent && elem.Parent != parent)
+            parent.AddLogicalChild(elem);
 
         var pView = mauiView.ToMacOSPlatform(MauiContext!);
 
         // Add selection gesture if not a header/footer/group header/footer
         if (!info.IsGroupHeader && !info.IsGroupFooter && !info.IsHeader && !info.IsFooter)
-            AddSelectionGesture(pView, info.DataItem, index);
+            AddSelectionGesture(pView, info.DataItem!, index);
 
         return (mauiView, pView);
     }
@@ -685,16 +716,17 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
     public static void MapSelectionMode(CollectionViewHandler handler, CollectionView view)
     {
-        // Clear visual selection and reload to re-attach gesture recognizers with new mode
-        handler.ClearSelectionVisuals();
-        handler.UpdateVisibleItems();
+        handler.SyncSelectionFromVirtualView();
     }
 
     public static void MapSelectedItem(CollectionViewHandler handler, CollectionView view)
     {
-        // If SelectedItem is cleared programmatically, clear visuals
-        if (view is SelectableItemsView selectable && selectable.SelectedItem == null)
-            handler.ClearSelectionVisuals();
+        handler.SyncSelectionFromVirtualView();
+    }
+
+    public static void MapSelectedItems(CollectionViewHandler handler, CollectionView view)
+    {
+        handler.SyncSelectionFromVirtualView();
     }
     public static void MapIsGrouped(CollectionViewHandler handler, CollectionView view)
         => handler.ReloadItems();
@@ -747,10 +779,14 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         IView? mauiView = null;
         if (emptyTemplate != null)
         {
-            var content = emptyTemplate.CreateContent();
+            var effectiveTemplate = emptyTemplate is DataTemplateSelector sel
+                ? sel.SelectTemplate(emptyView, VirtualView!)
+                : emptyTemplate;
+            var content = effectiveTemplate.CreateContent();
             if (content is View v)
             {
-                v.BindingContext = emptyView;
+                if (emptyView != null)
+                    v.BindingContext = emptyView;
                 mauiView = v;
             }
         }
@@ -773,7 +809,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         if (mauiView != null && MauiContext != null)
         {
             _emptyMauiView = mauiView;
-            if (mauiView is Element elem && VirtualView is Element parent)
+            if (mauiView is Element elem && VirtualView is Element parent && elem.Parent != parent)
                 parent.AddLogicalChild(elem);
             _emptyView = mauiView.ToMacOSPlatform(MauiContext);
             _documentView?.AddSubview(_emptyView);
@@ -818,26 +854,59 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     void UpdateHeaderFooter()
         => ReloadItems();
 
-    static DataTemplate? GetHeaderFooterTemplate(object? content, DataTemplate? template)
+    static ItemInfo? CreateHeaderFooterItemInfo(object? content, DataTemplate? template, bool isHeader, nfloat estimatedSize)
     {
         if (template != null)
-            return template;
+        {
+            return new ItemInfo
+            {
+                DataItem = content,
+                Template = template,
+                IsHeader = isHeader,
+                IsFooter = !isHeader,
+                InheritCollectionBindingContext = content is null,
+                Size = estimatedSize,
+            };
+        }
 
         if (content is View view)
         {
-            // Wrap in a ContentView to avoid parent conflicts
-            return new DataTemplate(() =>
+            return new ItemInfo
             {
-                var wrapper = new ContentView { Content = view };
-                return wrapper;
-            });
+                DataItem = view,
+                DirectView = view,
+                IsHeader = isHeader,
+                IsFooter = !isHeader,
+                InheritCollectionBindingContext = true,
+                Size = estimatedSize,
+            };
         }
 
         if (content is string text)
-            return new DataTemplate(() => new Label { Text = text, FontAttributes = FontAttributes.Bold, Margin = new Thickness(8) });
+        {
+            return new ItemInfo
+            {
+                DataItem = text,
+                Template = new DataTemplate(() => new Label { Text = text, FontAttributes = FontAttributes.Bold, Margin = new Thickness(8) }),
+                IsHeader = isHeader,
+                IsFooter = !isHeader,
+                InheritCollectionBindingContext = true,
+                Size = estimatedSize,
+            };
+        }
 
         if (content != null)
-            return new DataTemplate(() => new Label { Text = content.ToString(), Margin = new Thickness(8) });
+        {
+            return new ItemInfo
+            {
+                DataItem = content,
+                Template = new DataTemplate(() => new Label { Text = content.ToString(), Margin = new Thickness(8) }),
+                IsHeader = isHeader,
+                IsFooter = !isHeader,
+                InheritCollectionBindingContext = true,
+                Size = estimatedSize,
+            };
+        }
 
         return null;
     }
@@ -1010,12 +1079,13 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         foreach (var kvp in _visibleViews)
         {
             kvp.Value.platformView.RemoveFromSuperview();
-            if (kvp.Value.mauiView is Element elem && VirtualView is Element parent)
+            if (kvp.Value.mauiView is Element elem && VirtualView is Element parent && elem.Parent == parent)
                 parent.RemoveLogicalChild(elem);
         }
         _visibleViews.Clear();
         _recyclePool.Clear();
         _flatItems.Clear();
+        _selectedIndices.Clear();
         _positionsCalculated = false;
         _remainingThresholdFired = false;
         RemoveEmptyView();
@@ -1100,30 +1170,16 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         var structured = VirtualView as StructuredItemsView;
         if (structured != null)
         {
-            var headerTemplate = GetHeaderFooterTemplate(structured.Header, structured.HeaderTemplate);
-            if (headerTemplate != null)
-            {
-                _flatItems.Insert(0, new ItemInfo
-                {
-                    DataItem = structured.Header ?? "Header",
-                    Template = headerTemplate,
-                    IsHeader = true,
-                    Size = _estimatedItemHeight,
-                });
-            }
+            var headerInfo = CreateHeaderFooterItemInfo(structured.Header, structured.HeaderTemplate, isHeader: true, _estimatedItemHeight);
+            if (headerInfo != null)
+                _flatItems.Insert(0, headerInfo);
 
-            var footerTemplate = GetHeaderFooterTemplate(structured.Footer, structured.FooterTemplate);
-            if (footerTemplate != null)
-            {
-                _flatItems.Add(new ItemInfo
-                {
-                    DataItem = structured.Footer ?? "Footer",
-                    Template = footerTemplate,
-                    IsFooter = true,
-                    Size = _estimatedItemHeight,
-                });
-            }
+            var footerInfo = CreateHeaderFooterItemInfo(structured.Footer, structured.FooterTemplate, isHeader: false, _estimatedItemHeight);
+            if (footerInfo != null)
+                _flatItems.Add(footerInfo);
         }
+
+        SyncSelectionFromVirtualView();
 
         if (PlatformView.Bounds.Width > 0)
         {
@@ -1156,35 +1212,24 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
             if (currentMode == SelectionMode.Single)
             {
-                var previousIndices = _selectedIndices.ToList();
-                _selectedIndices.Clear();
-                foreach (var prev in previousIndices)
-                    UpdateSelectionVisual(prev, false);
-
-                _selectedIndices.Add(flatIndex);
                 selectable.SelectedItem = item;
-                UpdateSelectionVisual(flatIndex, true);
+                SyncSelectionFromVirtualView();
             }
             else if (currentMode == SelectionMode.Multiple)
             {
                 if (_selectedIndices.Contains(flatIndex))
                 {
-                    _selectedIndices.Remove(flatIndex);
-                    UpdateSelectionVisual(flatIndex, false);
+                    selectable.SelectedItems?.Remove(item);
                 }
                 else
                 {
-                    _selectedIndices.Add(flatIndex);
-                    UpdateSelectionVisual(flatIndex, true);
+                    if (selectable.SelectedItems is { } selectedList)
+                        selectedList.Add(item);
+                    else
+                        selectable.SelectedItems = new List<object> { item };
                 }
 
-                var selectedItems = new List<object>();
-                foreach (var idx in _selectedIndices)
-                {
-                    if (idx >= 0 && idx < _flatItems.Count)
-                        selectedItems.Add(_flatItems[idx].DataItem);
-                }
-                selectable.SelectedItems = selectedItems;
+                SyncSelectionFromVirtualView();
             }
         });
 
@@ -1194,10 +1239,69 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             other is MacOSTapGestureRecognizer;
 
         platformView.AddGestureRecognizer(clickRecognizer);
+    }
 
-        // Apply initial selection visual if already selected
-        if (_selectedIndices.Contains(flatIndex))
-            UpdateSelectionVisual(flatIndex, true);
+    void SyncSelectionFromVirtualView()
+    {
+        if (_isUpdatingSelection)
+            return;
+
+        _isUpdatingSelection = true;
+        try
+        {
+            var previousSelected = new HashSet<int>(_selectedIndices);
+            _selectedIndices.Clear();
+
+            if (VirtualView is SelectableItemsView selectable && selectable.SelectionMode != SelectionMode.None)
+            {
+                if (selectable.SelectionMode == SelectionMode.Single)
+                {
+                    var selectedItem = selectable.SelectedItem;
+                    if (selectedItem != null)
+                    {
+                        for (int i = 0; i < _flatItems.Count; i++)
+                        {
+                            var info = _flatItems[i];
+                            if (info.IsHeader || info.IsFooter || info.IsGroupHeader || info.IsGroupFooter)
+                                continue;
+                            if (Equals(info.DataItem, selectedItem))
+                            {
+                                _selectedIndices.Add(i);
+                                break;
+                            }
+                        }
+                    }
+                }
+                else if (selectable.SelectionMode == SelectionMode.Multiple)
+                {
+                    var selectedItems = selectable.SelectedItems;
+                    if (selectedItems != null && selectedItems.Count > 0)
+                    {
+                        for (int i = 0; i < _flatItems.Count; i++)
+                        {
+                            var info = _flatItems[i];
+                            if (info.IsHeader || info.IsFooter || info.IsGroupHeader || info.IsGroupFooter)
+                                continue;
+                            if (selectedItems.Contains(info.DataItem))
+                                _selectedIndices.Add(i);
+                        }
+                    }
+                }
+            }
+
+            foreach (var prev in previousSelected)
+            {
+                if (!_selectedIndices.Contains(prev))
+                    UpdateSelectionVisual(prev, false);
+            }
+
+            foreach (var curr in _selectedIndices)
+                UpdateSelectionVisual(curr, true);
+        }
+        finally
+        {
+            _isUpdatingSelection = false;
+        }
     }
 
     void UpdateSelectionVisual(int flatIndex, bool selected)
@@ -1205,35 +1309,88 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         if (!_visibleViews.TryGetValue(flatIndex, out var entry))
             return;
 
-        var view = entry.platformView;
-        if (!view.WantsLayer)
-            view.WantsLayer = true;
+        var (mauiView, platformView) = entry;
+        var visualElement = mauiView as VisualElement;
+        var usesVsmBackground = visualElement != null && IsUsingVSMForSelectionColor(visualElement);
+
+        if (visualElement != null)
+        {
+            var shown = _shownSelected.GetValue(visualElement, _ => new StrongBox<bool>(false));
+            if (shown.Value != selected)
+            {
+                shown.Value = selected;
+                var targetState = selected
+                    ? VisualStateManager.CommonStates.Selected
+                    : (visualElement.IsEnabled ? VisualStateManager.CommonStates.Normal : VisualStateManager.CommonStates.Disabled);
+                VisualStateManager.GoToState(visualElement, targetState);
+            }
+        }
+
+        if (usesVsmBackground)
+        {
+            // Match MAUI iOS TemplatedCell2: when the template defines a Selected visual state
+            // setting Background or BackgroundColor, do not override it with the native tint.
+            return;
+        }
+
+        if (!platformView.WantsLayer)
+            platformView.WantsLayer = true;
+
+        if (platformView.Layer == null)
+            return;
 
         if (selected)
         {
-            view.Layer!.BackgroundColor = NSColor.SelectedContentBackground.ColorWithAlphaComponent(0.2f).CGColor;
+            platformView.Layer.BackgroundColor = NSColor.SelectedContentBackground.ColorWithAlphaComponent(0.2f).CGColor;
         }
         else
         {
-            view.Layer!.BackgroundColor = null;
+            if (mauiView.Handler != null)
+                mauiView.Handler.UpdateValue(nameof(IView.Background));
+            else
+                platformView.Layer.BackgroundColor = null;
         }
     }
 
-    void ClearSelectionVisuals()
+    static bool IsUsingVSMForSelectionColor(VisualElement element)
     {
-        foreach (var idx in _selectedIndices.ToList())
-            UpdateSelectionVisual(idx, false);
-        _selectedIndices.Clear();
+        var groups = VisualStateManager.GetVisualStateGroups(element);
+        for (var groupIndex = 0; groupIndex < groups.Count; groupIndex++)
+        {
+            var group = groups[groupIndex];
+            for (var stateIndex = 0; stateIndex < group.States.Count; stateIndex++)
+            {
+                var state = group.States[stateIndex];
+                if (state.Name != VisualStateManager.CommonStates.Selected)
+                    continue;
+
+                for (var setterIndex = 0; setterIndex < state.Setters.Count; setterIndex++)
+                {
+                    var setter = state.Setters[setterIndex];
+                    if (setter.Property.PropertyName == VisualElement.BackgroundColorProperty.PropertyName ||
+                        setter.Property.PropertyName == VisualElement.BackgroundProperty.PropertyName)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
-    static IView? CreateItemView(object item, DataTemplate? template, CollectionView? collectionView)
+    static IView? CreateItemView(object? item, DataTemplate? template, CollectionView? collectionView, bool inheritCollectionBindingContext = false)
     {
         if (template != null)
         {
-            var content = template.CreateContent();
+            var effectiveTemplate = template is DataTemplateSelector sel && collectionView != null
+                ? sel.SelectTemplate(item, collectionView)
+                : template;
+            var content = effectiveTemplate.CreateContent();
             if (content is View view)
             {
-                view.BindingContext = item;
+                if (!inheritCollectionBindingContext)
+                    view.BindingContext = item;
                 return view;
             }
         }

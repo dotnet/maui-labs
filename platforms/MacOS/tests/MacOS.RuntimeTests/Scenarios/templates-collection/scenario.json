@@ -1,0 +1,41 @@
+{
+  "name": "templates-collection",
+  "expectedCases": 4,
+  "expectedAssertions": 16,
+  "evidence": [
+    "results.json",
+    "assertions.txt"
+  ],
+  "fixedEvidence": [
+    "final.png"
+  ],
+  "baseline": {
+    "overlays": [
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/RadioButtonHandler.cs",
+        "replace": {
+          "old": "\tstatic bool ShouldUseTemplate(IRadioButton? view) =>\n\t\tview is RadioButton rb && (rb.ResolveControlTemplate() != null || rb.Content is View);",
+          "new": "\tstatic bool ShouldUseTemplate(IRadioButton? view) => false;"
+        }
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/IndicatorViewHandler.cs",
+        "replace": {
+          "old": "\tILayout? TemplatedLayout => (VirtualView as ITemplatedIndicatorView)?.IndicatorsLayoutOverride;",
+          "new": "\tILayout? TemplatedLayout => null;"
+        }
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/CollectionViewHandler.cs",
+        "replace": {
+          "old": "        if (visualElement != null)\n        {\n            var shown = _shownSelected.GetValue(visualElement, _ => new StrongBox<bool>(false));\n            if (shown.Value != selected)\n            {\n                shown.Value = selected;\n                var targetState = selected\n                    ? VisualStateManager.CommonStates.Selected\n                    : (visualElement.IsEnabled ? VisualStateManager.CommonStates.Normal : VisualStateManager.CommonStates.Disabled);\n                VisualStateManager.GoToState(visualElement, targetState);\n            }\n        }",
+          "new": "        usesVsmBackground = false;"
+        }
+      }
+    ],
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "templates-collection.baseline-regression",
+    "message": "BASELINE_TEMPLATES_COLLECTION: templated RadioButton, IndicatorTemplate, or CollectionView VSM selection failed."
+  }
+}

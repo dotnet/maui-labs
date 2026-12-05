@@ -22,10 +22,16 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 			[nameof(IndicatorView.SelectedIndicatorColor)] = MapIndicators,
 			[nameof(IndicatorView.IndicatorSize)] = MapIndicators,
 			[nameof(IndicatorView.IndicatorsShape)] = MapIndicators,
+			[nameof(IndicatorView.IndicatorTemplate)] = MapIndicators,
+			[nameof(ITemplatedIndicatorView.IndicatorsLayoutOverride)] = MapIndicators,
+			[nameof(IndicatorView.MaximumVisible)] = MapIndicators,
+			[nameof(IndicatorView.HideSingle)] = MapIndicators,
 		};
 
 	MacOSContainerView? _container;
 	readonly List<NSView> _dots = new();
+	NSView? _templatedView;
+	ILayout? _templatedLayout;
 
 	public IndicatorViewHandler() : base(Mapper) { }
 
@@ -36,10 +42,32 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 		return _container;
 	}
 
+	protected override void DisconnectHandler(NSView platformView)
+	{
+		foreach (var dot in _dots)
+			dot.RemoveFromSuperview();
+		_dots.Clear();
+		_templatedView?.RemoveFromSuperview();
+		_templatedView = null;
+		_templatedLayout = null;
+		base.DisconnectHandler(platformView);
+	}
+
+	ILayout? TemplatedLayout => (VirtualView as ITemplatedIndicatorView)?.IndicatorsLayoutOverride;
+
 	public override void PlatformArrange(Rect rect)
 	{
 		base.PlatformArrange(rect);
-		LayoutDots(rect);
+		if (TemplatedLayout is { } layout)
+			ArrangeTemplatedLayout(rect, layout);
+		else
+			LayoutDots(rect);
+	}
+
+	static void ArrangeTemplatedLayout(Rect rect, ILayout layout)
+	{
+		var size = layout.Measure(rect.Width, rect.Height);
+		layout.Arrange(new Rect((rect.Width - size.Width) / 2, (rect.Height - size.Height) / 2, size.Width, size.Height));
 	}
 
 	public static void MapIndicators(IndicatorViewHandler handler, IndicatorView view)
@@ -51,24 +79,67 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 	{
 		if (_container == null) return;
 
+		if (VirtualView == null)
+		{
+			foreach (var dot in _dots)
+				dot.RemoveFromSuperview();
+			_dots.Clear();
+			_templatedView?.RemoveFromSuperview();
+			_templatedView = null;
+			_templatedLayout = null;
+			return;
+		}
+
+		var layout = TemplatedLayout;
+		if (layout == null || !ReferenceEquals(layout, _templatedLayout))
+		{
+			_templatedView?.RemoveFromSuperview();
+			_templatedView = null;
+			_templatedLayout = null;
+		}
+
+		if (layout != null)
+		{
+			foreach (var dot in _dots)
+				dot.RemoveFromSuperview();
+			_dots.Clear();
+
+			if (_templatedView == null && MauiContext != null)
+			{
+				_templatedView = layout.ToMacOSPlatform(MauiContext);
+				_templatedLayout = layout;
+				_container.AddSubview(_templatedView);
+			}
+
+			_container.InvalidateIntrinsicContentSize();
+			_container.NeedsLayout = true;
+			if (PlatformView.Bounds.Width > 0 && PlatformView.Bounds.Height > 0)
+				ArrangeTemplatedLayout(new Rect(0, 0, PlatformView.Bounds.Width, PlatformView.Bounds.Height), layout);
+			VirtualView.InvalidateMeasure();
+			return;
+		}
+
 		foreach (var dot in _dots)
 			dot.RemoveFromSuperview();
 		_dots.Clear();
 
-		if (VirtualView == null) return;
-
 		var count = VirtualView.Count;
+		var maxVisible = VirtualView.MaximumVisible > 0 ? VirtualView.MaximumVisible : int.MaxValue;
+		var visibleCount = (count <= 0 || (count == 1 && VirtualView.HideSingle))
+			? 0
+			: Math.Min(count, maxVisible);
 		var position = VirtualView.Position;
+		var selectedIndex = visibleCount > 0 ? Math.Clamp(position, 0, visibleCount - 1) : -1;
 		var size = VirtualView.IndicatorSize > 0 ? VirtualView.IndicatorSize : 8;
 		var normalColor = VirtualView.IndicatorColor ?? Colors.LightGray;
 		var selectedColor = VirtualView.SelectedIndicatorColor ?? Colors.DarkGray;
 		var isSquare = VirtualView.IndicatorsShape == IndicatorShape.Square;
 
-		for (int i = 0; i < count; i++)
+		for (int i = 0; i < visibleCount; i++)
 		{
 			var dot = new NSView(new CGRect(0, 0, size, size));
 			dot.WantsLayer = true;
-			dot.Layer!.BackgroundColor = (i == position ? selectedColor : normalColor).ToPlatformColor().CGColor;
+			dot.Layer!.BackgroundColor = (i == selectedIndex ? selectedColor : normalColor).ToPlatformColor().CGColor;
 			if (!isSquare)
 				dot.Layer.CornerRadius = (nfloat)(size / 2.0);
 			_dots.Add(dot);
@@ -77,6 +148,10 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 
 		if (PlatformView.Bounds.Width > 0)
 			LayoutDots(new Rect(0, 0, PlatformView.Bounds.Width, PlatformView.Bounds.Height));
+
+		_container.InvalidateIntrinsicContentSize();
+		_container.NeedsLayout = true;
+		VirtualView.InvalidateMeasure();
 	}
 
 	void LayoutDots(Rect rect)
@@ -97,10 +172,17 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 
 	public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
 	{
+		if (TemplatedLayout is { } layout)
+			return layout.Measure(widthConstraint, heightConstraint);
+
 		var size = VirtualView?.IndicatorSize > 0 ? VirtualView.IndicatorSize : 8;
 		var count = VirtualView?.Count ?? 0;
+		var maxVisible = VirtualView is { MaximumVisible: > 0 } ? VirtualView.MaximumVisible : int.MaxValue;
+		var visibleCount = (count <= 0 || (count == 1 && (VirtualView?.HideSingle ?? true)))
+			? 0
+			: Math.Min(count, maxVisible);
 		var spacing = size * 0.75;
-		var width = count * size + Math.Max(0, count - 1) * spacing;
-		return new Size(width, size);
+		var width = visibleCount * size + Math.Max(0, visibleCount - 1) * spacing;
+		return new Size(width, visibleCount > 0 ? size : 0);
 	}
 }

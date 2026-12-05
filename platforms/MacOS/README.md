@@ -68,6 +68,19 @@ The `native-runtime` CI matrix uploads screenshots, navigation state and all 59
 assertions as `appkit-runtime-shell-sections-default`. See the
 [shared runner](tests/MacOS.RuntimeTests/README.md) for local macOS usage.
 
+## Templates and collection controls
+
+- `RadioButton` keeps native `NSButton` radios for plain text, and renders its
+  `ControlTemplate` (or `RadioButton.DefaultTemplate` for `View` content) with
+  `GroupName` and `Checked`/`Unchecked` visual states when templated.
+- `IndicatorView` supports `IndicatorTemplate` (including `Position`/`Count`
+  updates) and restores native dots when `IndicatorTemplate` is cleared to `null`.
+- `CollectionView` `Header`/`Footer` views and `HeaderTemplate`/`FooterTemplate`
+  inherit and track the `CollectionView`'s `BindingContext`.
+- `CollectionView` applies `Selected`/`Normal` visual states for `Single` and
+  `Multiple` selection and suppresses the default selection tint when the item
+  template defines a `Selected` background setter.
+
 ## Prerequisites
 
 - .NET SDK `11.0.100`
