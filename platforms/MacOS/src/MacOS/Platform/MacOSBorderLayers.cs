@@ -38,8 +38,8 @@ internal sealed class MacOSBorderAppearance
 
 /// <summary>
 /// Draws a border's background and stroke in sublayers beneath its content and clips the content to the border's
-/// shape, the way .NET MAUI's iOS backend does (MauiCALayer and ContentView). The view's own layer is never masked,
-/// so a shadow on the view (NSView.Shadow) follows the shape instead of being clipped by it.
+/// shape, the way .NET MAUI's iOS backend does (MauiCALayer and ContentView). The border never masks its own layer, so
+/// its shadow follows the shape instead of being clipped by it (with a user Clip, MacOSViewShadow casts it separately).
 /// </summary>
 internal sealed class MacOSBorderLayers
 {
@@ -70,8 +70,9 @@ internal sealed class MacOSBorderLayers
                 return;
             }
 
+            // The layer's own BackgroundColor stays untouched: the border never draws with it, and others (a
+            // CollectionView's selection tint on an item's root) may.
             var outline = appearance.Outline?.AsCGPath();
-            layer.BackgroundColor = null;
             UpdateBackground(view, layer, bounds, outline ?? CGPath.FromRect(bounds), appearance);
             UpdateStroke(layer, bounds, outline, appearance);
             UpdateContentClip(contentHost, appearance.ContentClip?.AsCGPath());

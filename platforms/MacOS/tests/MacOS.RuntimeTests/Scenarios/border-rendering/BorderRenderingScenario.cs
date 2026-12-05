@@ -21,8 +21,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("border-rendering", 15, context => new BorderRenderingScenario().CreateDelegate(context),
-            ExpectedAssertions: 45));
+        ScenarioRegistry.Register(new("border-rendering", 18, context => new BorderRenderingScenario().CreateDelegate(context),
+            ExpectedAssertions: 50));
 }
 
 /// <summary>
@@ -59,6 +59,8 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
     Border _ellipse = null!;
     MauiPath _path = null!;
     Border _clippedChild = null!;
+    Border _clippedShadowed = null!;
+    MauiFrame _clippedFrame = null!;
     Border _translatedChild = null!;
     BoxView _translatedContent = null!;
     Border _boundsChanged = null!;
@@ -193,6 +195,16 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         context.Assert(IsRed(Sample(image, nativeWindow, _clippedChild, 3, 77)), "The square bottom-left corner shows the child.", "border-rendering.child-clip-bottom-left");
         context.Pass("content-host-clip");
 
+        // A Clip on the border itself masks its layer; the shadow is still cast outside it.
+        context.Assert(IsRed(Sample(image, nativeWindow, _clippedShadowed, 80, 40)), "The clipped, shadowed border paints its background.", "border-rendering.clipped-shadow-fill");
+        context.Assert(IsDark(Sample(image, nativeWindow, _clippedShadowed, 80, 86)), "A clipped border still casts its shadow below.", "border-rendering.clipped-shadow-below");
+        context.Pass("clipped-border-shadow");
+
+        // The same for a Frame, which has a shadow by default.
+        var clippedFrameShadow = Sample(image, nativeWindow, _clippedFrame, 80, 82);
+        context.Assert(clippedFrameShadow.R < 235, $"A clipped Frame still casts its shadow ({clippedFrameShadow}).", "border-rendering.clipped-frame-shadow");
+        context.Pass("clipped-frame-shadow");
+
         // A shape's gradient Background paints behind its Fill rather than over it.
         var behind = Sample(image, nativeWindow, _backgroundShape, 2, 2);
         context.Assert(IsBlue(Sample(image, nativeWindow, _backgroundShape, 60, 30)), "The Fill shows over a gradient Background.", "border-rendering.background-under-fill");
@@ -220,6 +232,10 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         boundsView.Bounds = new CGRect(0, 0, frameBefore.Width / 2, frameBefore.Height / 2);
         // Translating a child afterwards (as an animation does) moves it within the border's stationary clip.
         _translatedContent.TranslationX = 30;
+        // Someone else's tint on the border's layer (a CollectionView's selection) survives the border resizing.
+        var tintedView = Native(_gradientBackground);
+        tintedView.Layer!.BackgroundColor = NSColor.FromSrgb(0, 160 / 255f, 0, 1).CGColor;
+        _gradientBackground.WidthRequest = SampleWidth - 10;
         var rescaled = await CaptureAsync(context, nativeWindow, "bounds-changed.png");
         var inside = SampleInParent(rescaled, nativeWindow, boundsView, frameBefore.Width - 10, frameBefore.Height / 2);
         var outside = SampleInParent(rescaled, nativeWindow, boundsView, frameBefore.Width + 10, frameBefore.Height / 2);
@@ -237,6 +253,11 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         context.Assert(IsBlue(inside), $"The border still fills its frame after a bounds-only change ({inside}).", "border-rendering.bounds-inside");
         context.Assert(IsWhite(outside) && IsWhite(below), $"The border doesn't paint past its frame after a bounds-only change ({outside}, {below}).", "border-rendering.bounds-outside");
         context.Pass("bounds-change");
+
+        context.Assert(tintedView.Bounds.Width == SampleWidth - 10 && tintedView.Layer!.BackgroundColor is not null,
+            $"A resized border keeps a tint set on its layer ({tintedView.Bounds}).", "border-rendering.tint-kept");
+        context.Assert(IsGreen(Sample(rescaled, nativeWindow, _gradientBackground, 1.5, 1.5)), "The tint shows outside the border's rounded corner.", "border-rendering.tint-visible");
+        context.Pass("external-layer-tint");
 
         context.Assert(IsWhite(Sample(rescaled, nativeWindow, _translatedChild, 15, 40)), "The translated child moved right.", "border-rendering.translated-moved");
         context.Assert(IsRed(Sample(rescaled, nativeWindow, _translatedChild, 100, 40)), "The translated child shows inside the border.", "border-rendering.translated-inside");
@@ -447,6 +468,25 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
             Clip = new RectangleGeometry { Rect = new Rect(0, 0, SampleWidth, SampleHeight) },
         };
 
+        _clippedShadowed = CreateBorder();
+        _clippedShadowed.Background = Colors.Red;
+        _clippedShadowed.Clip = new RectangleGeometry { Rect = new Rect(0, 0, SampleWidth, SampleHeight) };
+        _clippedShadowed.Shadow = new Shadow { Brush = Colors.Black, Radius = 0, Offset = new Point(0, 12), Opacity = 1 };
+
+#pragma warning disable CS0618
+        _clippedFrame = new MauiFrame
+        {
+            WidthRequest = SampleWidth,
+            HeightRequest = SampleHeight,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions = LayoutOptions.Start,
+            Padding = 0,
+            CornerRadius = 20,
+            BackgroundColor = Colors.Yellow,
+            Clip = new RectangleGeometry { Rect = new Rect(0, 0, SampleWidth, SampleHeight) },
+        };
+#pragma warning restore CS0618
+
         _translatedChild = CreateBorder();
         _translatedChild.StrokeShape = new RoundRectangle { CornerRadius = 30 };
         _translatedContent = new BoxView { Color = Colors.Red };
@@ -524,7 +564,7 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
             Content = new Grid
             {
                 RowDefinitions = [new(120), new(120), new(120), new(120)],
-                ColumnDefinitions = [new(200), new(200), new(200), new(200)],
+                ColumnDefinitions = [new(200), new(200), new(200), new(200), new(200)],
                 Children =
                 {
                     Cell(new VerticalStackLayout { Children = { _measured } }, 0, 0),
@@ -539,6 +579,8 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
                     Cell(_translatedChild, 2, 1),
                     Cell(_boundsChanged, 2, 2),
                     Cell(_toggleFrame, 2, 3),
+                    Cell(_clippedShadowed, 0, 4),
+                    Cell(_clippedFrame, 1, 4),
                     Cell(_backgroundShape, 3, 0),
                     Cell(_unstroked, 3, 1),
                     Cell(new Grid
@@ -552,7 +594,7 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         })
         {
             Title = "AppKit border rendering regression",
-            Width = 800,
+            Width = 1000,
             Height = 520,
         };
     }
