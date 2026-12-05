@@ -29,6 +29,7 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 
 	MacOSContainerView? _container;
 	NSView? _contentView;
+	MacOSContainerView? _contentHost;
 	NSView? _actionContainer;
 	nfloat _panOffset;
 	static readonly nfloat ActionWidth = 80;
@@ -63,9 +64,16 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 	public override void PlatformArrange(Rect rect)
 	{
 		base.PlatformArrange(rect);
-		VirtualView?.CrossPlatformArrange(new Rect(0, 0, rect.Width, rect.Height));
-		if (_contentView != null)
-			_contentView.SetLayoutFrame(new CGRect(_panOffset, 0, rect.Width, rect.Height));
+		PlaceContentHost(_panOffset);
+		// The content keeps the frame MAUI arranges it in (padding, alignment) inside the host, which swipes as a whole.
+		VirtualView?.CrossPlatformArrange(new Rect(0, 0, _container?.Bounds.Width ?? rect.Width, _container?.Bounds.Height ?? rect.Height));
+	}
+
+	// The host takes the container's size at the pan offset; only it moves, never the content's own frame.
+	void PlaceContentHost(nfloat offset)
+	{
+		if (_contentHost != null && _container != null)
+			_contentHost.Frame = new CGRect(offset, 0, _container.Bounds.Width, _container.Bounds.Height);
 	}
 
 	public static void MapContent(SwipeViewHandler handler, SwipeView view) => handler.UpdateContent();
@@ -82,11 +90,17 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 
 		_contentView?.RemoveFromSuperview();
 		_contentView = null;
+		if (_contentHost == null)
+		{
+			_contentHost = new MacOSContainerView { WantsLayer = true };
+			_container.AddSubview(_contentHost);
+			PlaceContentHost(_panOffset);
+		}
 
 		if (VirtualView?.Content is IView content)
 		{
 			_contentView = content.ToMacOSPlatform(MauiContext);
-			_container.AddSubview(_contentView);
+			_contentHost.AddSubview(_contentView);
 		}
 	}
 
@@ -116,7 +130,7 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 			}
 		}
 
-		_container.AddSubview(_actionContainer, NSWindowOrderingMode.Below, _contentView);
+		_container.AddSubview(_actionContainer, NSWindowOrderingMode.Below, _contentHost);
 	}
 
 	NSView CreateActionButton(SwipeItem item, nfloat height)
@@ -167,8 +181,7 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 			else if (_panOffset < -10 && VirtualView?.RightItems?.Count > 0)
 				ShowActions(VirtualView.RightItems, true);
 
-			var bounds = _container.Bounds;
-			_contentView.SetLayoutFrame(new CGRect(_panOffset, 0, bounds.Width, bounds.Height));
+			PlaceContentHost(_panOffset);
 		}
 		else
 		{
@@ -194,8 +207,7 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 		else
 		{
 			_panOffset = 0;
-			if (_contentView != null && _container != null)
-				_contentView.SetLayoutFrame(new CGRect(0, 0, _container.Bounds.Width, _container.Bounds.Height));
+			PlaceContentHost(0);
 			_actionContainer?.RemoveFromSuperview();
 			_actionContainer = null;
 		}
@@ -210,7 +222,7 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 		{
 			ctx.Duration = 0.25;
 			ctx.AllowsImplicitAnimation = true;
-			_contentView.SetLayoutFrame(new CGRect(targetX, 0, _container.Bounds.Width, _container.Bounds.Height));
+			PlaceContentHost(targetX);
 		}, () =>
 		{
 			if (targetX == 0)
