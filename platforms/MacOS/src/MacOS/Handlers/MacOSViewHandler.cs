@@ -17,7 +17,7 @@ internal interface IMacOSViewTransformHandler
 
 /// <summary>
 /// Base view handler for macOS that provides PlatformArrange and GetDesiredSize implementations.
-/// The net10.0 (platform-agnostic) ViewHandler has no-op PlatformArrange and returns Size.Zero from
+/// The platform-agnostic ViewHandler has no-op PlatformArrange and returns Size.Zero from
 /// GetDesiredSize, which means NSView frames are never set and all views measure as zero.
 /// This base class bridges MAUI's layout system to AppKit by setting NSView Frame in
 /// PlatformArrange and using IntrinsicContentSize/FittingSize/SizeThatFits in GetDesiredSize.
@@ -66,6 +66,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
             if (ViewCommandMapper is CommandMapper<IView, IViewHandler> cmdMapper)
             {
                 cmdMapper[nameof(IView.Focus)] = MapFocus;
+                cmdMapper[nameof(IView.Unfocus)] = MapUnfocus;
                 cmdMapper[nameof(IView.InvalidateMeasure)] = (handler, view, args) =>
                 {
                     if (handler.PlatformView is not NSView platformView)
@@ -96,6 +97,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         _lastTransformedFrame = null;
         base.ConnectHandler(platformView);
         MacOSViewGeometry.Register(platformView, this);
+#if !NET11_0_OR_GREATER
         SetupGestures(platformView);
 
         if (VirtualView is Microsoft.Maui.Controls.View mauiView)
@@ -103,19 +105,23 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
             ((System.Collections.Specialized.INotifyCollectionChanged)mauiView.GestureRecognizers)
                 .CollectionChanged += OnGestureRecognizersChanged;
         }
+#endif
     }
 
     protected override void DisconnectHandler(TPlatformView platformView)
     {
         MacOSViewGeometry.Unregister(platformView, this);
+#if !NET11_0_OR_GREATER
         if (VirtualView is Microsoft.Maui.Controls.View mauiView)
         {
             ((System.Collections.Specialized.INotifyCollectionChanged)mauiView.GestureRecognizers)
                 .CollectionChanged -= OnGestureRecognizersChanged;
         }
+#endif
         base.DisconnectHandler(platformView);
     }
 
+#if !NET11_0_OR_GREATER
     void OnGestureRecognizersChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
         if (PlatformView != null)
@@ -124,9 +130,10 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
     void SetupGestures(NSView platformView)
     {
-        if (VirtualView is IView view)
+        if (VirtualView is Microsoft.Maui.Controls.View view)
             GestureManager.SetupGestures(platformView, view);
     }
+#endif
 
     public static new void MapShadow(IViewHandler handler, IView view)
     {
@@ -316,7 +323,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
             platformView.AccessibilityIdentifier = view.AutomationId;
     }
 
-    public static void MapSemantics(IViewHandler handler, IView view)
+    public static new void MapSemantics(IViewHandler handler, IView view)
     {
         if (handler.PlatformView is not NSView platformView)
             return;
@@ -421,7 +428,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         MapTransform(handler, view);
     }
 
-    public static void MapInputTransparent(IViewHandler handler, IView view)
+    public static new void MapInputTransparent(IViewHandler handler, IView view)
     {
         // When InputTransparent is true, the view should not receive any hit-testing events.
         // On macOS, we can achieve this by overriding HitTest in a custom NSView subclass,
@@ -432,7 +439,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         // We rely on the container view's HitTest override to skip InputTransparent children.
     }
 
-    public static void MapToolTip(IViewHandler handler, IView view)
+    public static new void MapToolTip(IViewHandler handler, IView view)
     {
         if (handler.PlatformView is NSView platformView && view is Microsoft.Maui.Controls.View mauiView)
         {
@@ -451,7 +458,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         }
     }
 
-    public static void MapContextFlyout(IViewHandler handler, IView view)
+    public static new void MapContextFlyout(IViewHandler handler, IView view)
     {
         if (handler.PlatformView is not NSView platformView || view is not Microsoft.Maui.Controls.View mauiView)
             return;
@@ -484,7 +491,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         }
     }
 
-    static void MapFocus(IViewHandler handler, IView view, object? args)
+    static new void MapFocus(IViewHandler handler, IView view, object? args)
     {
         if (args is not FocusRequest request)
             return;
@@ -510,6 +517,14 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
         var result = window.MakeFirstResponder(platformView);
         request.TrySetResult(result);
+    }
+
+    static new void MapUnfocus(IViewHandler handler, IView view, object? args)
+    {
+        // Resign only if this view actually holds focus; the window then becomes first responder and
+        // MacOSFocusTracker clears IsFocused.
+        if (handler.PlatformView is NSView { Window: { } window } && MacOSFocusTracker.OwnsFirstResponder(window, view))
+            window.MakeFirstResponder(null);
     }
 
     public override void PlatformArrange(Rect rect)
@@ -560,11 +575,27 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         {
             // AppKit must know the scale to make newly visible descendants drawable.
             var autoresizes = platformView.AutoresizesSubviews;
+            var oldSize = platformView.Bounds.Size;
             platformView.AutoresizesSubviews = false;
             try
             {
                 if (platformView.Layer is { } layer)
                     layer.Transform = CATransform3D.Identity;
+
+                // Autoresizing stays suspended for the scaled frame so a transform never resizes
+                // native children, but a change in the logical size still has to reach them -
+                // WKWebView, for one, sizes its content view this way and otherwise renders into a
+                // zero-sized view. AppKit autoresizes against the frame, so replay the logical
+                // change unscaled first, then apply the scaled geometry.
+                if (autoresizes && oldSize != bounds.Size)
+                {
+                    platformView.Frame = new CGRect(platformView.Frame.Location, oldSize);
+                    platformView.Bounds = new CGRect(platformView.Bounds.Location, oldSize);
+                    platformView.AutoresizesSubviews = true;
+                    platformView.SetFrameSize(bounds.Size);
+                    platformView.AutoresizesSubviews = false;
+                }
+
                 platformView.Frame = transformed;
                 platformView.Bounds = bounds;
             }

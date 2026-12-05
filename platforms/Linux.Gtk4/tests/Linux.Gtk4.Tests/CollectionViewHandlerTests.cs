@@ -7,12 +7,55 @@ using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Hosting;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 using Xunit.Abstractions;
+using static Microsoft.Maui.Platforms.Linux.Gtk4.Tests.GtkSignalAssertions;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 
 [Collection("GTK runtime")]
 public class CollectionViewHandlerTests(ITestOutputHelper output)
 {
+	[GtkRuntimeFact]
+	public void Accessibility_ExclusionWinsOverHeading_AndRestoresCurrentRole()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var collection = new CollectionView { ItemsSource = new[] { "Item" } };
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		handler.SetVirtualView(collection);
+		try
+		{
+			var widgets = new[] { (Gtk.Widget)handler.PlatformView, handler.PlatformView.GetChild()! };
+			void AssertRoles(Gtk.AccessibleRole expected)
+			{
+				CollectionViewHandler.MapAccessibility(handler, collection);
+				handler.UpdateValue(nameof(IView.Semantics));
+				Assert.All(widgets, widget => Assert.Equal(expected, widget.AccessibleRole));
+			}
+
+			SemanticProperties.SetHeadingLevel(collection, SemanticHeadingLevel.Level1);
+			AssertRoles(Gtk.AccessibleRole.Heading);
+			AutomationProperties.SetExcludedWithChildren(collection, true);
+			AssertRoles(Gtk.AccessibleRole.None);
+			SemanticProperties.SetHeadingLevel(collection, SemanticHeadingLevel.None);
+			AssertRoles(Gtk.AccessibleRole.None);
+			AutomationProperties.SetExcludedWithChildren(collection, false);
+			AssertRoles(Gtk.AccessibleRole.List);
+			AutomationProperties.SetIsInAccessibleTree(collection, false);
+			SemanticProperties.SetHeadingLevel(collection, SemanticHeadingLevel.Level2);
+			AssertRoles(Gtk.AccessibleRole.None);
+			AutomationProperties.SetIsInAccessibleTree(collection, true);
+			AssertRoles(Gtk.AccessibleRole.Heading);
+			SemanticProperties.SetHeadingLevel(collection, SemanticHeadingLevel.None);
+			AssertRoles(Gtk.AccessibleRole.List);
+		}
+		finally
+		{
+			((IElementHandler)handler).DisconnectHandler();
+		}
+	}
+
 	[GtkRuntimeFact]
 	public void NativeFactory_ParentsRealizedItems_AndCleansUpOnReloadRebuildAndDisconnect()
 	{
@@ -269,24 +312,6 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 		Assert.Equal(bind, HasSignal(factory, type, "bind"));
 		Assert.Equal(unbind, HasSignal(factory, type, "unbind"));
 		Assert.Equal(teardown, HasSignal(factory, type, "teardown"));
-	}
-
-	static bool HasVisualStateSignals(Gtk.EventController controller) => controller switch
-	{
-		Gtk.EventControllerMotion motion => HasSignal(motion, Gtk.EventControllerMotion.GetGType(), "enter") ||
-			HasSignal(motion, Gtk.EventControllerMotion.GetGType(), "leave"),
-		Gtk.GestureClick click => HasSignal(click, Gtk.GestureClick.GetGType(), "pressed") ||
-			HasSignal(click, Gtk.GestureClick.GetGType(), "released"),
-		Gtk.EventControllerFocus focus => HasSignal(focus, Gtk.EventControllerFocus.GetGType(), "enter") ||
-			HasSignal(focus, Gtk.EventControllerFocus.GetGType(), "leave"),
-		_ => false,
-	};
-
-	static bool HasSignal(GObject.Object instance, GObject.Type type, string signal)
-	{
-		var id = GObject.Functions.SignalLookup(signal, type);
-		Assert.NotEqual(0u, id);
-		return GObject.Functions.SignalHasHandlerPending(instance, id, new GLib.Quark(0), true);
 	}
 
 	void VerifyLayoutCallbackLifetime(IServiceProvider services, Gtk.Window window)

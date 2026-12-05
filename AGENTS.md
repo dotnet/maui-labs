@@ -23,7 +23,7 @@ This repository hosts experimental .NET MAUI packages. It is a **multi-product m
 
 ### Technology Stack
 
-- **.NET 10** (SDK version pinned in `global.json`, `rollForward: latestMinor`)
+- **.NET 11** (SDK version pinned in `global.json`)
 - **C#** with `LangVersion: latest`, file-scoped namespaces
 - **Microsoft.DotNet.Arcade.Sdk** for build infrastructure
 - **Central Package Management** — all versions in `Directory.Packages.props`
@@ -35,8 +35,8 @@ This repository hosts experimental .NET MAUI packages. It is a **multi-product m
 
 ### Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (see `global.json` for exact version)
-- MAUI workload: `dotnet workload install maui`
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (see `global.json` for the pinned version)
+- MAUI workloads: `dotnet workload install maui macos --from-rollback-file eng/workloads/dotnet11-ga.json`
 
 ### Build Commands
 
@@ -74,7 +74,7 @@ npm ci
 ### Build Troubleshooting
 
 - If restore fails, check `NuGet.config` — feeds are internal dnceng proxies, not nuget.org
-- If workload errors occur: `dotnet workload install maui macos maui-tizen`
+- If workload errors occur: `dotnet workload install maui macos --from-rollback-file eng/workloads/dotnet11-ga.json`
 - SDK version mismatch: check `global.json` vs `dotnet --version`
 
 ## Testing
@@ -142,11 +142,10 @@ Full guidance: `.github/instructions/dependencies.instructions.md`.
 
 Comet is being refactored off MAUI handlers onto a retained **node backend**
 (Jetpack Compose on Android, SwiftUI on iOS). This path uses **.NET 11 preview**,
-pinned by `src/Comet/global.json` — NOT the repo-root .NET 10.
+pinned by `src/Comet/global.json`, separately from the repository-root SDK.
 
-- **Run Comet builds from inside `src/Comet`.** Bare `dotnet` at the repo root
-  resolves the .NET 10 SDK (root `global.json`) and fails net11 targets with
-  NETSDK1045.
+- **Run Comet builds from inside `src/Comet`.** This resolves the SDK version
+  pinned for Comet rather than the repository-root SDK.
 - **Host tests link Comet via a HintPath**, so rebuild it first:
   `dotnet build src/Comet/src/Comet/Comet.csproj -f net11.0-maccatalyst`
   before `dotnet test tests/Comet.Tests` — otherwise tests run a stale DLL.
@@ -431,7 +430,7 @@ Each product requires source setup **and** CI/CD configuration across two system
 
 ## DevFlow MCP Tools
 
-DevFlow exposes 73 MCP tools for AI agent integration (in `src/Cli/Microsoft.Maui.Cli/DevFlow/Mcp/Tools/`):
+DevFlow exposes 78 MCP tools for AI agent integration (in `src/Cli/Microsoft.Maui.Cli/DevFlow/Mcp/Tools/`):
 
 | Tool | Purpose |
 |------|---------|
@@ -459,8 +458,10 @@ DevFlow exposes 73 MCP tools for AI agent integration (in `src/Cli/Microsoft.Mau
 | `maui_files_upload` | Upload a file to an advertised app storage root |
 | `maui_fill` | Fill text into Entry/Editor |
 | `maui_focus` | Set focus to an element |
+| `maui_fold_capabilities` | Discover fold/hinge support on Android emulator or iOS simulator (no app agent required) |
 | `maui_geolocation` | GPS coordinates |
-| `maui_gesture` | Pinch/zoom, rotate, pan, swipe, double-tap, long-press |
+| `maui_gesture` | Pinch/zoom, rotate, pan, real-touch drag from a point (sliders, reorder, drop targets), swipe, double-tap, long-press |
+| `maui_get_fold_state` | Read hinge angles in degrees and observed fold mode (no app agent required) |
 | `maui_get_property` | Read any element property |
 | `maui_get_theme` | Get the current app-scoped light/dark theme |
 | `maui_hittest` | Find elements at screen coordinates |
@@ -475,6 +476,8 @@ DevFlow exposes 73 MCP tools for AI agent integration (in `src/Cli/Microsoft.Mau
 | `maui_menu_invoke` | Invoke an application menu item (MAUI or native macOS/Catalyst menu) |
 | `maui_menu_list` | Inspect the application menu bar (MAUI MenuBarItems + native menu) |
 | `maui_navigate` | Shell navigation to a route |
+| `maui_native_dialog_detect` | Detect app or system permission dialogs without changing host focus |
+| `maui_native_dialog_respond` | Invoke an exact confirmed dialog button with safe platform automation |
 | `maui_network` | List captured HTTP requests |
 | `maui_network_clear` | Clear captured request buffer |
 | `maui_network_detail` | Full request/response details |
@@ -500,6 +503,7 @@ DevFlow exposes 73 MCP tools for AI agent integration (in `src/Cli/Microsoft.Mau
 | `maui_sensors_list` | List available device sensors |
 | `maui_sensors_start` | Start a sensor |
 | `maui_sensors_stop` | Stop a sensor |
+| `maui_set_fold_state` | Set and verify emulator/simulator hinge mode or angle (no app agent required) |
 | `maui_set_property` | Live-edit element properties |
 | `maui_set_theme` | Set the app or emulator/simulator to light, dark, or system theme |
 | `maui_status` | Agent connection status, platform, app name |

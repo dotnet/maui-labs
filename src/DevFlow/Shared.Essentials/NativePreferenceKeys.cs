@@ -1,4 +1,4 @@
-#if IOS || MACCATALYST || MACOS
+#if IOS || MACCATALYST || TVOS || MACOS
 using Foundation;
 #endif
 
@@ -8,7 +8,7 @@ internal static class NativePreferenceKeys
 {
     public static IReadOnlyCollection<string>? Enumerate(string? sharedName)
     {
-#if IOS || MACCATALYST || MACOS
+#if IOS || MACCATALYST || TVOS || MACOS
         // Enumerate only the app's persistent domain, not global/system defaults.
         var domain = !string.IsNullOrWhiteSpace(sharedName)
             ? sharedName
@@ -20,7 +20,7 @@ internal static class NativePreferenceKeys
         if (representation is null)
             return Array.Empty<string>();
 
-        return representation.Keys.Select(key => key.ToString()).ToArray();
+        return representation.Keys.Select(key => key.ToString()).OfType<string>().ToArray();
 #elif ANDROID
         // Mirror Essentials' default or private named SharedPreferences store.
         var context = global::Android.App.Application.Context;

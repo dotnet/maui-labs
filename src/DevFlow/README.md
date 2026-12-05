@@ -30,7 +30,7 @@ The separate `ci-devflow.yml` workflow runs host, browser, JavaScript and AOT te
 | **Microsoft.Maui.DevFlow.Blazor.Gtk** | Blazor CDP bridge for WebKitGTK on Linux. |
 | **Microsoft.Maui.DevFlow.CLI** | DevFlow command implementation used by the unified `maui devflow` CLI surface for automation, debugging, and MCP server support. |
 | **Microsoft.Maui.DevFlow.Client** | Portable protocol client: `AgentClient`, element and protocol DTOs, and their serialization. Targets `netstandard2.0`, so .NET Framework harnesses speak the same protocol as modern .NET consumers. |
-| **Microsoft.Maui.DevFlow.Driver** | Platform-aware app driver for iOS, Android, Mac Catalyst, Windows, and Linux. Builds on `Microsoft.Maui.DevFlow.Client`. |
+| **Microsoft.Maui.DevFlow.Driver** | Platform-aware app driver for iOS, tvOS simulators, Android, Mac Catalyst, Windows, and Linux. Builds on `Microsoft.Maui.DevFlow.Client`. |
 | **Microsoft.Maui.DevFlow.Logging** | Buffered rotating JSONL file logger. No MAUI dependency. |
 
 ## Quick Start
@@ -234,6 +234,66 @@ Optional bridge diagnostics use `GtkBlazorWebViewDebugService.LogCallback`;
 JavaScript console entries are available through the DevFlow log API when log
 capture is enabled.
 
+### tvOS apps
+
+MAUI has no tvOS backend of its own. Apps that run MAUI on tvOS through a community backend
+such as [Platform.Maui.TvOS](https://github.com/shinyorg/mauiplatforms) use the standard
+`Microsoft.Maui.DevFlow.Agent` package, which has `net10.0-tvos` and `net11.0-tvos` targets built and packed
+alongside the other Apple targets, including in the Windows signing build. Register it in
+the backend's `CreateMauiApp`:
+
+```csharp
+using Microsoft.Maui.DevFlow.Agent;
+
+#if DEBUG
+builder.AddMauiDevFlowAgent();
+#endif
+```
+
+The agent starts once the backend has created the MAUI application. The visual tree, element
+and window screenshots, tap (sent as `PrimaryActionTriggered`, the Siri Remote select press),
+fill, navigation, logs and preference key listing work. Point gestures and synthetic touch
+are not available because tvOS has no touchscreen. MAUI Essentials ships no tvOS
+implementation, so the agent reads the platform and app identity from UIKit and the app bundle;
+the other Essentials endpoints (preference values, secure storage, device info and sensors)
+return an error unless the app registers an Essentials backend. tvOS 27 only launches apps that adopt the scene lifecycle, so declare
+`UIApplicationSceneManifest` in `Info.plist` and use a backend version that supports scenes.
+See `samples/DevFlow.Sample.TvOS`.
+
+The CLI and MCP tools use the selected agent's simulator UDID, not the first booted
+iPhone or Apple TV. Unscoped screenshots capture the entire simulator display, including
+system overlays; element and capture-bound screenshots stay with the agent. Simulator
+recording and app-scoped light/dark theme switching also work. Explicit simulator targets use
+the existing Apple commands:
+
+```bash
+maui device list --platform tvos
+maui apple runtime list --platform tvOS
+maui apple simulator start <tv-udid>
+maui apple simulator install <tv-udid> path/to/DevFlow.Sample.TvOS.app
+maui apple simulator launch <tv-udid> com.companyname.devflow.tvos
+maui devflow ui screenshot --output tv.png
+maui devflow recording start --platform tvos --device <tv-udid> --output tv.mp4
+maui devflow recording stop
+maui devflow theme set dark --scope app
+maui apple simulator stop <tv-udid>
+```
+
+`maui apple simulator` also supports create/delete, app uninstall/terminate, screenshots
+and video recording without an agent. This is not a full Siri Remote emulator:
+directional focus movement, remote button injection and system-dialog interaction are
+not implemented for tvOS. `simctl ui appearance` is unsupported on Apple TV, so theme changes
+apply to the app, not the simulator system. Use agent element actions for app controls; physical Apple TVs
+use in-app screenshots and actions, not host `simctl` operations.
+
+For manual simulator navigation, use arrow keys to move focus, Return to select, and
+Escape to go back ([Apple's keyboard shortcuts](https://developer.apple.com/documentation/xcode/interacting-with-your-app-in-the-tvos-simulator)).
+DevFlow's key action (`maui_key` over MCP) operates on supported text controls; it does not inject
+these simulator shortcuts. Element actions do not validate real remote/focus navigation.
+The bundled [`maui-devflow-debug` Apple reference](../../plugins/dotnet-maui-tooling/skills/maui-devflow-debug/references/ios-and-mac.md#tvos-apple-tv)
+has the deployment and automation workflow. Updated CLI bundles distribute this guidance
+through `maui devflow init`; existing installations can use `maui devflow skills update`.
+
 ### 2b. Or, in a plain .NET app (no MAUI)
 
 The same agent, CLI and MCP tools work against apps that never reference MAUI. Reference
@@ -368,8 +428,9 @@ For local debugging that needs full-path project disambiguation, opt in explicit
 - **Visual Tree Inspection** — query the full MAUI visual tree via HTTP API or CLI
 - **Layout Diagnostics** — detect clipping, lost overflow, text truncation, overlap, and interaction occlusion with platform-specific evidence and confidence
 - **Element Interaction** — tap, fill, scroll, navigate, focus, resize, and mutate properties
+- **Continuous Pointer Sessions** — capability-negotiated, bounded/coalesced press-move-release input for Android and opt-in UIKit targets, with safe legacy gesture fallback
 - **Application Menus** — inspect and invoke the app menu bar: the cross-platform MAUI `MenuBarItems` tree plus the native macOS AppKit `NSMenu` and active Mac Catalyst responder-chain key commands. Disabled items and disabled ancestors are respected; unhandled native actions report failure.
-- **Screenshots** — capture PNG screenshots from any platform (full window or per-element)
+- **Screenshots** — capture PNG screenshots from any platform (full window or per-element); AppKit window capture includes native chrome and attached sheets without activating the app
 - **Screen Recording** — start/stop video recording of app sessions
 - **Network Monitoring** — intercept and inspect HTTP requests/responses
 - **Performance Profiling** — CPU, memory, GC, and jank detection with markers and spans
@@ -383,10 +444,64 @@ For local debugging that needs full-path project disambiguation, opt in explicit
 - **Real-time Streaming** — WebSocket channels for logs, network, sensors, profiler, and UI events
 - **Storage Access** — read/write app preferences, secure storage, discover file storage roots, and manage sandboxed app files remotely
 - **Device Introspection** — battery, connectivity, geolocation, display, permissions, and sensor data
-- **Dialog Handling** — detect and dismiss alerts/action sheets programmatically
+- **Dialog Handling** — detect and dismiss alerts/action sheets programmatically; `maui_native_dialog_detect` / `maui_native_dialog_respond` require an exact, user-confirmed choice and a one-time prompt token
 - **Batch Operations** — execute command sequences from stdin for scripting
 - **Agent Extensions** — expose app-specific diagnostic tools under `/api/v1/ext/{namespace}/...` with self-describing metadata for CLI and MCP discovery
-- **Multi-Platform** — iOS, Android, Mac Catalyst, Windows, Linux/GTK
+- **Multi-Platform** — iOS, Android, Mac Catalyst, Windows, Linux/GTK, tvOS (through a community MAUI backend)
+
+Android driver commands and screen recording use `System.Diagnostics.Process` through the
+driver's internal `HostProcess` helper, not `Xamarin.Android.Tools.ProcessUtils`. Output and
+error streams drain concurrently; cancelling an ADB command terminates only its client, not
+the shared ADB server. `Xamarin.Android.Tools.AndroidSdk` remains required for `AdbRunner`
+device discovery and reverse-port setup.
+
+## Focus-safe capture and native dialogs
+
+iOS Simulator full-screen screenshots use `simctl`, including system dialogs. CLI and
+Driver share resizing through macOS's built-in `/usr/bin/sips`, preserving logical sizing,
+aspect-ratio rounding and no-upscaling. The CLI supports `--max-width`; `--scale native`
+and `--scale full` bypass resizing. Resize failures warn on stderr and return the original
+PNG. Resampling and compression can differ from earlier SkiaSharp output.
+
+Windows host fallback uses GDI for capture and built-in GDI+ for PNG encoding, preserving
+bounds, top-down BGRA order and opaque alpha. Temporary files and native resources are
+released after capture. Neither host path bundles SkiaSharp; in-app agents are unchanged.
+
+AppKit screenshots prefer ScreenCaptureKit and fall back to CoreGraphics or in-process
+rendering without activating or reordering windows. On macOS 14.0–14.1, an attached sheet
+forces a parent/sheet CoreGraphics composite because ScreenCaptureKit cannot include child
+windows until macOS 14.2. Capture does not request screen-recording permission automatically.
+
+The MCP native-dialog workflow detects the visible prompt, then receives `promptId` and
+`buttonLabel`. Before acting, the server sends a form elicitation request to the MCP host,
+which must present the exact app, dialog and button to the user and return explicit approval.
+The former caller-supplied `confirmedByUser` flag has been removed; it cannot prove consent.
+Declines, cancellations, malformed approval responses and hosts without form elicitation
+support result in no action. As with other MCP elicitation, the host is trusted to show the
+request to a human rather than approve it automatically.
+Tokens expire after two minutes, are scoped to the detecting MCP session, and can be used only
+once. Responses revalidate the target and prompt and respect the app's global mutation lease.
+Dialog fingerprints retain 128 bits of SHA-256 and format geometry independently of the
+host's locale; the one-time response token is separate from the fingerprint.
+macOS uses AXPress, Windows uses UI Automation Invoke, Linux uses the connected agent, and
+Android/iOS Simulator input is restricted to the device associated with that agent. Physical
+iOS and unattributed system dialogs require manual interaction. macOS requires Accessibility
+permission for native dialog automation.
+
+Android verifies the hierarchy package against the focused dialog window's package and
+WindowManager owner UID, as resolved by the device's package manager. Before tapping, it
+re-reads the dialog and rejects visible windows above it that overlap its response buttons.
+This includes non-focusable overlays even when `mFocusedApp` still names the target app.
+Missing ownership, visibility or geometry information and non-default displays require
+manual interaction. This minimizes stale coordinate risks; device input is not an atomic
+window-targeted invocation, so callers must not use it while another actor is manipulating
+the device UI.
+
+**Behavior change:** `MacCatalystAppDriver.DismissAlertAsync` and
+`HandleAlertIfPresentAsync` no longer choose a button implicitly: a null or empty label throws.
+The `IAlertDriver` signatures remain compatible with other platforms. Use an exact detected
+label with `maui devflow ui alert dismiss` on macOS; ASCII and typographic quotes are treated
+equivalently, and ambiguous labels are rejected.
 
 ## Agent API
 
@@ -616,6 +731,11 @@ and XAML text and should normally remain disabled for Release/store builds.
 Source maps reuse MAUI's prepared XAML items regardless of target framework,
 including plain .NET GTK heads and macOS AppKit heads. Projects without the MAUI
 Controls build targets can still supply `MauiXaml` items for source mapping.
+Project-wide XAML prefixes declared with `XmlnsPrefix` in the app or referenced
+assemblies are supported.
+
+Run `pwsh eng/smoke-tests/devflow-analyzer-packaging-smoke-test.ps1` to verify
+the packaged analyzer and XAML source-map generation.
 
 The request privacy modes are:
 
@@ -651,6 +771,55 @@ Persistent suppressions can be stored beside the project in `.mauidevflow`:
 User-wide suppressions use the same `suppressions` shape in
 `~/.mauidevflow/layout-diagnostics.json`. CLI, MCP, and the Web Inspector merge
 user and project policies before requesting a scan.
+
+### Background jobs
+
+```bash
+maui devflow ui jobs list --agent-port <port>
+maui devflow ui jobs run <work-spec-uuid> --serial <android-serial> --timeout 30 --agent-port <port>
+maui devflow ui jobs run com.example.sync --type processing --agent-port <port>
+```
+
+| Surface | Android WorkManager | iOS BGTaskScheduler |
+|---------|---------------------|---------------------|
+| Listing (HTTP, CLI, MCP) | Requires WorkManager in the app; includes states and exact JobScheduler mappings | Lists pending requests; physical device required for scheduling |
+| CLI `jobs run` | Forces enqueued one-time work through host-side adb and polls the exact UUID | Requests a debug launch, not verified execution or completion |
+| HTTP/MCP run | Unsupported; no host-side adb in the agent | Requires a Debug-built agent library and a physical device |
+
+Android `jobs run` matches the JobScheduler id to `EXTRA_WORK_SPEC_ID` read through the app's
+public JobScheduler API. Worker names and tags are not unique identities: shorthand is accepted
+only when it resolves to one WorkSpec generation. Duplicate backing jobs for that same generation
+(WorkManager's Android API 23 workaround) are equivalent, not ambiguous. An explicit UUID never
+falls back to another request, and generation changes fail instead of reporting a different run.
+Use `--serial` when multiple Android devices are connected. Before triggering, the host runner
+pins that serial, temporarily forwards the device-side agent port, and compares the running
+agent's opaque instance identity. A different device, app restart, or unavailable probe fails
+closed; matching package names or numeric job IDs alone are not accepted.
+
+Host execution claims the app's mutation lease and holds a renewable transaction through adb
+triggering and outcome polling. Another owner, failed renewal, missing mappings, ambiguous
+identifiers, query errors, failed/cancelled work, and
+timeouts fail the command. Exit 0 means the resolved WorkSpec reached `SUCCEEDED`; periodic work
+returns to `ENQUEUED` rather than a terminal success, so it needs an app-specific outcome assertion.
+`--timeout` bounds target verification, triggering, and observation; cancellation releases the
+transaction and temporary forward, but does not cancel a worker that has already started.
+Older agents without identity, generation, scheduler mapping, or mutation-transaction support
+must be updated before the CLI can safely force work.
+
+iOS triggering uses Apple's private debugger selector, compiled only into **Debug builds of the
+agent library**. The shipped Release-built NuGet agent does not support it, even when the consuming
+app is built in Debug. Release trigger requests return unsupported **before scheduling work**;
+use your app's own scheduling API if you only want to schedule. Keep source-built Debug agents and sample trigger actions out of App Store
+builds. Configure `BGTaskSchedulerPermittedIdentifiers`, the appropriate background mode, and a
+launch handler before app launch completes; scheduling requires a physical device and enabled
+Background App Refresh. The simulator cannot schedule these tasks.
+
+On iOS, exit 0 and `success: true` acknowledge only the launch request. The response reports
+`launchRequested: true`, `executionVerified: false`, and `completionVerified: false`. Verify
+execution and completion using state recorded by your handler. Pending-request disappearance is
+not used as an outcome: a handler can immediately reschedule the same identifier. The iOS sample's
+Debug-only `bgtask-simulate-launch` action accepts `reschedule: true` to exercise that pattern;
+inspect `bgtask-run-count` and the next pending request to verify it.
 
 ### DevFlow Global Options
 
@@ -722,7 +891,7 @@ for Linux-only releases.
 
 The simulator/emulator-driven suite is separate from the fast host tests and runs
 automatically in integration CI as described above. For local runs, set
-`DEVFLOW_TEST_PLATFORM` to `maccatalyst` (or `mac`/`catalyst`), `ios`, `android`,
+`DEVFLOW_TEST_PLATFORM` to `maccatalyst` (or `mac`/`catalyst`), `ios`, `tvos`, `android`,
 `windows`, `macos`, `gtk`, or `wpf`. It defaults to `maccatalyst` on macOS and
 `windows` on Windows.
 
@@ -739,6 +908,23 @@ DEVFLOW_TEST_PLATFORM=android DEVFLOW_TEST_ANDROID_API=35 DEVFLOW_TEST_ANDROID_A
 # Windows (run on a Windows machine)
 DEVFLOW_TEST_PLATFORM=windows dotnet test src/DevFlow/Microsoft.Maui.DevFlow.Agent.IntegrationTests/
 ```
+
+tvOS drives the smaller `samples/DevFlow.Sample.TvOS` on an Apple TV simulator (a booted
+one is preferred), so only its own tests apply; run them with `--filter Category=TvOS`. The
+sample uses the community Platform.Maui.TvOS backend, which is published to nuget.org only and
+so is not on the repo's feeds: set `DEVFLOW_TEST_TVOS_BACKEND_SOURCE` to a feed that has it
+(such as `https://api.nuget.org/v3/index.json`). The sample targets .NET 11 and uses
+Platform.Maui.TvOS 0.5.0 with scene lifecycle support for tvOS 27; the agent itself retains
+its .NET 10 target. No separate backend checkout is required:
+
+```bash
+DEVFLOW_TEST_PLATFORM=tvos \
+DEVFLOW_TEST_TVOS_BACKEND_SOURCE=https://api.nuget.org/v3/index.json \
+dotnet test src/DevFlow/Microsoft.Maui.DevFlow.Agent.IntegrationTests/ --filter Category=TvOS
+```
+
+For backend development, set `DEVFLOW_TEST_TVOS_BACKEND_PROJECT` to a local
+`mauiplatforms/src/Platform.Maui.TvOS/Platform.Maui.TvOS.csproj` instead.
 
 For local reliability, prefer running one platform suite at a time from a given repo worktree. Android fixture selection can be pinned with `DEVFLOW_TEST_ANDROID_AVD` and `DEVFLOW_TEST_ANDROID_SERIAL` when you want the harness to use a known emulator instance.
 
@@ -772,6 +958,20 @@ DEVFLOW_TEST_FRAMEWORK=native DEVFLOW_TEST_PLATFORM=maccatalyst \
 
 `native` is supported for `android`, `ios`, `maccatalyst`, and `macos`. There are no
 plain-.NET Windows, GTK, or WPF integration heads.
+
+#### Running the suite against the .NET 11 community backends
+
+The GTK, WPF, and macOS AppKit backends ship `net10.0` assets (MAUI 10 compatibility) and
+`net11.0` assets (MAUI 11 extensibility contracts). Their DevFlow samples multi-target both, and
+`DEVFLOW_TEST_DOTNET` selects which build the fixture launches: `10` (default) or `11`.
+CI runs the `gtk`, `wpf`, and `macos (maui)` lanes once per version.
+
+```bash
+DEVFLOW_TEST_PLATFORM=gtk DEVFLOW_TEST_DOTNET=11 \
+  dotnet test src/DevFlow/Microsoft.Maui.DevFlow.Agent.IntegrationTests/
+```
+
+`DEVFLOW_TEST_DOTNET=11` applies to the MAUI samples only; the native samples remain `net10.0`.
 
 There is also a manual GitHub Actions workflow at `.github/workflows/devflow-integration.yml` for running the same suite in CI.
 

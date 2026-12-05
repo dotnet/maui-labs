@@ -10,6 +10,67 @@ namespace Microsoft.Maui.Cli.UnitTests;
 [Collection("CLI")]
 public sealed class HostOperationsTests
 {
+    [Fact]
+    public async Task ResolveUdid_UsesSelectedAppleTVAgentInsteadOfAnotherBootedSimulator()
+    {
+        var status = new AgentStatus
+        {
+            Device = new() { Platform = "tvOS", DeviceType = "Virtual", Id = "SELECTED-TV" }
+        };
+
+        Assert.Equal("SELECTED-TV", await HostOperations.ResolveUdidAsync(null, status));
+    }
+
+    [Fact]
+    public async Task ResolveUdid_PhysicalAppleTV_DoesNotFallBackToSimulator()
+    {
+        var status = new AgentStatus
+        {
+            Device = new() { Platform = "tvOS", DeviceType = "Physical" }
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => HostOperations.ResolveUdidAsync(null, status));
+    }
+
+    [Theory]
+    [InlineData("tvos", "TV")]
+    [InlineData("ios", "PHONE")]
+    public void SelectBootedSimulator_FiltersRuntimeInsteadOfTakingFirstDevice(string platform, string expected)
+    {
+        var json = """
+            {"devices":{
+              "com.apple.CoreSimulator.SimRuntime.iOS-27-2":[{"udid":"PHONE","state":"Booted"}],
+              "com.apple.CoreSimulator.SimRuntime.tvOS-27-2":[{"udid":"TV","state":"Booted"}]
+            }}
+            """;
+
+        Assert.Equal(expected, HostOperations.SelectBootedSimulator(json, platform));
+        Assert.Throws<InvalidOperationException>(() => HostOperations.SelectBootedSimulator(json));
+    }
+
+    [Fact]
+    public void SelectBootedSimulator_AmbiguousAppleTVs_RequiresExplicitTarget()
+    {
+        var json = """
+            {"devices":{"com.apple.CoreSimulator.SimRuntime.tvOS-27-2":[
+              {"udid":"TV-1","state":"Booted"},{"udid":"TV-2","state":"Booted"}
+            ]}}
+            """;
+
+        Assert.Throws<InvalidOperationException>(() => HostOperations.SelectBootedSimulator(json, "tvos"));
+    }
+
+    [Fact]
+    public async Task AlertPlatform_TvOS_DoesNotFallBackToDesktopOrIos()
+    {
+        var operations = new HostOperations(() => Task.FromResult<AgentStatus?>(new()
+        {
+            Device = new() { Platform = "tvOS", DeviceType = "Virtual" }
+        }));
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => operations.ResolveAlertPlatformAsync(null, null));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -48,6 +109,57 @@ public sealed class HostOperationsTests
         Assert.Equal(OperatingSystem.IsWindows() ? "windows" : "maccatalyst",
             await operations.ResolveAlertPlatformAsync(null, 123));
         Assert.Equal("simulator-1", await HostOperations.ResolveUdidAsync("simulator-1"));
+    }
+
+    [Fact]
+    public async Task MacCatalystPid_ExplicitTarget_BypassesAgentProbe()
+    {
+        var operations = new HostOperations(() => throw new InvalidOperationException("Must not query agent"));
+
+        Assert.Equal(123, await operations.ResolveMacCatalystPidAsync(123));
+    }
+
+    [Fact]
+    public async Task MacCatalystPid_AgentReportsProcessId_UsesReportedId()
+    {
+        var operations = new HostOperations(() => Task.FromResult<AgentStatus?>(new()
+        {
+            App = new() { ProcessId = 4242, Name = "No process lookup needed" }
+        }));
+
+        Assert.Equal(4242, await operations.ResolveMacCatalystPidAsync(null));
+    }
+
+    [Fact]
+    public async Task MacCatalystPid_UnresolvableApp_RequiresExplicitPid()
+    {
+        var operations = new HostOperations(() => Task.FromResult<AgentStatus?>(new()
+        {
+            App = new() { Name = $"unresolvable-app-{Guid.NewGuid():N}" }
+        }));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => operations.ResolveMacCatalystPidAsync(null));
+
+        Assert.Contains("Specify --pid", error.Message);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task DismissAlert_MacWithoutButton_ReportsExactLabelGuidance(string? label)
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+
+        var operations = new HostOperations(() => throw new InvalidOperationException("Must not query agent"));
+
+        var error = await Assert.ThrowsAsync<ArgumentException>(
+            () => operations.DismissAlertAsync(null, Environment.ProcessId, label));
+
+        Assert.Equal("buttonLabel", error.ParamName);
+        Assert.Contains("maui devflow ui alert detect", error.Message);
     }
 }
 

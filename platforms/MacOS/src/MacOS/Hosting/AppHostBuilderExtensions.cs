@@ -4,6 +4,10 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Animations;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Hosting;
+#if NET11_0_OR_GREATER
+using Microsoft.Maui.Controls.Platform;
+#endif
 using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platforms.MacOS.Platform;
@@ -46,7 +50,6 @@ public static partial class AppHostBuilderExtensions
         handlersCollection.AddHandler<TimePicker, TimePickerHandler>();
         handlersCollection.AddHandler<ScrollView, ScrollViewHandler>();
         handlersCollection.AddHandler<Border, BorderHandler>();
-        handlersCollection.AddHandler<Microsoft.Maui.Controls.Frame, BorderHandler>();
         handlersCollection.AddHandler<NavigationPage, NavigationPageHandler>();
         handlersCollection.AddHandler<Shell, ShellHandler>();
         handlersCollection.AddHandler<ShellItem, ShellItemHandler>();
@@ -59,8 +62,11 @@ public static partial class AppHostBuilderExtensions
         handlersCollection.AddHandler<SearchBar, SearchBarHandler>();
         handlersCollection.AddHandler<CollectionView, CollectionViewHandler>();
 		handlersCollection.AddHandler<CarouselView, CarouselViewHandler>();
+#pragma warning disable CS0618 // Keep handlers registered for obsolete controls that MAUI still exposes.
+        handlersCollection.AddHandler<Microsoft.Maui.Controls.Frame, BorderHandler>();
         handlersCollection.AddHandler<ListView, ListViewHandler>();
         handlersCollection.AddHandler<TableView, TableViewHandler>();
+#pragma warning restore CS0618
         handlersCollection.AddHandler<RefreshView, RefreshViewHandler>();
         handlersCollection.AddHandler<SwipeView, SwipeViewHandler>();
         handlersCollection.AddHandler<IndicatorView, IndicatorViewHandler>();
@@ -88,6 +94,10 @@ public static partial class AppHostBuilderExtensions
     static MauiAppBuilder SetupDefaults(this MauiAppBuilder builder)
     {
         builder.Services.AddSingleton<IDispatcherProvider>(svc => new MacOSDispatcherProvider());
+#if NET11_0_OR_GREATER
+        builder.Services.AddSingleton<IGesturePlatformManagerFactory, MacOSGesturePlatformManagerFactory>();
+        builder.Services.AddSingleton<IModalNavigationPlatformFactory, MacOSModalNavigationPlatformFactory>();
+#endif
 
         // Replace the default System.Timers.Timer-based ticker with one using NSTimer on the main run loop.
         // This ensures animation property updates happen on the main thread (required for AppKit).

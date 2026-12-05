@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <IsTestProject>true</IsTestProject>
     <IsPackable>false</IsPackable>
     <RootNamespace>Microsoft.Maui.AI.Chat.Tests</RootNamespace>
@@ -13,13 +13,20 @@
     <PackageReference Include="Microsoft.Extensions.AI" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Binder" />
     <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" />
     <PackageReference Include="xunit" />
     <Using Include="Xunit" />
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\ChatModelAvailability.cs"
+             Link="Models\ChatModelAvailability.cs" />
+    <Compile Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\ChatModelCapability.cs"
+             Link="Models\ChatModelCapability.cs" />
+    <Compile Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\ChatModelStatus.cs"
+             Link="Models\ChatModelStatus.cs" />
+    <Compile Include="..\..\..\samples\AIExtensions.Sample.ChatPlayground\Chat\ViewModels\ModelReadinessViewModel.cs"
+             Link="Chat\ViewModels\ModelReadinessViewModel.cs" />
     <Compile Include="..\..\..\samples\AIExtensions.Sample.ChatPlayground\Views\PlaygroundLayoutMetrics.cs"
              Link="Views\PlaygroundLayoutMetrics.cs" />
     <Compile Include="..\..\..\samples\AIExtensions.Sample.ChatPlayground\Services\ChatDiagnostics.cs"

@@ -63,6 +63,10 @@
         "idiom"
       ],
       "properties": {
+        "id": {
+          "type": ["string", "null"],
+          "description": "Platform device identifier when safely available, such as the simulator UDID on iOS Simulator. Null when unavailable; it must not be used to infer a host device."
+        },
         "model": {
           "type": "string",
           "description": "Device model name (e.g. 'iPhone 15 Pro', 'Pixel 8')."
@@ -151,6 +155,10 @@
         "syntheticTouch": {
           "type": "boolean",
           "description": "Whether gestures can be delivered as synthesised touches to raw-touch views such as GraphicsView. True only on iOS and Mac Catalyst when AgentOptions.EnableSyntheticTouch is set."
+        },
+        "pointerStream": {
+          "type": "boolean",
+          "description": "Whether the backend can keep a native or synthetic pointer press active across sequenced move requests."
         }
       },
       "additionalProperties": true

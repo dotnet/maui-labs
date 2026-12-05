@@ -42,6 +42,7 @@ internal class MacOSModalManager
 
 	public int ModalCount => _modalStack.Count;
 	public bool HasModals => _modalStack.Count > 0;
+	public Page? TopModal => _modalStack.Count == 0 ? null : _modalStack[^1].Page;
 
 	public void UpdateParentWindow(NSWindow parentWindow)
 	{
@@ -65,6 +66,9 @@ internal class MacOSModalManager
 
 	public void PushModal(Page page, IMauiContext mauiContext, bool animated)
 	{
+		if (_modalStack.Any(entry => ReferenceEquals(entry.Page, page)))
+			return;
+
 		var style = MacOSPage.GetModalPresentationStyle(page);
 
 		switch (style)
@@ -104,6 +108,24 @@ internal class MacOSModalManager
 
 		return entry.Page;
 	}
+    
+    public void ClearModalStack()
+    {
+        if (!HasModals)
+        {
+            return;
+        }
+
+        foreach (var modalEntry in _modalStack.Where(modalEntry => modalEntry.ModalWindow is not null))
+        {
+            modalEntry.ModalWindow?.OrderOut(null);
+        }
+
+        while (HasModals)
+        {
+            PopModal(false);
+        }
+    }
 
 	public void LayoutAllModals()
 	{
@@ -136,7 +158,7 @@ internal class MacOSModalManager
 			NSWindowStyle.Titled | NSWindowStyle.Closable | NSWindowStyle.Resizable,
 			NSBackingStore.Buffered,
 			deferCreation: false);
-		sheetWindow.ReleasedWhenClosed = false;
+		sheetWindow.ReleaseWhenClosed(false);
 
 		// Apply min size constraints to the sheet window
 		var minWidth = MacOSPage.GetModalSheetMinWidth(page);
@@ -269,7 +291,7 @@ internal class MacOSModalManager
 			NSWindowStyle.Titled | NSWindowStyle.Resizable,
 			NSBackingStore.Buffered,
 			deferCreation: false);
-		modalWindow.ReleasedWhenClosed = false;
+		modalWindow.ReleaseWhenClosed(false);
 
 		var minWidth = MacOSPage.GetModalSheetMinWidth(page);
 		var minHeight = MacOSPage.GetModalSheetMinHeight(page);

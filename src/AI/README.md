@@ -1,74 +1,213 @@
-# Essentials.AI
+# Essentials.AI contributor guide
 
-On-device chat and embeddings for .NET MAUI through `Microsoft.Extensions.AI`.
-This is the contributor README; see the package documentation below for consumer APIs.
+Build, test, and contribute to `Microsoft.Maui.Essentials.AI`, which provides
+on-device chat and embeddings through `Microsoft.Extensions.AI`.
 
 > **Experimental:** packages ship as previews; APIs may change.
 
-## Package and usage
+## Documentation
 
-| Package | Consumer documentation |
-|---------|------------------------|
-| `Microsoft.Maui.Essentials.AI` | [Install and use the package](Microsoft.Maui.Essentials.AI/README.md) |
+| Document | Purpose |
+|----------|---------|
+| [Package README](Microsoft.Maui.Essentials.AI/README.md) | Consumer installation, setup, examples, and capability tables |
+| [Chat provider implementation guide](../../docs/ai/local-chat-provider.md) | Shared provider rules and reviewed platform implementation targets |
+| [Apple Foundation Models](../../docs/ai/apple-foundation-models.md) | Apple toolchain, availability, images, native bridge, and validation |
+| [Windows AI language models](../../docs/ai/windows-ai-language-models.md) | Windows packaging, dependencies, model setup, and validation |
+| [Gemini Nano Android](../../docs/ai/gemini-nano-android.md) | Android binding, AICore readiness, download, and validation |
+| [Gemini Nano structured output](../../docs/ai/gemini-nano-structured-output.md) | MEAI schemas, native constraints, streaming, tools, and thinking |
+| [Chat Playground](../../samples/AIExtensions.Sample.ChatPlayground/README.md) | Interactive provider comparison and diagnostics |
 
-The package README owns platform requirements, setup, and API examples.
+Apple chat is supported on iOS, Mac Catalyst, and macOS 26+ with Apple Intelligence
+enabled. NaturalLanguage embeddings require iOS 13+, Mac Catalyst 13.1+, or
+macOS 10.15+. Windows AI chat is supported on eligible Windows 11 24H2+
+Copilot+ systems. Gemini Nano chat requires API 26+ and supported AICore
+hardware.
 
-The [Chat Playground](../../samples/AIExtensions.Sample.ChatPlayground/README.md)
-compares providers interactively.
+| Package | Purpose |
+|---------|---------|
+| `Microsoft.Maui.Essentials.AI` | Apple, Windows, and Android on-device chat, plus Apple text embeddings |
+
+For installation and a quick start, see the [package README](Microsoft.Maui.Essentials.AI/README.md).
+
+## Prerequisites
+
+- The .NET SDK pinned in the repository `global.json`.
+- Matching MAUI workloads.
+- macOS with exactly Xcode 27.2 for the Apple native bridge and OS 27 APIs
+  (the GA Apple pack rejects Xcode 27.3).
+- Windows build and packaging tools for the Windows target and MSIX app heads.
+- Java 17+ and the Android SDK for Android builds.
 
 ## Build
 
-Use the .NET 10 SDK pinned in the repository's `global.json` and matching
-MAUI workloads. Apple native bindings require Xcode.
+### Apple
 
-The library always targets `net10.0` and Android. Apple targets are added on
-non-Linux hosts, using either the default reference packs or the OS 27 packs
-when `UseXcode27Preview=true`. Windows is appended only on Windows hosts.
-The Chat Playground and device tests use the same platform conditions, without
-the portable `net10.0` target or native macOS app target.
-
-```sh
-# macOS: native Swift bindings and managed projects
-dotnet build src/AI/EssentialsAI.slnf
-
-# Apple 27 reference packs, with Xcode 27 and matching workloads installed
+```bash
 dotnet build src/AI/Microsoft.Maui.Essentials.AI/Microsoft.Maui.Essentials.AI.csproj \
-  -f net10.0-maccatalyst27.0 -p:UseXcode27Preview=true
+  -f net11.0-maccatalyst27.2 -p:UseNet11AppleTargets=true
 ```
 
-Use the corresponding `ios27.0` or `macos27.0` framework for those platforms.
-`UseXcode27Preview` selects this repository's target-framework list; it does not
-install or select Xcode. When Xcode 27 is the default, no `DEVELOPER_DIR` override
-is needed. For normal Apple 26.x reference packs with Xcode 27, the native CI job
-passes `ValidateXcodeVersion=false` to bypass the older packs' Xcode version check.
+Use `net11.0-ios27.2` or `net11.0-macos27.2` for those platforms.
+The pinned GA workload set provides OS 27.2 reference packs for .NET 11.
+`UseNet11AppleTargets` selects those Apple targets instead of the default Apple
+targets; it does not install or select Xcode. Install the matching workloads with
+`dotnet workload install maui macos --from-rollback-file eng/workloads/dotnet11-ga.json`.
 
-Full solution builds on Windows require prebuilt Apple native artifacts.
-The prebuilt-artifact path activates only with `CI=true` or `TF_BUILD=true`;
-setting a flag alone does not supply the artifacts. CI builds them on macOS
-before packing/signing on Windows. See
+### Android
+
+```bash
+dotnet build src/AI/Microsoft.Maui.Essentials.AI/Microsoft.Maui.Essentials.AI.csproj \
+  -f net11.0-android
+```
+
+See the [Gemini Nano Android guide](../../docs/ai/gemini-nano-android.md) for
+the native bridge, model readiness, and validation details.
+
+Source builds serialize this library's target frameworks: AGP 8.12.0 creates
+`GRADLE_USER_HOME/android/FakeDependency.jar` without cross-process locking, so
+concurrent .NET 10/.NET 11 Android builds can read an unfinished jar on a cold
+Gradle home. Native outputs are already isolated per target framework; changing
+those output paths does not isolate this shared jar. Builds using
+`EssentialsAIAndroidNativeArtifactsPath` retain parallel target-framework builds.
+Separate, concurrent build invocations should use separate `GRADLE_USER_HOME`
+directories.
+
+The official pipeline's Android dependency step queries the SDK path resolved by
+`InstallAndroidDependencies` and exports it as `ANDROID_HOME` and
+`ANDROID_SDK_ROOT` for subsequent steps. This lets the standalone Kotlin bridge
+build use the same SDK as .NET, even when the agent does not predefine those
+environment variables. The step checks for the bridge's Android 36 platform
+before running Gradle.
+On Windows, it also queries `JavaSdkDirectory`, verifies the resolved
+`bin/java.exe` can run, and exports `JAVA_HOME`. Standalone Gradle therefore
+does not depend on Java being present on the agent's `PATH`.
+
+### Windows
+
+```powershell
+dotnet build src\AI\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj `
+  -f net11.0-windows10.0.19041.0
+```
+
+Build and package Windows app heads on Windows. See the Windows platform guide
+for MSIX, capability, runtime, and physical-device validation requirements.
+
+### Full product
+
+The library always targets `net10.0`/`net11.0` and Android. Apple targets are added on
+non-Linux hosts, using either the default reference packs or the OS 27.2 packs
+(net11 only) when `UseNet11AppleTargets=true`. Windows is appended only on Windows hosts.
+The Chat Playground and device tests use the same platform conditions, without
+the portable `net11.0` target or native macOS app target.
+
+```bash
+dotnet build src/AI/EssentialsAI.slnf
+```
+
+For normal Apple 26.x reference packs with Xcode 27.2, the native CI job passes
+`ValidateXcodeVersion=false` to bypass the older packs' Xcode version check.
+The job selects Xcode 27.2 explicitly for the .NET 11 targets.
+
+Official Windows packing consumes Apple native artifacts built by the macOS
+job. `CI=true` or `TF_BUILD=true` selects the prebuilt path but does not create
+or download those artifacts by itself. See
 [ci-essentialsai.yml](../../.github/workflows/ci-essentialsai.yml) and the
 [official pipeline](../../eng/pipelines/devflow-official.yml) for the artifact flow.
 
-## Tests and implementation
+## Test
 
-Portable tests live in `tests/AI/Microsoft.Maui.Essentials.AI.UnitTests`:
+### Portable
 
-```sh
+```bash
 dotnet test tests/AI/Microsoft.Maui.Essentials.AI.UnitTests/Microsoft.Maui.Essentials.AI.UnitTests.csproj \
-  -p:TargetFrameworks=net10.0 -p:IsTestProject=true
+  -p:TargetFrameworks=net11.0 -p:IsTestProject=true
 ```
 
 The overrides keep the build portable and enable Arcade's test infrastructure
-for this existing test project without building the Apple targets.
-Device tests use DeviceRunners with `dotnet test` and live in
+for this existing test project without building the Apple targets. Device tests
+use DeviceRunners with `dotnet test` and live in
 `tests/AI/Microsoft.Maui.Essentials.AI.DeviceTests`. They require an appropriate
-Apple device/runtime and model availability; portable tests do not run a model.
+platform device/runtime and model availability; portable tests do not run a model.
 
-- `AppleNative/EssentialsAI/`: Swift bridge and binding definitions, producing `.xcframework` bundles.
-- `Microsoft.Maui.Essentials.AI/Platform/`: platform clients and streaming helpers.
-- `JsonStreamChunker`, `PlainTextStreamChunker`, and `StreamingResponseHandler`: cumulative-response deltas and streaming updates.
-- `AppleBindings.targets`: native artifact build and packaging.
+### Apple native
 
-Further design documentation:
-[Apple image input](../../docs/ai/apple-foundation-models-image-input.md) and
-[JSON stream chunking](../../docs/ai/json-stream-chunker-design.md).
+```bash
+swift test --package-path src/AI/AppleNative
+```
+
+### Android native
+
+Android source builds require Java 17+ and the Android SDK. The Gradle bridge
+tests run as part of the Android library build. See the
+[Gemini Nano Android guide](../../docs/ai/gemini-nano-android.md) for commands
+and binding details.
+
+Run live Foundation Models tests on supported hardware:
+
+```bash
+ESSENTIALSAI_LIVE_TESTS=1 swift test --package-path src/AI/AppleNative
+```
+
+### Device tests
+
+DeviceRunners-based tests live in
+`tests/AI/Microsoft.Maui.Essentials.AI.DeviceTests`.
+Use the appropriate Apple, Android, or Windows target. Model-dependent cases
+are tagged `RequiresModel=true`; exclude them with:
+
+```bash
+dotnet test tests/AI/Microsoft.Maui.Essentials.AI.DeviceTests/Microsoft.Maui.Essentials.AI.DeviceTests.csproj \
+  -f net11.0-maccatalyst27.2 -c Release -p:UseNet11AppleTargets=true \
+  --filter "RequiresModel!=true" --logger trx
+```
+
+For live OpenAI baseline tests, configure the device-test user secrets:
+
+- `AI:ApiKey`
+- `AI:Endpoint`
+- `AI:DeploymentName`
+- `AI:EmbeddingDeploymentName`
+
+`EnableOpenAIClient=true` and `EnableOpenAITests=true` both compile the OpenAI
+fixtures. Use a Debug test run so the user-secrets file is embedded. The
+unfiltered command runs the complete Apple and live OpenAI device assembly and
+makes real requests against the configured deployments:
+
+```bash
+dotnet test tests/AI/Microsoft.Maui.Essentials.AI.DeviceTests/Microsoft.Maui.Essentials.AI.DeviceTests.csproj \
+  -f net11.0-maccatalyst27.2 -c Debug -p:UseNet11AppleTargets=true \
+  -p:EnableOpenAITests=true --logger trx
+```
+
+Use filters only for diagnosis, never as the final validation result.
+
+For example, isolate the OpenAI chat baseline while diagnosing a failure:
+
+```bash
+dotnet test tests/AI/Microsoft.Maui.Essentials.AI.DeviceTests/Microsoft.Maui.Essentials.AI.DeviceTests.csproj \
+  -f net11.0-maccatalyst27.2 -c Debug -p:UseNet11AppleTargets=true \
+  -p:EnableOpenAIClient=true --filter "FullyQualifiedName~OpenAIChatClient" --logger trx
+```
+
+## Architecture
+
+- `Microsoft.Maui.Essentials.AI/Platform/MaciOS/` — managed Apple chat and
+  embedding clients.
+- `AppleNative/EssentialsAI/` — Swift Foundation Models bridge.
+- `AppleNative/ApiDefinitions.cs` and `AppleBindings.targets` — bindings and
+  native artifact packaging.
+- `AndroidNative/EssentialsAI/` — Kotlin Gemini Nano bridge and native tests.
+- `Microsoft.Maui.Essentials.AI/Platform/Android/` — managed Android chat client
+  and ML Kit callback adapters.
+- `AppleNative/EssentialsAI/PlainTextDeltas.swift` and
+  `StructuredJsonDeltas.swift` — native append-only streaming conversion.
+- `Microsoft.Maui.Essentials.AI/Platform/Windows/` — Windows chat, explicit
+  readiness, WinRT streaming, and request ownership.
+- `Microsoft.Maui.Essentials.AI/Platform/StreamingResponseHandler.cs` —
+  managed streaming update transport.
+- `tests/AI/Microsoft.Maui.Essentials.AI.DeviceTests/Tests/` — shared
+  OpenAI-baseline suites and provider-specific overrides.
+
+Keep provider-neutral behavior in the shared test bases. Put native SDK,
+marshalling, OS-version, availability, and provider-policy checks in the
+provider-specific suites.
