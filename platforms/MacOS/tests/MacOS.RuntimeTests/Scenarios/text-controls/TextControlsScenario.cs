@@ -202,12 +202,12 @@ sealed class TextControlsScenario : MauiRuntimeScenario
         await RuntimeTestContext.FlushMainQueueAsync();
         context.Assert(HasMonochromeTitle(nativeButton, 0),
             "The light theme color is stored in the button's attributed title.");
-        context.Capture(nativeButton, "button-light.png");
+        context.Capture(nativeButton.Window!, "button-light.png");
         Application.Current.UserAppTheme = AppTheme.Dark;
         await RuntimeTestContext.FlushMainQueueAsync();
         context.Assert(HasMonochromeTitle(nativeButton, 1),
             "A live theme switch updates the attributed button title.");
-        context.Capture(nativeButton, "button-dark.png");
+        context.Capture(nativeButton.Window!, "button-dark.png");
         _button.Text = "Changed";
         _button.FontSize = 22;
         context.Assert(nativeButton.AttributedTitle.Value == "Changed" &&
