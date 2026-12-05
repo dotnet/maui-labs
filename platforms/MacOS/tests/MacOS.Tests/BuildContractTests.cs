@@ -100,6 +100,47 @@ public sealed class BuildContractTests
 	}
 
 	[Fact]
+	public void AppIcon_CompositesBackgroundColorAndForegroundThroughResizetizer()
+	{
+		var targets = XDocument.Load(Path.Combine(GetBuildContractsDirectory(),
+			"Microsoft.Maui.Platforms.MacOS.targets"));
+		var icon = targets.Descendants().Single(element =>
+			element.Attribute("Name")?.Value == "_MacOSGenerateAppIcon");
+
+		// Resizetizer composites Color, the background file and ForegroundFile (with ForegroundScale) the way it does
+		// for the other platforms; the icon items are handed to it unchanged, marked as the app icon.
+		var image = icon.Descendants().Single(element =>
+			element.Name.LocalName == "_MacOSAppIconImage");
+		Assert.Equal("@(MauiIcon)", image.Attribute("Include")?.Value);
+		Assert.Equal("true", image.Attribute("IsAppIcon")?.Value);
+		var resizetize = icon.Descendants().Single(element =>
+			element.Name.LocalName == "ResizetizeImages");
+		Assert.Equal("ios", resizetize.Attribute("PlatformType")?.Value);
+		Assert.Equal("@(_MacOSAppIconImage)", resizetize.Attribute("Images")?.Value);
+		Assert.Contains(icon.Descendants(), element =>
+			element.Name.LocalName == "_MacOSAppIconMaster" &&
+			element.Attribute("Condition")?.Value.Contains("ItunesArtwork") == true);
+		Assert.Contains(icon.Descendants(), element =>
+			element.Name.LocalName == "Error" &&
+			element.Attribute("Code")?.Value == "MAUIAPPKIT002");
+
+		// The icon is regenerated when a foreground file or an item's Color, ForegroundFile or ForegroundScale changes.
+		var prepare = targets.Descendants().Single(element =>
+			element.Attribute("Name")?.Value == "_MacOSPrepareAppIconInputs");
+		Assert.Equal("_MacOSPrepareAppIconInputs", icon.Attribute("DependsOnTargets")?.Value);
+		Assert.Contains("@(_MacOSAppIconSource)", icon.Attribute("Inputs")?.Value);
+		Assert.Contains("$(_MacOSIconInputsPath)", icon.Attribute("Inputs")?.Value);
+		Assert.Contains(prepare.Descendants(), element =>
+			element.Name.LocalName == "_MacOSAppIconSource" &&
+			element.Attribute("Include")?.Value == "%(MauiIcon.ForegroundFile)");
+		var inputs = prepare.Descendants().Single(element =>
+			element.Name.LocalName == "WriteLinesToFile").Attribute("Lines")?.Value;
+		Assert.Contains("%(Color)", inputs);
+		Assert.Contains("%(ForegroundFile)", inputs);
+		Assert.Contains("%(ForegroundScale)", inputs);
+	}
+
+	[Fact]
 	public void BundleResources_RegisterNativeOutputsBeforeIncrementalClean()
 	{
 		var targets = XDocument.Load(Path.Combine(GetBuildContractsDirectory(),
