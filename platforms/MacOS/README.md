@@ -76,6 +76,17 @@ The `native-runtime` CI matrix uploads screenshots, navigation state and all 59
 assertions as `appkit-runtime-shell-sections-default`. See the
 [shared runner](tests/MacOS.RuntimeTests/README.md) for local macOS usage.
 
+## Borders, Frame and shapes
+
+`Border` draws like iOS: its background (solid or gradient) fills the stroke shape, the stroke
+(solid or gradient, dashed in multiples of `StrokeThickness`) lies inside the bounds, and the
+content is clipped inside the stroke. A `Shadow` uses `NSView.Shadow` and follows the shape; the
+border's own layer is never masked, so the shadow is not clipped. The obsolete `Frame` renders as
+on iOS (5-point default `CornerRadius`, 1-point `BorderColor`, `HasShadow`). Shapes draw with
+MAUI's `ShapeDrawable`, including gradient fills and strokes, `FillRule`, and `Aspect`, which MAUI
+only applies in its platform builds and the backend applies itself. The `border-rendering` native
+scenario covers these.
+
 ## Prerequisites
 
 - .NET SDK `11.0.100`

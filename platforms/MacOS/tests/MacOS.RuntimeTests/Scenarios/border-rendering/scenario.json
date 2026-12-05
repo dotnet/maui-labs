@@ -1,0 +1,22 @@
+{
+  "name": "border-rendering",
+  "expectedCases": 7,
+  "expectedAssertions": 28,
+  "evidence": [
+    "borders.png",
+    "measure.json",
+    "capture-state.json",
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/BorderHandler.cs",
+    "replace": {
+      "old": "            if (!_measuredByParent || !IsMeasuredBySuperView())\n                CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);\n",
+      "new": "            CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);\n"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "border-rendering.remeasured",
+    "message": "BASELINE_BORDER_MEASURE: the Border measured its content again against its arranged size."
+  }
+}
