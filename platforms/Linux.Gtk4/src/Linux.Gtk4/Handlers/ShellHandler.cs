@@ -27,6 +27,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	Gtk.Label? _flyoutFooterLabel;
 	int _flyoutWidth = 250;
 	bool _updatingSelection;
+	bool _switchingPage;
+	bool _syncSectionPending;
 	readonly List<Gtk.Widget> _registeredFlyoutElements = new();
 	readonly List<Gtk.Widget> _registeredTabElements = new();
 	readonly List<ShellSectionNavigationObserver> _sectionObservers = new();
@@ -210,6 +212,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (idx >= 0 && idx < sections.Count)
 		{
 			_updatingSelection = true;
+			_switchingPage = true;
 			try
 			{
 				VirtualView.CurrentItem.CurrentItem = sections[idx];
@@ -217,6 +220,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			finally
 			{
 				_updatingSelection = false;
+				_switchingPage = false;
 			}
 		}
 	}
@@ -349,6 +353,47 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	{
 		foreach (var observer in _sectionObservers.ToArray())
 			observer.Refresh();
+		SyncCurrentSection();
+	}
+
+	// GoToAsync can switch sections inside the current ShellItem without changing
+	// Shell.CurrentItem, so the notebook has to follow ShellItem.CurrentItem here.
+	void SyncCurrentSection()
+	{
+		// GTK commits the page it is switching to after switch-page returns, so a redirect
+		// raised from that signal has to wait until the switch is done.
+		if (_switchingPage)
+		{
+			if (_syncSectionPending)
+				return;
+			_syncSectionPending = true;
+			GLib.Functions.IdleAdd(0, () =>
+			{
+				_syncSectionPending = false;
+				SyncCurrentSection();
+				return false;
+			});
+			return;
+		}
+
+		var shellItem = VirtualView?.CurrentItem;
+		if (_notebook == null || shellItem?.CurrentItem == null)
+			return;
+
+		var sectionIdx = shellItem.Items.IndexOf(shellItem.CurrentItem);
+		if (sectionIdx < 0 || sectionIdx >= _notebook.GetNPages() || sectionIdx == _notebook.GetCurrentPage())
+			return;
+
+		var wasUpdatingSelection = _updatingSelection;
+		_updatingSelection = true;
+		try
+		{
+			_notebook.SetCurrentPage(sectionIdx);
+		}
+		finally
+		{
+			_updatingSelection = wasUpdatingSelection;
+		}
 	}
 
 	void ClearSectionObservers()
