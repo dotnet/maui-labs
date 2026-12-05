@@ -47,12 +47,6 @@ namespace Microsoft.AspNetCore.Components.WebView.Maui.WPF
 			return new Size(w, h);
 		}
 
-		public override void PlatformArrange(Rect rect)
-		{
-			base.PlatformArrange(rect);
-			PlatformView?.Arrange(new global::System.Windows.Rect(rect.X, rect.Y, rect.Width, rect.Height));
-		}
-
 		protected override void ConnectHandler(Wpf.BlazorWebView platformView)
 		{
 			_rootComponentPlatformView = platformView;
