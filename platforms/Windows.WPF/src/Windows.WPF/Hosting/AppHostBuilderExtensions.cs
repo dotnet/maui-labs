@@ -312,8 +312,12 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 
 			Microsoft.Maui.Handlers.ViewHandler.ViewMapper.ModifyMapping(nameof(IView.Margin), (handler, view, _) =>
 			{
+				// Only the non-negative parts go to the native element. WPF clamps margin-inclusive
+				// measure and arrange sizes at zero, so a negative native margin larger than the view
+				// loses its size; the cross-platform layout already applies negative margins to the frame (#963).
 				var m = view.Margin;
-				var thickness = new System.Windows.Thickness(m.Left, m.Top, m.Right, m.Bottom);
+				var thickness = new System.Windows.Thickness(
+					Math.Max(0, m.Left), Math.Max(0, m.Top), Math.Max(0, m.Right), Math.Max(0, m.Bottom));
 				RunOnUI(handler, fe => fe.Margin = thickness);
 			});
 

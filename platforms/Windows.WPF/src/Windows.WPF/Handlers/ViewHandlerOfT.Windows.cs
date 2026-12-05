@@ -39,8 +39,8 @@ namespace Microsoft.Maui.Handlers
 			// so inflate the arrange rect by it here; WPF then deflates it once (#963).
 			// The Margin mapping writes to PlatformView; this reads it from the arranged element,
 			// which is the same element as long as ContainerView is not used.
-			// Clamp so WPF's Rect never sees a negative size (it throws). A negative margin larger
-			// than the view itself cannot be expressed as a WPF arrange slot; it is only kept from throwing.
+			// Clamp so WPF's Rect never sees a negative size (it throws). The native Margin only
+			// holds non-negative parts (see the Margin mapping), so this only guards odd frames.
 			var margin = (platformView as FrameworkElement)?.Margin ?? default;
 			var wpfRect = new global::System.Windows.Rect(
 				rect.X - margin.Left,

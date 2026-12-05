@@ -138,20 +138,19 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				return Geometry.Empty;
 
 			PathF? path;
-			if (shape is Microsoft.Maui.Controls.Shapes.RoundRectangle roundRectangle)
+			if (shape is Microsoft.Maui.Controls.Shapes.RoundRectangle)
 			{
 				// WinUI uses the (internal) IRoundRectangle.InnerPathForBounds, which shrinks the
 				// corner radii by half the stroke so the clip follows the inner edge of the stroke.
-				// This ignores Aspect/explicit sizes on the shape (rare for Border stroke shapes).
-				var radius = roundRectangle.CornerRadius;
-				var inset = strokeThickness / 2;
-				path = new PathF();
-				path.AppendRoundedRectangle(
-					new RectF(0, 0, (float)innerWidth, (float)innerHeight),
-					(float)Math.Max(0, radius.TopLeft - inset),
-					(float)Math.Max(0, radius.TopRight - inset),
-					(float)Math.Max(0, radius.BottomLeft - inset),
-					(float)Math.Max(0, radius.BottomRight - inset));
+				// Removing the stroke band from the outer geometry gives exactly that inner edge,
+				// whatever the shape's Aspect or size.
+				var outer = CreateShapeGeometry(shape, width, height, strokeThickness);
+				if (strokeThickness <= 0)
+					return outer.GetArea() > 0 ? outer : null;
+
+				var band = outer.GetWidenedPathGeometry(new Pen(System.Windows.Media.Brushes.Black, strokeThickness) { LineJoin = PenLineJoin.Round });
+				var inner = Geometry.Combine(outer, band, GeometryCombineMode.Exclude, null);
+				return inner.GetArea() > 0 ? Freeze(inner) : Geometry.Empty;
 			}
 			else
 			{
@@ -283,7 +282,9 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 					LineJoin.Bevel => PenLineJoin.Bevel,
 					_ => PenLineJoin.Miter,
 				},
-				MiterLimit = border.StrokeMiterLimit > 0 ? border.StrokeMiterLimit : 10,
+				MiterLimit = double.IsFinite(border.StrokeMiterLimit) && border.StrokeMiterLimit > 0
+					? Math.Max(1, border.StrokeMiterLimit)
+					: 10,
 			};
 
 			if (border.StrokeDashPattern is { Length: > 0 } dashes)
