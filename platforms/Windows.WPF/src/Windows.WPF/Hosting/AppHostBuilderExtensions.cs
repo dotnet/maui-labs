@@ -183,6 +183,86 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 			return builder;
 		}
 
+		// The native Margin depends on the parent's handler, so re-map it when the view is reparented or
+		// when its current parent's handler connects or is replaced. Only the current parent is subscribed,
+		// and its delegate holds the child weakly, so a detached view is never kept alive by an old parent.
+		sealed class MarginParentTracking
+		{
+			readonly WeakReference<Element> _child;
+			readonly EventHandler _onParentHandlerChanged;
+			WeakReference<Element>? _parent;
+
+			public MarginParentTracking(Element child)
+			{
+				_child = new WeakReference<Element>(child);
+				_onParentHandlerChanged = (sender, _) =>
+				{
+					if (_child.TryGetTarget(out var c) && ReferenceEquals(c.Parent, sender))
+						(c as IView)?.Handler?.UpdateValue(nameof(IView.Margin));
+				};
+			}
+
+			// Reads the child's parent under the lock: a caller's earlier snapshot could be stale and would
+			// re-subscribe an old parent after a concurrent reparent already tracked the new one.
+			public void Track()
+			{
+				lock (this)
+				{
+					if (!_child.TryGetTarget(out var child))
+						return;
+					var parent = child.Parent;
+					Element? current = null;
+					_parent?.TryGetTarget(out current);
+					if (ReferenceEquals(current, parent))
+						return;
+					if (current is not null)
+						current.HandlerChanged -= _onParentHandlerChanged;
+					_parent = parent is null ? null : new WeakReference<Element>(parent);
+					if (parent is not null)
+						parent.HandlerChanged += _onParentHandlerChanged;
+				}
+			}
+		}
+
+		static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Element, MarginParentTracking> s_marginParentTracking = new();
+
+		static void TrackParentForMargin(IView view)
+		{
+			if (view is not Element element)
+				return;
+
+			var tracking = s_marginParentTracking.GetValue(element, static e =>
+			{
+				e.ParentChanged += static (sender, _) =>
+				{
+					if (sender is not Element child)
+						return;
+					if (s_marginParentTracking.TryGetValue(child, out var t))
+						t.Track();
+					(child as IView)?.Handler?.UpdateValue(nameof(IView.Margin));
+				};
+				return new MarginParentTracking(e);
+			});
+
+			tracking.Track();
+		}
+
+		// True when the view's parent is hosted by a panel that arranges it at its cross-platform frame
+		// (LayoutPanel/ContentPanel/MauiBorderView), which already applies the view's Margin.
+		static bool IsFramedByCrossPlatformLayout(IView view)
+		{
+			if (view is not Element { Parent: IView parent })
+				return false;
+
+			return parent.Handler switch
+			{
+				LayoutHandler or ContentViewHandler or BorderHandler => true,
+				null => parent is Microsoft.Maui.ILayout or Microsoft.Maui.IBorderView or ContentPage
+					|| (parent is ContentView && parent is not (RefreshView or SwipeView)),
+				_ => false,
+			};
+		}
+
 		/// <summary>
 		/// Execute an action on the WPF UI thread. If already on the UI thread, runs inline.
 		/// Otherwise, marshals to the dispatcher. This prevents cross-thread exceptions
@@ -312,13 +392,21 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 
 			Microsoft.Maui.Handlers.ViewHandler.ViewMapper.ModifyMapping(nameof(IView.Margin), (handler, view, _) =>
 			{
-				// Only the non-negative parts go to the native element. WPF clamps margin-inclusive
-				// measure and arrange sizes at zero, so a negative native margin larger than the view
-				// loses its size; the cross-platform layout already applies negative margins to the frame (#963).
-				var m = view.Margin;
-				var thickness = new System.Windows.Thickness(
-					Math.Max(0, m.Left), Math.Max(0, m.Top), Math.Max(0, m.Right), Math.Max(0, m.Bottom));
-				RunOnUI(handler, fe => fe.Margin = thickness);
+				// Inside a cross-platform layout only the non-negative parts go to the native element:
+				// WPF clamps margin-inclusive sizes at zero, so a negative native margin larger than the
+				// view loses its size, and the cross-platform frame already applies negative margins (#963).
+				// Native hosts (ListBoxItem, ScrollViewer, ...) apply no MAUI frame, so they keep the signed margin.
+				TrackParentForMargin(view);
+				// Computed on the UI thread so a queued write can't undo a newer reparent's mapping.
+				RunOnUI(handler, fe =>
+				{
+					if (!ReferenceEquals(view.Handler, handler))
+						return;
+					var m = view.Margin;
+					fe.Margin = IsFramedByCrossPlatformLayout(view)
+						? new System.Windows.Thickness(Math.Max(0, m.Left), Math.Max(0, m.Top), Math.Max(0, m.Right), Math.Max(0, m.Bottom))
+						: new System.Windows.Thickness(m.Left, m.Top, m.Right, m.Bottom);
+				});
 			});
 
 			// Transforms — TranslationX/Y, Rotation, Scale, Anchor

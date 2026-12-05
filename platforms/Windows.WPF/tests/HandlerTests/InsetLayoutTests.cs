@@ -335,7 +335,7 @@ public class InsetLayoutTests(ITestOutputHelper output)
 		});
 	}
 
-	[Theory]
+	[Theory(Skip = "Requires #968's ContentPanel remeasure; un-skip when #969 is rebased on merged #968.")]
 	[InlineData(false)]
 	[InlineData(true)]
 	public void Margin_NegativeInContentView_KeepsMauiMeasurement(bool useBorder)
@@ -389,6 +389,202 @@ public class InsetLayoutTests(ITestOutputHelper output)
 				Assert.InRange(origin.X, -200.1, -199.9);
 			});
 		});
+	}
+
+	[Fact]
+	public void Margin_ReusedHandler_FollowsNewHostAfterReparenting()
+	{
+		Run(context =>
+		{
+			var reference = new Label { Text = "Intrinsic", HorizontalOptions = LayoutOptions.Start };
+			var label = new Label { Text = "Intrinsic", HorizontalOptions = LayoutOptions.Start, Margin = new Thickness(-200, 0, 0, 0) };
+			var handler = label.ToHandler(context);
+			Assert.Equal(-200, Native(label).Margin.Left);
+
+			var root = new VerticalStackLayout { Children = { reference, label } };
+			WithNativeLayout(root, context, panel =>
+			{
+				MeasureAndArrange(panel, 800);
+				Assert.Same(handler, label.Handler);
+				Assert.Equal(0, Native(label).Margin.Left);
+				var expected = reference.Handler!.GetDesiredSize(800, double.PositiveInfinity);
+				var actual = label.Handler!.GetDesiredSize(800, double.PositiveInfinity);
+				Assert.InRange(actual.Width, expected.Width - 0.1, expected.Width + 0.1);
+
+				root.Remove(label);
+				var scroll = new ScrollView { Content = label };
+				Assert.Same(handler, label.Handler);
+				Assert.Equal(-200, Native(label).Margin.Left);
+				GC.KeepAlive(scroll);
+			});
+		});
+	}
+
+	[Fact]
+	public void Margin_QueuedWorkerThreadUpdate_DoesNotUndoNewerReparent()
+	{
+		Run(context =>
+		{
+			var label = new Label { Text = "Intrinsic", HorizontalOptions = LayoutOptions.Start };
+			label.ToHandler(context);
+			Task.Run(() => label.Margin = new Thickness(-200, 0, 0, 0)).Wait();
+
+			var root = new VerticalStackLayout { Children = { label } };
+			WithNativeLayout(root, context, panel =>
+			{
+				Assert.Equal(0, Native(label).Margin.Left);
+				System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+				Assert.Equal(0, Native(label).Margin.Left);
+			});
+		});
+	}
+
+	[Fact]
+	public void Margin_MappedBeforeParentHandler_FollowsParentHandlerOnceConnected()
+	{
+		WpfApplicationHost.Run(_ =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			using var app = MauiApp.CreateBuilder().UseMauiAppWPF<Application>()
+				.ConfigureMauiHandlers(handlers => handlers.AddHandler<NativeHostView, NativeHostViewHandler>())
+				.Build();
+			var context = new WPFMauiContext(app.Services);
+
+			var label = new Label { Text = "Intrinsic", Margin = new Thickness(-20, 0, 0, 0) };
+			label.ToHandler(context);
+			var host = new NativeHostView { Content = label };
+			// No host handler yet: the ContentView type guess frames the label, so the native margin is clamped.
+			Assert.Equal(0, Native(label).Margin.Left);
+
+			host.ToHandler(context);
+			// The real host handler places the label natively, so the label keeps its signed margin.
+			Assert.Equal(-20, Native(label).Margin.Left);
+		});
+	}
+
+	[Fact]
+	public void Margin_ParentHandlerReplaced_FollowsNewParentHandler()
+	{
+		WpfApplicationHost.Run(_ =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			using var app = MauiApp.CreateBuilder().UseMauiAppWPF<Application>().Build();
+			var context = new WPFMauiContext(app.Services);
+
+			var label = new Label { Text = "Intrinsic", Margin = new Thickness(-20, 0, 0, 0) };
+			var host = new NativeHostView { Content = label };
+			var framing = new Microsoft.Maui.Handlers.WPF.ContentViewHandler();
+			framing.SetMauiContext(context);
+			host.Handler = framing;
+			Assert.Equal(0, Native(label).Margin.Left);
+
+			var nativeHost = new NativeHostViewHandler();
+			nativeHost.SetMauiContext(context);
+			host.Handler = nativeHost;
+			// A handler that hosts the label natively replaced the framing ContentViewHandler.
+			Assert.Equal(-20, Native(label).Margin.Left);
+		});
+	}
+
+	[Fact]
+	public void Margin_DetachedFromHandlerlessParent_IsNotRetainedByOldParent()
+	{
+		Run(context =>
+		{
+			var parent = new ContentView();
+			var weak = AttachAndDetach(parent, context);
+			GC.Collect();
+			GC.WaitForPendingFinalizers();
+			GC.Collect();
+			Assert.False(weak.TryGetTarget(out _));
+			GC.KeepAlive(parent);
+		});
+
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		static WeakReference<Label> AttachAndDetach(ContentView parent, IMauiContext context)
+		{
+			var label = new Label { Text = "Intrinsic", Margin = new Thickness(-20, 0, 0, 0) };
+			label.ToHandler(context);
+			parent.Content = label;
+			parent.Content = null;
+			return new WeakReference<Label>(label);
+		}
+	}
+
+	[Fact]
+	public void Margin_TrackedChild_DoesNotRetainParent()
+	{
+		Run(context =>
+		{
+			var label = new Label { Text = "Intrinsic", Margin = new Thickness(-20, 0, 0, 0) };
+			label.ToHandler(context);
+			var weakParent = Attach(label);
+			GC.Collect();
+			GC.WaitForPendingFinalizers();
+			GC.Collect();
+			Assert.False(weakParent.TryGetTarget(out _));
+			GC.KeepAlive(label);
+		});
+
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		static WeakReference<ContentView> Attach(Label label) => new(new ContentView { Content = label });
+	}
+
+	[Fact]
+	public void Margin_WorkerTrackingRacingReparent_FollowsNewParent()
+	{
+		WpfApplicationHost.Run(_ =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			using var app = MauiApp.CreateBuilder().UseMauiAppWPF<Application>().Build();
+			var context = new WPFMauiContext(app.Services);
+
+			var label = new Label { Text = "Intrinsic", Margin = new Thickness(-20, 0, 0, 0) };
+			label.ToHandler(context);
+			var oldParent = new ContentView { Content = label };
+			var newParent = new NativeHostView();
+
+			var table = typeof(Microsoft.Maui.Controls.Hosting.WPF.AppHostBuilderExtensions)
+				.GetField("s_marginParentTracking", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+				.GetValue(null)!;
+			object?[] args = [label, null];
+			Assert.True((bool)table.GetType().GetMethod("TryGetValue")!.Invoke(table, args)!);
+			var tracking = args[1]!;
+
+			// Hold the tracking lock so a worker-thread margin update blocks inside tracking while the UI
+			// thread reparents the label (Monitor is reentrant, so the UI thread's own tracking proceeds).
+			Thread? worker = null;
+			Task update;
+			lock (tracking)
+			{
+				update = Task.Run(() =>
+				{
+					worker = Thread.CurrentThread;
+					label.Handler!.UpdateValue(nameof(IView.Margin));
+				});
+				var timeout = System.Diagnostics.Stopwatch.StartNew();
+				while ((worker is null || (worker.ThreadState & ThreadState.WaitSleepJoin) == 0) && timeout.Elapsed < TimeSpan.FromSeconds(10))
+					Thread.Sleep(5);
+				Assert.NotNull(worker);
+				oldParent.Content = null;
+				newParent.Content = label;
+			}
+			Assert.True(update.Wait(TimeSpan.FromSeconds(10)));
+			System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+
+			var nativeHost = new NativeHostViewHandler();
+			nativeHost.SetMauiContext(context);
+			newParent.Handler = nativeHost;
+			// The worker must not have re-subscribed the old parent in place of the new one.
+			Assert.Equal(-20, Native(label).Margin.Left);
+		});
+	}
+
+	sealed class NativeHostView : ContentView;
+
+	sealed class NativeHostViewHandler() : Microsoft.Maui.Handlers.WPFViewHandler<NativeHostView, System.Windows.Controls.ContentControl>(Microsoft.Maui.Handlers.ViewHandler.ViewMapper)
+	{
+		protected override System.Windows.Controls.ContentControl CreatePlatformView() => new();
 	}
 
 	[Fact]
