@@ -50,11 +50,9 @@ internal sealed class MacOSBorderLayers
     CALayer? _background;
     CALayer? _stroke;
     CAShapeLayer? _contentClip;
-    CGPath? _contentClipPath;
-    NSView? _clippedContent;
-    CGRect _clippedContentFrame;
 
-    public void Update(NSView view, MacOSBorderAppearance? appearance)
+    /// <summary>Draws the border's background and stroke in <paramref name="view"/>, and clips <paramref name="contentHost"/>.</summary>
+    public void Update(NSView view, NSView contentHost, MacOSBorderAppearance? appearance)
     {
         if (view.Layer is not { } layer)
             return;
@@ -68,8 +66,7 @@ internal sealed class MacOSBorderLayers
             {
                 Remove(ref _background);
                 Remove(ref _stroke);
-                _contentClipPath = null;
-                UpdateContentClip(view);
+                UpdateContentClip(contentHost, null);
                 return;
             }
 
@@ -77,9 +74,7 @@ internal sealed class MacOSBorderLayers
             layer.BackgroundColor = null;
             UpdateBackground(view, layer, bounds, outline ?? CGPath.FromRect(bounds), appearance);
             UpdateStroke(layer, bounds, outline, appearance);
-            _contentClipPath = appearance.ContentClip?.AsCGPath();
-            _clippedContentFrame = CGRect.Empty;
-            UpdateContentClip(view);
+            UpdateContentClip(contentHost, appearance.ContentClip?.AsCGPath());
         }
         finally
         {
@@ -87,12 +82,11 @@ internal sealed class MacOSBorderLayers
         }
     }
 
-    public void Clear(NSView view)
+    public void Clear(NSView contentHost)
     {
         Remove(ref _background);
         Remove(ref _stroke);
-        _contentClipPath = null;
-        UpdateContentClip(view);
+        UpdateContentClip(contentHost, null);
     }
 
     void UpdateBackground(NSView view, CALayer layer, CGRect bounds, CGPath outline, MacOSBorderAppearance appearance)
@@ -213,58 +207,25 @@ internal sealed class MacOSBorderLayers
         return dashes;
     }
 
-    /// <summary>Clips the view's content to the last clip path, following the content's current frame.</summary>
-    public void UpdateContentClip(NSView view)
+    // The clip masks the host, which fills the border view and never moves, so the content's own mask (its Clip) and
+    // transforms are left alone. The host is flipped like the border view, so the path keeps its coordinates.
+    void UpdateContentClip(NSView contentHost, CGPath? clip)
     {
-        var clip = _contentClipPath;
-        var content = clip is null ? null : view.Subviews.FirstOrDefault();
-        if (_clippedContent is { } previous && previous != content)
+        if (contentHost.Layer is not { } layer)
+            return;
+
+        if (clip is null)
         {
-            if (previous.Layer is { } previousLayer && previousLayer.Mask == _contentClip)
-                previousLayer.Mask = null;
-            _clippedContent = null;
+            if (layer.Mask == _contentClip && _contentClip is not null)
+                layer.Mask = null;
+            return;
         }
 
-        if (clip is null || content is null)
-            return;
-
-        content.WantsLayer = true;
-        if (content.Layer is not { } contentLayer)
-            return;
-
-        // The content's own Clip wins: its handler owns that mask.
-        if (contentLayer.Mask is { } mask && mask != _contentClip)
-            return;
-
-        if (content == _clippedContent && content.Frame == _clippedContentFrame && contentLayer.Mask == _contentClip)
-            return;
-
-        // The mask lies in the content's coordinates, which may be flipped relative to this view's. Views, not layers,
-        // are converted: AppKit only updates the layers' geometry from the views' frames later.
-        var origin = view.ConvertPointToView(CGPoint.Empty, content);
-        var unitX = view.ConvertPointToView(new CGPoint(1, 0), content);
-        var unitY = view.ConvertPointToView(new CGPoint(0, 1), content);
-        var transform = new CGAffineTransform(
-            unitX.X - origin.X, unitX.Y - origin.Y,
-            unitY.X - origin.X, unitY.Y - origin.Y,
-            origin.X, origin.Y);
-
-        CATransaction.Begin();
-        CATransaction.DisableActions = true;
-        try
-        {
-            _contentClip ??= new CAShapeLayer { Name = ContentClipName };
-            _contentClip.Frame = content.Bounds;
-            _contentClip.Path = clip.CopyByTransformingPath(transform);
-            if (contentLayer.Mask != _contentClip)
-                contentLayer.Mask = _contentClip;
-        }
-        finally
-        {
-            CATransaction.Commit();
-        }
-        _clippedContent = content;
-        _clippedContentFrame = content.Frame;
+        _contentClip ??= new CAShapeLayer { Name = ContentClipName };
+        _contentClip.Frame = contentHost.Bounds;
+        _contentClip.Path = clip;
+        if (layer.Mask != _contentClip)
+            layer.Mask = _contentClip;
     }
 
     static CGColor ResolveColor(NSView view, NSColor color)

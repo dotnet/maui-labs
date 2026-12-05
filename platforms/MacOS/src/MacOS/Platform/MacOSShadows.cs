@@ -21,14 +21,17 @@ internal static class MacOSShadows
             return;
         }
 
+        // The same NSShadow as MacOSViewHandler's generic shadow mapping.
         var color = (shadow.Paint as SolidPaint)?.Color ?? Colors.Black;
         view.WantsLayer = true;
-        view.Shadow = new NSShadow
+        using var nativeColor = NSColor.FromSrgb(color.Red, color.Green, color.Blue, color.Alpha * shadow.Opacity);
+        using var nativeShadow = new NSShadow
         {
-            ShadowColor = NSColor.FromSrgb(color.Red, color.Green, color.Blue, color.Alpha * shadow.Opacity),
+            ShadowColor = nativeColor,
             ShadowBlurRadius = shadow.Radius,
             // NSShadow offsets follow the view's coordinates: y grows downward only in a flipped view.
             ShadowOffset = new CGSize(shadow.Offset.X, view.IsFlipped ? shadow.Offset.Y : -shadow.Offset.Y),
         };
+        view.Shadow = nativeShadow;
     }
 }

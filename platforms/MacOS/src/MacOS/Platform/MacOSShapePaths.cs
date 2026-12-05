@@ -10,13 +10,28 @@ internal static class MacOSShapePaths
     /// <summary>
     /// The shape's path for the given bounds, stretched and positioned as its <c>Aspect</c> asks.
     /// </summary>
-    public static PathF? PathForBounds(IShape shape, Rect bounds)
+    /// <param name="includeStroke">
+    /// Whether the shape's own StrokeThickness insets the path even without a Stroke, as for a Border's outline and
+    /// clip (MAUI's internal <c>IShapeWithStroke.PathForBounds(bounds, includeStroke: true)</c>).
+    /// </param>
+    public static PathF? PathForBounds(IShape shape, Rect bounds, bool includeStroke = false)
     {
         var path = shape.PathForBounds(bounds);
-        if (path is not null && GetAspectTransform(shape, path, bounds) is { } transform)
+        if (path is not null && GetAspectTransform(shape, path, bounds, includeStroke) is { } transform)
             path.Transform(transform);
 
         return path;
+    }
+
+    /// <summary>How far MAUI insets a shape's path for its stroke (<c>Shape.GetPathStrokeInset</c>).</summary>
+    public static double GetStrokeInset(Microsoft.Maui.Controls.Shapes.Shape shape, bool includeStroke)
+    {
+#if NET11_0_OR_GREATER
+        // MAUI 11 only insets a standalone shape that draws a stroke.
+        return shape.Stroke is null && !includeStroke ? 0 : shape.StrokeThickness;
+#else
+        return shape.StrokeThickness;
+#endif
     }
 
     /// <summary>
@@ -30,7 +45,7 @@ internal static class MacOSShapePaths
     /// a Path keeps its own coordinates, an Ellipse ignores the rectangle's origin, and no shape is inset by half
     /// its stroke. Applying it to a path that already fits its bounds changes nothing.
     /// </remarks>
-    public static Matrix3x2? GetAspectTransform(IShape shape, PathF path, Rect viewBounds)
+    public static Matrix3x2? GetAspectTransform(IShape shape, PathF path, Rect viewBounds, bool includeStroke = false)
     {
         if (shape is not Microsoft.Maui.Controls.Shapes.Shape mauiShape)
             return null;
@@ -38,11 +53,11 @@ internal static class MacOSShapePaths
         // Like MAUI: GetBoundsByFlattening(0.001), the default, returns incorrect results for curves.
         var pathBounds = path.GetBoundsByFlattening(1);
 
-        var strokeThickness = mauiShape.StrokeThickness;
-        viewBounds.X += strokeThickness / 2;
-        viewBounds.Y += strokeThickness / 2;
-        viewBounds.Width -= strokeThickness;
-        viewBounds.Height -= strokeThickness;
+        var strokeInset = GetStrokeInset(mauiShape, includeStroke);
+        viewBounds.X += strokeInset / 2;
+        viewBounds.Y += strokeInset / 2;
+        viewBounds.Width -= strokeInset;
+        viewBounds.Height -= strokeInset;
 
         Matrix3x2 transform;
         if (mauiShape.Aspect == Stretch.None)
