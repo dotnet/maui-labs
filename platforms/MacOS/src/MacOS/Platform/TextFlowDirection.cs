@@ -32,6 +32,8 @@ internal sealed class TextFlowDirectionObserver(IElement view, Action changed) :
 {
     readonly List<INotifyPropertyChanged> _observed = [];
     int _generation;
+    bool _queued;
+    bool _rightToLeft = TextFlowDirection.IsRightToLeft(view);
 
     internal void Observe()
     {
@@ -52,13 +54,26 @@ internal sealed class TextFlowDirectionObserver(IElement view, Action changed) :
             Observe();
         if (e.PropertyName is nameof(IView.FlowDirection) or nameof(IElement.Parent))
         {
-            changed();
-            // MAUI/native propagation can update a field again after the parent's notification.
+            if (_queued)
+                return;
+            _queued = true;
+            // Compare after effective direction has propagated; LTR recycling needs no text update.
             var generation = _generation;
             NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
             {
-                if (generation == _generation)
+                if (generation != _generation)
+                    return;
+                NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+                {
+                    if (generation != _generation)
+                        return;
+                    _queued = false;
+                    var rightToLeft = TextFlowDirection.IsRightToLeft(view);
+                    if (_rightToLeft == rightToLeft)
+                        return;
+                    _rightToLeft = rightToLeft;
                     changed();
+                });
             });
         }
     }
@@ -66,6 +81,7 @@ internal sealed class TextFlowDirectionObserver(IElement view, Action changed) :
     public void Dispose()
     {
         _generation++;
+        _queued = false;
         foreach (var observable in _observed)
             observable.PropertyChanged -= OnPropertyChanged;
         _observed.Clear();

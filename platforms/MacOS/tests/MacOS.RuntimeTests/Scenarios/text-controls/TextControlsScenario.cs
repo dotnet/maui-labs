@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
+using System.Reflection;
 using AppKit;
+using CoreAnimation;
 using CoreGraphics;
 using Foundation;
 using Microsoft.Maui;
@@ -13,7 +15,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("text-controls", 10, context => new TextControlsScenario().CreateDelegate(context), ExpectedAssertions: 60));
+        new("text-controls", 14, context => new TextControlsScenario().CreateDelegate(context), ExpectedAssertions: 77));
 }
 
 sealed class TextControlsScenario : MauiRuntimeScenario
@@ -61,6 +63,9 @@ sealed class TextControlsScenario : MauiRuntimeScenario
     public override async Task RunAsync(RuntimeTestContext context, Window window)
     {
         await RuntimeTestContext.FlushMainQueueAsync();
+        await VerifyRenderCachingAsync(context, window);
+        await VerifyHandlerRebindingAsync(context);
+        VerifyFontKerning(context);
         var constrained = Handler(_constrained).GetDesiredSize(600, 1000);
         _constrained.WidthRequest = -1;
         var reference = Handler(_constrained).GetDesiredSize(140, 1000);
@@ -284,6 +289,207 @@ sealed class TextControlsScenario : MauiRuntimeScenario
         _states.Add(new { step = "complete", editorEmpty = empty, editorGrown = grown, imagePadded = padded, imageUnpadded = unpadded });
         context.WriteJson("states.json", _states);
         context.Capture((NSView)((IViewHandler)window.Page!.Handler!).PlatformView!, "controls.png");
+        await VerifyRoundedImageButtonShadowAsync(context, window);
+    }
+
+    static int Counter(LabelHandler handler, string property) =>
+        (int)typeof(LabelHandler).GetProperty(property, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(handler)!;
+
+    async Task VerifyRenderCachingAsync(RuntimeTestContext context, Window window)
+    {
+        var root = (VerticalStackLayout)((ContentPage)window.Page!).Content!;
+        var plain = new Label { Text = "Initial attach" };
+        var html = new Label { Text = "<b>Cached HTML</b>", TextType = TextType.Html };
+        root.Add(plain);
+        root.Add(html);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var plainHandler = Handler(plain);
+        var htmlHandler = Handler(html);
+        context.Assert(Counter(plainHandler, "AttributedTextBuildCount") == 1 &&
+            Counter(htmlHandler, "AttributedTextBuildCount") == 1 && Counter(htmlHandler, "HtmlImportCount") == 1,
+            "Initial plain and HTML attachment build once, with one HTML import.");
+        foreach (var key in new[] { nameof(ILabel.Text), nameof(ITextStyle.Font), nameof(ITextStyle.TextColor),
+                     nameof(Label.LineHeight), nameof(Label.FormattedText), nameof(Label.MaxLines) })
+        {
+            plainHandler.UpdateValue(key);
+            htmlHandler.UpdateValue(key);
+        }
+        context.Assert(Counter(plainHandler, "AttributedTextBuildCount") == 1 &&
+            Counter(htmlHandler, "AttributedTextBuildCount") == 1,
+            "Replaying initial mappings with identical inputs performs no extra text builds.");
+        var recycledParent = new VerticalStackLayout { FlowDirection = FlowDirection.LeftToRight };
+        // Collection cells can change their virtual parent without disconnecting their native handler.
+        html.Parent = null;
+        html.Parent = recycledParent;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        context.Assert(Counter(htmlHandler, "AttributedTextBuildCount") == 1 && Counter(htmlHandler, "HtmlImportCount") == 1,
+            "Same-direction detach/reparent recycling neither builds text nor imports HTML.");
+        html.HorizontalTextAlignment = TextAlignment.End;
+        html.CharacterSpacing = 2;
+        context.Assert(Counter(htmlHandler, "AttributedTextBuildCount") == 3 && Counter(htmlHandler, "HtmlImportCount") == 1,
+            $"Paragraph/spacing changes rebuild formatting while reusing the HTML import (builds={Counter(htmlHandler, "AttributedTextBuildCount")}, imports={Counter(htmlHandler, "HtmlImportCount")}).");
+        html.Text = "<i>Changed HTML</i>";
+        context.Assert(Counter(htmlHandler, "AttributedTextBuildCount") == 4 && Counter(htmlHandler, "HtmlImportCount") == 2,
+            "Changed HTML content performs exactly one new import and build.");
+        _states.Add(new { step = "render-cache", plainBuilds = Counter(plainHandler, "AttributedTextBuildCount"),
+            htmlBuilds = Counter(htmlHandler, "AttributedTextBuildCount"), htmlImports = Counter(htmlHandler, "HtmlImportCount") });
+        root.Remove(plain);
+        html.Parent = root;
+        root.Remove(html);
+        context.Pass("label-render-cache");
+    }
+
+    async Task VerifyHandlerRebindingAsync(RuntimeTestContext context)
+    {
+        var oldParent = new VerticalStackLayout();
+        var newParent = new VerticalStackLayout();
+        var oldLabel = new Label { Text = "Old label" };
+        var oldEntry = new Entry { Text = "Old entry" };
+        var newLabel = new Label { Text = "New label" };
+        var newEntry = new Entry { Text = "New entry" };
+        oldParent.Add(oldLabel);
+        oldParent.Add(oldEntry);
+        newParent.Add(newLabel);
+        newParent.Add(newEntry);
+        var labelHandler = new LabelHandler();
+        var entryHandler = new EntryHandler();
+        labelHandler.SetMauiContext(_directional.Handler!.MauiContext!);
+        entryHandler.SetMauiContext(_entry.Handler!.MauiContext!);
+        labelHandler.SetVirtualView(oldLabel);
+        entryHandler.SetVirtualView(oldEntry);
+        var labelField = labelHandler.PlatformView;
+        var entryField = entryHandler.PlatformView;
+        labelHandler.SetVirtualView(newLabel);
+        entryHandler.SetVirtualView(newEntry);
+        context.Assert(ReferenceEquals(labelField, labelHandler.PlatformView) &&
+            ReferenceEquals(entryField, entryHandler.PlatformView),
+            "SetVirtualView rebinds the existing native Label and Entry without reconnecting.");
+        var builds = Counter(labelHandler, "AttributedTextBuildCount");
+        oldParent.FlowDirection = FlowDirection.RightToLeft;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        context.Assert(labelField.Alignment == NSTextAlignment.Left && entryField.Alignment == NSTextAlignment.Left &&
+            Counter(labelHandler, "AttributedTextBuildCount") == builds,
+            "The former virtual view's parent no longer controls the rebound handlers.");
+        newParent.FlowDirection = FlowDirection.RightToLeft;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        context.Assert(labelField.Alignment == NSTextAlignment.Right && entryField.Alignment == NSTextAlignment.Right &&
+            labelField.BaseWritingDirection == NSWritingDirection.Natural && entryField.BaseWritingDirection == NSWritingDirection.Natural,
+            "The new virtual view's parent controls alignment after rebinding, preserving natural bidi.");
+        builds = Counter(labelHandler, "AttributedTextBuildCount");
+        ((IElementHandler)labelHandler).DisconnectHandler();
+        ((IElementHandler)entryHandler).DisconnectHandler();
+        newParent.FlowDirection = FlowDirection.LeftToRight;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        context.Assert(Counter(labelHandler, "AttributedTextBuildCount") == builds,
+            "Disconnect removes the stored publisher subscriptions and cancels queued direction work.");
+        context.Pass("text-handler-rebind");
+    }
+
+    async Task VerifyRoundedImageButtonShadowAsync(RuntimeTestContext context, Window window)
+    {
+        var image = new ImageButton
+        {
+            WidthRequest = 80, HeightRequest = 80, BackgroundColor = Colors.Lime, CornerRadius = 24,
+            Shadow = new Shadow { Brush = new SolidColorBrush(Colors.Red), Opacity = 1, Radius = 0, Offset = new Point(0, 14) },
+        };
+        var host = new AbsoluteLayout { BackgroundColor = Colors.White };
+        AbsoluteLayout.SetLayoutBounds(image, new Rect(60, 80, 80, 80));
+        host.Add(image);
+        var page = (ContentPage)window.Page!;
+        page.Content = host;
+        var nativePage = (NSView)page.Handler!.PlatformView!;
+        nativePage.NeedsLayout = true;
+        nativePage.LayoutSubtreeIfNeeded();
+        var nativeWindow = (NSWindow)window.Handler!.PlatformView!;
+        var nativeImage = (NSView)image.Handler!.PlatformView!;
+        async Task<RuntimeBitmap> Capture(string name)
+        {
+            await RuntimeTestContext.FlushMainQueueAsync();
+            await Task.Delay(50);
+            nativeWindow.ContentView!.LayoutSubtreeIfNeeded();
+            CATransaction.Flush();
+            await RuntimeTestContext.FlushMainQueueAsync();
+            await Task.Delay(50);
+            await RuntimeTestContext.FlushMainQueueAsync();
+            return context.CaptureWindowBitmap(nativeWindow, name);
+        }
+        (byte R, byte G, byte B) Pixel(RuntimeBitmap bitmap, double x, double y)
+        {
+            var point = nativeImage.ConvertPointToView(new CGPoint(x, nativeImage.IsFlipped ? y : nativeImage.Bounds.Height - y), null);
+            var scale = bitmap.Width / nativeWindow.Frame.Width;
+            var index = (int)((nativeWindow.Frame.Height - point.Y) * scale) * bitmap.BytesPerRow +
+                (int)(point.X * scale) * bitmap.SamplesPerPixel;
+            return (bitmap.Pixels[index], bitmap.Pixels[index + 1], bitmap.Pixels[index + 2]);
+        }
+        static bool Red((byte R, byte G, byte B) p) => p.R > 180 && p.G < 60 && p.B < 60;
+        static bool White((byte R, byte G, byte B) p) => p.R > 235 && p.G > 235 && p.B > 235;
+        var rounded = await Capture("imagebutton-rounded-shadow.png");
+        context.Assert(Red(Pixel(rounded, 40, 88)) && White(Pixel(rounded, 3, 88)) && White(Pixel(rounded, 3, 3)),
+            "Rounded ImageButton clips its corners while its rounded shadow remains visible outside the bounds.",
+            "text-controls.imagebutton-rounded-shadow");
+        image.CornerRadius = 0;
+        var square = await Capture("imagebutton-square-shadow.png");
+        context.Assert(Red(Pixel(square, 40, 88)) && Red(Pixel(square, 3, 88)),
+            "Removing the corner radius releases the bounds clip and restores the square external shadow.");
+        context.Pass("imagebutton-rounded-shadow");
+        context.WriteJson("states.json", _states);
+    }
+
+    void VerifyFontKerning(RuntimeTestContext context)
+    {
+        const string text = "AVATAR Tokyo";
+        var label = new Label { Text = text, FontFamily = "Helvetica", FontSize = 32 };
+        var labelHandler = new LabelHandler();
+        labelHandler.SetMauiContext(_directional.Handler!.MauiContext!);
+        labelHandler.SetVirtualView(label);
+        var nativeText = labelHandler.PlatformView.AttributedStringValue;
+        var font = (NSFont)Attribute(nativeText, NSStringAttributeKey.Font)!;
+        using var reference = new NSAttributedString(text, new NSStringAttributes { Font = font });
+        var naturalWidth = reference.Size.Width;
+        context.Assert(Attribute(nativeText, NSStringAttributeKey.KerningAdjustment) is null &&
+            Math.Abs((double)(nativeText.Size.Width - naturalWidth)) < 0.01,
+            "Zero CharacterSpacing preserves the measured font-kerning width of AVATAR Tokyo.");
+        label.CharacterSpacing = 2;
+        var spacedWidth = labelHandler.PlatformView.AttributedStringValue.Size.Width;
+        label.CharacterSpacing = 0;
+        nativeText = labelHandler.PlatformView.AttributedStringValue;
+        context.Assert(spacedWidth > naturalWidth && Attribute(nativeText, NSStringAttributeKey.KerningAdjustment) is null &&
+            Math.Abs((double)(nativeText.Size.Width - naturalWidth)) < 0.01,
+            "Resetting CharacterSpacing removes NSKern instead of disabling built-in pair kerning.");
+        label.FormattedText = new FormattedString { Spans = { new Span { Text = text } } };
+        nativeText = labelHandler.PlatformView.AttributedStringValue;
+        context.Assert(Attribute(nativeText, NSStringAttributeKey.KerningAdjustment) is null &&
+            Math.Abs((double)(nativeText.Size.Width - naturalWidth)) < 0.01,
+            "Unspaced formatted spans retain built-in font kerning.");
+        label.FormattedText = null;
+        label.Text = $"<span>{text}</span>";
+        label.TextType = TextType.Html;
+        context.Assert(Attribute(labelHandler.PlatformView.AttributedStringValue, NSStringAttributeKey.KerningAdjustment) is null,
+            "The unspaced HTML formatting path does not add an explicit zero NSKern.");
+        var entry = new Entry { Text = text };
+        var entryHandler = new EntryHandler();
+        entryHandler.SetMauiContext(_entry.Handler!.MauiContext!);
+        entryHandler.SetVirtualView(entry);
+        var button = new Button { Text = text };
+        var buttonHandler = new ButtonHandler();
+        buttonHandler.SetMauiContext(_button.Handler!.MauiContext!);
+        buttonHandler.SetVirtualView(button);
+        context.Assert(Attribute(entryHandler.PlatformView.AttributedStringValue, NSStringAttributeKey.KerningAdjustment) is null &&
+            Attribute(buttonHandler.PlatformView.AttributedTitle, NSStringAttributeKey.KerningAdjustment) is null,
+            "Default Entry and Button titles do not disable font kerning with NSKern=0.");
+        var editor = new Editor { Text = text, CharacterSpacing = 2 };
+        var editorHandler = new EditorHandler();
+        editorHandler.SetMauiContext(_editor.Handler!.MauiContext!);
+        editorHandler.SetVirtualView(editor);
+        editor.CharacterSpacing = 0;
+        context.Assert(Attribute(editorHandler.PlatformView.TextView.TextStorage!, NSStringAttributeKey.KerningAdjustment) is null,
+            "Editor clears an explicit kerning attribute when CharacterSpacing returns to zero.");
+        _states.Add(new { step = "font-kerning", text, naturalWidth = (double)naturalWidth, spacedWidth = (double)spacedWidth });
+        ((IElementHandler)labelHandler).DisconnectHandler();
+        ((IElementHandler)entryHandler).DisconnectHandler();
+        ((IElementHandler)buttonHandler).DisconnectHandler();
+        ((IElementHandler)editorHandler).DisconnectHandler();
+        context.Pass("built-in-font-kerning");
     }
 
     public override Window CreateWindow(IActivationState? activationState)

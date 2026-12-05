@@ -30,7 +30,22 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
         };
 
     TextFlowDirectionObserver? _directionObserver;
+    IView? _directionView;
     bool _rightToLeft;
+    RenderInputs? _lastRenderInputs;
+    SpanInputs[] _lastSpans = [];
+    string? _htmlImportKey;
+    NSAttributedString? _importedHtml;
+    internal int AttributedTextBuildCount { get; private set; }
+    internal int HtmlImportCount { get; private set; }
+
+    sealed record RenderInputs(string? Text, Font Font, Color? Color, double Spacing,
+        TextDecorations Decorations, double LineHeight, TextTransform Transform, TextType TextType,
+        LineBreakMode LineBreakMode, int MaxLines, bool RightToLeft, TextAlignment Alignment, object? FontManager);
+
+    readonly record struct SpanInputs(string? Text, string? Family, double Size, FontAttributes Attributes,
+        bool OwnAttributes, Color? Color, Color? Background, double Spacing, bool OwnSpacing,
+        TextDecorations Decorations, bool OwnDecorations, double LineHeight);
 
     public LabelHandler() : base(Mapper) { }
 
@@ -47,14 +62,41 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
     protected override void ConnectHandler(MauiNSTextField platformView)
     {
         base.ConnectHandler(platformView);
+        ObserveDirection();
+    }
+
+    void ObserveDirection()
+    {
+        _directionView = VirtualView;
         _directionObserver = new(VirtualView, () => UpdateAttributedText(this, VirtualView));
         _directionObserver.Observe();
+    }
+
+    public override void SetVirtualView(IView view)
+    {
+        if (!ReferenceEquals(_directionView, view))
+        {
+            _directionObserver?.Dispose();
+            _directionObserver = null;
+            _directionView = null;
+            _lastRenderInputs = null;
+            _lastSpans = [];
+        }
+        base.SetVirtualView(view);
+        if (_directionObserver is null)
+            ObserveDirection();
     }
 
     protected override void DisconnectHandler(MauiNSTextField platformView)
     {
         _directionObserver?.Dispose();
         _directionObserver = null;
+        _directionView = null;
+        _lastRenderInputs = null;
+        _lastSpans = [];
+        _importedHtml?.Dispose();
+        _importedHtml = null;
+        _htmlImportKey = null;
         base.DisconnectHandler(platformView);
     }
 
@@ -105,15 +147,27 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
 
     static bool IsExplicitSize(double value) => double.IsFinite(value) && value >= 0;
 
-    // Every mapping builds from the virtual view, never from a previous native string.
+    // Every mapping reads the complete virtual style; identical inputs reuse the native text.
     static void UpdateAttributedText(LabelHandler handler, ILabel label)
     {
         var field = handler.PlatformView;
         handler._rightToLeft = TextFlowDirection.IsRightToLeft(label);
+        var mauiLabel = label as Label;
+        var inputs = new RenderInputs(label.Text, label.Font, label.TextColor, label.CharacterSpacing,
+            label.TextDecorations, label.LineHeight, mauiLabel?.TextTransform ?? TextTransform.None,
+            mauiLabel?.TextType ?? TextType.Text, mauiLabel?.LineBreakMode ?? LineBreakMode.WordWrap,
+            mauiLabel?.MaxLines ?? -1, handler._rightToLeft, label.HorizontalTextAlignment,
+            handler.MauiContext?.Services.GetService(typeof(IFontManager)));
+        var spans = mauiLabel?.FormattedText?.Spans.Select(span => new SpanInputs(
+            span.Text, span.FontFamily, span.FontSize, span.FontAttributes, span.IsSet(Span.FontAttributesProperty),
+            span.TextColor, span.BackgroundColor, span.CharacterSpacing, span.IsSet(Span.CharacterSpacingProperty),
+            span.TextDecorations, span.IsSet(Span.TextDecorationsProperty), span.LineHeight)).ToArray() ?? [];
+        if (inputs == handler._lastRenderInputs && spans.AsSpan().SequenceEqual(handler._lastSpans))
+            return;
+
         field.Alignment = TextFlowDirection.Alignment(label, label.HorizontalTextAlignment);
         // Layout direction controls alignment; the text's first strong character controls bidi ordering.
         field.BaseWritingDirection = NSWritingDirection.Natural;
-        var mauiLabel = label as Label;
         var mode = mauiLabel?.LineBreakMode ?? LineBreakMode.WordWrap;
         var maxLines = mauiLabel?.MaxLines ?? -1;
         var multilineTail = mode == LineBreakMode.TailTruncation && maxLines > 1;
@@ -147,15 +201,20 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
             handler.MauiContext?.Services.GetService(typeof(IFontManager)) is MacOSFontManager fonts
                 ? fonts.GetFont(font) : font.ToNSFont();
 
-        NSStringAttributes Attributes(Font font, Color? color, double spacing, TextDecorations decorations, double lineHeight) => new()
+        NSStringAttributes Attributes(Font font, Color? color, double spacing, TextDecorations decorations, double lineHeight)
         {
-            Font = FontFor(font),
-            ForegroundColor = color?.ToPlatformColor() ?? NSColor.ControlText,
-            KerningAdjustment = (float)spacing,
-            UnderlineStyle = decorations.HasFlag(TextDecorations.Underline) ? (int)NSUnderlineStyle.Single : 0,
-            StrikethroughStyle = decorations.HasFlag(TextDecorations.Strikethrough) ? (int)NSUnderlineStyle.Single : 0,
-            ParagraphStyle = Paragraph(lineHeight),
-        };
+            var attributes = new NSStringAttributes
+            {
+                Font = FontFor(font),
+                ForegroundColor = color?.ToPlatformColor() ?? NSColor.ControlText,
+                UnderlineStyle = decorations.HasFlag(TextDecorations.Underline) ? (int)NSUnderlineStyle.Single : 0,
+                StrikethroughStyle = decorations.HasFlag(TextDecorations.Strikethrough) ? (int)NSUnderlineStyle.Single : 0,
+                ParagraphStyle = Paragraph(lineHeight),
+            };
+            if (spacing != 0)
+                attributes.KerningAdjustment = (float)spacing;
+            return attributes;
+        }
 
         var lineHeight = label.LineHeight;
         var result = new NSMutableAttributedString();
@@ -188,21 +247,43 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
                 var css = color is null ? "" :
                     FormattableString.Invariant($"color: rgba({(int)(color.Red * 255)},{(int)(color.Green * 255)},{(int)(color.Blue * 255)},{color.Alpha});");
                 var html = FormattableString.Invariant($"<div style=\"font-family: '{font.FamilyName}', system-ui; font-size: {font.PointSize}px; {css}\">{text}</div>");
-                using var data = NSData.FromString(html, NSStringEncoding.UTF8);
-                var options = new NSAttributedStringDocumentAttributes
+                if (handler._htmlImportKey != html)
                 {
-                    DocumentType = NSDocumentType.HTML,
-                    CharacterEncoding = NSStringEncoding.UTF8,
-                };
+                    using var data = NSData.FromString(html, NSStringEncoding.UTF8);
+                    var options = new NSAttributedStringDocumentAttributes
+                    {
+                        DocumentType = NSDocumentType.HTML,
+                        CharacterEncoding = NSStringEncoding.UTF8,
+                    };
 #pragma warning disable CA1422
-                using var parsed = new NSAttributedString(data, options, out NSDictionary _);
+                    var parsed = new NSAttributedString(data, options, out NSDictionary _);
 #pragma warning restore CA1422
-                if (parsed is not null)
+                    handler._importedHtml?.Dispose();
+                    if (parsed is not null)
+                    {
+                        var importedDocument = new NSMutableAttributedString(parsed);
+                        // Apple's HTML importer can emit NSKern=0 even without letter-spacing.
+                        parsed.EnumerateAttribute(NSStringAttributeKey.KerningAdjustment, new NSRange(0, parsed.Length),
+                            default, (NSObject value, NSRange range, ref bool _) =>
+                            {
+                                if (value is NSNumber { DoubleValue: 0 })
+                                    importedDocument.RemoveAttribute(NSStringAttributeKey.KerningAdjustment, range);
+                            });
+                        handler._importedHtml = importedDocument;
+                        parsed.Dispose();
+                    }
+                    else
+                        handler._importedHtml = null;
+                    handler._htmlImportKey = html;
+                    handler.HtmlImportCount++;
+                }
+                if (handler._importedHtml is { } imported)
                 {
-                    result.Append(parsed);
+                    result.Append(imported);
                     var range = new NSRange(0, result.Length);
                     result.AddAttribute(NSStringAttributeKey.ParagraphStyle, Paragraph(lineHeight), range);
-                    result.AddAttribute(NSStringAttributeKey.KerningAdjustment, NSNumber.FromDouble(label.CharacterSpacing), range);
+                    if (label.CharacterSpacing != 0)
+                        result.AddAttribute(NSStringAttributeKey.KerningAdjustment, NSNumber.FromDouble(label.CharacterSpacing), range);
                     if (label.TextDecorations.HasFlag(TextDecorations.Underline))
                         result.AddAttribute(NSStringAttributeKey.UnderlineStyle, NSNumber.FromInt32((int)NSUnderlineStyle.Single), range);
                     if (label.TextDecorations.HasFlag(TextDecorations.Strikethrough))
@@ -215,6 +296,9 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
                 result.Append(new NSAttributedString(text, attrs));
         }
         field.AttributedStringValue = result;
+        handler._lastRenderInputs = inputs;
+        handler._lastSpans = spans;
+        handler.AttributedTextBuildCount++;
         field.NeedsDisplay = true;
         field.InvalidateIntrinsicContentSize();
     }

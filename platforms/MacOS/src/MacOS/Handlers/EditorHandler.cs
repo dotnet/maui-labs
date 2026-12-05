@@ -113,11 +113,13 @@ public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
             text = editor.Placeholder;
         if (string.IsNullOrEmpty(text) || text.EndsWith('\n'))
             text += "X";
-        using var attributed = new NSAttributedString(text, new NSStringAttributes
+        var attributes = new NSStringAttributes
         {
             Font = textView.Font ?? NSFont.SystemFontOfSize(NSFont.SystemFontSize),
-            KerningAdjustment = (float)editor.CharacterSpacing,
-        });
+        };
+        if (editor.CharacterSpacing != 0)
+            attributes.KerningAdjustment = (float)editor.CharacterSpacing;
+        using var attributed = new NSAttributedString(text, attributes);
         // Detached measurement avoids layout-manager invalidation inside AppKit's layout pass.
         var bounds = attributed.BoundingRectWithSize(new CGSize(Math.Max(1, width - 2 * inset.Width - 2 * padding), 100_000),
             NSStringDrawingOptions.UsesLineFragmentOrigin | NSStringDrawingOptions.UsesFontLeading);
@@ -191,15 +193,15 @@ public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
 
     public static void MapCharacterSpacing(EditorHandler handler, IEditor editor)
     {
-        if (editor.CharacterSpacing != 0)
+        var text = handler.PlatformView.TextView.Value ?? string.Empty;
+        var storage = handler.PlatformView.TextView.TextStorage;
+        if (storage != null && text.Length > 0)
         {
-            var text = handler.PlatformView.TextView.Value ?? string.Empty;
-            var storage = handler.PlatformView.TextView.TextStorage;
-            if (storage != null && text.Length > 0)
-            {
+            if (editor.CharacterSpacing != 0)
                 storage.AddAttribute(NSStringAttributeKey.KerningAdjustment,
                     NSNumber.FromDouble(editor.CharacterSpacing), new NSRange(0, text.Length));
-            }
+            else
+                storage.RemoveAttribute(NSStringAttributeKey.KerningAdjustment, new NSRange(0, text.Length));
         }
     }
 

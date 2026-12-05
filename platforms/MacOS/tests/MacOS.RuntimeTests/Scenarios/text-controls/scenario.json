@@ -1,9 +1,9 @@
 {
   "name": "text-controls",
-  "expectedCases": 10,
-  "expectedAssertions": 60,
+  "expectedCases": 14,
+  "expectedAssertions": 77,
   "evidence": ["states.json", "assertions.txt"],
-  "fixedEvidence": ["vertical-0.png", "vertical-1.png", "vertical-2.png", "controls.png", "button-light.png", "button-dark.png"],
+  "fixedEvidence": ["vertical-0.png", "vertical-1.png", "vertical-2.png", "controls.png", "button-light.png", "button-dark.png", "imagebutton-rounded-shadow.png", "imagebutton-square-shadow.png"],
   "baseline": {
     "source": "platforms/MacOS/src/MacOS/Handlers/LabelHandler.cs",
     "replace": {
