@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Mac Catalyst probe: loads Google's macOS liblitert-lm.dylib (there is no Catalyst slice) by [LibraryImport]. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-maccatalyst</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifier>maccatalyst-arm64</RuntimeIdentifier>
+    <ApplicationId>com.microsoft.maui.ai.litertlmcapi</ApplicationId>
+    <NoWarn>$(NoWarn);MAUIAI0001</NoWarn>
+    <LiteRtLmCApiDir Condition="'$(LiteRtLmCApiDir)' == ''">$(HOME)/litert-spike/capi/lib</LiteRtLmCApiDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LiteRtLm.CApi\LiteRtLm.CApi.csproj" />
+    <Compile Include="..\LiteRtLm.Console\Scenarios.cs" Link="Scenarios.cs" />
+    <!-- Copied into Contents/MonoBundle, where the runtime probes for [LibraryImport("litert-lm")]; not linked. -->
+    <None Include="$(LiteRtLmCApiDir)/macos_arm64/liblitert-lm.dylib" CopyToOutputDirectory="PreserveNewest" PublishFolderType="Assembly" />
+  </ItemGroup>
+</Project>

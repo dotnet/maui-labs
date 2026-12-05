@@ -18,9 +18,8 @@
     <PackageReference Include="xunit" />
     <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj" SetTargetFramework="TargetFramework=net11.0" />
     <Compile Include="$(SharedTests)TestTraits.cs" Link="Shared\TestTraits.cs" />
-    <Compile Include="$(SharedTests)Tests\ChatClient*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="$(SharedTests)Tests\ChatClient*.cs" Exclude="$(SharedTests)Tests\ChatClientMessagesTestsBase.cs;$(SharedTests)Tests\ChatClientOptionsTestsBase.cs" Link="Shared\%(Filename)%(Extension)" />
     <Compile Include="$(SharedTests)Tests\EmbeddingGenerator*.cs" Link="Shared\%(Filename)%(Extension)" />
-    <Compile Include="$(SharedTests)Tests\ModelQuality.cs" Link="Shared\ModelQuality.cs" />
     <None Include="$(LiteRtLmNativeDir)/*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

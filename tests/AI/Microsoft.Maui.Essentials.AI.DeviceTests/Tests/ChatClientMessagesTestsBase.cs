@@ -1,6 +1,5 @@
 using Microsoft.Extensions.AI;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Microsoft.Maui.Essentials.AI.DeviceTests;
 
@@ -12,14 +11,6 @@ namespace Microsoft.Maui.Essentials.AI.DeviceTests;
 public abstract class ChatClientMessagesTestsBase<T>
 	where T : class, IChatClient, new()
 {
-	protected ChatClientMessagesTestsBase()
-	{
-	}
-
-	protected ChatClientMessagesTestsBase(ITestOutputHelper output) => Output = output;
-
-	protected ITestOutputHelper? Output { get; }
-
 	// Strict validation is opt-in until an existing provider binds to the local-provider contract.
 	protected virtual bool RequiresPrompt => false;
 	protected virtual bool RejectsUnsupportedMedia => false;
@@ -28,13 +19,6 @@ public abstract class ChatClientMessagesTestsBase<T>
 	protected virtual bool RejectsMisplacedFunctionContent(ChatRole role, bool isCall) => false;
 	protected virtual bool SupportsTrailingSystemInstruction => false;
 	protected virtual void AssertMissingPromptError(ArgumentException error) { }
-
-	/// <summary>
-	/// The system instruction text the provider sends to its native API for these messages, or null when tests can't
-	/// observe the native request. Supplying it adds a model-free check that a trailing System message reaches the
-	/// native request, and reports (rather than asserts) whether the live model then follows it.
-	/// </summary>
-	protected virtual string? GetNativeSystemInstruction(IReadOnlyList<ChatMessage> messages) => null;
 
 	[Theory]
 	[InlineData("system", false)]
@@ -422,29 +406,6 @@ public abstract class ChatClientMessagesTestsBase<T>
 			client.GetStreamingResponseAsync(messages).ToChatResponseAsync());
 	}
 
-	private const string TrailingSystemInstruction = "Reply with exactly TRAILING_SYSTEM.";
-
-	private static ChatMessage[] CreateTrailingSystemMessages() =>
-	[
-		new(ChatRole.User, "Remember the word PINEAPPLE."),
-		new(ChatRole.System, TrailingSystemInstruction)
-	];
-
-	// The contract half of GetResponseAsync_WithTrailingSystemMessage_AppliesInstruction: what the provider sends.
-	[Fact]
-	public void TrailingSystemMessage_ReachesNativeRequest()
-	{
-		if (!SupportsTrailingSystemInstruction)
-			return;
-
-		var native = GetNativeSystemInstruction(CreateTrailingSystemMessages());
-		// Without an observable native request, the live test keeps asserting the model's answer instead.
-		if (native is null)
-			return;
-
-		Assert.Contains(TrailingSystemInstruction, native, StringComparison.Ordinal);
-	}
-
 	[Fact]
 	[Trait(TestTraits.RequiresModel, TestTraits.True)]
 	public virtual async Task GetResponseAsync_WithTrailingSystemMessage_AppliesInstruction()
@@ -453,14 +414,16 @@ public abstract class ChatClientMessagesTestsBase<T>
 			return;
 
 		using var client = new T();
-		var messages = CreateTrailingSystemMessages();
-		var contractCovered = GetNativeSystemInstruction(messages) is not null;
+		ChatMessage[] messages =
+		[
+			new(ChatRole.User, "Remember the word PINEAPPLE."),
+			new(ChatRole.System, "Reply with exactly TRAILING_SYSTEM.")
+		];
 		var response = await client.GetResponseAsync(messages);
 
 		Assert.NotNull(response);
 		Assert.Contains(response.Messages, message => message.Role == ChatRole.Assistant);
-		ModelQuality.Check(response.Text.Trim() == "TRAILING_SYSTEM", contractCovered, Output,
-			$"Answer follows the trailing system instruction (model={response.ModelId}, text={response.Text}).");
+		Assert.Equal("TRAILING_SYSTEM", response.Text.Trim());
 	}
 
 	protected sealed class UnsupportedContentForTesting : AIContent;

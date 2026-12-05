@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Spike: P/Invoke of the LiteRT-LM C API. Portable managed code; the package carries the natives under runtimes/<rid>/native. -->
   <PropertyGroup>
-    <TargetFrameworks>net11.0;net11.0-android</TargetFrameworks>
+    <TargetFrameworks>net11.0;net11.0-android;net11.0-maccatalyst;net11.0-ios</TargetFrameworks>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
     <Nullable>enable</Nullable>
@@ -19,6 +19,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="LiteRtLm.Console" />
     <InternalsVisibleTo Include="LiteRtLm.AndroidProbe" />
+    <InternalsVisibleTo Include="LiteRtLm.CatalystProbe" />
+    <InternalsVisibleTo Include="Microsoft.Maui.Essentials.AI.DeviceTests" />
     <PackageReference Include="Microsoft.Extensions.AI" />
     <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj" />
   </ItemGroup>
