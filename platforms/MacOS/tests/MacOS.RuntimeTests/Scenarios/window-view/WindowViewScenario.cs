@@ -31,11 +31,11 @@ sealed class WindowViewScenario : MauiRuntimeScenario
 
     readonly VerticalStackLayout _root = new() { Spacing = 12, Padding = 20 };
     readonly HorizontalStackLayout _directional = new() { FlowDirection = FlowDirection.RightToLeft };
-    readonly BoxView _leading = new() { BackgroundColor = Colors.Red, WidthRequest = 60, HeightRequest = 30 };
+    readonly BoxView _leading = new() { Color = Colors.Red, WidthRequest = 60, HeightRequest = 30 };
     readonly ContentView _content = new() { MaximumWidthRequest = 140, HorizontalOptions = LayoutOptions.Start };
     readonly FlexLayout _flex = new() { WidthRequest = 150, HorizontalOptions = LayoutOptions.Start, Wrap = FlexWrap.Wrap };
     readonly Grid _gradient = new() { HeightRequest = 60 };
-    readonly BoxView _rotated = new() { BackgroundColor = Colors.Blue };
+    readonly BoxView _rotated = new() { Color = Colors.Blue };
     Rect _whenCreated;
     int _sizesChanged;
 
@@ -45,7 +45,7 @@ sealed class WindowViewScenario : MauiRuntimeScenario
     public override Window CreateWindow(IActivationState? activationState)
     {
         _directional.Children.Add(_leading);
-        _directional.Children.Add(new BoxView { BackgroundColor = Colors.Green, WidthRequest = 40, HeightRequest = 30 });
+        _directional.Children.Add(new BoxView { Color = Colors.Green, WidthRequest = 40, HeightRequest = 30 });
         var drawing = new AbsoluteLayout { HeightRequest = 90 };
         AbsoluteLayout.SetLayoutBounds(_rotated, new Rect(70, 10, 44, 26));
         drawing.Children.Add(_rotated);
@@ -87,7 +87,7 @@ sealed class WindowViewScenario : MauiRuntimeScenario
         WidthRequest = 60,
         HeightRequest = 26,
         Margin = 4,
-        BackgroundColor = Colors.Purple,
+        Color = Colors.Purple,
     };
 
     public override async Task RunAsync(RuntimeTestContext context, Window window)
