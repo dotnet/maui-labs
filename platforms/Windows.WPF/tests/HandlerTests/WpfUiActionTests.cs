@@ -223,8 +223,12 @@ public class WpfUiActionTests
 				Assert.False(entry.IsFocused);
 				Assert.Equal(1, unfocused);
 
+				var platformView = handler.PlatformView;
 				((IElementHandler)handler).DisconnectHandler();
-				Assert.True(target.Focus());
+				// Teardown removes the PasswordBox, so the retired TextBox is the remaining native target.
+				if (password)
+					Assert.Empty(Descendants(platformView).OfType<PasswordBox>());
+				Assert.True(platformView.Focus());
 				Assert.False(entry.IsFocused);
 				Assert.Equal(1, focused);
 			}

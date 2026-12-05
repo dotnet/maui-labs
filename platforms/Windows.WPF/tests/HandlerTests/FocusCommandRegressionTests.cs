@@ -70,11 +70,15 @@ public class FocusCommandRegressionTests
 			{
 				window.Show();
 				window.UpdateLayout();
+				// A foreground-capable test host activates the window on the first Focus(), so reject
+				// keyboard focus to keep it in the background state on every machine.
+				window.PreviewGotKeyboardFocus += static (_, e) => e.Handled = true;
 				Assert.False(window.IsKeyboardFocusWithin);
 				System.Windows.Input.FocusManager.SetFocusedElement(text, text);
 				Assert.True(view.IsFocused);
 				Assert.True(other.Focus());
 				Assert.False(view.IsFocused);
+				Assert.False(window.IsKeyboardFocusWithin);
 				// text keeps logical focus in its own scope, so focusing it again raises no GotFocus and
 				// the SearchBar root's (window) scope points at the Entry.
 				Assert.Same(text, System.Windows.Input.FocusManager.GetFocusedElement(text));
@@ -473,16 +477,25 @@ public class FocusCommandRegressionTests
 				Assert.True(first.IsFocused);
 				Assert.False(second.IsFocused);
 
-				// Same, when focus leaves the window before the dispatcher drains.
-				Assert.True(first.Focus());
+				// Same, when focus leaves the window before the dispatcher drains. Restore native
+				// keyboard focus on the first editor so this section rejects a fresh transfer.
+				Assert.True(window.Activate(), "Native keyboard-focus tests require foreground access.");
+				window.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+				System.Windows.Input.Keyboard.Focus(firstPlatform);
+				Assert.Same(firstPlatform, System.Windows.Input.Keyboard.FocusedElement);
+				Assert.True(first.IsFocused);
+				Assert.False(second.IsFocused);
 				System.Windows.Input.FocusManager.SetFocusedElement(window, secondPlatform);
 				System.Windows.Input.Keyboard.Focus(other);
 				window.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 				Assert.True(first.IsFocused);
 				Assert.False(second.IsFocused);
 
-				// An accepted transfer through the same path moves focus synchronously.
+				// An accepted transfer through the same path moves focus synchronously. The sections
+				// above moved keyboard focus to the other window, so bring this window back first.
 				reject = false;
+				Assert.True(window.Activate(), "Native keyboard-focus tests require foreground access.");
+				window.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 				Assert.True(first.Focus());
 				System.Windows.Input.FocusManager.SetFocusedElement(window, secondPlatform);
 				Assert.Same(secondPlatform, System.Windows.Input.Keyboard.FocusedElement);
