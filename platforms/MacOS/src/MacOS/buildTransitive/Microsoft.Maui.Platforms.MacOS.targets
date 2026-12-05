@@ -204,11 +204,12 @@
 
   <!--
     macOS AppKit app icon generation from MauiIcon items.
-    Resizetizer composites the icon like it does for the other platforms: Color, then the
+    With MAUI's Resizetizer, the icon is composed like it is for the other platforms: Color, then the
     background file, then ForegroundFile scaled by ForegroundScale (a MauiIcon without a
-    ForegroundFile is the foreground itself). Its 1024x1024 App Store artwork is the master
-    image; sips scales it to the sizes of the .icns built by iconutil, and CFBundleIconFile
-    is injected via PartialAppManifest.
+    ForegroundFile is the foreground itself). Its 1024x1024 App Store artwork, the same master Mac
+    Catalyst apps ship, is the source image. Without Resizetizer a plain icon file is scaled as is, and
+    an icon that needs composing is an error. sips scales the source to the sizes of the .icns built
+    by iconutil, and CFBundleIconFile is injected via PartialAppManifest.
   -->
 
   <Target Name="_MacOSPrepareAppIconInputs"
@@ -227,7 +228,7 @@
     <MakeDir Directories="$(_MacOSIconIntermediatePath)" />
     <WriteLinesToFile
       File="$(_MacOSIconInputsPath)"
-      Lines="@(MauiIcon->'File=%(FullPath);BaseSize=%(BaseSize);Color=%(Color);ForegroundFile=%(ForegroundFile);ForegroundScale=%(ForegroundScale)')"
+      Lines="@(MauiIcon->'File=%(FullPath);Link=%(Link);BaseSize=%(BaseSize);Resize=%(Resize);TintColor=%(TintColor);Color=%(Color);ForegroundScale=%(ForegroundScale);ForegroundFile=%(ForegroundFile);MonochromeFile=%(MonochromeFile);ResizeQuality=%(ResizeQuality)')"
       Overwrite="true"
       WriteOnlyWhenDifferent="true" />
   </Target>
@@ -244,16 +245,24 @@
       <_MacOSIconResizetizerPath>$(_MacOSIconIntermediatePath)resizetizer\</_MacOSIconResizetizerPath>
       <_MacOSIconIcnsPath>$(_MacOSIconIntermediatePath)AppIcon.icns</_MacOSIconIcnsPath>
       <_MacOSIconPlistPath>$(_MacOSIconIntermediatePath)AppIcon.plist</_MacOSIconPlistPath>
+      <_MacOSIconHasResizetizer Condition="'$(UsingMicrosoftMauiResizetizerSdk)' == 'true'">true</_MacOSIconHasResizetizer>
     </PropertyGroup>
 
     <ItemGroup>
       <_MacOSAppIconImage Include="@(MauiIcon)" IsAppIcon="true" />
+      <_MacOSComposedIcon Include="@(MauiIcon)"
+                          Condition="'%(MauiIcon.ForegroundFile)' != '' or '%(MauiIcon.Color)' != '' or '%(MauiIcon.ForegroundScale)' != '' or '%(MauiIcon.TintColor)' != '' or '%(MauiIcon.BaseSize)' != ''" />
     </ItemGroup>
+
+    <Error Code="MAUIAPPKIT003"
+           Condition="'$(_MacOSIconHasResizetizer)' != 'true' and '@(_MacOSComposedIcon)' != ''"
+           Text="The MauiIcon @(_MacOSComposedIcon->'%(Identity)', ', ') sets Color, ForegroundFile, ForegroundScale, TintColor or BaseSize, which needs MAUI's Resizetizer to compose the app icon. Reference Microsoft.Maui.Controls (UseMaui) or remove that metadata." />
 
     <RemoveDir Directories="$(_MacOSIconSetPath)" />
     <MakeDir Directories="$(_MacOSIconSetPath)" />
 
     <ResizetizeImages
+      Condition="'$(_MacOSIconHasResizetizer)' == 'true'"
       PlatformType="ios"
       IntermediateOutputPath="$(_MacOSIconResizetizerPath)"
       InputsFile="$(_MacOSIconInputsPath)"
@@ -265,13 +274,15 @@
       <_MacOSAppIconMaster Include="@(_MacOSAppIconResizetized)"
                            Condition="$([System.String]::Copy('%(Filename)').EndsWith('ItunesArtwork'))" />
     </ItemGroup>
-    <PropertyGroup>
-      <_MacOSIconSource>@(_MacOSAppIconMaster->'%(FullPath)')</_MacOSIconSource>
-    </PropertyGroup>
 
     <Error Code="MAUIAPPKIT002"
-           Condition="'@(_MacOSAppIconMaster->Count())' != '1'"
-           Text="Resizetizer did not produce the 1024x1024 app icon from @(MauiIcon)." />
+           Condition="'$(_MacOSIconHasResizetizer)' == 'true' and '@(_MacOSAppIconMaster->Count())' != '1'"
+           Text="Resizetizer did not produce the 1024x1024 app icon from @(MauiIcon); AppKit supports one MauiIcon." />
+
+    <PropertyGroup>
+      <_MacOSIconSource Condition="'$(_MacOSIconHasResizetizer)' == 'true'">@(_MacOSAppIconMaster->'%(FullPath)')</_MacOSIconSource>
+      <_MacOSIconSource Condition="'$(_MacOSIconHasResizetizer)' != 'true'">%(MauiIcon.FullPath)</_MacOSIconSource>
+    </PropertyGroup>
 
     <!-- Generate all required macOS icon sizes from the composited master -->
     <Exec Command="sips -s format png -z 16 16 &quot;$(_MacOSIconSource)&quot; --out &quot;$(_MacOSIconSetPath)/icon_16x16.png&quot;" />

@@ -135,9 +135,40 @@ public sealed class BuildContractTests
 			element.Attribute("Include")?.Value == "%(MauiIcon.ForegroundFile)");
 		var inputs = prepare.Descendants().Single(element =>
 			element.Name.LocalName == "WriteLinesToFile").Attribute("Lines")?.Value;
-		Assert.Contains("%(Color)", inputs);
-		Assert.Contains("%(ForegroundFile)", inputs);
-		Assert.Contains("%(ForegroundScale)", inputs);
+		// Every item metadata Resizetizer renders from is part of the stamp.
+		foreach (var metadata in new[]
+		{
+			"FullPath", "Link", "BaseSize", "Resize", "TintColor", "Color", "ForegroundScale", "ForegroundFile",
+			"MonochromeFile", "ResizeQuality"
+		})
+			Assert.Contains($"%({metadata})", inputs);
+	}
+
+	[Fact]
+	public void AppIcon_WithoutResizetizerScalesPlainIconsAndRejectsComposedOnes()
+	{
+		var targets = XDocument.Load(Path.Combine(GetBuildContractsDirectory(),
+			"Microsoft.Maui.Platforms.MacOS.targets"));
+		var icon = targets.Descendants().Single(element =>
+			element.Attribute("Name")?.Value == "_MacOSGenerateAppIcon");
+
+		var resizetize = icon.Descendants().Single(element => element.Name.LocalName == "ResizetizeImages");
+		Assert.Equal("'$(_MacOSIconHasResizetizer)' == 'true'", resizetize.Attribute("Condition")?.Value);
+		Assert.Contains(icon.Descendants(), element =>
+			element.Name.LocalName == "_MacOSIconHasResizetizer" &&
+			element.Attribute("Condition")?.Value == "'$(UsingMicrosoftMauiResizetizerSdk)' == 'true'");
+
+		// Without it, an icon that needs composing is a targeted error and a plain file is scaled as before.
+		var error = icon.Descendants().Single(element =>
+			element.Name.LocalName == "Error" && element.Attribute("Code")?.Value == "MAUIAPPKIT003");
+		Assert.Contains("'$(_MacOSIconHasResizetizer)' != 'true'", error.Attribute("Condition")?.Value);
+		Assert.Contains(icon.Descendants(), element =>
+			element.Name.LocalName == "_MacOSIconSource" &&
+			element.Attribute("Condition")?.Value == "'$(_MacOSIconHasResizetizer)' != 'true'" &&
+			element.Value == "%(MauiIcon.FullPath)");
+		Assert.Contains(icon.Descendants(), element =>
+			element.Name.LocalName == "Exec" &&
+			element.Attribute("Command")?.Value.StartsWith("sips ") == true);
 	}
 
 	[Fact]
