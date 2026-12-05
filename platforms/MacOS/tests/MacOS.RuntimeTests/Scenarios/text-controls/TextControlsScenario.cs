@@ -13,7 +13,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("text-controls", 10, context => new TextControlsScenario().CreateDelegate(context), ExpectedAssertions: 57));
+        new("text-controls", 10, context => new TextControlsScenario().CreateDelegate(context), ExpectedAssertions: 60));
 }
 
 sealed class TextControlsScenario : MauiRuntimeScenario
@@ -157,13 +157,49 @@ sealed class TextControlsScenario : MauiRuntimeScenario
         context.Pass("label-mapping-order");
 
         var entryField = ((EntryHandler)_entry.Handler!).PlatformView;
+        _directional.Text = "שלום עולם. English 123";
+        _entry.Text = "שלום עולם. English 123";
+        context.Assert(Field(_directional).BaseWritingDirection == NSWritingDirection.Natural &&
+            Paragraph(_directional).BaseWritingDirection == NSWritingDirection.Natural,
+            "Mixed Hebrew/Latin text in an LTR Label retains Natural paragraph writing direction.",
+            "text-controls.natural-label");
+        context.Assert(entryField.BaseWritingDirection == NSWritingDirection.Natural &&
+            Attribute(entryField.AttributedStringValue, NSStringAttributeKey.ParagraphStyle) is NSParagraphStyle
+                { BaseWritingDirection: NSWritingDirection.Natural },
+            "Mixed Hebrew/Latin text in an LTR Entry retains Natural field and paragraph writing direction.");
+        _entry.Focus();
+        await RuntimeTestContext.FlushMainQueueAsync();
+        context.Assert(entryField.CurrentEditor is NSTextView { BaseWritingDirection: NSWritingDirection.Natural },
+            "The Entry field editor retains Natural writing direction.");
+        _entry.Unfocus();
+        await RuntimeTestContext.FlushMainQueueAsync();
+        _states.Add(new
+        {
+            step = "mixed-direction-ltr",
+            text = _directional.Text,
+            labelWritingDirection = Field(_directional).BaseWritingDirection.ToString(),
+            paragraphWritingDirection = Paragraph(_directional).BaseWritingDirection.ToString(),
+            entryWritingDirection = entryField.BaseWritingDirection.ToString(),
+        });
         _rtl.FlowDirection = FlowDirection.RightToLeft;
         await RuntimeTestContext.FlushMainQueueAsync();
         context.Assert(Field(_directional).Alignment == NSTextAlignment.Right &&
-            Paragraph(_directional).BaseWritingDirection == NSWritingDirection.RightToLeft,
-            "A parent direction change mirrors Start alignment and paragraph writing direction.");
-        context.Assert(entryField.Alignment == NSTextAlignment.Right && entryField.BaseWritingDirection == NSWritingDirection.RightToLeft,
-            "Entry follows the parent's effective RTL direction.");
+            Paragraph(_directional).BaseWritingDirection == NSWritingDirection.Natural,
+            "A parent RTL direction change mirrors Start alignment without overriding natural bidi ordering.");
+        _states.Add(new
+        {
+            step = "mixed-direction-rtl",
+            entryAlignment = entryField.Alignment.ToString(),
+            entryWritingDirection = entryField.BaseWritingDirection.ToString(),
+            editorWritingDirection = (entryField.CurrentEditor as NSTextView)?.BaseWritingDirection.ToString(),
+            entryFlowDirection = _entry.FlowDirection.ToString(),
+            entryEffectiveFlowDirection = ((IVisualElementController)_entry).EffectiveFlowDirection.ToString(),
+            entryParent = _entry.Parent?.GetType().Name,
+            entryParagraphAlignment = (Attribute(entryField.AttributedStringValue, NSStringAttributeKey.ParagraphStyle) as NSParagraphStyle)?.Alignment.ToString(),
+        });
+        context.WriteJson("states.json", _states);
+        context.Assert(entryField.Alignment == NSTextAlignment.Right && entryField.BaseWritingDirection == NSWritingDirection.Natural,
+            "Entry mirrors Start alignment in RTL while preserving Natural writing direction.");
         _directional.HorizontalTextAlignment = TextAlignment.End;
         _entry.HorizontalTextAlignment = TextAlignment.End;
         context.Assert(Field(_directional).Alignment == NSTextAlignment.Left && entryField.Alignment == NSTextAlignment.Left,
@@ -171,11 +207,11 @@ sealed class TextControlsScenario : MauiRuntimeScenario
         _entry.IsPassword = true;
         entryField = ((EntryHandler)_entry.Handler!).PlatformView;
         context.Assert(entryField is NSSecureTextField && entryField.Alignment == NSTextAlignment.Left &&
-            entryField.BaseWritingDirection == NSWritingDirection.RightToLeft, "Password replacement preserves text direction.");
+            entryField.BaseWritingDirection == NSWritingDirection.Natural, "Password replacement preserves Natural text direction.");
         _rtl.FlowDirection = FlowDirection.LeftToRight;
         await RuntimeTestContext.FlushMainQueueAsync();
         context.Assert(Field(_directional).Alignment == NSTextAlignment.Right && entryField.Alignment == NSTextAlignment.Right &&
-            entryField.BaseWritingDirection == NSWritingDirection.LeftToRight, "Returning the parent to LTR restores End alignment.");
+            entryField.BaseWritingDirection == NSWritingDirection.Natural, "Returning the parent to LTR restores End alignment without forcing bidi ordering.");
         context.Pass("text-direction");
 
         var editorHandler = (EditorHandler)_editor.Handler!;

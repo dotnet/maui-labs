@@ -31,6 +31,7 @@ internal static class TextFlowDirection
 internal sealed class TextFlowDirectionObserver(IElement view, Action changed) : IDisposable
 {
     readonly List<INotifyPropertyChanged> _observed = [];
+    int _generation;
 
     internal void Observe()
     {
@@ -50,11 +51,21 @@ internal sealed class TextFlowDirectionObserver(IElement view, Action changed) :
         if (e.PropertyName == nameof(IElement.Parent))
             Observe();
         if (e.PropertyName is nameof(IView.FlowDirection) or nameof(IElement.Parent))
+        {
             changed();
+            // MAUI/native propagation can update a field again after the parent's notification.
+            var generation = _generation;
+            NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+            {
+                if (generation == _generation)
+                    changed();
+            });
+        }
     }
 
     public void Dispose()
     {
+        _generation++;
         foreach (var observable in _observed)
             observable.PropertyChanged -= OnPropertyChanged;
         _observed.Clear();
