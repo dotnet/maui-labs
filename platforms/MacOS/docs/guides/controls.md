@@ -27,7 +27,11 @@ whole icon. Resizetizer renders a 1024×1024 master image and `sips` and `iconut
 | 512×512 | `icon_256x256@2x.png`, `icon_512x512.png` |
 | 1024×1024 | `icon_512x512@2x.png` |
 
-The artwork fills the canvas as rendered and is not masked, so draw the shape and margins you want into the icon files.
+The 1024×1024 master is the same artwork Resizetizer renders for a Mac Catalyst app icon: it fills the canvas, with no inset or
+mask (Mac Catalyst leaves that to the system). Draw the shape and margins you want into the icon files.
+
+Composing needs MAUI's Resizetizer (`UseMaui`). Without it a plain icon file is scaled as is, and a `MauiIcon` with `Color`,
+`ForegroundFile`, `ForegroundScale`, `TintColor` or `BaseSize` fails the build with `MAUIAPPKIT003`.
 
 The `CFBundleIconFile` entry is automatically injected into `Info.plist`.
 

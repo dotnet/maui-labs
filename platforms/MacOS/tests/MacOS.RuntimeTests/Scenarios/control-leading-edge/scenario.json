@@ -1,7 +1,7 @@
 {
   "name": "control-leading-edge",
-  "expectedCases": 5,
-  "expectedAssertions": 18,
+  "expectedCases": 6,
+  "expectedAssertions": 22,
   "evidence": [
     "frames.json",
     "assertions.txt"

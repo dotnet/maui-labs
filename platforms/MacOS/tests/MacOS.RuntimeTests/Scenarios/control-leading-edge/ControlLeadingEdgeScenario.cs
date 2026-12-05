@@ -10,8 +10,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("control-leading-edge", 5, context => new ControlLeadingEdgeScenario().CreateDelegate(context),
-            ExpectedAssertions: 18));
+        ScenarioRegistry.Register(new("control-leading-edge", 6, context => new ControlLeadingEdgeScenario().CreateDelegate(context),
+            ExpectedAssertions: 22));
 }
 
 /// <summary>
@@ -32,6 +32,9 @@ sealed class ControlLeadingEdgeScenario : MauiRuntimeScenario
     Stepper _endStepper = null!;
     CheckBox _fillCheckBox = null!;
     CheckBox _endCheckBox = null!;
+    VerticalStackLayout _rtlStack = null!;
+    Switch _rtlSwitch = null!;
+    Stepper _rtlStepper = null!;
 
     static NSView Native(View view) =>
         view.Handler?.PlatformView as NSView ?? throw new InvalidOperationException($"{view.GetType().Name} has no AppKit platform view.");
@@ -137,6 +140,22 @@ sealed class ControlLeadingEdgeScenario : MauiRuntimeScenario
             "control-leading-edge.checkbox-end");
         evidence.Pass("explicit-options");
 
+        // In a right-to-left stack the control still narrows to its own width inside its slot. It lands at the slot's
+        // leading edge: the left one before the backend mirrors frames, the right one once it does.
+        foreach (var (view, name) in new (View, string)[] { (_rtlSwitch, "Switch"), (_rtlStepper, "Stepper") })
+        {
+            var rtl = Native(view);
+            var right = (double)rtl.Frame.Right;
+            evidence.Assert(Math.Abs(rtl.Frame.Width - Intrinsic(rtl)) < 1 && view.Frame.Width > Intrinsic(rtl) + 50,
+                $"A Fill {name} in a right-to-left stack keeps its intrinsic width; slot {view.Frame.Width}, native {rtl.Frame.Width}.",
+                $"control-leading-edge.rtl-{name.ToLowerInvariant()}-width");
+            evidence.Assert(Math.Abs((double)rtl.Frame.X - view.Frame.X) < 1 || Math.Abs(right - StackWidth) < 1,
+                $"It sits at one end of its slot, not in the middle; x {rtl.Frame.X}, right {right}.",
+                $"control-leading-edge.rtl-{name.ToLowerInvariant()}-edge");
+        }
+
+        evidence.Pass("right-to-left");
+
         evidence.Assert(Math.Abs(_stack.Width - StackWidth) < 1,
             $"The stack is {StackWidth} wide; actual {_stack.Width}.",
             "control-leading-edge.stack");
@@ -172,12 +191,22 @@ sealed class ControlLeadingEdgeScenario : MauiRuntimeScenario
                 _fillSwitch, _endSwitch, _centerSwitch, _requestedSwitch, _fillStepper, _endStepper, _fillCheckBox, _endCheckBox
             }
         };
+        _rtlSwitch = new Switch();
+        _rtlStepper = new Stepper();
+        _rtlStack = new VerticalStackLayout
+        {
+            Spacing = 8,
+            WidthRequest = StackWidth,
+            HorizontalOptions = LayoutOptions.Start,
+            FlowDirection = FlowDirection.RightToLeft,
+            Children = { _rtlSwitch, _rtlStepper }
+        };
 
-        return new(new ContentPage { Content = _stack })
+        return new(new ContentPage { Content = new VerticalStackLayout { Spacing = 16, Children = { _stack, _rtlStack } } })
         {
             Title = "AppKit control leading edge",
             Width = 640,
-            Height = 480
+            Height = 560
         };
     }
 }
