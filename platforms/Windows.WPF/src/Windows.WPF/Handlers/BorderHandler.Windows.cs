@@ -8,21 +8,17 @@ namespace Microsoft.Maui.Handlers.WPF
 {
 	public partial class BorderHandler : WPFViewHandler<IBorderView, WBorder>
 	{
+		MauiBorderView? _borderView;
 		ContentPanel? _contentPanel;
 
+		// MAUI's Border layout already includes Padding and StrokeThickness, so the native view must
+		// not inset the content again. MauiBorderView draws the background and stroke from the
+		// border shape without a layout inset and clips the content inside the stroke (#963).
 		protected override WBorder CreatePlatformView()
 		{
-			var border = new WBorder
-			{
-				BorderThickness = new System.Windows.Thickness(1),
-				BorderBrush = System.Windows.Media.Brushes.Gray,
-				Padding = new System.Windows.Thickness(0),
-			};
-
-			_contentPanel = new ContentPanel();
-			border.Child = _contentPanel;
-
-			return border;
+			_borderView = new MauiBorderView();
+			_contentPanel = _borderView.ContentPanel;
+			return _borderView;
 		}
 
 		public override void SetVirtualView(IView view)
@@ -33,6 +29,8 @@ namespace Microsoft.Maui.Handlers.WPF
 			{
 				_contentPanel.CrossPlatformMeasure = VirtualView.CrossPlatformMeasure;
 				_contentPanel.CrossPlatformArrange = VirtualView.CrossPlatformArrange;
+				if (_borderView != null)
+					_borderView.VirtualBorder = VirtualView;
 
 				// Re-run MapContent since it ran during base.SetVirtualView
 				// before _contentPanel was fully set up
@@ -40,13 +38,12 @@ namespace Microsoft.Maui.Handlers.WPF
 			}
 		}
 
-		static System.Windows.Media.SolidColorBrush? ToBrush(Microsoft.Maui.Graphics.Color? color)
+		protected override void DisconnectHandler(WBorder platformView)
 		{
-			if (color == null) return null;
-			return new System.Windows.Media.SolidColorBrush(
-				System.Windows.Media.Color.FromArgb(
-					(byte)(color.Alpha * 255), (byte)(color.Red * 255),
-					(byte)(color.Green * 255), (byte)(color.Blue * 255)));
+			if (_borderView != null)
+				_borderView.VirtualBorder = null;
+
+			base.DisconnectHandler(platformView);
 		}
 
 		public static void MapContent(BorderHandler handler, IBorderView border)
@@ -65,70 +62,29 @@ namespace Microsoft.Maui.Handlers.WPF
 			}
 		}
 
-		public static void MapStroke(BorderHandler handler, IBorderView border)
-		{
-			if (border.Stroke is Microsoft.Maui.Graphics.SolidPaint solidPaint)
-			{
-				var brush = ToBrush(solidPaint.Color);
-				if (brush != null)
-					handler.PlatformView.BorderBrush = brush;
-			}
-		}
+		static void UpdateBorder(BorderHandler handler) => handler._borderView?.InvalidateBorder();
 
-		public static void MapStrokeThickness(BorderHandler handler, IBorderView border)
-		{
-			handler.PlatformView.BorderThickness = new System.Windows.Thickness(border.StrokeThickness);
-		}
+		public static void MapStroke(BorderHandler handler, IBorderView border) => UpdateBorder(handler);
 
-		public static void MapStrokeShape(BorderHandler handler, IBorderView border)
-		{
-			if (border.Shape is Microsoft.Maui.Controls.Shapes.RoundRectangle roundRect)
-			{
-				handler.PlatformView.CornerRadius = new System.Windows.CornerRadius(
-					roundRect.CornerRadius.TopLeft,
-					roundRect.CornerRadius.TopRight,
-					roundRect.CornerRadius.BottomRight,
-					roundRect.CornerRadius.BottomLeft);
-			}
-		}
+		public static void MapStrokeThickness(BorderHandler handler, IBorderView border) => UpdateBorder(handler);
 
-		public static void MapBackground(BorderHandler handler, IBorderView border)
-		{
-			if (border.Background is SolidPaint solidPaint)
-			{
-				var brush = ToBrush(solidPaint.Color);
-				if (brush != null)
-					handler.PlatformView.Background = brush;
-			}
-		}
+		public static void MapStrokeShape(BorderHandler handler, IBorderView border) => UpdateBorder(handler);
+
+		public static void MapBackground(BorderHandler handler, IBorderView border) => UpdateBorder(handler);
 
 		public static void MapPadding(BorderHandler handler, IBorderView border)
 		{
-			var p = border.Padding;
-			handler.PlatformView.Padding = new System.Windows.Thickness(p.Left, p.Top, p.Right, p.Bottom);
+			// Padding is applied by MAUI's cross-platform layout; the native Border must not add it again.
 		}
 
-		public static void MapStrokeDashPattern(BorderHandler handler, IBorderView border)
-		{
-			// WPF Border doesn't support dash patterns natively.
-			// For borders with dash patterns, we'd need to use a custom decorated border.
-			// Store as Tag for potential custom rendering.
-			if (border.StrokeDashPattern?.Length > 0)
-			{
-				handler.PlatformView.Tag = border.StrokeDashPattern;
-			}
-		}
+		public static void MapStrokeDashPattern(BorderHandler handler, IBorderView border) => UpdateBorder(handler);
 
-		public static void MapStrokeLineCap(BorderHandler handler, IBorderView border)
-		{
-			// WPF Border doesn't support StrokeLineCap directly.
-			// Would need custom Shape-based border for full support.
-		}
+		public static void MapStrokeDashOffset(BorderHandler handler, IBorderView border) => UpdateBorder(handler);
 
-		public static void MapStrokeLineJoin(BorderHandler handler, IBorderView border)
-		{
-			// WPF Border doesn't support StrokeLineJoin directly.
-			// Would need custom Shape-based border for full support.
-		}
+		public static void MapStrokeMiterLimit(BorderHandler handler, IBorderView border) => UpdateBorder(handler);
+
+		public static void MapStrokeLineCap(BorderHandler handler, IBorderView border) => UpdateBorder(handler);
+
+		public static void MapStrokeLineJoin(BorderHandler handler, IBorderView border) => UpdateBorder(handler);
 	}
 }

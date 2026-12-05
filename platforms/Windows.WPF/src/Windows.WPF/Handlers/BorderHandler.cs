@@ -9,9 +9,12 @@ namespace Microsoft.Maui.Handlers.WPF
 			[nameof(IBorderView.StrokeThickness)] = MapStrokeThickness,
 			[nameof(IBorderView.Shape)] = MapStrokeShape,
 			[nameof(IBorderView.StrokeDashPattern)] = MapStrokeDashPattern,
+			[nameof(IBorderView.StrokeDashOffset)] = MapStrokeDashOffset,
+			[nameof(IBorderView.StrokeMiterLimit)] = MapStrokeMiterLimit,
 			[nameof(IBorderView.StrokeLineCap)] = MapStrokeLineCap,
 			[nameof(IBorderView.StrokeLineJoin)] = MapStrokeLineJoin,
 			[nameof(IView.Background)] = MapBackground,
+			["BackgroundColor"] = MapBackground,
 			[nameof(IBorderView.Padding)] = MapPadding,
 		};
 

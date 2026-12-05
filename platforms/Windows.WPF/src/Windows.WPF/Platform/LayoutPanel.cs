@@ -46,6 +46,7 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			// MAUI's CrossPlatformMeasure may not call WPF Measure on all children
 			// (e.g., views with explicit WidthRequest/HeightRequest).
 			double maxChildHeight = 0;
+			var negativeMargins = GetNegativeVerticalMargins();
 			for (var index = 0; index < InternalChildren.Count; index++)
 			{
 				var child = InternalChildren[index];
@@ -56,8 +57,11 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				var nestedFlex = VirtualView is IFlexLayout flex && index < flex.Count && flex[index] is IFlexLayout;
 				if (!child.IsMeasureValid || nestedFlex)
 					child.Measure(constrainedSize);
-				if (child.DesiredSize.Height > maxChildHeight)
-					maxChildHeight = child.DesiredSize.Height;
+				var childHeight = child.DesiredSize.Height;
+				if (negativeMargins != null && negativeMargins.TryGetValue(child, out var negative))
+					childHeight += negative;
+				if (childHeight > maxChildHeight)
+					maxChildHeight = childHeight;
 			}
 
 			// Ensure the panel is at least as tall as its tallest child.
@@ -67,6 +71,27 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				height = maxChildHeight;
 
 			return new WSize(width, height);
+		}
+
+		// The native Margin only carries the non-negative parts of a view's Margin, so a child's
+		// DesiredSize excludes negative margins that MAUI's layout counts (#963).
+		System.Collections.Generic.Dictionary<object, double>? GetNegativeVerticalMargins()
+		{
+			System.Collections.Generic.Dictionary<object, double>? margins = null;
+			if (VirtualView == null)
+				return null;
+
+			for (var i = 0; i < VirtualView.Count; i++)
+			{
+				var view = VirtualView[i];
+				var margin = view.Margin;
+				var negative = Math.Min(0, margin.Top) + Math.Min(0, margin.Bottom);
+				var native = view.Handler?.ContainerView ?? view.Handler?.PlatformView;
+				if (negative < 0 && native != null)
+					(margins ??= new())[native] = negative;
+			}
+
+			return margins;
 		}
 
 		protected override WSize ArrangeOverride(WSize finalSize)
