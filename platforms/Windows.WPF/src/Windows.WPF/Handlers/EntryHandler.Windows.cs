@@ -15,6 +15,7 @@ namespace Microsoft.Maui.Handlers.WPF
 	public partial class EntryHandler : WPFViewHandler<IEntry, WTextBox>
 	{
 		WPasswordBox? _passwordBox;
+		System.Windows.Controls.ControlTemplate? _passwordTemplate;
 		TextBlock? _placeholderBlock;
 
 		protected override WTextBox CreatePlatformView() => new WTextBox();
@@ -40,17 +41,120 @@ namespace Microsoft.Maui.Handlers.WPF
 			if (_passwordBox != null)
 			{
 				_passwordBox.PasswordChanged -= OnPasswordChanged;
-				_passwordBox.KeyUp -= OnKeyUp;
-				_passwordBox.GotFocus -= OnFocusChanged;
-				_passwordBox.LostFocus -= OnFocusChanged;
+				Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Unregister(_passwordBox, this);
+				// Tearing down is not leaving password mode: the retired TextBox must not get the text.
+				HidePasswordBox(platformView, teardown: true);
+				// Discard it so a later connection builds a fresh one rather than reviving this one.
+				_passwordTemplate = null;
+				_passwordBox = null;
 			}
 
 			base.DisconnectHandler(platformView);
 		}
 
+		/// <summary>
+		/// Shows the PasswordBox in place of the text editor by making it the TextBox's template
+		/// content, so it is measured, arranged and hit-tested as the Entry's platform view.
+		/// </summary>
+		void ShowPasswordBox()
+		{
+			if (_passwordBox == null)
+				return;
+
+			var platformView = PlatformView;
+			if (!_hostingPassword)
+			{
+				// Keep any app-provided values so plain-text mode gets them back.
+				_savedTemplate = platformView.ReadLocalValue(System.Windows.Controls.Control.TemplateProperty);
+				_savedFocusable = platformView.ReadLocalValue(UIElement.FocusableProperty);
+				_savedIsTabStop = platformView.ReadLocalValue(System.Windows.Controls.Control.IsTabStopProperty);
+				_hostingPassword = true;
+			}
+
+			var hadFocus = platformView.IsKeyboardFocusWithin;
+
+			if (_passwordTemplate == null)
+			{
+				var presenter = new System.Windows.FrameworkElementFactory(typeof(System.Windows.Controls.ContentPresenter), PasswordHostName);
+				_passwordTemplate = new System.Windows.Controls.ControlTemplate(typeof(WTextBox)) { VisualTree = presenter };
+				_passwordTemplate.Seal();
+			}
+
+			platformView.Template = _passwordTemplate;
+			platformView.ApplyTemplate();
+			if (FindPasswordHost(platformView) is { } host && !ReferenceEquals(host.Content, _passwordBox))
+			{
+				host.Content = _passwordBox;
+				host.ApplyTemplate();
+			}
+
+			// The hidden TextBox must not expose the plain text (e.g. through its automation peer).
+			platformView.Text = string.Empty;
+			if (hadFocus && !_passwordBox.IsKeyboardFocusWithin)
+			{
+				platformView.UpdateLayout();
+				_passwordBox.Focus();
+			}
+
+			// The TextBox only hosts the PasswordBox now; keyboard focus belongs to the PasswordBox.
+			platformView.Focusable = false;
+			platformView.IsTabStop = false;
+		}
+
+		bool _hostingPassword;
+		object? _savedTemplate;
+		object? _savedFocusable;
+		object? _savedIsTabStop;
+
+		static void Restore(DependencyObject target, DependencyProperty property, object? value)
+		{
+			if (value == null || value == DependencyProperty.UnsetValue)
+				target.ClearValue(property);
+			else if (value is System.Windows.Data.BindingExpressionBase expression)
+				// A detached expression cannot be set again; rebind from its binding.
+				System.Windows.Data.BindingOperations.SetBinding(target, property, expression.ParentBindingBase);
+			else
+				target.SetValue(property, value);
+		}
+
+		const string PasswordHostName = "PART_MauiPasswordHost";
+
+		// The applied template's root is the host. Avoids FrameworkTemplate.FindName, which throws
+		// when the template is set but not applied yet, or was replaced by the app.
+		System.Windows.Controls.ContentPresenter? FindPasswordHost(WTextBox platformView) =>
+			_passwordTemplate != null && ReferenceEquals(platformView.Template, _passwordTemplate) &&
+			VisualTreeHelper.GetChildrenCount(platformView) == 1 &&
+			VisualTreeHelper.GetChild(platformView, 0) is System.Windows.Controls.ContentPresenter host &&
+			ReferenceEquals(host.TemplatedParent, platformView)
+				? host
+				: null;
+
+		void HidePasswordBox(WTextBox platformView, bool teardown = false)
+		{
+			if (!_hostingPassword)
+				return;
+
+			var hadFocus = !teardown && _passwordBox?.IsKeyboardFocusWithin == true;
+			platformView.Text = teardown ? string.Empty : VirtualView?.Text ?? _passwordBox?.Password ?? string.Empty;
+			_hostingPassword = false;
+			Restore(platformView, UIElement.FocusableProperty, _savedFocusable);
+			Restore(platformView, System.Windows.Controls.Control.IsTabStopProperty, _savedIsTabStop);
+			// Move keyboard focus before the PasswordBox leaves the tree so the Entry stays focused.
+			if (hadFocus)
+			{
+				platformView.Focus();
+				platformView.CaretIndex = platformView.Text.Length;
+			}
+
+			if (FindPasswordHost(platformView) is { } host)
+				host.Content = null;
+			Restore(platformView, System.Windows.Controls.Control.TemplateProperty, _savedTemplate);
+			_savedTemplate = _savedFocusable = _savedIsTabStop = null;
+		}
+
 		void OnTextChanged(object sender, WTextChangedEventArgs e)
 		{
-			if (VirtualView == null) return;
+			if (VirtualView == null || _hostingPassword) return;
 			// Skip echoes of the virtual view's own value: MAUI queues nested Text sets, so echoing
 			// a stale value back while a TextChanged handler rewrites Text would ping-pong forever.
 			if (!string.Equals(VirtualView.Text ?? string.Empty, PlatformView.Text, StringComparison.Ordinal))
@@ -60,6 +164,7 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		void OnKeyUp(object sender, KeyEventArgs e)
 		{
+			// Also receives Enter bubbling from the hosted PasswordBox, which has no handler of its own.
 			if (e.Key == Key.Enter && VirtualView is Microsoft.Maui.Controls.Entry entry)
 			{
 				try
@@ -72,7 +177,7 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		void OnSelectionChanged(object sender, RoutedEventArgs e)
 		{
-			if (VirtualView is ITextInput textInput)
+			if (!_hostingPassword && VirtualView is ITextInput textInput)
 			{
 				textInput.CursorPosition = PlatformView.CaretIndex;
 				textInput.SelectionLength = PlatformView.SelectionLength;
@@ -81,22 +186,35 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		void OnFocusChanged(object sender, RoutedEventArgs e)
 		{
-			if (VirtualView != null && sender is UIElement element)
-				VirtualView.IsFocused = element.IsFocused;
+			// IsFocused is maintained by FocusTracker; only the placeholder depends on focus here.
+			// The event route outlives a disconnect made from a Focused/Unfocused handler.
+			if (((IElementHandler)this).PlatformView == null)
+				return;
 			UpdatePlaceholderVisibility();
 		}
 
 		void OnPasswordChanged(object sender, RoutedEventArgs e)
 		{
 			if (VirtualView == null || _passwordBox == null) return;
+			// PasswordBox has no IsReadOnly; undo any user edit (typing, paste, cut, delete).
+			if (VirtualView.IsReadOnly && !string.Equals(VirtualView.Text ?? string.Empty, _passwordBox.Password, StringComparison.Ordinal))
+			{
+				_passwordBox.Password = VirtualView.Text ?? string.Empty;
+				return;
+			}
 			if (!string.Equals(VirtualView.Text ?? string.Empty, _passwordBox.Password, StringComparison.Ordinal))
 				VirtualView.Text = _passwordBox.Password;
+			UpdatePlaceholderVisibility();
 		}
 
 		void UpdatePlaceholderVisibility()
 		{
 			if (_placeholderBlock == null) return;
-			_placeholderBlock.Visibility = string.IsNullOrEmpty(PlatformView.Text) && !PlatformView.IsFocused
+			// In password mode the PasswordBox is the editor shown under the TextBox's adorner.
+			var showingPassword = VirtualView?.IsPassword == true && _passwordBox != null;
+			var empty = showingPassword ? _passwordBox!.Password.Length == 0 : string.IsNullOrEmpty(PlatformView.Text);
+			var focused = showingPassword ? _passwordBox!.IsFocused : PlatformView.IsFocused;
+			_placeholderBlock.Visibility = empty && !focused
 				? System.Windows.Visibility.Visible
 				: System.Windows.Visibility.Collapsed;
 		}
@@ -145,9 +263,14 @@ namespace Microsoft.Maui.Handlers.WPF
 			if (args is not FocusRequest request)
 				return;
 
-			UIElement? platformView = entry.IsPassword ? handler._passwordBox : handler.PlatformView;
-			var focused = entry.IsEnabled && platformView != null && platformView.Focus();
-			request.TrySetResult(focused);
+			if (entry.IsFocused)
+			{
+				request.TrySetResult(true);
+				return;
+			}
+
+			DependencyObject? target = entry.IsPassword ? handler._passwordBox : handler.PlatformView;
+			request.TrySetResult(Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Focus(entry, target));
 		}
 
 		public static void MapIsEnabled(EntryHandler handler, IEntry entry)
@@ -239,30 +362,25 @@ namespace Microsoft.Maui.Handlers.WPF
 				if (handler._passwordBox == null)
 				{
 					handler._passwordBox = new WPasswordBox();
+					// KeyUp and GotFocus/LostFocus bubble to the hosting TextBox's handlers.
 					handler._passwordBox.PasswordChanged += handler.OnPasswordChanged;
-					handler._passwordBox.KeyUp += handler.OnKeyUp;
-					handler._passwordBox.GotFocus += handler.OnFocusChanged;
-					handler._passwordBox.LostFocus += handler.OnFocusChanged;
+					// It lives in the TextBox's template, but register it directly so focus on it
+					// resolves to this Entry even while the template is being swapped.
+					Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Register(handler._passwordBox, handler);
 					MapFont(handler, entry);
+					MapTextColor(handler, entry);
+					MapMaxLength(handler, entry);
+					MapBackground(handler, entry);
 				}
 
 				handler._passwordBox.Password = entry.Text ?? string.Empty;
-				handler.PlatformView.Visibility = System.Windows.Visibility.Collapsed;
-
-				// Insert PasswordBox as sibling
-				if (handler.PlatformView.Parent is Panel parentPanel &&
-					!parentPanel.Children.Contains(handler._passwordBox))
-				{
-					parentPanel.Children.Add(handler._passwordBox);
-				}
-				handler._passwordBox.Visibility = System.Windows.Visibility.Visible;
+				handler.ShowPasswordBox();
 			}
 			else
 			{
-				handler.PlatformView.Visibility = System.Windows.Visibility.Visible;
-				if (handler._passwordBox != null)
-					handler._passwordBox.Visibility = System.Windows.Visibility.Collapsed;
+				handler.HidePasswordBox(handler.PlatformView);
 			}
+			handler.UpdatePlaceholderVisibility();
 			MapIsEnabled(handler, entry);
 		}
 
@@ -331,7 +449,11 @@ namespace Microsoft.Maui.Handlers.WPF
 			{
 				var brush = ToBrush(solidPaint.Color);
 				if (brush != null)
+				{
 					handler.PlatformView.Background = brush;
+					if (handler._passwordBox != null)
+						handler._passwordBox.Background = brush;
+				}
 			}
 		}
 	}
