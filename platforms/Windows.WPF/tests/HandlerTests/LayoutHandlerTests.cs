@@ -308,35 +308,65 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 	}
 
 	[Fact]
-	public void ContentPanel_DirtyChild_UsesAvailableConstraint()
+	public void ContentPanel_UnmeasuredChild_UsesAvailableConstraint()
 	{
 		Run(context =>
 		{
-			var content = new Grid();
+			var content = new Grid { WidthRequest = 120 };
 			var view = new ContentView { Content = content };
 			var page = new ContentPage { Content = view };
 			try
 			{
 				var panel = Assert.IsType<ContentPanel>(view.ToPlatform(context));
+				// A brand-new element reports IsMeasureValid == true even though nothing measured it.
 				var child = new MeasureProbe();
 				panel.Children.Add(child);
-				// A brand-new element reports IsMeasureValid == true; invalidate it to model a child
-				// whose measure MAUI did not refresh.
-				child.InvalidateMeasure();
 				var available = new WSize(500, 300);
 				panel.Measure(available);
 				Assert.True(child.IsMeasureValid);
 				Assert.Equal(available, child.LastConstraint);
 
-				child.InvalidateMeasure();
+				// Still valid from the previous pass; the new constraint must reach it anyway.
 				panel.Measure(new WSize(double.PositiveInfinity, 300));
 				Assert.True(child.IsMeasureValid);
-				Assert.False(double.IsInfinity(child.LastConstraint.Width));
+				Assert.Equal(120, child.LastConstraint.Width);
 				Assert.Equal(300, child.LastConstraint.Height);
 			}
 			finally
 			{
 				Disconnect(content);
+				view.Handler?.DisconnectHandler();
+				GC.KeepAlive(page);
+			}
+		});
+	}
+
+	[Fact]
+	public void ContentPanel_ChildMauiDoesNotMeasure_RemeasuredWhenPanelWidens()
+	{
+		Run(context =>
+		{
+			// ShapeViewHandler returns WidthRequest/HeightRequest without measuring its platform view.
+			var ellipse = new Microsoft.Maui.Controls.Shapes.Ellipse { WidthRequest = 140, HeightRequest = 40 };
+			var view = new ContentView { Content = ellipse };
+			var page = new ContentPage { Content = view };
+			try
+			{
+				var panel = Assert.IsType<ContentPanel>(view.ToPlatform(context));
+				var shape = Assert.IsAssignableFrom<WElement>(ellipse.Handler?.PlatformView);
+				void Layout(double width)
+				{
+					panel.Measure(new WSize(width, 300));
+					panel.Arrange(new WRect(0, 0, width, 300));
+				}
+
+				Layout(60);
+				Layout(500);
+				Assert.Equal(new WSize(140, 40), shape.DesiredSize);
+			}
+			finally
+			{
+				ellipse.Handler?.DisconnectHandler();
 				view.Handler?.DisconnectHandler();
 				GC.KeepAlive(page);
 			}
