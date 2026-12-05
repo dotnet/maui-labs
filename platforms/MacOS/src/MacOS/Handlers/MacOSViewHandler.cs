@@ -32,6 +32,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
     nfloat _lastRotation;
     CGPoint _lastAnchor;
     bool _usesLayerTransform;
+    bool _mirrorLayoutFrame;
 
     bool IMacOSViewTransformHandler.UpdateGeometry(NSView platformView, IView view)
         => UpdateGeometry(platformView, view);
@@ -49,6 +50,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
     {
         _lastTransformedFrame = null;
         _usesLayerTransform = false;
+        _mirrorLayoutFrame = false;
         base.ConnectHandler(platformView);
         MacOSViewGeometry.Register(platformView, this);
 #if !NET11_0_OR_GREATER
@@ -64,6 +66,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
     protected override void DisconnectHandler(TPlatformView platformView)
     {
+        MacOSViewShadow.Clear(platformView);
         MacOSViewGeometry.Unregister(platformView, this);
 #if !NET11_0_OR_GREATER
         if (VirtualView is Microsoft.Maui.Controls.View mauiView)
@@ -91,28 +94,8 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
     public static new void MapShadow(IViewHandler handler, IView view)
     {
-        var platformView = handler.PlatformView as NSView;
-        if (platformView == null)
-            return;
-
-        var shadow = view.Shadow;
-        if (shadow == null)
-        {
-            if (platformView.Shadow is not null)
-                platformView.Shadow = null;
-            return;
-        }
-
-        // AppKit owns the backing layer and resets its shadow from NSView.Shadow.
-        var color = (shadow.Paint as SolidPaint)?.Color ?? Colors.Black;
-        platformView.WantsLayer = true;
-        using var nativeShadow = new NSShadow
-        {
-            ShadowColor = NSColor.FromSrgb(color.Red, color.Green, color.Blue, color.Alpha * shadow.Opacity),
-            ShadowBlurRadius = shadow.Radius,
-            ShadowOffset = new CGSize(shadow.Offset.X, platformView.IsFlipped ? shadow.Offset.Y : -shadow.Offset.Y),
-        };
-        platformView.Shadow = nativeShadow;
+        if (handler.PlatformView is NSView platformView)
+            MacOSViewShadow.Set(platformView, view.Shadow);
     }
 
     public static new void MapOpacity(IViewHandler handler, IView view)
@@ -195,6 +178,8 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
     }
 
     const string GradientLayerName = "MauiGradientLayer";
+    // Keep the background below the entire integer ZIndex range after compositor conversion.
+    const double BackgroundZPosition = 2d * int.MinValue;
 
     static void RemoveGradientLayer(NSView view)
     {
@@ -217,6 +202,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         var gradient = new CoreAnimation.CAGradientLayer
         {
             Name = GradientLayerName,
+            ZPosition = (nfloat)BackgroundZPosition,
             Frame = view.Layer!.Bounds,
             StartPoint = new CGPoint(paint.StartPoint.X, paint.StartPoint.Y),
             EndPoint = new CGPoint(paint.EndPoint.X, paint.EndPoint.Y),
@@ -232,6 +218,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         var gradient = new CoreAnimation.CAGradientLayer
         {
             Name = GradientLayerName,
+            ZPosition = (nfloat)BackgroundZPosition,
             Frame = view.Layer!.Bounds,
             LayerType = CAGradientLayerType.Radial,
             StartPoint = new CGPoint(paint.Center.X, paint.Center.Y),
@@ -311,6 +298,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         if (view.Clip == null)
         {
             platformView.Layer.Mask = null;
+            MacOSViewShadow.UpdateClip(platformView);
             return;
         }
 
@@ -319,6 +307,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         if (pathF == null)
         {
             platformView.Layer.Mask = null;
+            MacOSViewShadow.UpdateClip(platformView);
             return;
         }
 
@@ -326,6 +315,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         maskLayer.Frame = platformView.Bounds;
         maskLayer.Path = PathFToCGPath(pathF);
         platformView.Layer.Mask = maskLayer;
+        MacOSViewShadow.UpdateClip(platformView);
     }
 
     public static void MapTransform(IViewHandler handler, IView view)
@@ -504,6 +494,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
     void SetFrame(NSView platformView, IView view, Rect rect)
     {
+        _mirrorLayoutFrame = !MacOSViewGeometry.IsPhysicalFrame(platformView);
         _untransformedFrame = new CGRect(
             Sanitize(rect.X), Sanitize(rect.Y),
             Math.Max(0, Sanitize(rect.Width)), Math.Max(0, Sanitize(rect.Height)));
@@ -521,7 +512,9 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         if (_lastTransformedFrame is null)
             _untransformedFrame = platformView.Frame;
 
-        var frame = platformView.AdjustForFlowDirection(view, _untransformedFrame);
+        var frame = _mirrorLayoutFrame
+            ? platformView.AdjustForFlowDirection(view, _untransformedFrame)
+            : _untransformedFrame;
         var scaleX = view.Scale * view.ScaleX;
         var scaleY = view.Scale * view.ScaleY;
         // Retain layer-only behavior for collapsed/mirrored transforms.
@@ -586,6 +579,9 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
                         platformView.Frame.X + before.X - after.X,
                         platformView.Frame.Y + before.Y - after.Y));
                 }
+
+                if (view.Clip is not null && oldSize != bounds.Size)
+                    UpdateValue(nameof(IView.Clip));
             }
             finally
             {
@@ -675,9 +671,11 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
     static double ResolveMeasureConstraint(double available, double requested, double maximum)
     {
+        if (IsExplicit(maximum))
+            available = Math.Min(available, maximum);
         if (IsExplicit(requested))
-            available = Math.Min(available, requested);
-        return IsExplicit(maximum) ? Math.Min(available, maximum) : available;
+            available = requested;
+        return available;
     }
 
     static bool IsExplicit(double value)

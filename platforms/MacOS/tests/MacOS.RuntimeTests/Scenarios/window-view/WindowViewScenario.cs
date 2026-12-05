@@ -9,6 +9,7 @@ using Microsoft.Maui.Handlers;
 using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Layouts;
 using Microsoft.Maui.Platforms.MacOS.Handlers;
+using Microsoft.Maui.Controls.Shapes;
 
 namespace MacOS.RuntimeTests.Scenarios.WindowView;
 
@@ -16,8 +17,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("window-view", 5, context => new WindowViewScenario().CreateDelegate(context),
-            ExpectedAssertions: 17));
+        ScenarioRegistry.Register(new("window-view", 8, context => new WindowViewScenario().CreateDelegate(context),
+            ExpectedAssertions: 29));
 }
 
 sealed class WindowViewScenario : MauiRuntimeScenario
@@ -206,7 +207,189 @@ sealed class WindowViewScenario : MauiRuntimeScenario
             "MaximumWidthRequest did not constrain the content measurement before arranging.",
             "window-view.content-measure");
         context.Pass("container-constraints");
+
+        await VerifyNarrowSlotAsync(context, window);
+        await VerifyNativeFramesAsync(context, window);
+        await VerifyCompositingAsync(context, window, nativeWindow);
     }
+
+    static async Task VerifyNarrowSlotAsync(RuntimeTestContext context, Window window)
+    {
+        var layout = new VerticalStackLayout { WidthRequest = 300, HeightRequest = 120 };
+        var content = new ContentView { WidthRequest = 300, HeightRequest = 120 };
+        var host = new AbsoluteLayout();
+        AbsoluteLayout.SetLayoutBounds(layout, new Rect(20, 60, 200, 90));
+        AbsoluteLayout.SetLayoutBounds(content, new Rect(20, 210, 200, 90));
+        host.Children.Add(layout);
+        host.Children.Add(content);
+        SetScene(window, host);
+        await SettleAsync();
+
+        static Size MeasureInNarrowSlot(IView view)
+        {
+            var native = (Microsoft.Maui.Platforms.MacOS.Platform.MacOSContainerView)Native(view);
+            var original = native.CrossPlatformMeasure;
+            var constraint = Size.Zero;
+            try
+            {
+                native.CrossPlatformMeasure = (width, height) => constraint = new Size(width, height);
+                view.Handler!.GetDesiredSize(200, 90);
+            }
+            finally
+            {
+                native.CrossPlatformMeasure = original;
+            }
+            return constraint;
+        }
+
+        var layoutConstraint = MeasureInNarrowSlot(layout);
+        context.Assert(layoutConstraint == new Size(300, 120),
+            $"Layout measured at {layoutConstraint} instead of its explicit size.", "window-view.explicit-layout");
+        var contentConstraint = MeasureInNarrowSlot(content);
+        context.Assert(contentConstraint == new Size(300, 120),
+            $"ContentView measured at {contentConstraint} instead of its explicit size.", "window-view.explicit-content");
+        context.Pass("explicit-container-constraints");
+    }
+
+    static async Task VerifyNativeFramesAsync(RuntimeTestContext context, Window window)
+    {
+        var swipeContent = new Grid { BackgroundColor = Colors.Orange };
+        var swipe = new SwipeView { FlowDirection = FlowDirection.RightToLeft, Content = swipeContent };
+        var scrollContent = new Grid { BackgroundColor = Colors.Blue, WidthRequest = 350 };
+        var scroll = new ScrollView
+        {
+            FlowDirection = FlowDirection.RightToLeft,
+            Orientation = ScrollOrientation.Horizontal,
+            Padding = new Thickness(17, 0, 43, 0),
+            Content = scrollContent,
+        };
+        var host = new AbsoluteLayout();
+        AbsoluteLayout.SetLayoutBounds(swipe, new Rect(20, 60, 250, 80));
+        AbsoluteLayout.SetLayoutBounds(scroll, new Rect(20, 170, 250, 80));
+        host.Children.Add(swipe);
+        host.Children.Add(scroll);
+        SetScene(window, host);
+        await SettleAsync();
+
+        var handler = (Microsoft.Maui.Platforms.MacOS.Handlers.SwipeViewHandler)swipe.Handler!;
+        // Drive the native pan callback directly without depending on synthetic AppKit input.
+        var pan = handler.GetType().GetMethod("HandlePan",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        pan.Invoke(handler, [(nfloat)32, false]);
+        context.Assert(Near(Native(swipeContent).Frame.X, 32),
+            $"RTL moved swipe content to {Native(swipeContent).Frame.X} for a positive pan.", "window-view.rtl-swipe");
+        swipeContent.TranslationX = 7;
+        context.Assert(Near(Native(swipeContent).Frame.X, 39),
+            "A later transform mirrored the native swipe frame.", "window-view.rtl-swipe-transform");
+        context.Assert(Near(Native(scrollContent).Frame.X, 17),
+            $"RTL moved scroll content off the physical left padding: {Native(scrollContent).Frame.X}.", "window-view.rtl-scroll");
+        context.Pass("rtl-native-frames");
+    }
+
+    static async Task VerifyCompositingAsync(RuntimeTestContext context, Window window, NSWindow nativeWindow)
+    {
+        var negativeZ = new BoxView { Color = Colors.Blue, ZIndex = int.MinValue };
+        var linear = new LinearGradientBrush(new GradientStopCollection
+        {
+            new(Colors.Gold, 0), new(Colors.Orange, 1),
+        }, new Point(0, 0), new Point(1, 0));
+        var radial = new RadialGradientBrush(new GradientStopCollection
+        {
+            new(Colors.Gold, 0), new(Colors.Orange, 1),
+        });
+        var gradient = new AbsoluteLayout { Background = linear };
+        AbsoluteLayout.SetLayoutBounds(negativeZ, new Rect(70, 20, 40, 35));
+        gradient.Children.Add(negativeZ);
+
+        var image = new Image
+        {
+            BackgroundColor = Colors.Blue,
+            Clip = new EllipseGeometry { Center = new Point(40, 40), RadiusX = 40, RadiusY = 40 },
+            Shadow = new Shadow { Brush = new SolidColorBrush(Colors.Black), Opacity = 1, Radius = 2, Offset = new Point(0, 14) },
+        };
+        var card = new AbsoluteLayout
+        {
+            BackgroundColor = Colors.Lime, IsClippedToBounds = true,
+            Shadow = new Shadow { Brush = new SolidColorBrush(Colors.Black), Opacity = 1, Radius = 2, Offset = new Point(0, 14) },
+        };
+        var overflow = new BoxView { Color = Colors.Magenta };
+        AbsoluteLayout.SetLayoutBounds(overflow, new Rect(60, 20, 40, 20));
+        card.Children.Add(overflow);
+        var host = new AbsoluteLayout { BackgroundColor = Colors.White };
+        AbsoluteLayout.SetLayoutBounds(gradient, new Rect(35, 65, 180, 80));
+        AbsoluteLayout.SetLayoutBounds(image, new Rect(40, 205, 80, 80));
+        AbsoluteLayout.SetLayoutBounds(card, new Rect(180, 205, 80, 80));
+        host.Children.Add(gradient);
+        host.Children.Add(image);
+        host.Children.Add(card);
+        SetScene(window, host);
+        var initial = await CaptureCompositedAsync(context, nativeWindow, "review-linear-and-clipped.png");
+        context.Assert(IsBlue(Pixel(initial, nativeWindow, Native(negativeZ), 20, 16)),
+            "The linear background hid a child at the minimum ZIndex.", "window-view.linear-zindex");
+        context.Assert(IsBlue(Pixel(initial, nativeWindow, Native(image), 40, 40)) &&
+            IsWhite(Pixel(initial, nativeWindow, Native(image), 3, 3)) &&
+            IsDark(Pixel(initial, nativeWindow, Native(image), 40, 88)) &&
+            IsWhite(Pixel(initial, nativeWindow, Native(image), 3, 88)),
+            "Ellipse clip and its curved external shadow did not render together.", "window-view.clipped-image-shadow");
+        context.Assert(IsMagenta(Pixel(initial, nativeWindow, Native(card), 72, 30)) &&
+            IsWhite(Pixel(initial, nativeWindow, Native(card), 87, 30)) &&
+            IsDark(Pixel(initial, nativeWindow, Native(card), 40, 88)),
+            "The bounded layout did not clip overflow independently of its shadow.", "window-view.clipped-layout-shadow");
+
+        gradient.Background = radial;
+        image.TranslationX = 35;
+        card.ClearValue(VisualElement.ShadowProperty);
+        var updated = await CaptureCompositedAsync(context, nativeWindow, "review-radial-and-moved.png");
+        context.Assert(IsBlue(Pixel(updated, nativeWindow, Native(negativeZ), 20, 16)),
+            "The radial background hid a child at the minimum ZIndex.", "window-view.radial-zindex");
+        context.Assert(IsDark(Pixel(updated, nativeWindow, Native(image), 40, 88)) &&
+            IsWhite(Pixel(updated, nativeWindow, Native(image), 5, 88)) &&
+            IsWhite(Pixel(updated, nativeWindow, Native(card), 40, 88)),
+            "A detached shadow did not move with its view or clear when removed.", "window-view.shadow-updates");
+
+        image.ClearValue(VisualElement.ClipProperty);
+        context.Assert(Native(image).Shadow is not null,
+            "Removing the clip did not restore AppKit's ordinary shadow.", "window-view.shadow-unclip");
+        image.Clip = new EllipseGeometry { Center = new Point(40, 40), RadiusX = 40, RadiusY = 40 };
+        await SettleAsync();
+        var imageBounds = Native(image).ConvertRectToView(Native(image).Bounds, Native(host));
+        host.Children.Remove(image);
+        var removed = await CaptureCompositedAsync(context, nativeWindow, "review-shadow-removed.png");
+        context.Assert(IsWhite(Pixel(removed, nativeWindow, Native(host), imageBounds.X + 40, imageBounds.Y + 88)),
+            "Removing the view left its shadow behind.", "window-view.shadow-detach");
+        context.Pass("composited-shadows-and-zindex");
+    }
+
+    static async Task<RuntimeBitmap> CaptureCompositedAsync(RuntimeTestContext context, NSWindow window, string name)
+    {
+        await SettleAsync();
+        window.ContentView!.LayoutSubtreeIfNeeded();
+        CATransaction.Flush();
+        await SettleAsync();
+        return context.CaptureWindowBitmap(window, name);
+    }
+
+    static void SetScene(Window window, Layout layout)
+    {
+        var page = (ContentPage)window.Page!;
+        page.Content = layout;
+        Native(page).NeedsLayout = true;
+        Native(page).LayoutSubtreeIfNeeded();
+    }
+
+    static (byte R, byte G, byte B) Pixel(RuntimeBitmap bitmap, NSWindow window, NSView view, double x, double y)
+    {
+        var point = view.ConvertPointToView(new CGPoint(x, view.IsFlipped ? y : view.Bounds.Height - y), null);
+        var scale = bitmap.Width / window.Frame.Width;
+        var index = (int)((window.Frame.Height - point.Y) * scale) * bitmap.BytesPerRow +
+            (int)(point.X * scale) * bitmap.SamplesPerPixel;
+        return (bitmap.Pixels[index], bitmap.Pixels[index + 1], bitmap.Pixels[index + 2]);
+    }
+
+    static bool IsBlue((byte R, byte G, byte B) p) => p.R < 40 && p.G < 40 && p.B > 180;
+    static bool IsMagenta((byte R, byte G, byte B) p) => p.R > 180 && p.G < 40 && p.B > 180;
+    static bool IsWhite((byte R, byte G, byte B) p) => p.R > 235 && p.G > 235 && p.B > 235;
+    static bool IsDark((byte R, byte G, byte B) p) => p.R < 160 && p.G < 160 && p.B < 160;
 
     static Shadow NewShadow() => new()
     {

@@ -14,7 +14,9 @@ AppKit reports the native window frame after creation and on move and resize,
 with positions relative to the primary screen's top left. Layouts and content
 views support linear and radial backgrounds, measure content within size requests,
 and mirror child frames in right-to-left layouts. Frame-managed views support
-anchored 2D rotation and views use native AppKit shadows.
+anchored 2D rotation. Native shadows remain visible when generic view content is
+clipped, and gradient backgrounds stay behind children at every MAUI Z-index.
+Native scrolling and swipe offsets remain in physical coordinates in RTL layouts.
 
 > **Inspiration:** Originally based on the
 > [shinyorg/mauiplatforms](https://github.com/shinyorg/mauiplatforms) project. The Xamarin.Forms

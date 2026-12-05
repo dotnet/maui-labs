@@ -175,7 +175,6 @@ public partial class LayoutHandler : MacOSViewHandler<ILayout, MacOSContainerVie
 
     public static void MapClipsToBounds(LayoutHandler handler, ILayout layout)
     {
-        if (handler.PlatformView.Layer != null)
-            handler.PlatformView.Layer.MasksToBounds = layout.ClipsToBounds;
+        MacOSViewShadow.SetBoundsClip(handler.PlatformView, layout.ClipsToBounds);
     }
 }

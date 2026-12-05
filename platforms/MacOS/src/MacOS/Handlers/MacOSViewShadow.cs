@@ -1,0 +1,284 @@
+using System.Runtime.CompilerServices;
+using AppKit;
+using CoreAnimation;
+using CoreGraphics;
+using Foundation;
+using Microsoft.Maui.Graphics;
+
+namespace Microsoft.Maui.Platforms.MacOS.Handlers;
+
+internal sealed class MacOSViewShadow(NSView view) : IDisposable
+{
+    static readonly ConditionalWeakTable<NSView, MacOSViewShadow> States = new();
+    const string BoundsMaskName = "MauiShadowBoundsClip";
+    static readonly string[] PlacementKeys = ["superview", "window", "layer"];
+    static readonly string[] GeometryKeys = ["bounds", "position", "anchorPoint", "transform", "zPosition", "opacity", "hidden"];
+    readonly NSView _view = view;
+    ShadowObserver? _placementObserver;
+    ShadowObserver? _geometryObserver;
+    IShadow? _shadow;
+    CALayer? _caster;
+    CALayer? _backingLayer;
+    bool _clipsBounds;
+    bool _queued;
+
+    internal static void SetBoundsClip(NSView view, bool clips)
+    {
+        if (view.Layer is not { } layer)
+            return;
+
+        layer.MasksToBounds = clips;
+        if (!States.TryGetValue(view, out var state) && !clips)
+            return;
+
+        state ??= States.GetValue(view, static view => new(view));
+        state._clipsBounds = clips;
+        if (state._shadow is not null)
+            state.Apply();
+        else if (!clips)
+            States.Remove(view);
+    }
+
+    internal static void Set(NSView view, IShadow? shadow)
+    {
+        if (shadow is null)
+        {
+            if (States.TryGetValue(view, out var existing))
+            {
+                existing.Dispose();
+                if (!existing._clipsBounds)
+                    States.Remove(view);
+            }
+            return;
+        }
+
+        view.WantsLayer = true;
+        var state = States.GetValue(view, static view => new(view)
+        {
+            _clipsBounds = view.Layer?.MasksToBounds == true,
+        });
+        state._shadow = shadow;
+        state.Apply();
+    }
+
+    internal static void Clear(NSView view)
+    {
+        if (States.TryGetValue(view, out var state))
+        {
+            States.Remove(view);
+            state.Dispose();
+        }
+    }
+
+    internal static void UpdateClip(NSView view)
+    {
+        if (States.TryGetValue(view, out var state))
+            state.Apply();
+    }
+
+    void Apply()
+    {
+        if (_shadow is not { } shadow || _view.Layer is not { } layer)
+            return;
+
+        var color = (shadow.Paint as SolidPaint)?.Color ?? Colors.Black;
+        using var nativeColor = NSColor.FromSrgb(color.Red, color.Green, color.Blue, color.Alpha * shadow.Opacity);
+        var offset = new CGSize(shadow.Offset.X, _view.IsFlipped ? shadow.Offset.Y : -shadow.Offset.Y);
+        if (!_clipsBounds && layer.Mask is CAShapeLayer { Name: BoundsMaskName })
+            layer.Mask = null;
+
+        if (layer.Mask is null && !_clipsBounds)
+        {
+            RemoveCaster();
+            // AppKit owns the ordinary backing-layer shadow.
+            using var nativeShadow = new NSShadow
+            {
+                ShadowColor = nativeColor,
+                ShadowBlurRadius = shadow.Radius,
+                ShadowOffset = offset,
+            };
+            _view.Shadow = nativeShadow;
+            return;
+        }
+
+        if (_view.Shadow is not null)
+            _view.Shadow = null;
+
+        // Keep AppKit's view hierarchy and clip intact. Only the independent shadow path
+        // lives outside the clipped layer, so it never draws a duplicate fill or intercepts input.
+        if (_caster is null)
+        {
+            _caster = new CALayer { Name = "MauiClippedShadow" };
+            _placementObserver = new(this, _view, placement: true, PlacementKeys);
+        }
+
+        _caster.ShadowColor = nativeColor.CGColor;
+        _caster.ShadowOpacity = 1;
+        _caster.ShadowRadius = shadow.Radius;
+        _caster.ShadowOffset = offset;
+        Attach();
+    }
+
+    void PlacementChanged()
+    {
+        _caster?.RemoveFromSuperLayer();
+        QueueAttach();
+    }
+
+    void QueueAttach()
+    {
+        if (_queued)
+            return;
+
+        _queued = true;
+        // AppKit builds the backing-layer hierarchy after notifying about the new superview/window.
+        NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+        {
+            _queued = false;
+            Attach(queueIfUnattached: false);
+        });
+    }
+
+    void Attach(bool queueIfUnattached = true)
+    {
+        if (_caster is not { } caster || _view.Layer is not { } layer)
+            return;
+
+        if (_view.Superview is null)
+        {
+            StopTrackingLayer();
+            return;
+        }
+
+        if (layer != _backingLayer)
+        {
+            _geometryObserver?.Dispose();
+            _backingLayer = layer;
+            _geometryObserver = new(this, layer, placement: false, GeometryKeys);
+        }
+
+        if (layer.SuperLayer is { } parent)
+        {
+            if (caster.SuperLayer != parent)
+                parent.InsertSublayerBelow(caster, layer);
+        }
+        else if (queueIfUnattached && _view.Superview is not null)
+        {
+            QueueAttach();
+        }
+
+        UpdateGeometry();
+    }
+
+    void UpdateGeometry()
+    {
+        if (_caster is not { } caster || _backingLayer is not { } layer)
+            return;
+
+        CATransaction.Begin();
+        CATransaction.DisableActions = true;
+        try
+        {
+            caster.Bounds = layer.Bounds;
+            caster.Position = layer.Position;
+            caster.AnchorPoint = layer.AnchorPoint;
+            caster.Transform = layer.Transform;
+            caster.ZPosition = layer.ZPosition;
+            caster.Opacity = layer.Opacity;
+            caster.Hidden = layer.Hidden;
+            caster.GeometryFlipped = layer.GeometryFlipped;
+            // AppKit can reset masksToBounds; keep an explicit rectangle mask on the clipped content.
+            if (_clipsBounds && layer.Mask is null)
+                layer.Mask = new CAShapeLayer { Name = BoundsMaskName };
+            using var rectangle = layer.Mask is not CAShapeLayer || layer.Mask.Name == BoundsMaskName
+                ? CGPath.FromRect(layer.Bounds) : null;
+            if (layer.Mask is CAShapeLayer { Name: BoundsMaskName } boundsMask)
+            {
+                boundsMask.Frame = layer.Bounds;
+                boundsMask.Path = rectangle;
+            }
+            caster.ShadowPath = (layer.Mask as CAShapeLayer)?.Path ?? rectangle;
+        }
+        finally
+        {
+            CATransaction.Commit();
+        }
+    }
+
+    void RemoveCaster()
+    {
+        StopTrackingLayer();
+        _placementObserver?.Dispose();
+        _placementObserver = null;
+        _caster?.Dispose();
+        _caster = null;
+    }
+
+    void StopTrackingLayer()
+    {
+        _geometryObserver?.Dispose();
+        _geometryObserver = null;
+        _backingLayer = null;
+        _caster?.RemoveFromSuperLayer();
+    }
+
+    sealed class ShadowObserver : NSObject
+    {
+        readonly WeakReference<MacOSViewShadow> _state;
+        readonly WeakReference<NSObject> _source;
+        readonly bool _placement;
+        readonly NSString[] _keys;
+        bool _observing;
+
+        public ShadowObserver(MacOSViewShadow state, NSObject source, bool placement, string[] keys)
+        {
+            _state = new(state);
+            _source = new(source);
+            _placement = placement;
+            _keys = keys.Select(key => new NSString(key)).ToArray();
+            foreach (var key in _keys)
+                source.AddObserver(this, key, NSKeyValueObservingOptions.New, IntPtr.Zero);
+            _observing = true;
+        }
+
+        public override void ObserveValue(NSString keyPath, NSObject ofObject, NSDictionary change, IntPtr context)
+        {
+            if (!_state.TryGetTarget(out var state))
+                return;
+
+            if (_placement)
+                state.PlacementChanged();
+            else
+                state.UpdateGeometry();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _observing)
+            {
+                _observing = false;
+                foreach (var key in _keys)
+                {
+                    if (_source.TryGetTarget(out var source) && source.Handle != IntPtr.Zero)
+                        source.RemoveObserver(this, key);
+                    key.Dispose();
+                }
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    public void Dispose()
+    {
+        _shadow = null;
+        RemoveCaster();
+        if (_view.Shadow is not null)
+            _view.Shadow = null;
+        if (_view.Layer is { } layer && _clipsBounds)
+        {
+            if (layer.Mask is CAShapeLayer { Name: BoundsMaskName })
+                layer.Mask = null;
+            layer.MasksToBounds = true;
+        }
+    }
+}

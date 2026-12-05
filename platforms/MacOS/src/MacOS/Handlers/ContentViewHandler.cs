@@ -74,12 +74,9 @@ public partial class ContentViewHandler : MacOSViewHandler<IContentView, MacOSCo
     public static void MapClipsToBounds(ContentViewHandler handler, IContentView contentView)
     {
         handler.PlatformView.WantsLayer = true;
-        if (handler.PlatformView.Layer != null)
-        {
-            handler.PlatformView.Layer.MasksToBounds =
-                contentView is Microsoft.Maui.Controls.TemplatedView { IsClippedToBounds: true }
-                || contentView is ILayout { ClipsToBounds: true };
-        }
+        MacOSViewShadow.SetBoundsClip(handler.PlatformView,
+            contentView is Microsoft.Maui.Controls.TemplatedView { IsClippedToBounds: true }
+            || contentView is ILayout { ClipsToBounds: true });
     }
 
     public static void MapBackground(ContentViewHandler handler, IContentView contentView)

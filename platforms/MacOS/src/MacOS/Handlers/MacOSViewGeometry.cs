@@ -10,6 +10,11 @@ internal static class MacOSViewGeometry
 {
     static readonly ConditionalWeakTable<NSView, WeakReference<IViewHandler>> Handlers = new();
 
+    [ThreadStatic]
+    static NSView? _physicalFrameView;
+
+    internal static bool IsPhysicalFrame(NSView view) => _physicalFrameView == view;
+
     internal static void Register(NSView view, IViewHandler handler)
     {
         Handlers.Remove(view);
@@ -38,6 +43,7 @@ internal static class MacOSViewGeometry
     {
         if (view.Superview is { } parent &&
             (virtualView as IElement)?.Parent is IView parentView &&
+            parentView is not (ISwipeView or IScrollView) &&
             parentView is ILayout or IContentView or IBorderView &&
             IsRightToLeft(parentView))
         {
@@ -48,12 +54,23 @@ internal static class MacOSViewGeometry
         return frame;
     }
 
-    // Native layout owners supply logical rectangles, just like MAUI layout does.
+    // Native layout owners supply physical frames, but still need handler overrides and view transforms.
     internal static void SetLayoutFrame(this NSView view, CGRect frame)
     {
         if (view is not MacOSContainerView { ExternalFrameManagement: true } &&
-            Handlers.TryGetValue(view, out var reference) && reference.TryGetTarget(out var handler))
-            handler.PlatformArrange(new Rect(frame.X, frame.Y, frame.Width, frame.Height));
+            TryGetHandler(view, out var handler))
+        {
+            var previous = _physicalFrameView;
+            _physicalFrameView = view;
+            try
+            {
+                handler.PlatformArrange(new Rect(frame.X, frame.Y, frame.Width, frame.Height));
+            }
+            finally
+            {
+                _physicalFrameView = previous;
+            }
+        }
         else
             view.Frame = frame;
     }

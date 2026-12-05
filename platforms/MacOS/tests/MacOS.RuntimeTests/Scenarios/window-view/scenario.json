@@ -1,9 +1,9 @@
 {
   "name": "window-view",
-  "expectedCases": 5,
-  "expectedAssertions": 17,
+  "expectedCases": 8,
+  "expectedAssertions": 29,
   "evidence": ["window.json", "assertions.txt"],
-  "fixedEvidence": ["geometry.json", "paint.png", "rotation.png"],
+  "fixedEvidence": ["geometry.json", "paint.png", "rotation.png", "review-linear-and-clipped.png", "review-radial-and-moved.png", "review-shadow-removed.png"],
   "baseline": {
     "source": "platforms/MacOS/src/MacOS/Handlers/WindowHandler.cs",
     "replace": {
