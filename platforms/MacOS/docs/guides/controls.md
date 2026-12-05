@@ -7,10 +7,15 @@ Platform-specific control behaviors, custom controls, and macOS-specific feature
 The `MauiIcon` build item is automatically converted to a macOS `.icns` file at build time. No manual icon generation is needed.
 
 ```xml
-<MauiIcon Include="..\MyApp\Resources\AppIcon\appicon.png" />
+<MauiIcon Include="..\MyApp\Resources\AppIcon\appicon.svg"
+          ForegroundFile="..\MyApp\Resources\AppIcon\appiconfg.svg"
+          ForegroundScale="0.65"
+          Color="#512BD4" />
 ```
 
-The build targets use `sips` and `iconutil` to generate all required sizes:
+The icon is composed like Resizetizer composes it for the other platforms: `Color` fills the canvas, the `MauiIcon` file is the
+background and `ForegroundFile` is drawn on top, scaled by `ForegroundScale`. A `MauiIcon` without a `ForegroundFile` is the
+whole icon. Resizetizer renders a 1024×1024 master image and `sips` and `iconutil` build all required sizes from it:
 
 | Size | File |
 |------|------|
@@ -21,6 +26,8 @@ The build targets use `sips` and `iconutil` to generate all required sizes:
 | 256×256 | `icon_128x128@2x.png`, `icon_256x256.png` |
 | 512×512 | `icon_256x256@2x.png`, `icon_512x512.png` |
 | 1024×1024 | `icon_512x512@2x.png` |
+
+The artwork fills the canvas as rendered and is not masked, so draw the shape and margins you want into the icon files.
 
 The `CFBundleIconFile` entry is automatically injected into `Info.plist`.
 

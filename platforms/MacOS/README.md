@@ -68,6 +68,20 @@ The `native-runtime` CI matrix uploads screenshots, navigation state and all 59
 assertions as `appkit-runtime-shell-sections-default`. See the
 [shared runner](tests/MacOS.RuntimeTests/README.md) for local macOS usage.
 
+## Control sizing and resources
+
+- `Switch`, `Stepper` and `CheckBox` keep their native intrinsic width at the leading edge of the space they fill, like
+  their UIKit counterparts, unless a `WidthRequest` or another `HorizontalOptions` says otherwise.
+- `SwipeView` measures and arranges its content. `DatePicker` and `TimePicker` measure the native picker's cell, so the
+  control grows when `Format` or the value changes the elements it shows.
+- `WebView` and `BlazorWebView` size by `WidthRequest`/`HeightRequest` and the minimum and maximum requests; without a
+  request they take the space offered (400 points when unconstrained).
+- A relative `WebView.Source` loads from the app package (the bundle's `Resources`, where `MauiAsset` files go), and an
+  `HtmlWebViewSource` without a `BaseUrl` resolves relative links there; a relative `BaseUrl` is resolved in the package.
+- `OrientationSensor` is registered as an unsupported sensor (`IsSupported` is `false`, `Start` throws
+  `FeatureNotSupportedException`) like the other motion sensors.
+- `MauiIcon` honors `Color`, `ForegroundFile` and `ForegroundScale` when it builds `AppIcon.icns`.
+
 ## Prerequisites
 
 - .NET SDK `11.0.100`
