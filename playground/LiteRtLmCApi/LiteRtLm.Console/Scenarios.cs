@@ -16,7 +16,7 @@ public static class Scenarios
 		var info = LiteRtLmModelInfo.Read(chatModel);
 		output.WriteLine($"C API {LiteRtLmModelInfo.ApiVersion}; model: {Path.GetFileName(chatModel)} {info}");
 
-		using var client = new LiteRtLmChatClient(chatModel, new() { Backend = backend, MaxContextTokens = 4096 });
+		using var client = new LiteRtLmChatClient(chatModel, backend, maxContextTokens: 4096);
 		var load = Stopwatch.StartNew();
 		await client.LoadModelAsync();
 		output.WriteLine($"load: {client.LoadTime?.TotalSeconds:F1}s (wall {load.Elapsed.TotalSeconds:F1}s) on {client.ActiveBackend}");
@@ -136,7 +136,7 @@ public static class Scenarios
 
 		if (Run("embed") && embedModel is not null)
 		{
-			using var generator = new LiteRtLmEmbeddingGenerator(embedModel, new() { Backend = backend });
+			using var generator = new LiteRtLmEmbeddingGenerator(embedModel, backend);
 			await generator.LoadModelAsync();
 			output.WriteLine($"embed: load {generator.LoadTime?.TotalSeconds:F1}s on {generator.ActiveBackend}, {generator.Dimensions} dims");
 			string[] texts = ["Mount Fuji is the tallest mountain in Japan.", "The tallest peak in Japan is Fuji.", "Pasta is cooked in boiling water.", "How do I boil spaghetti?"];

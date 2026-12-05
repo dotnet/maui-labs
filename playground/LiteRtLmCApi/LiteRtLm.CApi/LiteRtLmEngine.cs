@@ -127,7 +127,7 @@ internal sealed class LiteRtLmEngine : IDisposable
 			if (stream.Error is { } error)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
-				throw new LiteRtLmException($"LiteRT-LM generation failed: {error}", (int)Status.Unknown);
+				throw LiteRtLmException.Create($"LiteRT-LM generation failed: {error}", Status.Unknown);
 			}
 			cancellationToken.ThrowIfCancellationRequested();
 			ReadBenchmark(conversation, result);

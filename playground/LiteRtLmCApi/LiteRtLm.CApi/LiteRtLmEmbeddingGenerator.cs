@@ -3,42 +3,39 @@ using Microsoft.Extensions.AI;
 
 namespace LiteRtLm.CApi;
 
-/// <summary>Options for <see cref="LiteRtLmEmbeddingGenerator"/>.</summary>
-public sealed class LiteRtLmEmbeddingGeneratorOptions
-{
-	public LiteRtLmBackend Backend { get; set; }
-	public string? CacheDirectory { get; set; }
-	public int? MaxInputTokens { get; set; }
-	public bool? Normalize { get; set; }
-	public string? ModelId { get; set; }
-}
-
 /// <summary>An <see cref="IEmbeddingGenerator{TInput, TEmbedding}"/> over a LiteRT-LM embedding model through the C API.</summary>
 public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
 {
-	private readonly LiteRtLmEmbeddingGeneratorOptions _options;
+	private readonly LiteRtLmBackend _backend;
 	private readonly SemaphoreSlim _gate = new(1, 1);
-	private readonly EmbeddingGeneratorMetadata _metadata;
 	private nint _engine;
 	private bool _disposed;
 
-	public LiteRtLmEmbeddingGenerator(string modelPath, LiteRtLmEmbeddingGeneratorOptions? options = null)
+	/// <summary>Creates a generator for a <c>.litertlm</c> embedding model. Nothing loads until the first request or <see cref="LoadModelAsync"/>.</summary>
+	/// <param name="modelPath">The absolute path of the model file; it may be created after the generator.</param>
+	/// <param name="backend">The hardware to run on; <see cref="LiteRtLmBackend.Default"/> uses the model's declared default.</param>
+	public LiteRtLmEmbeddingGenerator(string modelPath, LiteRtLmBackend backend = LiteRtLmBackend.Default)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(modelPath);
 		if (!Path.IsPathFullyQualified(modelPath))
 			throw new ArgumentException("The LiteRT-LM model path must be absolute.", nameof(modelPath));
+		if (!Enum.IsDefined(backend))
+			throw new ArgumentOutOfRangeException(nameof(backend), backend, "Unknown LiteRT-LM backend.");
 		ModelPath = modelPath;
-		_options = options ?? new();
-		ModelId = string.IsNullOrWhiteSpace(_options.ModelId) ? Path.GetFileNameWithoutExtension(modelPath) : _options.ModelId;
-		_metadata = new EmbeddingGeneratorMetadata("litert-lm", defaultModelId: ModelId);
+		_backend = backend;
+		ModelId = Path.GetFileNameWithoutExtension(modelPath);
 	}
 
-	public string ModelPath { get; }
-	public string ModelId { get; }
-	public LiteRtLmBackend? ActiveBackend { get; private set; }
-	public int? Dimensions { get; private set; }
-	public TimeSpan? LoadTime { get; private set; }
+	internal string ModelPath { get; }
+	internal string ModelId { get; }
 
+	/// <summary>The backend the loaded model runs on, or <see langword="null"/> before it loads.</summary>
+	public LiteRtLmBackend? ActiveBackend { get; private set; }
+
+	internal int? Dimensions { get; private set; }
+	internal TimeSpan? LoadTime { get; private set; }
+
+	/// <summary>Loads the model now rather than on the first request.</summary>
 	public async Task LoadModelAsync(CancellationToken cancellationToken = default)
 	{
 		await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -63,8 +60,8 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 		var info = LiteRtLmModelInfo.Read(ModelPath);
 		if (!info.IsEmbeddingModel)
 			throw new InvalidOperationException($"'{Path.GetFileName(ModelPath)}' is not a LiteRT-LM embedding model.");
-		var backend = info.Resolve(_options.Backend);
-		var cache = _options.CacheDirectory ?? Path.Combine(Path.GetTempPath(), "litertlm");
+		var backend = info.Resolve(_backend);
+		var cache = Path.Combine(Path.GetTempPath(), "litertlm");
 		Directory.CreateDirectory(cache);
 
 		var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -73,8 +70,6 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 		try
 		{
 			LiteRtLmNative.Check(LiteRtLmNative.EmbeddingEngineSettingsSetCacheDir(settings, cache), "litert_lm_embedding_engine_settings_set_cache_dir");
-			if (_options.MaxInputTokens is { } max)
-				LiteRtLmNative.Check(LiteRtLmNative.EmbeddingEngineSettingsSetMaxInputLength(settings, max), "litert_lm_embedding_engine_settings_set_max_input_length");
 			LiteRtLmNative.Check(LiteRtLmNative.EmbeddingEngineCreate(settings, out _engine), "litert_lm_embedding_engine_create");
 		}
 		finally
@@ -131,8 +126,6 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 					LiteRtLmNative.Check(LiteRtLmNative.InputDataCreate(InputDataType.Text, data, (nuint)bytes.Length, out inputs[i]), "litert_lm_input_data_create");
 			}
 			LiteRtLmNative.Check(LiteRtLmNative.EmbeddingOptionsCreate(out options), "litert_lm_embedding_options_create");
-			if (_options.Normalize is { } normalize)
-				LiteRtLmNative.Check(LiteRtLmNative.EmbeddingOptionsSetNormalize(options, normalize), "litert_lm_embedding_options_set_normalize");
 			if (dimensions is { } size)
 				LiteRtLmNative.Check(LiteRtLmNative.EmbeddingOptionsSetOutputSize(options, size), "litert_lm_embedding_options_set_output_size");
 
@@ -181,7 +174,10 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 			return null;
 		if (serviceType.IsInstanceOfType(this))
 			return this;
-		return serviceType == typeof(EmbeddingGeneratorMetadata) ? _metadata : null;
+		// Dimensions are known once the model has loaded.
+		return serviceType == typeof(EmbeddingGeneratorMetadata)
+			? new EmbeddingGeneratorMetadata("litert-lm", defaultModelId: ModelId, defaultModelDimensions: Dimensions)
+			: null;
 	}
 
 	public void Dispose()

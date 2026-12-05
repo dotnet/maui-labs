@@ -3,18 +3,26 @@ using LiteRtLm.CApi.Interop;
 namespace LiteRtLm.CApi;
 
 /// <summary>The hardware a LiteRT-LM engine runs on.</summary>
+/// <remarks>
+/// There is no fallback: if the chosen backend can't load the model, loading fails with the native error.
+/// For chat, the GPU is usually much faster on real hardware, mostly for long prompts. On a Pixel 10, a 1,000-token
+/// prompt reached its first token in 2.8 s on the GPU against 13.8 s on the CPU. On an Apple M3 Pro it took 0.35 s
+/// against 3.5 s, and replies decoded at 172 against 65 tokens per second. The GPU loads models more slowly, and
+/// the first GPU load compiles programs. Embeddings were faster on the Pixel's CPU. Android emulators have no
+/// working GPU backend.
+/// </remarks>
 public enum LiteRtLmBackend
 {
-	/// <summary>The first backend the model file declares (its default).</summary>
+	/// <summary>The backend the model file declares first (its default; the CPU for every model tested).</summary>
 	Default = 0,
-	/// <summary>The GPU.</summary>
+	/// <summary>The GPU: OpenCL on Android, WebGPU over Metal on macOS, D3D12 on Windows, Vulkan on Linux.</summary>
 	Gpu = 1,
 	/// <summary>The CPU.</summary>
 	Cpu = 2,
 }
 
 /// <summary>What a <c>.litertlm</c> file's metadata declares, read without loading its weights.</summary>
-public sealed record LiteRtLmModelInfo(
+internal sealed record LiteRtLmModelInfo(
 	bool IsLanguageModel,
 	bool IsEmbeddingModel,
 	bool ToolCalling,

@@ -24,7 +24,7 @@ internal static class CApiTestModels
 /// <summary>Shares one loaded client across the run; Dispose only marks the wrapper disposed.</summary>
 public sealed class CApiTestChatClient : IChatClient
 {
-	private static readonly Lazy<LiteRtLmChatClient> Shared = new(() => new LiteRtLmChatClient(CApiTestModels.ChatModelPath, new() { Backend = CApiTestModels.Backend }));
+	private static readonly Lazy<LiteRtLmChatClient> Shared = new(() => new LiteRtLmChatClient(CApiTestModels.ChatModelPath, CApiTestModels.Backend));
 	private int _disposed;
 
 	internal static LiteRtLmChatClient Inner => Shared.Value;
@@ -54,7 +54,7 @@ public sealed class CApiTestChatClient : IChatClient
 
 public sealed class CApiTestEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
 {
-	private static readonly Lazy<LiteRtLmEmbeddingGenerator> Shared = new(() => new LiteRtLmEmbeddingGenerator(CApiTestModels.EmbeddingModelPath, new() { Backend = CApiTestModels.Backend }));
+	private static readonly Lazy<LiteRtLmEmbeddingGenerator> Shared = new(() => new LiteRtLmEmbeddingGenerator(CApiTestModels.EmbeddingModelPath, CApiTestModels.Backend));
 	private int _disposed;
 
 	public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(IEnumerable<string> values, EmbeddingGenerationOptions? options = null, CancellationToken cancellationToken = default)

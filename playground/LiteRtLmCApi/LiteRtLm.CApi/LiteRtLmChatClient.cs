@@ -6,15 +6,6 @@ using Microsoft.Extensions.AI;
 
 namespace LiteRtLm.CApi;
 
-/// <summary>Options for <see cref="LiteRtLmChatClient"/>.</summary>
-public sealed class LiteRtLmChatClientOptions
-{
-	public LiteRtLmBackend Backend { get; set; }
-	public string? CacheDirectory { get; set; }
-	public int? MaxContextTokens { get; set; }
-	public string? ModelId { get; set; }
-}
-
 /// <summary>
 /// An <see cref="IChatClient"/> over a <c>.litertlm</c> model through the LiteRT-LM C API. Same request rules as
 /// the Kotlin-bridge client in Microsoft.Maui.Essentials.AI.LiteRtLm: stateless (each request builds a fresh
@@ -28,40 +19,50 @@ public sealed class LiteRtLmChatClient : IChatClient
 	private const float DefaultTopP = 0.95f;
 	private const float DefaultTemperature = 0.8f;
 
-	private readonly LiteRtLmChatClientOptions _options;
+	private readonly LiteRtLmBackend _backend;
 	private readonly ChatClientMetadata _metadata;
 	private readonly SemaphoreSlim _loadGate = new(1, 1);
 	private readonly CancellationTokenSource _disposed = new();
 	private LiteRtLmEngine? _engine;
 
-	public LiteRtLmChatClient(string modelPath, LiteRtLmChatClientOptions? options = null)
+	/// <summary>Creates a client for a <c>.litertlm</c> model file. Nothing loads until the first request or <see cref="LoadModelAsync"/>.</summary>
+	/// <param name="modelPath">The absolute path of the model file; it may be created after the client.</param>
+	/// <param name="backend">The hardware to run on; <see cref="LiteRtLmBackend.Default"/> uses the model's declared default.</param>
+	/// <param name="maxContextTokens">
+	/// The context window: prompt, history, and reply together, which sizes the KV-cache memory. It is not a reply limit
+	/// (use <see cref="ChatOptions.MaxOutputTokens"/>). <see langword="null"/> uses the model's default.
+	/// </param>
+	public LiteRtLmChatClient(string modelPath, LiteRtLmBackend backend = LiteRtLmBackend.Default, int? maxContextTokens = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(modelPath);
 		if (!Path.IsPathFullyQualified(modelPath))
 			throw new ArgumentException("The LiteRT-LM model path must be absolute.", nameof(modelPath));
-		if (options?.MaxContextTokens is <= 0)
-			throw new ArgumentOutOfRangeException(nameof(options), "MaxContextTokens must be positive.");
-		if (options is not null && !Enum.IsDefined(options.Backend))
-			throw new ArgumentOutOfRangeException(nameof(options), options.Backend, "Unknown LiteRT-LM backend.");
+		if (!Enum.IsDefined(backend))
+			throw new ArgumentOutOfRangeException(nameof(backend), backend, "Unknown LiteRT-LM backend.");
+		if (maxContextTokens is <= 0)
+			throw new ArgumentOutOfRangeException(nameof(maxContextTokens), "The context window must be positive.");
 
 		ModelPath = modelPath;
-		_options = options ?? new();
-		ModelId = string.IsNullOrWhiteSpace(_options.ModelId) ? Path.GetFileNameWithoutExtension(modelPath) : _options.ModelId;
+		_backend = backend;
+		MaxContextTokens = maxContextTokens;
+		ModelId = Path.GetFileNameWithoutExtension(modelPath);
 		_metadata = new ChatClientMetadata("litert-lm", defaultModelId: ModelId);
 	}
 
-	public string ModelPath { get; }
-	public string ModelId { get; }
+	internal string ModelPath { get; }
+	internal string ModelId { get; }
+
+	internal int? MaxContextTokens { get; }
 
 	/// <summary>The backend the loaded model runs on, or <see langword="null"/> before it loads.</summary>
 	public LiteRtLmBackend? ActiveBackend => Volatile.Read(ref _engine)?.Backend;
 
-	/// <summary>How long the native engine took to load, or <see langword="null"/> before it loads.</summary>
-	public TimeSpan? LoadTime => Volatile.Read(ref _engine)?.LoadTime;
+	internal TimeSpan? LoadTime => Volatile.Read(ref _engine)?.LoadTime;
 
 	/// <summary>Native measurements of the last turn: time to first token and prefill/decode rates.</summary>
-	public (double? TimeToFirstTokenSeconds, double? PrefillTokensPerSecond, double? DecodeTokensPerSecond, long? PrefillTokens, long? DecodeTokens) LastTurnStats { get; private set; }
+	internal (double? TimeToFirstTokenSeconds, double? PrefillTokensPerSecond, double? DecodeTokensPerSecond, long? PrefillTokens, long? DecodeTokens) LastTurnStats { get; private set; }
 
+	/// <summary>Loads the model now rather than on the first request.</summary>
 	public async Task LoadModelAsync(CancellationToken cancellationToken = default) =>
 		await GetEngineAsync(cancellationToken).ConfigureAwait(false);
 
@@ -75,9 +76,9 @@ public sealed class LiteRtLmChatClient : IChatClient
 			ObjectDisposedException.ThrowIf(_disposed.IsCancellationRequested, this);
 			if (_engine is not null)
 				return _engine;
-			var cache = _options.CacheDirectory ?? Path.Combine(Path.GetTempPath(), "litertlm");
+			var cache = Path.Combine(Path.GetTempPath(), "litertlm");
 			// Loading blocks in native code; a load in progress completes so later requests can use it.
-			var loaded = await Task.Run(() => LiteRtLmEngine.Create(ModelPath, _options.Backend, cache, _options.MaxContextTokens), CancellationToken.None)
+			var loaded = await Task.Run(() => LiteRtLmEngine.Create(ModelPath, _backend, cache, MaxContextTokens), CancellationToken.None)
 				.WaitAsync(cancellationToken).ConfigureAwait(false);
 			Volatile.Write(ref _engine, loaded);
 			return loaded;

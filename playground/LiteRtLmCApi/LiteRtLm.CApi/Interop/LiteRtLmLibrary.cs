@@ -25,18 +25,21 @@ internal static class LiteRtLmLibrary
 	}
 }
 
-/// <summary>A failed LiteRT-LM C API call, with the library's status code and message.</summary>
-public sealed class LiteRtLmException : InvalidOperationException
+/// <summary>Creates standard exceptions for failed C API calls; the native status is in <c>Data["LiteRtLmStatusCode"]</c>.</summary>
+internal static class LiteRtLmException
 {
-	internal LiteRtLmException(string message, int status) : base(message) => StatusCode = status;
-
-	/// <summary>The <c>LiteRtLmStatusCode</c> the call returned.</summary>
-	public int StatusCode { get; }
-
 	internal static unsafe Exception FromLastError(Status status, string function)
 	{
 		var message = LiteRtLmNative.ReadString(LiteRtLmNative.GetLastErrorMessage());
-		var text = $"LiteRT-LM {function} failed ({status}){(string.IsNullOrEmpty(message) ? "." : $": {message}")}";
-		return status == Status.Cancelled ? new OperationCanceledException(text) : new LiteRtLmException(text, (int)status);
+		return Create($"LiteRT-LM {function} failed ({status}){(string.IsNullOrEmpty(message) ? "." : $": {message}")}", status);
+	}
+
+	internal static Exception Create(string message, Status status, Exception? inner = null)
+	{
+		Exception exception = status == Status.Cancelled
+			? new OperationCanceledException(message, inner)
+			: new InvalidOperationException(message, inner);
+		exception.Data["LiteRtLmStatusCode"] = (int)status;
+		return exception;
 	}
 }

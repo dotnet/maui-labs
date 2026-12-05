@@ -10,13 +10,23 @@
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <LiteRtLmCApiDir Condition="'$(LiteRtLmCApiDir)' == ''">$(HOME)/litert-spike/capi/lib</LiteRtLmCApiDir>
-    <!-- The OpenCL/OpenGL GPU accelerator plugin from com.google.ai.edge.litert:litert-gpu, dlopen'ed by name. -->
+    <!-- Optional: the litert-gpu ClGl accelerator plugin. Not needed: liblitert-lm.so statically links an OpenCL accelerator. -->
     <LiteRtLmGpuDir Condition="'$(LiteRtLmGpuDir)' == ''">$(HOME)/litert-spike/gpu/gpu/jni</LiteRtLmGpuDir>
-    <IncludeLiteRtGpuAccelerator Condition="'$(IncludeLiteRtGpuAccelerator)' == ''">true</IncludeLiteRtGpuAccelerator>
+    <IncludeLiteRtGpuAccelerator Condition="'$(IncludeLiteRtGpuAccelerator)' == ''">false</IncludeLiteRtGpuAccelerator>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\LiteRtLm.CApi\LiteRtLm.CApi.csproj" />
     <Compile Include="..\LiteRtLm.Console\Scenarios.cs" Link="Scenarios.cs" />
+  </ItemGroup>
+  <!-- -p:UseSpikePackage=true consumes the packed library, so the natives come from runtimes/<rid>/native. -->
+  <PropertyGroup Condition="'$(UseSpikePackage)' == 'true'">
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <RestoreAdditionalProjectSources>$(HOME)/litert-spike/feed</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseSpikePackage)' == 'true'">
+    <PackageReference Include="LiteRtLm.CApi.Spike" Version="0.1.0-dev" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseSpikePackage)' != 'true'">
+    <ProjectReference Include="..\LiteRtLm.CApi\LiteRtLm.CApi.csproj" />
     <AndroidNativeLibrary Include="$(LiteRtLmCApiDir)/android_arm64/liblitert-lm.so" Abi="arm64-v8a" />
     <AndroidNativeLibrary Include="$(LiteRtLmCApiDir)/android_x86_64/liblitert-lm.so" Abi="x86_64" />
   </ItemGroup>
