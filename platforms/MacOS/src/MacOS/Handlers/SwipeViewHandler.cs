@@ -41,9 +41,29 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 		return _container;
 	}
 
+	protected override void ConnectHandler(NSView platformView)
+	{
+		base.ConnectHandler(platformView);
+		if (_container != null)
+			_container.CrossPlatformMeasure = VirtualViewCrossPlatformMeasure;
+	}
+
+	protected override void DisconnectHandler(NSView platformView)
+	{
+		if (_container != null)
+			_container.CrossPlatformMeasure = null;
+		base.DisconnectHandler(platformView);
+	}
+
+	// Only the measure pass is wired to the container: its Layout() would otherwise arrange the content at the
+	// origin and undo the pan offset while a swipe is open.
+	Size VirtualViewCrossPlatformMeasure(double widthConstraint, double heightConstraint) =>
+		VirtualView?.CrossPlatformMeasure(widthConstraint, heightConstraint) ?? Size.Zero;
+
 	public override void PlatformArrange(Rect rect)
 	{
 		base.PlatformArrange(rect);
+		VirtualView?.CrossPlatformArrange(new Rect(0, 0, rect.Width, rect.Height));
 		if (_contentView != null)
 			_contentView.SetLayoutFrame(new CGRect(_panOffset, 0, rect.Width, rect.Height));
 	}
