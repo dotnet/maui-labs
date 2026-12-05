@@ -95,9 +95,9 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 			throw new ArgumentException("LiteRT-LM cannot embed empty input.", nameof(values));
 		if (options?.Dimensions is <= 0)
 			throw new ArgumentOutOfRangeException(nameof(options), "Dimensions must be positive.");
-		cancellationToken.ThrowIfCancellationRequested();
 		if (texts.Length == 0)
-			return [];
+			throw new ArgumentException("At least one input is required.", nameof(values));
+		cancellationToken.ThrowIfCancellationRequested();
 
 		await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try

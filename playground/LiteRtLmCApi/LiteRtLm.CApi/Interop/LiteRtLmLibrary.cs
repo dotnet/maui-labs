@@ -1,9 +1,6 @@
-using System.Reflection;
-using System.Runtime.InteropServices;
-
 namespace LiteRtLm.CApi.Interop;
 
-/// <summary>Loads the native library once and checks that its C API version matches these declarations.</summary>
+/// <summary>Checks once, on first use, that the loaded library's C API version matches these declarations.</summary>
 internal static class LiteRtLmLibrary
 {
 	private static readonly Lazy<Version> s_version = new(LoadAndCheck);
@@ -12,24 +9,6 @@ internal static class LiteRtLmLibrary
 	internal static Version ApiVersion => s_version.Value;
 
 	internal static void EnsureLoaded() => _ = s_version.Value;
-
-	static LiteRtLmLibrary()
-	{
-		// LITERTLM_LIBRARY overrides the library path (spike convenience). The Apple xcframeworks ship the
-		// library under other names: CLiteRTLM.framework on iOS and libCLiteRTLM_mac.dylib on macOS.
-		NativeLibrary.SetDllImportResolver(typeof(LiteRtLmLibrary).Assembly, Resolve);
-	}
-
-	private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
-	{
-		if (name != LiteRtLmNative.Library)
-			return 0;
-		if (Environment.GetEnvironmentVariable("LITERTLM_LIBRARY") is { Length: > 0 } path)
-			return NativeLibrary.Load(path);
-		if (OperatingSystem.IsIOS() || OperatingSystem.IsTvOS() || OperatingSystem.IsMacCatalyst())
-			return NativeLibrary.TryLoad("@rpath/CLiteRTLM.framework/CLiteRTLM", out var handle) ? handle : 0;
-		return 0;
-	}
 
 	private static unsafe Version LoadAndCheck()
 	{

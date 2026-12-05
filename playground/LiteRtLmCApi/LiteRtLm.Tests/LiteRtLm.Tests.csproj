@@ -4,12 +4,14 @@
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <IsTestProject>true</IsTestProject>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NoWarn>$(NoWarn);MEAI001;CA1416</NoWarn>
     <LiteRtLmNativeDir Condition="'$(LiteRtLmNativeDir)' == ''">$(HOME)/litert-spike/capi/lib/macos_arm64</LiteRtLmNativeDir>
     <SharedTests>..\..\..\tests\AI\Microsoft.Maui.Essentials.AI.DeviceTests\</SharedTests>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\LiteRtLm.CApi\LiteRtLm.CApi.csproj" />
+    <!-- The library sources compile straight into the test assembly (no package or project reference). -->
+    <Compile Include="..\LiteRtLm.CApi\**\*.cs" Exclude="..\LiteRtLm.CApi\obj\**;..\LiteRtLm.CApi\bin\**" Link="Library\%(RecursiveDir)%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Extensions.AI" />
     <PackageReference Include="xunit" />
     <Compile Include="$(SharedTests)TestTraits.cs" Link="Shared\TestTraits.cs" />

@@ -7,9 +7,14 @@ namespace LiteRtLm.CApi.Interop;
 // opaque pointer; every C bool is one byte; every C enum is a 32-bit int.
 internal static unsafe partial class LiteRtLmNative
 {
-	// liblitert-lm.so (Android, Linux), liblitert-lm.dylib (macOS), litert-lm.dll (Windows).
-	// The Apple xcframeworks use other names, mapped by LiteRtLmLibrary's resolver.
+	// The runtime resolves the name from the app's native libraries (runtimes/<rid>/native in the package):
+	// liblitert-lm.so (Android, Linux), liblitert-lm.dylib (macOS), litert-lm.dll (Windows). iOS links the
+	// dynamic CLiteRTLM.framework from Google's xcframework, which is loaded by its install name.
+#if IOS
+	internal const string Library = "@rpath/CLiteRTLM.framework/CLiteRTLM";
+#else
 	internal const string Library = "litert-lm";
+#endif
 
 	internal const int ExpectedMajor = 1;
 	internal const int ExpectedMinor = 1;

@@ -159,8 +159,8 @@ public sealed class LiteRtLmChatClient : IChatClient
 			var engine = await GetEngineAsync(linked.Token).ConfigureAwait(false);
 			if (request.Thinking && !engine.Info.Thinking)
 				throw new NotSupportedException("The LiteRT-LM model does not support thinking output.");
-			if (request.HasImages && !engine.Info.Vision)
-				throw new NotSupportedException("The LiteRT-LM model does not accept image input.");
+			if (request.ImageMediaType is { } mediaType && !engine.Info.Vision)
+				throw new NotSupportedException($"The LiteRT-LM model does not accept image input ({mediaType} DataContent).");
 
 			LiteRtLmTurnResult result;
 			if (request.Schema is not null && request.Tools is not null)
@@ -273,7 +273,7 @@ public sealed class LiteRtLmChatClient : IChatClient
 		return calls;
 	}
 
-	private sealed record Request(string? SystemJson, string? HistoryJson, string MessageJson, string? Tools, string? ToolChoice, string? Schema, bool Thinking, bool HasImages);
+	private sealed record Request(string? SystemJson, string? HistoryJson, string MessageJson, string? Tools, string? ToolChoice, string? Schema, bool Thinking, string? ImageMediaType);
 
 	private static Request Validate(List<ChatMessage> messages, ChatOptions? options)
 	{
@@ -292,104 +292,94 @@ public sealed class LiteRtLmChatClient : IChatClient
 			instructions.Add(options.Instructions);
 		var turns = new List<JsonObject>();
 		var callNames = new Dictionary<string, string>(StringComparer.Ordinal);
-		var hasImages = false;
+		string? imageMediaType = null;
 
 		foreach (var message in messages)
 		{
 			ArgumentNullException.ThrowIfNull(message);
-			if (message.Role == ChatRole.System)
+			var role = message.Role;
+			if (role != ChatRole.System && role != ChatRole.User && role != ChatRole.Assistant && role != ChatRole.Tool)
+				continue;
+
+			var content = new JsonArray();
+			var calls = new JsonArray();
+			var system = new System.Text.StringBuilder();
+			foreach (var part in message.Contents)
 			{
-				var text = string.Concat(message.Contents.Select(c => c is TextContent t ? t.Text
-					: throw new NotSupportedException($"{Name} system instructions support text only.")));
-				if (!string.IsNullOrWhiteSpace(text))
-					instructions.Add(text);
-			}
-			else if (message.Role == ChatRole.User)
-			{
-				var content = new JsonArray();
-				foreach (var part in message.Contents)
+				ArgumentNullException.ThrowIfNull(part);
+				switch (part)
 				{
-					switch (part)
-					{
-						case TextContent text:
-							content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = text.Text ?? "" });
-							break;
-						case DataContent data:
-							if (!data.HasTopLevelMediaType("image"))
-								throw new NotSupportedException($"{Name} does not support DataContent media type '{data.MediaType}'.");
-							if (data.Data.IsEmpty)
-								throw new ArgumentException("Image DataContent requires a nonempty payload.", nameof(messages));
-							content.Add((JsonNode)new JsonObject { ["type"] = "image", ["blob"] = Convert.ToBase64String(data.Data.Span) });
-							hasImages = true;
-							break;
-						default:
-							throw Unsupported(part, message.Role);
-					}
-				}
-				if (content.Count == 0)
-					content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = "" });
-				turns.Add(new JsonObject { ["role"] = "user", ["content"] = content });
-			}
-			else if (message.Role == ChatRole.Assistant)
-			{
-				var content = new JsonArray();
-				var calls = new JsonArray();
-				foreach (var part in message.Contents)
-				{
-					switch (part)
-					{
-						case TextContent text:
-							content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = text.Text ?? "" });
-							break;
-						case FunctionCallContent call:
-							if (string.IsNullOrWhiteSpace(call.CallId) || string.IsNullOrWhiteSpace(call.Name))
-								throw new ArgumentException("FunctionCallContent requires a nonempty CallId and Name.", nameof(messages));
-							if (!callNames.TryAdd(call.CallId, call.Name))
-								throw new ArgumentException($"Duplicate function call ID '{call.CallId}' in history.", nameof(messages));
-							calls.Add((JsonNode)new JsonObject
+					case TextContent text when role == ChatRole.Tool:
+						throw new NotSupportedException($"{Name} Tool history requires FunctionResultContent, not TextContent.");
+					case TextContent text when role == ChatRole.System:
+						system.Append(text.Text);
+						break;
+					case TextContent text:
+						content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = text.Text ?? "" });
+						break;
+					case DataContent data:
+						if (role != ChatRole.User)
+							throw new NotSupportedException($"{Name} does not support DataContent media type '{data.MediaType}' in '{role}' history; in-memory images are supported only in User messages.");
+						if (!data.HasTopLevelMediaType("image"))
+							throw new NotSupportedException($"{Name} does not support DataContent media type '{data.MediaType}'.");
+						if (data.Data.IsEmpty)
+							throw new ArgumentException("Image DataContent requires a nonempty payload and a valid media type.", nameof(messages));
+						content.Add((JsonNode)new JsonObject { ["type"] = "image", ["blob"] = Convert.ToBase64String(data.Data.Span) });
+						imageMediaType ??= data.MediaType;
+						break;
+					case UriContent uri:
+						throw new NotSupportedException($"{Name} does not support UriContent media type '{uri.MediaType}'; supply in-memory images.");
+					case HostedFileContent:
+						throw new NotSupportedException($"{Name} does not support HostedFileContent; images must be supplied as in-memory DataContent.");
+					case FunctionCallContent call:
+						if (role != ChatRole.Assistant)
+							throw new NotSupportedException($"{Name} FunctionCallContent is supported only in Assistant history.");
+						if (string.IsNullOrWhiteSpace(call.CallId) || string.IsNullOrWhiteSpace(call.Name))
+							throw new ArgumentException("FunctionCallContent requires a nonempty CallId and Name.", nameof(messages));
+						if (!callNames.TryAdd(call.CallId, call.Name))
+							throw new ArgumentException($"Duplicate function call ID '{call.CallId}' in history.", nameof(messages));
+						calls.Add((JsonNode)new JsonObject
+						{
+							["type"] = "function",
+							["function"] = new JsonObject
 							{
-								["type"] = "function",
-								["function"] = new JsonObject
-								{
-									["name"] = call.Name,
-									["arguments"] = ToNode(call.Arguments ?? new Dictionary<string, object?>()),
-								},
-							});
-							break;
-						case TextReasoningContent:
-							// The model's own reasoning has no native input part; replayed history drops it.
-							break;
-						default:
-							throw Unsupported(part, message.Role);
-					}
+								["name"] = call.Name,
+								["arguments"] = ToNode(call.Arguments ?? new Dictionary<string, object?>()),
+							},
+						});
+						break;
+					case FunctionResultContent result:
+						if (role != ChatRole.Tool)
+							throw new NotSupportedException($"{Name} FunctionResultContent is supported only in Tool history.");
+						if (string.IsNullOrWhiteSpace(result.CallId))
+							throw new ArgumentException("FunctionResultContent requires a nonempty CallId.", nameof(messages));
+						if (!callNames.TryGetValue(result.CallId, out var name))
+							throw new ArgumentException($"Tool result '{result.CallId}' has no matching function call in history.", nameof(messages));
+						content.Add((JsonNode)new JsonObject { ["type"] = "tool_response", ["name"] = name, ["response"] = ToNode(result.Result) });
+						break;
+					// The model's own reasoning has no native input part; replayed Assistant history drops it.
+					case TextReasoningContent when role == ChatRole.Assistant:
+						break;
+					default:
+						// Standard MEAI content the runtime can't represent is an error; custom content is omitted.
+						if (part.GetType().Assembly == typeof(AIContent).Assembly)
+							throw new NotSupportedException($"Content type '{part.GetType().Name}' is not supported by {Name}.");
+						break;
 				}
-				if (content.Count == 0 && calls.Count == 0)
-					content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = "" });
-				var turn = new JsonObject { ["role"] = "assistant", ["content"] = content };
-				if (calls.Count > 0)
-					turn["tool_calls"] = calls;
-				turns.Add(turn);
 			}
-			else if (message.Role == ChatRole.Tool)
+
+			if (role == ChatRole.System)
 			{
-				var content = new JsonArray();
-				foreach (var part in message.Contents)
-				{
-					if (part is not FunctionResultContent result)
-						throw new NotSupportedException($"{Name} Tool history requires FunctionResultContent, not {part.GetType().Name}.");
-					if (string.IsNullOrWhiteSpace(result.CallId))
-						throw new ArgumentException("FunctionResultContent requires a nonempty CallId.", nameof(messages));
-					if (!callNames.TryGetValue(result.CallId, out var name))
-						throw new ArgumentException($"Tool result '{result.CallId}' has no matching function call in history.", nameof(messages));
-					content.Add((JsonNode)new JsonObject
-					{
-						["type"] = "tool_response",
-						["name"] = name,
-						["response"] = ToNode(result.Result),
-					});
-				}
-				turns.Add(new JsonObject { ["role"] = "tool", ["content"] = content });
+				if (!string.IsNullOrWhiteSpace(system.ToString()))
+					instructions.Add(system.ToString());
+				continue;
 			}
+			if (role != ChatRole.Tool && content.Count == 0 && calls.Count == 0)
+				content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = "" });
+			var turn = new JsonObject { ["role"] = role == ChatRole.User ? "user" : role == ChatRole.Assistant ? "assistant" : "tool", ["content"] = content };
+			if (calls.Count > 0)
+				turn["tool_calls"] = calls;
+			turns.Add(turn);
 		}
 
 		if (!turns.Any(t => (string?)t["role"] is "user" or "assistant"))
@@ -411,20 +401,12 @@ public sealed class LiteRtLmChatClient : IChatClient
 			toolChoice,
 			schema,
 			options?.Reasoning?.Output == ReasoningOutput.Full,
-			hasImages);
+			imageMediaType);
 	}
 
 	private static JsonNode? ToNode(object? value) =>
 		JsonSerializer.SerializeToNode(value, AIJsonUtilities.DefaultOptions.GetTypeInfo(typeof(object)));
 
-	private static Exception Unsupported(AIContent content, ChatRole role) => content switch
-	{
-		UriContent uri => new NotSupportedException($"{Name} does not support UriContent media type '{uri.MediaType}'; supply in-memory images."),
-		DataContent data => new NotSupportedException($"{Name} does not support DataContent media type '{data.MediaType}' in '{role}' history; in-memory images are supported only in User messages."),
-		FunctionCallContent => new NotSupportedException($"{Name} FunctionCallContent is supported only in Assistant history."),
-		FunctionResultContent => new NotSupportedException($"{Name} FunctionResultContent is supported only in Tool history."),
-		_ => new NotSupportedException($"Content type '{content.GetType().Name}' is not supported by {Name} in '{role}' history."),
-	};
 
 	private static (string? Tools, string? ToolChoice) SerializeTools(ChatOptions? options)
 	{
