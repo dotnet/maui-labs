@@ -13,6 +13,7 @@ namespace Microsoft.Maui.Handlers.WPF
 		public static CommandMapper<IScrollView, ScrollViewHandler> CommandMapper = new(ViewCommandMapper)
 		{
 			[nameof(IScrollView.RequestScrollTo)] = MapRequestScrollTo,
+			[nameof(IView.InvalidateMeasure)] = MapInvalidateMeasure,
 		};
 
 		public ScrollViewHandler() : base(Mapper, CommandMapper)
