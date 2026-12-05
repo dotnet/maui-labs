@@ -1,17 +1,17 @@
 {
   "name": "menus-toolbar",
-  "expectedCases": 5,
-  "expectedAssertions": 31,
+  "expectedCases": 8,
+  "expectedAssertions": 43,
   "evidence": ["initial-menu.json", "window.png"],
   "baseline": {
     "source": "platforms/MacOS/src/MacOS/Handlers/MenuBarManager.cs",
     "replace": {
-      "old": "        UpdateMenuBar(items, mergeDefaults: true);",
-      "new": "        UpdateMenuBar(null);"
+      "old": "        CollectPages(root, sources);",
+      "new": "        sources.Add(root);"
     },
     "exitCode": 42,
     "outcome": "regression",
-    "failureId": "menus-toolbar.shell-missing",
-    "message": "BASELINE_MENU: Shell.MenuBarItems are missing from the native menu bar."
+    "failureId": "menus-toolbar.page-missing",
+    "message": "BASELINE_MENU: a root-only menu walk drops the displayed page's menu."
   }
 }

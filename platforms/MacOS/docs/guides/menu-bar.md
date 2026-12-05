@@ -113,10 +113,14 @@ public class MyPage : ContentPage
 }
 ```
 
-Menu bar items are merged with the default menus. Page-level menus update automatically when the active page changes.
-Custom menu text remains application-owned. An `Edit` or `Window` menu suppresses the
-corresponding default when its title matches either the English name or the currently
-localized default title.
+The active page's menus (including pages inside Shell, FlyoutPage, TabbedPage and
+NavigationPage) join the default menus and update on navigation. A page's `Edit`
+or `Window` menu extends the native responder menu rather than replacing it.
+`MenuBarManager.UpdateMenuBar` explicitly replaces a matching default menu.
+
+Keyboard shortcuts follow MAUI modifier flags exactly: `Shift`, `Alt`, or `Ctrl`
+alone do **not** imply Command. Include `KeyboardAcceleratorModifiers.Cmd` for
+⌘ shortcuts, combining it with other modifiers as needed.
 
 ## API Reference
 

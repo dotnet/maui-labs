@@ -99,16 +99,8 @@ public static class MenuBarManager
             return;
         }
 
-        var sources = new List<Page> { root };
-        if (root is Shell shell)
-        {
-            shell.Navigated += OnShellNavigated;
-            _unobserve.Add(() => shell.Navigated -= OnShellNavigated);
-            if (shell.CurrentPage is Page page)
-                sources.Add(page);
-        }
-        else if (root is NavigationPage { CurrentPage: Page page })
-            sources.Add(page);
+        var sources = new List<Page>();
+        CollectPages(root, sources);
 
         foreach (var source in sources)
         {
@@ -122,6 +114,46 @@ public static class MenuBarManager
         var items = sources.SelectMany(source => source.MenuBarItems)
             .OrderBy(item => item.Priority).ToList();
         UpdateMenuBar(items, mergeDefaults: true);
+    }
+
+    static void CollectPages(Page page, List<Page> sources)
+    {
+        sources.Add(page);
+        switch (page)
+        {
+            case Shell shell:
+                shell.Navigated += OnShellNavigated;
+                _unobserve.Add(() => shell.Navigated -= OnShellNavigated);
+                var section = shell.CurrentItem?.CurrentItem;
+                var stack = section?.Navigation?.NavigationStack;
+                var displayed = stack is { Count: > 1 } ? stack[^1] : shell.CurrentPage;
+                if (displayed != null && !ReferenceEquals(displayed, page))
+                    CollectPages(displayed, sources);
+                break;
+            case FlyoutPage flyout:
+                flyout.PropertyChanged += OnFlyoutPropertyChanged;
+                _unobserve.Add(() => flyout.PropertyChanged -= OnFlyoutPropertyChanged);
+                if (flyout.Detail != null)
+                    CollectPages(flyout.Detail, sources);
+                break;
+            case TabbedPage tabbed:
+                tabbed.CurrentPageChanged += OnCurrentPageChanged;
+                _unobserve.Add(() => tabbed.CurrentPageChanged -= OnCurrentPageChanged);
+                if (tabbed.CurrentPage != null)
+                    CollectPages(tabbed.CurrentPage, sources);
+                break;
+            case NavigationPage navigation:
+                navigation.Pushed += OnNavigationChanged;
+                navigation.Popped += OnNavigationChanged;
+                _unobserve.Add(() =>
+                {
+                    navigation.Pushed -= OnNavigationChanged;
+                    navigation.Popped -= OnNavigationChanged;
+                });
+                if (navigation.CurrentPage != null)
+                    CollectPages(navigation.CurrentPage, sources);
+                break;
+        }
     }
 
     static void ObserveElements(IEnumerable<IMenuElement> elements)
@@ -153,6 +185,13 @@ public static class MenuBarManager
     static void OnChanged(object? sender, PropertyChangedEventArgs e) => ScheduleRefresh();
     static void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleRefresh();
     static void OnShellNavigated(object? sender, ShellNavigatedEventArgs e) => ScheduleRefresh();
+    static void OnCurrentPageChanged(object? sender, EventArgs e) => ScheduleRefresh();
+    static void OnNavigationChanged(object? sender, NavigationEventArgs e) => ScheduleRefresh();
+    static void OnFlyoutPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(FlyoutPage.Detail))
+            ScheduleRefresh();
+    }
 
     static void UpdateMenuBar(IList<MenuBarItem>? menuBarItems, bool mergeDefaults)
     {

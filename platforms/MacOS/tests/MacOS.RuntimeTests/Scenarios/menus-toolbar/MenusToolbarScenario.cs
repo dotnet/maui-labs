@@ -3,14 +3,15 @@ using AppKit;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Platforms.MacOS.Platform;
+using Handlers = Microsoft.Maui.Platforms.MacOS.Handlers;
 
 namespace MacOS.RuntimeTests.Scenarios.MenusToolbar;
 
 static class Registration
 {
     [ModuleInitializer]
-    public static void Register() => ScenarioRegistry.Register(new("menus-toolbar", 5,
-        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 31));
+    public static void Register() => ScenarioRegistry.Register(new("menus-toolbar", 8,
+        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 43));
 }
 
 sealed class MenusToolbarScenario : MauiRuntimeScenario
@@ -89,6 +90,14 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
             return;
         }
         evidence.Assert(appMenu != null, "Shell menu is present in AppKit.");
+        if (main.Items.All(item => item.Title != "Page") && appMenu != null)
+        {
+            evidence.Capture(nativeWindow.ContentView!, "window.png");
+            evidence.Assert(true, "Shell's app menu remains, but its displayed page's menu is absent.");
+            evidence.BaselineFailure("menus-toolbar.page-missing",
+                "BASELINE_MENU: a root-only menu walk drops the displayed page's menu.");
+            return;
+        }
         evidence.Assert(main.Items.Any(item => item.Title == "Page"), "Current page's menu is present.");
         _pageMenu.IsEnabled = false;
         await RuntimeTestContext.FlushMainQueueAsync();
@@ -168,19 +177,28 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         evidence.Assert(more.Menu?.ItemAt(0)?.Enabled == false, "More respects secondary item's enabled state.");
         evidence.Pass("toolbar-items");
 
-        _page.ClearValue(Shell.TabBarIsVisibleProperty);
-        _first.CurrentItem.ClearValue(Shell.TabBarIsVisibleProperty);
-        await RuntimeTestContext.FlushMainQueueAsync();
-        nativeWindow.ContentView!.LayoutSubtreeIfNeeded();
-        var tabs = Descendants(nativeWindow.ContentView!).OfType<NSSegmentedControl>().FirstOrDefault();
-        evidence.Assert(tabs == null || tabs.Hidden || tabs.VisibleRect().Height <= 0,
-            "Tab's TabBarIsVisible=false hides the strip without setting the page.");
         Shell.SetTabBarIsVisible(_first, true);
         _page.ClearValue(Shell.TabBarIsVisibleProperty);
         _first.CurrentItem.ClearValue(Shell.TabBarIsVisibleProperty);
         await RuntimeTestContext.FlushMainQueueAsync();
         nativeWindow.ContentView!.LayoutSubtreeIfNeeded();
         nativeWindow.Display();
+        var tabs = Descendants(nativeWindow.ContentView!).OfType<NSSegmentedControl>().FirstOrDefault();
+        evidence.Assert(tabs is { SegmentCount: 2, Hidden: false } && tabs.VisibleRect().Height > 0,
+            "The two-section native tab strip exists before testing its hidden state.");
+        Shell.SetTabBarIsVisible(_first, false);
+        _page.ClearValue(Shell.TabBarIsVisibleProperty);
+        _first.CurrentItem.ClearValue(Shell.TabBarIsVisibleProperty);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        nativeWindow.ContentView!.LayoutSubtreeIfNeeded();
+        var hiddenTabs = Descendants(nativeWindow.ContentView!).OfType<NSSegmentedControl>().FirstOrDefault();
+        evidence.Assert(hiddenTabs == null || hiddenTabs.Hidden || hiddenTabs.VisibleRect().Height <= 0,
+            "Changing TabBarIsVisible on the Tab hides an established native strip, not just an unmounted tab.");
+        Shell.SetTabBarIsVisible(_first, true);
+        _page.ClearValue(Shell.TabBarIsVisibleProperty);
+        _first.CurrentItem.ClearValue(Shell.TabBarIsVisibleProperty);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        nativeWindow.ContentView!.LayoutSubtreeIfNeeded();
         tabs = Descendants(nativeWindow.ContentView!).OfType<NSSegmentedControl>().FirstOrDefault();
         evidence.WriteJson("tab-state.json", new
         {
@@ -192,7 +210,7 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
             tabVisible = tabs is { Hidden: false },
             nativeTabs = tabs?.VisibleRect().ToString()
         });
-        evidence.Assert(tabs != null && !tabs.Hidden && tabs.VisibleRect().Height > 0,
+        evidence.Assert(tabs is { SegmentCount: 2, Hidden: false } && tabs.VisibleRect().Height > 0,
             "Tab's TabBarIsVisible=true restores the strip.");
         _shell.CurrentItem.CurrentItem = _second;
         await RuntimeTestContext.FlushMainQueueAsync();
@@ -230,6 +248,135 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         evidence.Capture(nativeWindow.ContentView!, "sidebar.png");
         evidence.CaptureWindowBitmap(nativeWindow, "sidebar-window.png");
         evidence.Pass("shell-flyout-content");
+
+        var shellHandler = (Handlers.ShellHandler)_shell.Handler!;
+        var originalHeaderHandler = header.Handler;
+        var originalContentHandler = sidebar.Handler;
+        Handlers.ShellHandler.MapFlyoutHeader(shellHandler, _shell);
+        Handlers.ShellHandler.MapFlyoutHeader(shellHandler, _shell);
+        evidence.Assert(ReferenceEquals(header.Handler, originalHeaderHandler) &&
+            ReferenceEquals(sidebar.Handler, originalContentHandler),
+            "Repeated mappings retain direct flyout views' handlers and state.");
+        var model = new { Name = "Templated" };
+        _shell.FlyoutContentTemplate = new DataTemplate(() =>
+            new Label { Text = "Templated content", HeightRequest = 120 });
+        _shell.FlyoutContent = model;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var controller = (IShellController)_shell;
+        var templatedContent = controller.FlyoutContent as View;
+        evidence.Assert(templatedContent?.Parent != null &&
+            templatedContent.Handler?.PlatformView is NSView { Superview: not null },
+            "A data-object FlyoutContent uses MAUI's parented FlyoutContentTemplate view.");
+        var cachedContentHandler = templatedContent!.Handler;
+        Handlers.ShellHandler.MapFlyoutHeader(shellHandler, _shell);
+        evidence.Assert(ReferenceEquals(controller.FlyoutContent, templatedContent) &&
+            ReferenceEquals(templatedContent.Handler, cachedContentHandler),
+            "Refreshing the Shell reuses its cached templated content and handler.");
+        _shell.FlyoutHeaderTemplate = new DataTemplate(() =>
+            new Label { Text = "Templated header", HeightRequest = 32 });
+        _shell.FlyoutHeader = model;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var templatedHeader = controller.FlyoutHeader as View;
+        evidence.Assert(templatedHeader?.Parent != null &&
+            templatedHeader.Handler?.PlatformView is NSView { Superview: not null },
+            "A data-object FlyoutHeader uses MAUI's parented, cached template.");
+        evidence.Pass("cached-shell-flyout-views");
+
+        var shellSidebar = (NSView)templatedContent.Handler!.PlatformView!;
+        var sidebarSuperview = shellSidebar.Superview!;
+        double ExpectedHeaderY()
+        {
+            var bounds = sidebarSuperview.Bounds;
+            var converted = sidebarSuperview.ConvertRectFromView(nativeWindow.ContentLayoutRect, null);
+            var inset = Math.Clamp((double)(bounds.Y + bounds.Height - converted.Y - converted.Height),
+                0, (double)bounds.Height);
+            return (double)(bounds.Height - inset - ((NSView)templatedHeader!.Handler!.PlatformView!).Frame.Height);
+        }
+        double ActualHeaderY() => (double)((NSView)templatedHeader!.Handler!.PlatformView!).Frame.Y;
+        void RecordLayout(string stage) => evidence.AppendJson("sidebar-layout-modes.jsonl", new
+        {
+            stage, actualHeaderY = ActualHeaderY(), expectedHeaderY = ExpectedHeaderY(),
+            sidebarBounds = sidebarSuperview.Bounds.ToString(),
+            contentLayout = nativeWindow.ContentLayoutRect.ToString(),
+            fullSize = nativeWindow.StyleMask.HasFlag(NSWindowStyle.FullSizeContentView),
+            toolbarVisible = nativeWindow.Toolbar?.Visible,
+        });
+        RecordLayout("full-size");
+        evidence.Assert(Math.Abs(ActualHeaderY() - ExpectedHeaderY()) < 2,
+            "Full-size sidebar header starts immediately below the converted content-layout top edge.");
+        MacOSWindow.SetFullSizeContentView(window, false);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        nativeWindow.ContentView!.LayoutSubtreeIfNeeded();
+        RecordLayout("without-full-size");
+        evidence.Assert(Math.Abs(ActualHeaderY() - ExpectedHeaderY()) < 2,
+            "Without FullSizeContentView, the header has no duplicate titlebar inset.");
+        toolbar.Visible = false;
+        var refresh = new ToolbarItem { Text = "Refresh chrome" };
+        _other.ToolbarItems.Add(refresh);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        RecordLayout("toolbar-hidden");
+        evidence.Assert(Math.Abs(ActualHeaderY() - ExpectedHeaderY()) < 2,
+            "Hiding the toolbar recomputes the native sidebar's content-layout top edge.");
+        toolbar.Visible = true;
+        _other.ToolbarItems.Remove(refresh);
+        MacOSWindow.SetFullSizeContentView(window, true);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        RecordLayout("restored");
+        evidence.WriteJson("sidebar-layout-modes.json", new
+        {
+            headerY = ActualHeaderY(),
+            expectedY = ExpectedHeaderY(),
+            contentLayout = nativeWindow.ContentLayoutRect.ToString(),
+            sidebarBounds = sidebarSuperview.Bounds.ToString()
+        });
+        evidence.Pass("sidebar-titlebar-layout");
+
+        static ContentPage MenuPage(string title)
+        {
+            var page = new ContentPage { Title = title, Content = new Label { Text = title } };
+            page.MenuBarItems.Add(new MenuBarItem { Text = title });
+            return page;
+        }
+
+        var firstFlyoutPage = MenuPage("Flyout first");
+        var secondFlyoutPage = MenuPage("Flyout second");
+        var flyout = new FlyoutPage
+        {
+            Flyout = new ContentPage { Title = "Flyout choices", Content = new Label { Text = "Choices" } },
+            Detail = new NavigationPage(firstFlyoutPage),
+        };
+        flyout.MenuBarItems.Add(new MenuBarItem { Text = "Flyout root" });
+        window.Page = flyout;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(main.Items.Any(item => item.Title == "Flyout root") &&
+            main.Items.Any(item => item.Title == "Flyout first") &&
+            main.Items.All(item => item.Title != "Application"),
+            "FlyoutPage root and recursively displayed NavigationPage detail supply menus.");
+        flyout.Detail = new NavigationPage(secondFlyoutPage);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(main.Items.Any(item => item.Title == "Flyout second") &&
+            main.Items.All(item => item.Title != "Flyout first"),
+            "Replacing FlyoutPage.Detail swaps the displayed page's native menus.");
+        var firstTabPage = MenuPage("Tab first");
+        var secondTabPage = MenuPage("Tab second");
+        var tabbed = new TabbedPage();
+        tabbed.Children.Add(firstTabPage);
+        tabbed.Children.Add(secondTabPage);
+        tabbed.MenuBarItems.Add(new MenuBarItem { Text = "Tabbed root" });
+        window.Page = tabbed;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(main.Items.Any(item => item.Title == "Tabbed root") &&
+            main.Items.Any(item => item.Title == "Tab first") &&
+            main.Items.All(item => item.Title != "Flyout root"),
+            "TabbedPage root and initial displayed tab supply menus without stale Flyout menus.");
+        tabbed.CurrentPage = secondTabPage;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(main.Items.Any(item => item.Title == "Tab second") &&
+            main.Items.All(item => item.Title != "Tab first"),
+            "TabbedPage.CurrentPage changes remove stale page menus.");
+        evidence.WriteJson("container-menus.json", main.Items.Select(item => item.Title));
+        evidence.CaptureWindowBitmap(nativeWindow, "container-window.png");
+        evidence.Pass("nested-page-menus");
     }
 
     static IEnumerable<NSView> Descendants(NSView view)

@@ -819,6 +819,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         finally
         {
             _isRefreshing = false;
+            ShellSidebarChromeRefresh.Request(_shell);
         }
     }
 

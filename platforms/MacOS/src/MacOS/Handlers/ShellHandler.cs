@@ -28,6 +28,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			[nameof(Shell.FlyoutFooter)] = MapFlyoutHeader,
 			[nameof(Shell.FlyoutFooterTemplate)] = MapFlyoutHeader,
 			[nameof(Shell.FlyoutContent)] = MapFlyoutHeader,
+			[nameof(Shell.FlyoutContentTemplate)] = MapFlyoutHeader,
 			[nameof(Shell.Items)] = MapItems,
 			[nameof(Shell.FlyoutItems)] = MapFlyoutItems,
 			[nameof(IFlyoutView.FlyoutBehavior)] = MapFlyoutBehavior,
@@ -78,9 +79,15 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	public override void SetVirtualView(IView view)
 	{
 		if (!ReferenceEquals(_shell, view))
+		{
+			if (_shell != null)
+				ShellSidebarChromeRefresh.Unregister(_shell, this);
 			DisconnectShellEvents();
+		}
 		base.SetVirtualView(view);
 		ConnectShellEvents();
+		if (_shell != null)
+			ShellSidebarChromeRefresh.Register(_shell, RefreshSidebarChrome);
 		EnsureShellItemHandlers();
 		BuildSidebar();
 		ShowCurrentPage();
@@ -218,6 +225,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	protected override void DisconnectHandler(NSView platformView)
 	{
 		UnregisterNativeElements();
+		if (_shell != null)
+			ShellSidebarChromeRefresh.Unregister(_shell, this);
 		DisconnectShellEvents();
 		if (_contentFrameChangedObserver != null)
 		{
@@ -370,36 +379,33 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		if (_shell == null || _sidebarView == null || MauiContext == null)
 			return;
 
-		_nativeFlyoutContent?.RemoveFromSuperview();
-		_nativeFlyoutHeader?.RemoveFromSuperview();
-		_nativeFlyoutFooter?.RemoveFromSuperview();
-		_flyoutContent = _shell.FlyoutContent as View;
-		_flyoutHeader = GetFlyoutView(_shell.FlyoutHeader, _shell.FlyoutHeaderTemplate);
-		_flyoutFooter = GetFlyoutView(_shell.FlyoutFooter, _shell.FlyoutFooterTemplate);
-		_nativeFlyoutContent = _flyoutContent?.ToMacOSPlatform(MauiContext);
-		_nativeFlyoutHeader = _flyoutHeader?.ToMacOSPlatform(MauiContext);
-		_nativeFlyoutFooter = _flyoutFooter?.ToMacOSPlatform(MauiContext);
+		var controller = (IShellController)_shell;
+		AttachFlyoutPart(ref _flyoutContent, ref _nativeFlyoutContent, controller.FlyoutContent as View);
+		AttachFlyoutPart(ref _flyoutHeader, ref _nativeFlyoutHeader, controller.FlyoutHeader as View);
+		AttachFlyoutPart(ref _flyoutFooter, ref _nativeFlyoutFooter, controller.FlyoutFooter as View);
 		if (_nativeSidebarScrollView != null)
 			_nativeSidebarScrollView.Hidden = _flyoutContent != null;
 		if (_sidebarScrollView != null)
 			_sidebarScrollView.Hidden = _flyoutContent != null;
-		foreach (var view in new[] { _nativeFlyoutContent, _nativeFlyoutHeader, _nativeFlyoutFooter })
-			if (view != null)
-				_sidebarView.AddSubview(view);
 		LayoutSidebarChrome();
 	}
 
-	static View? GetFlyoutView(object? content, DataTemplate? template)
+	void AttachFlyoutPart(ref View? previous, ref NSView? native, View? next)
 	{
-		if (content is View view)
-			return view;
-		if (template?.CreateContent() is View templated)
+		var contextChanged = next != null && !ReferenceEquals(next.Handler?.MauiContext, MauiContext);
+		if (!ReferenceEquals(previous, next) || next != null && (native == null || contextChanged))
 		{
-			templated.BindingContext = content;
-			return templated;
+			native?.RemoveFromSuperview();
+			if (previous != null && (!ReferenceEquals(previous, next) || contextChanged))
+				previous.Handler?.DisconnectHandler();
+			previous = next;
+			native = next?.ToMacOSPlatform(MauiContext!);
 		}
-		return content is string text ? new Label { Text = text } : null;
+		if (native != null && native.Superview != _sidebarView)
+			_sidebarView!.AddSubview(native);
 	}
+
+	internal void RefreshSidebarChrome() => LayoutSidebarChrome();
 
 	void LayoutSidebarChrome()
 	{
@@ -410,10 +416,13 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			return;
 		var width = (double)bounds.Width;
 		var height = (double)bounds.Height;
-		var titlebarInset = _flyoutContent != null || _flyoutHeader != null
-			? Math.Max(0, (double)(_sidebarView.Window?.Frame.Height -
-				_sidebarView.Window?.ContentLayoutRect.Height ?? 0))
-			: 0;
+		var titlebarInset = 0d;
+		if ((_flyoutContent != null || _flyoutHeader != null) && _sidebarView.Window is { } window)
+		{
+			var contentBounds = _sidebarView.ConvertRectFromView(window.ContentLayoutRect, null);
+			titlebarInset = Math.Clamp((double)(
+				bounds.Y + bounds.Height - contentBounds.Y - contentBounds.Height), 0, height);
+		}
 		var top = _flyoutHeader?.Measure(width, height).Height ?? 0;
 		top = Math.Min(height - titlebarInset, Math.Max(0, top));
 		var bottom = LayoutFlyoutPart(_flyoutFooter, _nativeFlyoutFooter, width, 0, height);

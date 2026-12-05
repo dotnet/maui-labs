@@ -37,6 +37,9 @@ Shell and current-page `MenuBarItems` are merged into the native menu bar with
 live items, accelerators, enabled state and navigation changes. View
 `ContextFlyout` menus update on opening; secondary `ToolbarItems` appear in a
 More menu and font icons render as native toolbar images.
+Keyboard accelerators honor their explicit modifiers (specify `Cmd` for ⌘).
+The standard window titlebar is opaque by default; set
+`MacOSWindow.TitlebarTransparent` explicitly to allow content beneath it.
 
 Portable presentation tests run with
 `dotnet test platforms/MacOS/tests/MacOS.Tests/MacOS.Tests.csproj`.
