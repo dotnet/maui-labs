@@ -32,6 +32,10 @@ namespace Microsoft.Maui.Handlers.WPF
 		// A viewer given an unclamped offset before it could lay out; the clamped offset is committed once it does.
 		WScrollViewer? _commitViewer;
 		bool _commitSettlePosted;
+		// True while a swapped-in view is being rebound and its content is not mapped yet.
+		bool _rebinding;
+		// A request deferred while rebinding, to be replayed once rebinding finishes.
+		bool _replayAfterRebind;
 
 		protected override WScrollViewer CreatePlatformView()
 		{
@@ -52,21 +56,54 @@ namespace Microsoft.Maui.Handlers.WPF
 		{
 			// The typed VirtualView getter throws before the first view is set.
 			IScrollView? superseded = null;
-			if (((IElementHandler)this).VirtualView is { } oldView && !ReferenceEquals(oldView, view))
+			WScrollViewer? resetViewer = null;
+			var swapping = ((IElementHandler)this).VirtualView is { } oldView && !ReferenceEquals(oldView, view);
+			if (swapping)
 			{
-				// The native viewer is reused: scroll commands queued for the old view would otherwise
-				// still move it after the swap, so queue a scroll back to the current offset behind them.
-				if (_scrollCommandsQueued && CurrentPlatformView is { } scrollViewer)
-				{
-					var info = GetScrollInfo(scrollViewer);
-					scrollViewer.ScrollToHorizontalOffset(info?.HorizontalOffset ?? scrollViewer.HorizontalOffset);
-					scrollViewer.ScrollToVerticalOffset(info?.VerticalOffset ?? scrollViewer.VerticalOffset);
-				}
-
 				superseded = DetachPendingRequests();
+
+				// The native viewer is reused and keeps the old view's offset, and scroll commands queued for the
+				// old view would still move it. Queue the new view's own offset behind them. Do it before rebinding,
+				// which raises HandlerChanged, so a scroll requested from there is queued after this reset.
+				if (view is IScrollView newView && CurrentPlatformView is { } scrollViewer)
+				{
+					scrollViewer.ScrollToHorizontalOffset(Math.Max(0, newView.HorizontalOffset));
+					scrollViewer.ScrollToVerticalOffset(Math.Max(0, newView.VerticalOffset));
+					resetViewer = scrollViewer;
+				}
 			}
 
-			base.SetVirtualView(view);
+			// HandlerChanged is raised before the new view's content is mapped, so the viewer still shows the old
+			// content even if layout is flushed there. Defer requests made then until the new content has laid out.
+			var wasRebinding = _rebinding;
+			_rebinding = wasRebinding || swapping;
+			try
+			{
+				base.SetVirtualView(view);
+			}
+			finally
+			{
+				_rebinding = wasRebinding;
+
+				// A request held while rebinding is replayed only now, so a dispatcher pump run from HandlerChanged
+				// cannot replay it against the old content.
+				if (!_rebinding && _replayAfterRebind)
+				{
+					_replayAfterRebind = false;
+					if (_deferredRequest is not null)
+					{
+						if (CurrentPlatformView is { } viewer)
+							PostDeferredReplay(viewer, _requestGeneration, attempts: 0);
+						else
+							CancelPendingRequests();
+					}
+				}
+			}
+
+			// The new content's range is not known yet, so the reset is unclamped; commit its clamp once laid out.
+			// Requests made while rebinding are only replayed after layout, so they cannot race this.
+			if (resetViewer is not null && ReferenceEquals(CurrentPlatformView, resetViewer))
+				CommitOffsetWhenLaidOut(resetViewer);
 
 			// Completing can run the old view's continuations inline; do it once the swap is done.
 			superseded?.ScrollFinished();
@@ -239,15 +276,19 @@ namespace Microsoft.Maui.Handlers.WPF
 			handler._pendingView = null;
 			handler._deferredRequest = null;
 			handler._deferredView = null;
-			handler.StopCommitOffsetWhenLaidOut();
+			// Any pending clamp commit is left running: it only replaces a retained out-of-range offset with the
+			// one shown, and stopping it would let that offset come back once the content grows.
 
-			if (NeedsLayout(scrollViewer))
+			if (handler._rebinding || NeedsLayout(scrollViewer))
 			{
 				// The extent is stale (content just set or resized, or a scroll command is still
 				// queued), so clamping now would use the wrong range. Replay once layout has settled.
 				handler._deferredRequest = request;
 				handler._deferredView = scrollView;
-				handler.PostDeferredReplay(scrollViewer, handler._requestGeneration, attempts: 0);
+				if (handler._rebinding)
+					handler._replayAfterRebind = true;
+				else
+					handler.PostDeferredReplay(scrollViewer, handler._requestGeneration, attempts: 0);
 				return;
 			}
 

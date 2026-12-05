@@ -342,6 +342,135 @@ public class ScrollViewHandlerTests(ITestOutputHelper output)
 	}
 
 	[Fact]
+	public void SwappingVirtualView_AfterCompletedScroll_ShowsNewViewOffset()
+	{
+		var scroll = new ScrollView { Content = new BoxView { HeightRequest = 1500 } };
+
+		Host(scroll, (handler, window) =>
+		{
+			var request = scroll.ScrollToAsync(0, 500, false);
+			Layout(window);
+			Assert.True(request.IsCompletedSuccessfully);
+			Assert.Equal(500, handler.PlatformView.VerticalOffset);
+
+			var other = new ScrollView { Content = new BoxView { HeightRequest = 1500 } };
+			handler.SetVirtualView(other);
+			Layout(window);
+			Assert.Equal(0, handler.PlatformView.VerticalOffset);
+			Assert.Equal(0, other.ScrollY);
+
+			handler.SetVirtualView(scroll);
+			Layout(window);
+			Assert.Equal(500, handler.PlatformView.VerticalOffset);
+			Assert.Equal(500, scroll.ScrollY);
+		});
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void SwappingVirtualView_ScrollRequestedOnHandlerChanged_IsKept(bool native)
+	{
+		var scroll = new ScrollView { Content = new BoxView { HeightRequest = 1500 } };
+
+		Host(scroll, (handler, window) =>
+		{
+			var request = scroll.ScrollToAsync(0, 500, false);
+			Layout(window);
+			Assert.True(request.IsCompletedSuccessfully);
+
+			var other = new ScrollView { Content = new BoxView { HeightRequest = 1500 } };
+			Task? otherRequest = null;
+			other.HandlerChanged += (_, _) =>
+			{
+				if (native)
+					handler.PlatformView.ScrollToVerticalOffset(200);
+				else
+					otherRequest = other.ScrollToAsync(0, 200, false);
+			};
+			handler.SetVirtualView(other);
+			Layout(window);
+			Layout(window);
+
+			Assert.Equal(200, handler.PlatformView.VerticalOffset);
+			Assert.Equal(200, other.ScrollY);
+			if (otherRequest is not null)
+				Assert.True(otherRequest.IsCompletedSuccessfully);
+			handler.SetVirtualView(scroll);
+		});
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void SwappingVirtualView_ScrollRequestedAfterLayoutFlushOnHandlerChanged_UsesNewContent(bool pumpDispatcher)
+	{
+		var scroll = new ScrollView { Content = new BoxView { HeightRequest = 50 } };
+
+		Host(scroll, (handler, window) =>
+		{
+			var root = (Grid)scroll.Parent;
+			var other = new ScrollView { Content = new BoxView { HeightRequest = 1500 } };
+			Task? otherRequest = null;
+			other.HandlerChanged += (_, _) =>
+			{
+				// The new view's content is not mapped yet, so this layout pass still measures the old content.
+				window.UpdateLayout();
+				otherRequest = other.ScrollToAsync(0, 200, false);
+				if (pumpDispatcher)
+					window.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+			};
+			handler.SetVirtualView(other);
+			root.Children[0] = other;
+			Layout(window);
+			Layout(window);
+
+			Assert.Equal(200, handler.PlatformView.VerticalOffset);
+			Assert.Equal(200, other.ScrollY);
+			Assert.True(otherRequest?.IsCompletedSuccessfully);
+		});
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void SwappingBackView_ScrollRequestedOnHandlerChanged_DoesNotRestoreOldOffset(bool toBottom)
+	{
+		var scroll = new ScrollView { Content = new BoxView { HeightRequest = 1500 } };
+
+		Host(scroll, (handler, window) =>
+		{
+			var root = (Grid)scroll.Parent;
+			scroll.ScrollToAsync(0, 1000, false);
+			Layout(window);
+			Assert.Equal(1000, scroll.ScrollY);
+
+			var other = new ScrollView { Content = new BoxView { HeightRequest = 800 } };
+			handler.SetVirtualView(other);
+			root.Children[0] = other;
+			((BoxView)scroll.Content).HeightRequest = 800;
+			Layout(window);
+			var bottom = handler.PlatformView.ScrollableHeight;
+			Assert.True(bottom > 200 && bottom < 1000);
+			var target = toBottom ? bottom : 200;
+
+			Task? request = null;
+			scroll.HandlerChanged += (_, _) => request = scroll.ScrollToAsync(0, target, false);
+			handler.SetVirtualView(scroll);
+			root.Children[0] = scroll;
+			Layout(window);
+			Layout(window);
+			Assert.True(request?.IsCompletedSuccessfully);
+			Assert.Equal(target, scroll.ScrollY, 0.5);
+
+			((BoxView)scroll.Content).HeightRequest = 1500;
+			Layout(window);
+			Layout(window);
+			Assert.Equal(target, handler.PlatformView.VerticalOffset, 0.5);
+			Assert.Equal(target, scroll.ScrollY, 0.5);
+		});
+	}
+	[Fact]
 	public void RequestOnNeverLaidOutScrollView_AppliesWhenShown()
 	{
 		var scroll = new ScrollView { IsVisible = false, Content = new BoxView { HeightRequest = 1500 } };
