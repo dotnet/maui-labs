@@ -170,6 +170,16 @@ public static class MenuBarManager
 
     static void Observe(object source)
     {
+        if (source is Element container && source is MenuBarItem or MenuFlyoutSubItem)
+        {
+            container.ChildAdded += OnChildChanged;
+            container.ChildRemoved += OnChildChanged;
+            _unobserve.Add(() =>
+            {
+                container.ChildAdded -= OnChildChanged;
+                container.ChildRemoved -= OnChildChanged;
+            });
+        }
         if (source is INotifyPropertyChanged properties)
         {
             properties.PropertyChanged += OnChanged;
@@ -183,6 +193,7 @@ public static class MenuBarManager
     }
 
     static void OnChanged(object? sender, PropertyChangedEventArgs e) => ScheduleRefresh();
+    static void OnChildChanged(object? sender, ElementEventArgs e) => ScheduleRefresh();
     static void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleRefresh();
     static void OnShellNavigated(object? sender, ShellNavigatedEventArgs e) => ScheduleRefresh();
     static void OnCurrentPageChanged(object? sender, EventArgs e) => ScheduleRefresh();

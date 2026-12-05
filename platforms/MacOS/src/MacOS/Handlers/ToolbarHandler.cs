@@ -1913,9 +1913,20 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
 
     public void Detach()
     {
+        UnsubscribeCommands();
         UnregisterNativeElements();
         CleanupSearchItem(releaseNativeField: true);
         SetPage(null);
+        _items.Clear();
+        _sidebarItems.Clear();
+        _secondaryItems.Clear();
+        _splitView = null;
+        if (_toolbar != null)
+        {
+            while (_toolbar.Items.Length > 0)
+                _toolbar.RemoveItem(0);
+            _toolbar.Delegate = null!;
+        }
         if (_window != null)
         {
             _window.Toolbar = null;

@@ -38,8 +38,9 @@ live items, accelerators, enabled state and navigation changes. View
 `ContextFlyout` menus update on opening; secondary `ToolbarItems` appear in a
 More menu and font icons render as native toolbar images.
 Keyboard accelerators honor their explicit modifiers (specify `Cmd` for ⌘).
-The standard window titlebar is opaque by default; set
-`MacOSWindow.TitlebarTransparent` explicitly to allow content beneath it.
+**Behavior change:** the standard window titlebar is now opaque by default
+(`TitlebarTransparent=false`; previously `true`). To restore the old translucent
+look, call `MacOSWindow.SetTitlebarTransparent(window, true)` on your MAUI Window.
 
 Portable presentation tests run with
 `dotnet test platforms/MacOS/tests/MacOS.Tests/MacOS.Tests.csproj`.

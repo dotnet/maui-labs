@@ -10,8 +10,8 @@ namespace MacOS.RuntimeTests.Scenarios.MenusToolbar;
 static class Registration
 {
     [ModuleInitializer]
-    public static void Register() => ScenarioRegistry.Register(new("menus-toolbar", 8,
-        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 43));
+    public static void Register() => ScenarioRegistry.Register(new("menus-toolbar", 9,
+        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 53));
 }
 
 sealed class MenusToolbarScenario : MauiRuntimeScenario
@@ -30,6 +30,7 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
     int _menuClicks;
     int _contextClicks;
     int _toolbarClicks;
+    Window? _nextWindow;
 
     protected override void Prepare(RuntimeTestContext context)
     {
@@ -68,7 +69,15 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         _shell.Items.Add(item);
     }
 
-    public override Window CreateWindow(IActivationState? activationState) => new(_shell);
+    public override Window CreateWindow(IActivationState? activationState)
+    {
+        if (_nextWindow is { } next)
+        {
+            _nextWindow = null;
+            return next;
+        }
+        return new(_shell);
+    }
 
     public override async Task RunAsync(RuntimeTestContext evidence, Window window)
     {
@@ -136,6 +145,40 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         await RuntimeTestContext.FlushMainQueueAsync();
         evidence.Assert(!main.Items.First(item => item.Title == "Application").Submenu!.ItemAt(0)!.Enabled,
             "CanExecute=false disables the native action.");
+        var insertedAction = new MenuFlyoutItem { Text = "Inserted action" };
+        _shellMenu.Add(insertedAction);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var insertedVisible = main.Items.First(item => item.Title == "Application").Submenu!.Items
+            .Any(item => item.Title == "Inserted action");
+        if (!insertedVisible && _shellMenu.Contains(insertedAction))
+        {
+            evidence.Capture(nativeWindow.ContentView!, "window.png");
+            evidence.Assert(true, "The MAUI menu contains the new action but its native menu is stale.");
+            evidence.BaselineFailure("menus-toolbar.child-add-missing",
+                "BASELINE_MENU: adding a child to an active MenuBarItem did not refresh AppKit.");
+            return;
+        }
+        evidence.Assert(insertedVisible,
+            "Adding a child to an already visible MenuBarItem updates its native menu.");
+        var nestedMenu = new MenuFlyoutSubItem { Text = "Dynamic submenu" };
+        _shellMenu.Add(nestedMenu);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(main.Items.First(item => item.Title == "Application").Submenu!.Items
+            .Any(item => item.Title == "Dynamic submenu"),
+            "Adding a submenu to an active top-level menu updates AppKit.");
+        var nestedAction = new MenuFlyoutItem { Text = "Inserted nested action" };
+        nestedMenu.Add(nestedAction);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(main.Items.First(item => item.Title == "Application").Submenu!.Items
+            .First(item => item.Title == "Dynamic submenu").Submenu!.Items
+            .Any(item => item.Title == "Inserted nested action"),
+            "Adding a child to an already visible submenu updates AppKit without navigation.");
+        nestedMenu.Remove(nestedAction);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(main.Items.First(item => item.Title == "Application").Submenu!.Items
+            .First(item => item.Title == "Dynamic submenu").Submenu!.Items
+            .All(item => item.Title != "Inserted nested action"),
+            "Removing a submenu child updates its native menu.");
         var edit = new MenuBarItem { Text = "Edit" };
         edit.Add(new MenuFlyoutItem { Text = "Custom Edit" });
         _page.MenuBarItems.Add(edit);
@@ -377,6 +420,105 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         evidence.WriteJson("container-menus.json", main.Items.Select(item => item.Title));
         evidence.CaptureWindowBitmap(nativeWindow, "container-window.png");
         evidence.Pass("nested-page-menus");
+
+        var sharedItem = new ToolbarItem { Text = "Shared secondary", Order = ToolbarItemOrder.Secondary };
+        var activations = 0;
+        sharedItem.Clicked += (_, _) => activations++;
+        var application = (Application)window.Parent!;
+        var (oldWindow, oldManager, reusedWindow, oldToolbarDetached) =
+            await CloseAndReuseSecondaryItemAsync(application, sharedItem);
+        evidence.Assert(oldToolbarDetached,
+            "The closed native window loses its toolbar before the secondary item is moved.");
+        evidence.WriteJson("window-reuse-state.json", new
+        {
+            windows = application.Windows.Count,
+            containsNew = application.Windows.Contains(reusedWindow),
+            newHandler = reusedWindow.Handler?.GetType().Name,
+            newNative = reusedWindow.Handler?.PlatformView?.GetType().Name,
+            itemParent = sharedItem.Parent?.GetType().Name,
+            managerAlive = oldManager.TryGetTarget(out _)
+        });
+        evidence.Assert(application.Windows.Contains(reusedWindow) &&
+            reusedWindow.Handler?.PlatformView is NSWindow,
+            "A new native window opens with the same secondary ToolbarItem.");
+        var reusedNative = (NSWindow)reusedWindow.Handler!.PlatformView!;
+        var reusedMenu = reusedNative.Toolbar!.Items.OfType<NSMenuToolbarItem>()
+            .Single(item => item.Label == "More");
+        evidence.Assert(reusedMenu.Menu?.ItemAt(0)?.Title == "Shared secondary",
+            "The reused secondary item appears in the new window's More menu.");
+        sharedItem.Text = "Shared renamed";
+        evidence.Assert(reusedMenu.Menu?.ItemAt(0)?.Title == "Shared renamed",
+            "Only the new toolbar reacts to changes on the reused secondary item.");
+        var reusedAction = reusedMenu.Menu!.ItemAt(0)!;
+        NSApplication.SharedApplication.SendAction(reusedAction.Action!, reusedAction.Target, reusedAction);
+        evidence.Assert(activations == 1, "The reused item activates exactly once in its new window.");
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        bool managerAlive, windowAlive;
+        do
+        {
+            await RuntimeTestContext.FlushMainQueueAsync();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            managerAlive = oldManager.TryGetTarget(out _);
+            windowAlive = oldWindow.TryGetTarget(out _);
+            if (!managerAlive && !windowAlive)
+                break;
+            await Task.Delay(50);
+        } while (DateTime.UtcNow < deadline);
+        evidence.WriteJson("closed-toolbar-lifetime.json", new { managerAlive, windowAlive,
+            newWindowToolbar = reusedNative.Toolbar?.Items.Select(item => item.Label),
+            itemParentIsReusedPage = ReferenceEquals(sharedItem.Parent, reusedWindow.Page),
+        });
+        evidence.Assert(!managerAlive && !windowAlive,
+            "Neither the closed Window nor its toolbar manager survives the app-retained reused item.");
+        reusedNative.Close();
+        evidence.Pass("secondary-toolbar-close-and-reopen");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    async Task<(WeakReference<Window> Window, WeakReference<Handlers.MacOSToolbarManager> Manager,
+        Window ReusedWindow, bool OldToolbarDetached)> CloseAndReuseSecondaryItemAsync(
+            Application application, ToolbarItem item)
+    {
+        var oldPage = new ContentPage { Title = "Old toolbar", Content = new Label { Text = "Old" } };
+        oldPage.ToolbarItems.Add(item);
+        var oldWindow = new Window(oldPage) { Width = 480, Height = 320 };
+        _nextWindow = oldWindow;
+        application.OpenWindow(oldWindow);
+        await WaitForWindowAsync(oldWindow);
+        var nativeWindow = (NSWindow)oldWindow.Handler!.PlatformView!;
+        var oldManager = (Handlers.MacOSToolbarManager)nativeWindow.Toolbar!.Delegate!;
+        var windowReference = new WeakReference<Window>(oldWindow);
+        var managerReference = new WeakReference<Handlers.MacOSToolbarManager>(oldManager);
+        nativeWindow.Close();
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var oldToolbarDetached = nativeWindow.Toolbar is null;
+        oldPage.ToolbarItems.Remove(item);
+        oldPage = null!;
+        oldWindow = null!;
+        nativeWindow = null!;
+        oldManager = null!;
+
+        var newPage = new ContentPage { Title = "New toolbar", Content = new Label { Text = "New" } };
+        newPage.ToolbarItems.Add(item);
+        var reusedWindow = new Window(newPage) { Width = 480, Height = 320 };
+        _nextWindow = reusedWindow;
+        application.OpenWindow(reusedWindow);
+        await WaitForWindowAsync(reusedWindow);
+        return (windowReference, managerReference, reusedWindow, oldToolbarDetached);
+    }
+
+    static async Task WaitForWindowAsync(Window window)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (window.Handler?.PlatformView is not NSWindow && DateTime.UtcNow < deadline)
+        {
+            await RuntimeTestContext.FlushMainQueueAsync();
+            await Task.Delay(50);
+        }
+        if (window.Handler?.PlatformView is not NSWindow)
+            throw new InvalidOperationException("The secondary-toolbar test window did not open.");
     }
 
     static IEnumerable<NSView> Descendants(NSView view)
@@ -386,4 +528,5 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
             foreach (var descendant in Descendants(child))
                 yield return descendant;
     }
+
 }

@@ -1,17 +1,17 @@
 {
   "name": "menus-toolbar",
-  "expectedCases": 8,
-  "expectedAssertions": 43,
+  "expectedCases": 9,
+  "expectedAssertions": 53,
   "evidence": ["initial-menu.json", "window.png"],
   "baseline": {
     "source": "platforms/MacOS/src/MacOS/Handlers/MenuBarManager.cs",
     "replace": {
-      "old": "        CollectPages(root, sources);",
-      "new": "        sources.Add(root);"
+      "old": "            container.ChildAdded += OnChildChanged;\n            container.ChildRemoved += OnChildChanged;\n",
+      "new": "            // The unfixed menu never observed nested child changes.\n"
     },
     "exitCode": 42,
     "outcome": "regression",
-    "failureId": "menus-toolbar.page-missing",
-    "message": "BASELINE_MENU: a root-only menu walk drops the displayed page's menu."
+    "failureId": "menus-toolbar.child-add-missing",
+    "message": "BASELINE_MENU: adding a child to an active MenuBarItem did not refresh AppKit."
   }
 }
