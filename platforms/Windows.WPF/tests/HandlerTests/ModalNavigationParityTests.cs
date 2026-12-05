@@ -1,0 +1,669 @@
+using System.Windows.Threading;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Hosting.WPF;
+using Microsoft.Maui.Dispatching;
+using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platforms.Windows.WPF;
+using Microsoft.Maui.WPF;
+using WpfHandlers = Microsoft.Maui.Handlers.WPF;
+using WWindow = System.Windows.Window;
+using WFrameworkElement = System.Windows.FrameworkElement;
+
+namespace HandlerTests;
+
+// Issue #961 row 8 (D16/D17): a modal page must get a handler and fill the whole window, as on WinUI.
+[Collection("Window title")]
+public class ModalNavigationParityTests
+{
+	[Fact]
+	public void PushModal_OverNavigationPage_RendersFullWindowAndPopRemovesIt()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var (app, window) = OpenWindow(nativeApp, new NavigationPage(new ContentPage { Title = "Root" }));
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var modal = new ContentPage { Content = new Label { Text = "modal" } };
+				Wait(window.Navigation.PushModalAsync(modal, false));
+
+				Assert.Single(window.Navigation.ModalStack);
+				var modalNative = Assert.IsAssignableFrom<WFrameworkElement>(modal.Handler?.PlatformView);
+				Assert.True(ModalNavigationManager.HasModalsOn(nativeWindow));
+				nativeWindow.UpdateLayout();
+				var content = (WFrameworkElement)nativeWindow.Content;
+				Assert.Equal(content.ActualWidth, modalNative.ActualWidth, 1);
+				Assert.Equal(content.ActualHeight, modalNative.ActualHeight, 1);
+
+				Wait(window.Navigation.PopModalAsync(false));
+
+				Assert.Empty(window.Navigation.ModalStack);
+				Assert.False(ModalNavigationManager.HasModalsOn(nativeWindow));
+				Assert.False(modalNative.IsVisible);
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushModal_HidesThePageUnderneathAndMovesFocusIntoTheModal_PopRestoresBoth()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				underNative.Focus();
+				Assert.Same(underNative, FocusedElement(nativeWindow));
+
+				var modalEntry = new Entry();
+				var modal = new ContentPage { Content = modalEntry };
+				Wait(window.Navigation.PushModalAsync(modal, false));
+				var modalNative = (WFrameworkElement)modalEntry.Handler!.PlatformView!;
+				PumpUntil(() => IsWithin(FocusedElement(nativeWindow), modalNative));
+
+				// Covered content is out of hit testing and Tab order, as when WinUI swaps the window content.
+				Assert.False(underNative.IsVisible);
+				Assert.True(IsWithin(FocusedElement(nativeWindow), modalNative));
+
+				Wait(window.Navigation.PopModalAsync(false));
+
+				Assert.True(underNative.IsVisible);
+				Assert.Same(underNative, FocusedElement(nativeWindow));
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushModal_WithAnExplicitBackground_KeepsThePageUnderneathVisibleButNotInteractive()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+
+				// WinUI keeps the previous page when the modal sets a background, so it shows through.
+				var transparent = new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.Transparent, Content = new Entry() };
+				Wait(window.Navigation.PushModalAsync(transparent, false));
+				Assert.True(underNative.IsVisible);
+				var host = (System.Windows.Controls.Grid)nativeWindow.Content;
+				var baseLayer = host.Children[0];
+				Assert.False(baseLayer.IsHitTestVisible);
+				Assert.Equal(System.Windows.Input.KeyboardNavigationMode.None, System.Windows.Input.KeyboardNavigation.GetTabNavigation(baseLayer));
+
+				// A default-background modal above it covers both layers beneath.
+				var opaque = new ContentPage { Content = new Entry() };
+				Wait(window.Navigation.PushModalAsync(opaque, false));
+				Assert.False(underNative.IsVisible);
+				Assert.False(((WFrameworkElement)transparent.Handler!.PlatformView!).IsVisible);
+
+				Wait(window.Navigation.PopModalAsync(false));
+				Assert.True(underNative.IsVisible);
+				Wait(window.Navigation.PopModalAsync(false));
+				Assert.True(baseLayer.IsHitTestVisible);
+				Assert.Equal(System.Windows.Input.KeyboardNavigationMode.Continue, System.Windows.Input.KeyboardNavigation.GetTabNavigation(baseLayer));
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void ClearingModalsFromAVisibilityCallbackDuringAPush_LeavesThePageVisibleAndInteractive()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = new Entry() });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var host = (System.Windows.Controls.Grid)nativeWindow.Content;
+				var baseLayer = host.Children[0];
+				var transparent = new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.Transparent, Content = new Label { Text = "First" } };
+				Wait(window.Navigation.PushModalAsync(transparent, false));
+				var transparentNative = (WFrameworkElement)transparent.Handler!.PlatformView!;
+				// An app reacting to its modal being covered can change the stack while it is updated.
+				transparentNative.IsVisibleChanged += (_, e) =>
+				{
+					if (!(bool)e.NewValue)
+						ModalNavigationManager.ClearModals(nativeWindow);
+				};
+
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = new Label { Text = "Second" } }, false));
+
+				Assert.False(ModalNavigationManager.HasModalsOn(nativeWindow));
+				Assert.Equal(System.Windows.Visibility.Visible, baseLayer.Visibility);
+				Assert.True(baseLayer.IsHitTestVisible);
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushAndPopModal_InABackgroundWindowWhileNothingHasKeyboardFocus_DoNotActivateItAndFocusOnActivation()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			var other = new WWindow { Width = 200, Height = 200 };
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				System.Windows.Input.FocusManager.SetFocusedElement(nativeWindow, underNative);
+				other.Show();
+				other.Activate();
+				PumpUntil(() => !nativeWindow.IsActive);
+				// As when the user is in another app: no element holds keyboard focus.
+				System.Windows.Input.Keyboard.ClearFocus();
+
+				var modalEntry = new Entry();
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = modalEntry }, false));
+				var modalNative = (WFrameworkElement)modalEntry.Handler!.PlatformView!;
+				Pump(200);
+				Assert.False(nativeWindow.IsActive);
+				Assert.True(other.IsActive);
+
+				nativeWindow.Activate();
+				PumpUntil(() => modalNative.IsKeyboardFocusWithin);
+				Assert.True(modalNative.IsKeyboardFocusWithin);
+
+				other.Activate();
+				PumpUntil(() => !nativeWindow.IsActive);
+				System.Windows.Input.Keyboard.ClearFocus();
+				Wait(window.Navigation.PopModalAsync(false));
+				Pump(200);
+				Assert.False(nativeWindow.IsActive);
+				Assert.True(other.IsActive);
+
+				nativeWindow.Activate();
+				PumpUntil(() => underNative.IsKeyboardFocusWithin);
+				Assert.True(underNative.IsKeyboardFocusWithin);
+			}
+			finally
+			{
+				other.Close();
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushTwoModals_IntoABackgroundWindow_FocusesTheTopModalOnActivation()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			var other = new WWindow { Width = 200, Height = 200 };
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				other.Show();
+				other.Activate();
+				PumpUntil(() => !nativeWindow.IsActive);
+
+				var firstEntry = new Entry();
+				var secondEntry = new Entry();
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = firstEntry }, false));
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = secondEntry }, false));
+				var secondNative = (WFrameworkElement)secondEntry.Handler!.PlatformView!;
+				Pump(200);
+				Assert.False(nativeWindow.IsActive);
+
+				nativeWindow.Activate();
+				PumpUntil(() => secondNative.IsKeyboardFocusWithin);
+				Assert.True(secondNative.IsKeyboardFocusWithin);
+				Assert.False(((WFrameworkElement)firstEntry.Handler!.PlatformView!).IsKeyboardFocusWithin);
+			}
+			finally
+			{
+				other.Close();
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushTwoModalsAndPopOne_InABackgroundWindow_FocusesTheRevealedModalOnActivation()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			var other = new WWindow { Width = 200, Height = 200 };
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				underNative.Focus();
+				PumpUntil(() => underNative.IsKeyboardFocusWithin);
+				other.Show();
+				other.Activate();
+				PumpUntil(() => !nativeWindow.IsActive);
+
+				var firstEntry = new Entry();
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = firstEntry }, false));
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = new Entry() }, false));
+				Pump(100);
+				Wait(window.Navigation.PopModalAsync(false));
+				var firstNative = (WFrameworkElement)firstEntry.Handler!.PlatformView!;
+				Pump(200);
+				Assert.False(nativeWindow.IsActive);
+
+				nativeWindow.Activate();
+				PumpUntil(() => firstNative.IsKeyboardFocusWithin);
+				Assert.True(firstNative.IsKeyboardFocusWithin);
+				Assert.False(underNative.IsKeyboardFocusWithin);
+			}
+			finally
+			{
+				other.Close();
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushAndPopModal_InABackgroundWindow_DoNotActivateItOrTakeTheOtherWindowsFocus()
+	{
+		// An editable ComboBox forwards logical focus to its text box with Focus(); writing a background
+		// window's logical focus must not let that pull keyboard focus away from the other window.
+		WpfHandlers.PickerHandler.Mapper.AppendToMapping("ModalParityEditable", (handler, view) =>
+		{
+			if (view is Picker { AutomationId: "modal-parity-editable" })
+				handler.PlatformView.IsEditable = true;
+		});
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			var otherBox = new System.Windows.Controls.TextBox();
+			var other = new WWindow { Width = 200, Height = 200, Content = otherBox };
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				System.Windows.Input.FocusManager.SetFocusedElement(nativeWindow, underNative);
+				other.Show();
+				other.Activate();
+				PumpUntil(() => !nativeWindow.IsActive);
+				otherBox.Focus();
+				PumpUntil(() => otherBox.IsKeyboardFocused);
+
+				var picker = new Picker { AutomationId = "modal-parity-editable" };
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = picker }, false));
+				var pickerNative = (WFrameworkElement)picker.Handler!.PlatformView!;
+				Pump(200);
+
+				// Activating the window would steal the user's focus from the other window.
+				Assert.False(nativeWindow.IsActive);
+				Assert.True(otherBox.IsKeyboardFocused);
+				// Nor may activating it later restore focus to the page the modal covers.
+				Assert.False(IsWithin(FocusedElement(nativeWindow), underNative));
+
+				nativeWindow.Activate();
+				PumpUntil(() => pickerNative.IsKeyboardFocusWithin);
+				Assert.True(pickerNative.IsKeyboardFocusWithin);
+
+				other.Activate();
+				PumpUntil(() => !nativeWindow.IsActive);
+				otherBox.Focus();
+				PumpUntil(() => otherBox.IsKeyboardFocused);
+				Wait(window.Navigation.PopModalAsync(false));
+				Pump(200);
+				Assert.False(nativeWindow.IsActive);
+				Assert.True(otherBox.IsKeyboardFocused);
+
+				nativeWindow.Activate();
+				PumpUntil(() => underNative.IsKeyboardFocusWithin);
+				Assert.True(underNative.IsKeyboardFocusWithin);
+			}
+			finally
+			{
+				other.Close();
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PopModal_InABackgroundWindow_WhenTheSavedFocusIsGoneByActivation_FocusesTheRevealedModal()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = new Entry() });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			var other = new WWindow { Width = 200, Height = 200 };
+			try
+			{
+				var firstEntry = new Entry();
+				var savedEntry = new Entry();
+				var revealed = new VerticalStackLayout { firstEntry, savedEntry };
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = revealed }, false));
+				var savedNative = (WFrameworkElement)savedEntry.Handler!.PlatformView!;
+				PumpUntil(() => savedNative.IsLoaded);
+				savedNative.Focus();
+				PumpUntil(() => savedNative.IsKeyboardFocused);
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = new Entry() }, false));
+
+				other.Show();
+				other.Activate();
+				PumpUntil(() => !nativeWindow.IsActive);
+				System.Windows.Input.Keyboard.ClearFocus();
+				Wait(window.Navigation.PopModalAsync(false));
+				savedEntry.IsVisible = false;
+				Pump(200);
+				Assert.False(nativeWindow.IsActive);
+
+				nativeWindow.Activate();
+				var revealedNative = (WFrameworkElement)revealed.Handler!.PlatformView!;
+				PumpUntil(() => revealedNative.IsKeyboardFocusWithin);
+				Assert.True(((WFrameworkElement)firstEntry.Handler!.PlatformView!).IsKeyboardFocusWithin);
+			}
+			finally
+			{
+				other.Close();
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushModal_WithNothingFocusable_StillTakesFocusFromTheCoveredPage()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				underNative.Focus();
+				Assert.Same(underNative, FocusedElement(nativeWindow));
+
+				// A transparent modal leaves the Entry visible; typing must not keep editing it.
+				var modal = new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.Transparent, Content = new Label { Text = "Busy" } };
+				Wait(window.Navigation.PushModalAsync(modal, false));
+				var modalNative = (WFrameworkElement)modal.Handler!.PlatformView!;
+				PumpUntil(() => !IsWithin(FocusedElement(nativeWindow), underNative));
+
+				Assert.True(underNative.IsVisible);
+				Assert.False(IsWithin(FocusedElement(nativeWindow), underNative));
+				Assert.True(IsWithin(modalNative, (WFrameworkElement)FocusedElement(nativeWindow)!));
+
+				Wait(window.Navigation.PopModalAsync(false));
+				Assert.Same(underNative, FocusedElement(nativeWindow));
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void ModalFocusGuard_HandlesContentElementsAndBlocksOnlyCoveredLayers()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = new Entry() });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var first = new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.Transparent, Content = new Label { Text = "First" } };
+				Wait(window.Navigation.PushModalAsync(first, false));
+				var firstOverlay = (System.Windows.Controls.Grid)((WFrameworkElement)first.Handler!.PlatformView!).Parent;
+				// A Hyperlink is a focusable ContentElement, not a Visual.
+				var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("link"));
+				firstOverlay.Children.Add(new System.Windows.Controls.TextBlock(link));
+				PumpUntil(() => link.IsLoaded);
+
+				Assert.False(RaisePreviewGotFocus(link));
+
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = new Label { Text = "Second" } }, false));
+				Assert.True(RaisePreviewGotFocus(link));
+
+				// Chrome the window places in the host beside the page (the menu bar) is not covered.
+				var chromeLink = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("menu"));
+				((System.Windows.Controls.Grid)nativeWindow.Content).Children.Insert(0, new System.Windows.Controls.TextBlock(chromeLink));
+				PumpUntil(() => chromeLink.IsLoaded);
+				Assert.False(RaisePreviewGotFocus(chromeLink));
+
+				Wait(window.Navigation.PopModalAsync(false));
+				Assert.False(RaisePreviewGotFocus(link));
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+
+		static bool RaisePreviewGotFocus(System.Windows.Documents.Hyperlink target)
+		{
+			var args = new System.Windows.Input.KeyboardFocusChangedEventArgs(
+				System.Windows.Input.Keyboard.PrimaryDevice, Environment.TickCount, null, target)
+			{
+				RoutedEvent = System.Windows.Input.Keyboard.PreviewGotKeyboardFocusEvent,
+			};
+			target.RaiseEvent(args);
+			return args.Handled;
+		}
+	}
+
+	[Fact]
+	public void PushModal_BeforeTheWindowIsOpened_IsPresentedWhenItOpens()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var root = new ContentPage { Title = "Root" };
+			var window = new Window(new NavigationPage(root)) { Width = 800, Height = 600 };
+			var modal = new ContentPage { Content = new Label { Text = "modal" } };
+			Wait(window.Navigation.PushModalAsync(modal, false));
+
+			var app = CreateApp(nativeApp);
+			app.OpenWindow(window);
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				PumpUntil(() => ModalNavigationManager.HasModalsOn(nativeWindow));
+				Assert.True(ModalNavigationManager.HasModalsOn(nativeWindow));
+				Assert.IsAssignableFrom<WFrameworkElement>(modal.Handler?.PlatformView);
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushModalNavigationPage_OverShell_LeavesTheShellPageInTheContentArea()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var shellPage = new ContentPage { Title = "Shell page" };
+			var shell = new Shell { Items = { new ShellContent { Content = shellPage } } };
+			var (app, window) = OpenWindow(nativeApp, shell);
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var inner = new ContentPage { Content = new Label { Text = "modal" } };
+				Wait(window.Navigation.PushModalAsync(new NavigationPage(inner), false));
+				PumpUntil(() => inner.Handler is not null);
+				nativeWindow.UpdateLayout();
+
+				// Shell.CurrentPage reports the NavigationPage's inner page; it belongs to the modal only.
+				var innerNative = Assert.IsAssignableFrom<WFrameworkElement>(inner.Handler?.PlatformView);
+				Assert.True(innerNative.IsVisible);
+				var shellNative = Assert.IsAssignableFrom<WFrameworkElement>(shellPage.Handler?.PlatformView);
+				Assert.NotNull(System.Windows.Media.VisualTreeHelper.GetParent(shellNative));
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushModal_OverShell_IsNotRenderedAsTheShellCurrentPage()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var shellPage = new ContentPage { Title = "Shell page" };
+			var shell = new Shell { Items = { new ShellContent { Content = shellPage } } };
+			var (app, window) = OpenWindow(nativeApp, shell);
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var modal = new ContentPage { Content = new Label { Text = "modal" } };
+				Wait(window.Navigation.PushModalAsync(modal, false));
+				nativeWindow.UpdateLayout();
+
+				var modalNative = Assert.IsAssignableFrom<WFrameworkElement>(modal.Handler?.PlatformView);
+				var content = (WFrameworkElement)nativeWindow.Content;
+				Assert.Equal(content.ActualWidth, modalNative.ActualWidth, 1);
+				Assert.Equal(content.ActualHeight, modalNative.ActualHeight, 1);
+
+				Wait(window.Navigation.PopModalAsync(false));
+				Assert.False(ModalNavigationManager.HasModalsOn(nativeWindow));
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void ReplacingWindowPage_WhileAModalIsOpen_ShowsTheNewPageWithoutTheModal()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Title = "Old root" });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var modal = new ContentPage { Content = new Label { Text = "modal" } };
+				Wait(window.Navigation.PushModalAsync(modal, false));
+				Assert.True(ModalNavigationManager.HasModalsOn(nativeWindow));
+
+				var newRootLabel = new Label { Text = "new root" };
+				window.Page = new ContentPage { Content = newRootLabel };
+				PumpUntil(() => !ModalNavigationManager.HasModalsOn(nativeWindow));
+
+				Assert.Empty(window.Navigation.ModalStack);
+				Assert.False(ModalNavigationManager.HasModalsOn(nativeWindow));
+				var newRootNative = (WFrameworkElement)newRootLabel.Handler!.PlatformView!;
+				PumpUntil(() => newRootNative.IsVisible);
+				Assert.True(newRootNative.IsVisible);
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	static (Application App, Window Window) OpenWindow(System.Windows.Application nativeApp, Page page)
+	{
+		var app = CreateApp(nativeApp);
+		var window = new Window(page) { Width = 800, Height = 600 };
+		app.OpenWindow(window);
+		return (app, window);
+	}
+
+	static Application CreateApp(System.Windows.Application nativeApp)
+	{
+		DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+		var builder = MauiApp.CreateBuilder().UseMauiAppWPF<Application>();
+		builder.Services.AddSingleton(nativeApp);
+		var mauiApp = builder.Build();
+		var appContext = new WPFMauiContext(mauiApp.Services);
+		var app = (Application)appContext.Services.GetRequiredService<IApplication>();
+		var appHandler = new WpfHandlers.ApplicationHandler();
+		appHandler.SetMauiContext(appContext);
+		appHandler.SetVirtualView(app);
+		return app;
+	}
+
+	static System.Windows.DependencyObject? FocusedElement(WWindow window)
+		=> System.Windows.Input.FocusManager.GetFocusedElement(window) as System.Windows.DependencyObject;
+
+	static bool IsWithin(System.Windows.DependencyObject? element, WFrameworkElement ancestor)
+		=> element is not null && (ReferenceEquals(element, ancestor) || ancestor.IsAncestorOf(element));
+
+	static void Pump(int milliseconds)
+	{
+		var deadline = DateTime.UtcNow.AddMilliseconds(milliseconds);
+		PumpUntil(() => DateTime.UtcNow >= deadline);
+	}
+
+	static void PumpUntil(Func<bool> condition)
+	{
+		var deadline = DateTime.UtcNow.AddSeconds(5);
+		while (!condition() && DateTime.UtcNow < deadline)
+		{
+			var frame = new DispatcherFrame();
+			System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, () => frame.Continue = false);
+			System.Windows.Threading.Dispatcher.PushFrame(frame);
+			Thread.Sleep(10);
+		}
+	}
+
+	static void Wait(Task task)
+	{
+		var frame = new DispatcherFrame();
+		task.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);
+		if (!task.IsCompleted)
+			System.Windows.Threading.Dispatcher.PushFrame(frame);
+		task.GetAwaiter().GetResult();
+	}
+}

@@ -349,7 +349,13 @@ namespace Microsoft.Maui.Handlers.WPF
 			_placeholder = placeholder;
 			IsHitTestVisible = false;
 			AddVisualChild(_placeholder);
+			// The adorner layer sits above the box, so a box hidden by an ancestor would still show its hint.
+			UpdateVisibility();
+			adornedElement.IsVisibleChanged += (_, _) => UpdateVisibility();
 		}
+
+		void UpdateVisibility()
+			=> Visibility = AdornedElement.IsVisible ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 
 		protected override int VisualChildrenCount => 1;
 		protected override System.Windows.Media.Visual GetVisualChild(int index) => _placeholder;

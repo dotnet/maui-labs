@@ -1,6 +1,6 @@
-#if !NET10_0
 #nullable enable
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -13,29 +13,67 @@ using WpfPoint = System.Windows.Point;
 
 namespace Microsoft.Maui.Platforms.Windows.WPF;
 
+#if !NET10_0
 public sealed class WPFGesturePlatformManagerFactory : IGesturePlatformManagerFactory
 {
 	public IGesturePlatformManager CreateGesturePlatformManager(IViewHandler handler) =>
 		new WPFGesturePlatformManager(handler);
 }
+#endif
 
-sealed class WPFGesturePlatformManager : IGesturePlatformManager
+// Shared by both target frameworks: net11 creates it through IGesturePlatformManagerFactory, and net10
+// (which has no platform-manager factory) through GestureManager.SetupGestures.
+sealed class WPFGesturePlatformManager : IDisposable
+#if !NET10_0
+	, IGesturePlatformManager
+#endif
 {
 	readonly FrameworkElement? _platformView;
 	readonly View? _view;
 	readonly List<Action> _detach = [];
+	// Press tracking (anchor, movement tolerance, pan totals, double-click distance) is measured
+	// against the window root, not the view: a view that moves itself (TranslationX = TotalX, or a
+	// layout shift) must not feed back into its own gesture, as WinUI's manipulation deltas do not.
 	WpfPoint? _pressPoint;
+	ButtonsMask _pressButton;
+	int _pressClickCount;
+	int _pressTimestamp;
+	bool _lastPressWasTap;
+	int _lastTapTimestamp;
+	WpfPoint _lastTapPoint;
+	// Cleared once the press moves beyond tap tolerance or a pan is cancelled, even if it returns.
+	bool _pressTapEligible;
+
+	// Keyboard.Modifiers reads the physical keyboard; tests substitute it.
+	internal static Func<ModifierKeys> CurrentModifiers = static () => System.Windows.Input.Keyboard.Modifiers;
+	// Synthetic mouse events report the physical pointer position; tests substitute it.
+	internal static Func<MouseEventArgs, IInputElement, WpfPoint> PointerPosition = static (e, relativeTo) => e.GetPosition(relativeTo);
+
+	// Synthetic mouse events read the physical button state; tests substitute it.
+	internal static Func<MouseEventArgs, ButtonsMask, MouseButtonState> ButtonState = static (e, button) =>
+		button == ButtonsMask.Secondary ? e.RightButton : e.LeftButton;
+
+	WpfPoint TrackingPoint(MouseEventArgs e) =>
+		PointerPosition(e, PresentationSource.FromVisual(_platformView!)?.RootVisual as IInputElement ?? _platformView!);
+#if !NET10_0
 	readonly List<(LongPressGestureRecognizer Recognizer, DispatcherTimer Timer, WpfPoint Start)> _longPresses = [];
+#endif
 	DataPackage? _dragData;
 	int _panId;
 	bool _isPanning;
 	bool _dragStarted;
+	bool _dragAttempted;
 	bool _longPressCompleted;
 
 	public WPFGesturePlatformManager(IViewHandler handler)
+		: this(handler.PlatformView as FrameworkElement, handler.VirtualView as View)
 	{
-		_platformView = handler.PlatformView as FrameworkElement;
-		_view = handler.VirtualView as View;
+	}
+
+	public WPFGesturePlatformManager(FrameworkElement? platformView, View? view)
+	{
+		_platformView = platformView;
+		_view = view;
 		if (_platformView == null || _view == null)
 			return;
 
@@ -53,55 +91,139 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 		MouseEventHandler leave = OnMouseLeave;
 		MouseWheelEventHandler wheel = OnMouseWheel;
 		_platformView!.MouseLeftButtonDown += down;
+		_platformView.MouseRightButtonDown += down;
 		_platformView.MouseMove += move;
 		_platformView.MouseLeftButtonUp += up;
+		_platformView.MouseRightButtonUp += up;
 		_platformView.MouseEnter += enter;
 		_platformView.MouseLeave += leave;
 		_platformView.MouseWheel += wheel;
+		MouseEventHandler lostCapture = OnLostMouseCapture;
+		_platformView.LostMouseCapture += lostCapture;
 		_detach.Add(() =>
 		{
+			_platformView.LostMouseCapture -= lostCapture;
 			_platformView.MouseLeftButtonDown -= down;
+			_platformView.MouseRightButtonDown -= down;
 			_platformView.MouseMove -= move;
 			_platformView.MouseLeftButtonUp -= up;
+			_platformView.MouseRightButtonUp -= up;
 			_platformView.MouseEnter -= enter;
 			_platformView.MouseLeave -= leave;
 			_platformView.MouseWheel -= wheel;
 		});
 	}
 
+	static ButtonsMask ToButtonsMask(MouseButton button) =>
+		button == MouseButton.Right ? ButtonsMask.Secondary : ButtonsMask.Primary;
+
 	void AttachDragDropHandlers()
 	{
-		var originalAllowDrop = _platformView!.AllowDrop;
-		_platformView!.AllowDrop = true;
+		// Only views with a drop recognizer become drop targets; otherwise a child with, say, only a
+		// tap recognizer would intercept drops meant for an ancestor. AllowDrop is inherited, so a
+		// view without a drop recognizer must keep its original value source rather than pinning a
+		// local false that would block a drop-target ancestor.
+		var platformView = _platformView!;
+		object? previousLocal = null;
+		// The manager's value is a binding expression of its own, so a value the app sets while the
+		// recognizer is attached (even `true`) is recognized and left in place on removal. Binding
+		// rather than assigning also replaces, instead of writing through, an app's two-way binding.
+		BindingExpressionBase? owned = null;
+		void UpdateAllowDrop()
+		{
+			if (HasDropRecognizer())
+			{
+				if (owned is not null)
+					return;
+				previousLocal = platformView.ReadLocalValue(UIElement.AllowDropProperty);
+				owned = BindingOperations.SetBinding(platformView, UIElement.AllowDropProperty,
+					new System.Windows.Data.Binding { Source = true, Mode = System.Windows.Data.BindingMode.OneTime });
+			}
+			else if (owned is not null)
+			{
+				RestoreAllowDrop();
+			}
+		}
+		void RestoreAllowDrop()
+		{
+			if (owned is null)
+				return;
+			var stillOwned = ReferenceEquals(platformView.ReadLocalValue(UIElement.AllowDropProperty), owned);
+			owned = null;
+			if (!stillOwned)
+				return;
+			if (previousLocal == DependencyProperty.UnsetValue || previousLocal is null)
+				platformView.ClearValue(UIElement.AllowDropProperty);
+			else if (previousLocal is BindingExpressionBase expression)
+				// A detached binding expression cannot be set again; rebind its binding instead.
+				BindingOperations.SetBinding(platformView, UIElement.AllowDropProperty, expression.ParentBindingBase);
+			else
+				platformView.SetValue(UIElement.AllowDropProperty, previousLocal);
+		}
+		UpdateAllowDrop();
+		System.Collections.Specialized.NotifyCollectionChangedEventHandler changed = (_, _) => UpdateAllowDrop();
+		var observable = _view!.GestureRecognizers as System.Collections.Specialized.INotifyCollectionChanged;
+		if (observable is not null)
+			observable.CollectionChanged += changed;
 		DragEventHandler over = OnDragOver;
 		DragEventHandler leave = OnDragLeave;
 		DragEventHandler drop = OnDrop;
-		_platformView.DragOver += over;
-		_platformView.DragLeave += leave;
-		_platformView.Drop += drop;
+		platformView.DragOver += over;
+		platformView.DragLeave += leave;
+		platformView.Drop += drop;
 		_detach.Add(() =>
 		{
-			_platformView.DragOver -= over;
-			_platformView.DragLeave -= leave;
-			_platformView.Drop -= drop;
-			_platformView.AllowDrop = originalAllowDrop;
+			platformView.DragOver -= over;
+			platformView.DragLeave -= leave;
+			platformView.Drop -= drop;
+			if (observable is not null)
+				observable.CollectionChanged -= changed;
+			RestoreAllowDrop();
 		});
 	}
 
 	void OnMouseDown(object sender, MouseButtonEventArgs e)
 	{
-		_pressPoint = e.GetPosition(_platformView);
+		var button = ToButtonsMask(e.ChangedButton);
+		var viewPoint = PointerPosition(e, _platformView!);
+		var position = GetPosition(viewPoint);
+		var point = TrackingPoint(e);
+		foreach (var pointer in Recognizers<PointerGestureRecognizer>())
+			if ((pointer.Buttons & button) == button)
+				pointer.SendPointerPressed(_view!, position, button: button);
+
+		// A second button pressed while the first is still down is reported to pointer recognizers
+		// but does not restart the gesture that is already in progress. A press of the same button
+		// is always a new gesture (a drag loop can swallow the release that ended the previous one).
+		if (_pressPoint is not null && button != _pressButton && IsPressed(e, _pressButton))
+			return;
+
+		ResetPress();
+		_pressPoint = point;
+		_pressButton = button;
+		// WinUI's double tap needs two taps; a click that ended as a pan, drag, swipe or long press
+		// does not pair with the next one. WPF's ClickCount cannot decide this: it stays anchored to
+		// the first click of its series, including such a rejected press, so the pairing window is
+		// measured from the previous tap instead.
+		_pressClickCount = _lastPressWasTap && button == ButtonsMask.Primary && IsDoubleClick(e.Timestamp, point)
+			? _pressClickCount + 1
+			: 1;
+		_pressTimestamp = e.Timestamp;
+		_lastPressWasTap = false;
+		_pressTapEligible = true;
 		_dragStarted = false;
 		_isPanning = false;
 		_longPressCompleted = false;
-		_platformView!.CaptureMouse();
-		var position = GetPosition(_pressPoint.Value);
-		foreach (var pointer in Recognizers<PointerGestureRecognizer>())
-			pointer.SendPointerPressed(_view!, position);
+
+		// Capturing here would redirect the matching mouse-up away from child elements and swallow
+		// their taps, so capture is deferred until a pan or drag actually starts.
+#if !NET10_0
+		if (button != ButtonsMask.Primary)
+			return;
 
 		foreach (var longPress in Recognizers<LongPressGestureRecognizer>())
 		{
-			var start = _pressPoint.Value;
+			var start = point;
 			var timer = new DispatcherTimer
 			{
 				Interval = TimeSpan.FromMilliseconds(longPress.MinimumPressDuration),
@@ -111,7 +233,7 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 				timer.Stop();
 				if (!_longPresses.Remove((longPress, timer, start)))
 					return;
-				var position = GetPosition(start);
+				var position = GetPosition(viewPoint);
 				longPress.SendLongPressing(_view!, GestureStatus.Started, position);
 				longPress.SendLongPressed(_view!, position);
 				longPress.SendLongPressing(_view!, GestureStatus.Completed, position);
@@ -120,15 +242,17 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 			_longPresses.Add((longPress, timer, start));
 			timer.Start();
 		}
+#endif
 	}
 
 	void OnMouseMove(object sender, MouseEventArgs e)
 	{
-		var current = e.GetPosition(_platformView);
-		var position = GetPosition(current);
+		var position = GetPosition(PointerPosition(e, _platformView!));
+		var current = TrackingPoint(e);
 		foreach (var pointer in Recognizers<PointerGestureRecognizer>())
 			pointer.SendPointerMoved(_view!, position);
 
+#if !NET10_0
 		foreach (var longPress in _longPresses.ToArray())
 		{
 			if (Distance(longPress.Start, current) <= longPress.Recognizer.AllowableMovement)
@@ -136,60 +260,184 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 			longPress.Timer.Stop();
 			_longPresses.Remove(longPress);
 		}
+#endif
 
-		if (_pressPoint is not WpfPoint start || e.LeftButton != MouseButtonState.Pressed)
+		if (_pressPoint is WpfPoint pressed && Distance(pressed, current) >= SystemParameters.MinimumHorizontalDragDistance)
+			_pressTapEligible = false;
+
+		if (_pressPoint is not WpfPoint start || _pressButton != ButtonsMask.Primary || ButtonState(e, ButtonsMask.Primary) != MouseButtonState.Pressed)
+			return;
+
+		var moved = Distance(start, current) >= SystemParameters.MinimumHorizontalDragDistance;
+		if (!_isPanning && !moved)
 			return;
 
 		var totalX = current.X - start.X;
 		var totalY = current.Y - start.Y;
-		foreach (var pan in Recognizers<PanGestureRecognizer>())
+		var pans = Recognizers<PanGestureRecognizer>().ToArray();
+		if (pans.Length > 0 && !_isPanning)
 		{
-			var controller = (IPanGestureController)pan;
-			if (!_isPanning)
-				controller.SendPanStarted(_view!, _panId = Interlocked.Increment(ref _nextPanId));
-			controller.SendPan(_view!, totalX, totalY, _panId);
+			// The innermost view with a pan recognizer owns the gesture, as on WinUI; ancestors see the
+			// claimed move (or another element's capture) and do not start their own pan.
+			if (IsClaimed(e) || (Mouse.Captured is { } captured && !ReferenceEquals(captured, _platformView)))
+				return;
+			if (!_platformView!.IsMouseCaptured && !_platformView.CaptureMouse())
+				return;
+			_isPanning = true;
+			CancelLongPress();
+			_panId = Interlocked.Increment(ref _nextPanId);
+			foreach (var pan in pans)
+				((IPanGestureController)pan).SendPanStarted(_view!, _panId);
 		}
-		_isPanning = Recognizers<PanGestureRecognizer>().Any();
+		if (_isPanning)
+		{
+			Claim(e);
+			foreach (var pan in pans)
+				((IPanGestureController)pan).SendPan(_view!, totalX, totalY, _panId);
+		}
 
-		if (!_dragStarted && Distance(start, current) >= SystemParameters.MinimumHorizontalDragDistance)
-			StartDrag(position);
+		// DragStarting is raised once per press, as on WinUI, even if a handler cancels it.
+		if (!_dragStarted && !_dragAttempted && moved && !IsClaimed(e, allowSelf: true))
+		{
+			_dragAttempted = true;
+			StartDrag(position, e);
+		}
 	}
 
 	void OnMouseUp(object sender, MouseButtonEventArgs e)
 	{
-		var current = e.GetPosition(_platformView);
-		var position = GetPosition(current);
+		var button = ToButtonsMask(e.ChangedButton);
+		var position = GetPosition(PointerPosition(e, _platformView!));
+		var current = TrackingPoint(e);
 		foreach (var pointer in Recognizers<PointerGestureRecognizer>())
-			pointer.SendPointerReleased(_view!, position);
+			if ((pointer.Buttons & button) == button)
+				pointer.SendPointerReleased(_view!, position, button: button);
 
-		if (_pressPoint is WpfPoint start)
+		if (_pressPoint is not WpfPoint start || button != _pressButton)
+			return;
+
+		var wasPanning = _isPanning;
+		_isPanning = false;
+		if (wasPanning)
+			foreach (var pan in Recognizers<PanGestureRecognizer>())
+				((IPanGestureController)pan).SendPanCompleted(_view!, _panId);
+
+		var swiped = false;
+		if (button == ButtonsMask.Primary)
 		{
-			if (!_isPanning && !_dragStarted && !_longPressCompleted)
-			{
-				foreach (var tap in Recognizers<TapGestureRecognizer>()
-					.Where(tap => e.ClickCount >= tap.NumberOfTapsRequired))
-					tap.SendTapped(_view!, position);
-			}
-
-			if (_isPanning)
-				foreach (var pan in Recognizers<PanGestureRecognizer>())
-					((IPanGestureController)pan).SendPanCompleted(_view!, _panId);
-
 			var totalX = current.X - start.X;
 			var totalY = current.Y - start.Y;
 			foreach (var swipe in Recognizers<SwipeGestureRecognizer>())
 			{
 				var controller = (ISwipeGestureController)swipe;
 				controller.SendSwipe(_view!, totalX, totalY);
-				controller.DetectSwipe(_view!, swipe.Direction);
+				swiped |= controller.DetectSwipe(_view!, swipe.Direction);
 			}
 		}
 
+		// A tap is a press and release without significant movement. WinUI routes a recognized tap
+		// to the innermost view only. Its second click raises a double tap, which goes to the
+		// double-tap recognizers when there are any and otherwise to the single-tap ones; a third
+		// click starts over. Secondary-button taps are always single taps.
+		var moved = Distance(start, current) >= SystemParameters.MinimumHorizontalDragDistance;
+		var isTap = _pressTapEligible && !wasPanning && !_dragStarted && !_longPressCompleted && !swiped && !moved;
+		if (isTap && !IsClaimed(e))
+		{
+			var taps = SelectTaps(button, _pressClickCount);
+			foreach (var tap in taps)
+				tap.SendTapped(_view!, position);
+			if (taps.Length > 0)
+				Claim(e);
+		}
+
+		ResetPress();
+		_lastPressWasTap = isTap;
+		if (isTap)
+		{
+			_lastTapTimestamp = _pressTimestamp;
+			_lastTapPoint = start;
+		}
+	}
+
+	bool IsDoubleClick(int timestamp, WpfPoint point)
+	{
+		var elapsed = unchecked(timestamp - _lastTapTimestamp);
+		return elapsed >= 0 && elapsed <= NativeMethods.GetDoubleClickTime()
+			&& Math.Abs(point.X - _lastTapPoint.X) <= NativeMethods.GetSystemMetrics(NativeMethods.SM_CXDOUBLECLK) / 2.0
+			&& Math.Abs(point.Y - _lastTapPoint.Y) <= NativeMethods.GetSystemMetrics(NativeMethods.SM_CYDOUBLECLK) / 2.0;
+	}
+
+	static class NativeMethods
+	{
+		public const int SM_CXDOUBLECLK = 36;
+		public const int SM_CYDOUBLECLK = 37;
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		public static extern int GetDoubleClickTime();
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		public static extern int GetSystemMetrics(int index);
+	}
+
+	TapGestureRecognizer[] SelectTaps(ButtonsMask button, int clickCount)
+	{
+		var all = Recognizers<TapGestureRecognizer>().Where(tap => (tap.Buttons & button) == button);
+		if (button != ButtonsMask.Primary)
+			return all.Where(static tap => tap.NumberOfTapsRequired == 1).ToArray();
+
+		if (clickCount % 2 == 0)
+		{
+			var doubles = all.Where(static tap => tap.NumberOfTapsRequired == 2).ToArray();
+			if (doubles.Length > 0)
+				return doubles;
+		}
+		return all.Where(static tap => tap.NumberOfTapsRequired == 1).ToArray();
+	}
+
+	void ResetPress()
+	{
 		CancelLongPress();
 		_pressPoint = null;
 		_isPanning = false;
-		_platformView!.ReleaseMouseCapture();
+		_dragStarted = false;
+		_dragAttempted = false;
+		if (_platformView!.IsMouseCaptured)
+			_platformView.ReleaseMouseCapture();
 	}
+
+	void OnLostMouseCapture(object sender, MouseEventArgs e)
+	{
+		// Capture taken by another element (or the drag-and-drop loop) ends the pan.
+		if (!_isPanning)
+			return;
+		_isPanning = false;
+		_pressTapEligible = false;
+		// The press is over for gestures: a further move with the button still down must not start
+		// a second pan.
+		_pressPoint = null;
+		_lastPressWasTap = false;
+		foreach (var pan in Recognizers<PanGestureRecognizer>())
+			((IPanGestureController)pan).SendPanCanceled(_view!, _panId);
+	}
+
+	static bool IsPressed(MouseEventArgs e, ButtonsMask button) =>
+		ButtonState(e, button) == MouseButtonState.Pressed;
+
+	// A bubbling mouse event is shared by the view and its ancestors; the first view that recognizes
+	// a pan or tap claims the event so ancestors do not recognize the same gesture again. Claims are
+	// keyed by the event args, so nested input (for example during a modal drag loop) cannot
+	// overwrite an outer claim, and nothing is retained once the event is gone.
+	static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RoutedEventArgs, WeakReference<FrameworkElement>> _claims = new();
+
+	void Claim(RoutedEventArgs e)
+	{
+		if (!_claims.TryGetValue(e, out _))
+			_claims.Add(e, new WeakReference<FrameworkElement>(_platformView!));
+	}
+
+	bool IsClaimed(RoutedEventArgs e, bool allowSelf = false) =>
+		_claims.TryGetValue(e, out var owner) &&
+		!(allowSelf && owner.TryGetTarget(out var element) && ReferenceEquals(element, _platformView));
 
 	void OnMouseEnter(object sender, MouseEventArgs e)
 	{
@@ -204,19 +452,28 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 		foreach (var pointer in Recognizers<PointerGestureRecognizer>())
 			pointer.SendPointerExited(_view!, position);
 		CancelLongPress();
+
+		// While a pan holds mouse capture the pointer may leave the view; the pan keeps tracking
+		// and completes on release, as it does on WinUI.
+		if (_platformView!.IsMouseCaptured)
+			return;
+
 		if (_isPanning)
 			foreach (var pan in Recognizers<PanGestureRecognizer>())
 				((IPanGestureController)pan).SendPanCanceled(_view!, _panId);
 		_isPanning = false;
+		_pressPoint = null;
 	}
-
 	void OnMouseWheel(object sender, MouseWheelEventArgs e)
 	{
-		if ((System.Windows.Input.Keyboard.Modifiers & ModifierKeys.Control) == 0)
+		if ((CurrentModifiers() & ModifierKeys.Control) == 0)
 			return;
 
 		var position = GetPosition(e.GetPosition(_platformView));
-		foreach (var pinch in Recognizers<PinchGestureRecognizer>())
+		var pinches = Recognizers<PinchGestureRecognizer>().ToArray();
+		if (pinches.Length == 0)
+			return;
+		foreach (var pinch in pinches)
 		{
 			var controller = (IPinchGestureController)pinch;
 			controller.SendPinchStarted(_view!, position(null) ?? MauiPoint.Zero);
@@ -226,7 +483,7 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 		e.Handled = true;
 	}
 
-	void StartDrag(Func<IElement?, MauiPoint?> position)
+	void StartDrag(Func<IElement?, MauiPoint?> position, RoutedEventArgs e)
 	{
 		var drag = Recognizers<DragGestureRecognizer>().FirstOrDefault(static recognizer => recognizer.CanDrag);
 		if (drag == null)
@@ -238,16 +495,34 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 			return;
 #pragma warning restore CS0618
 		_dragStarted = true;
+		Claim(e);
 		_dragData = args.Data;
+		// Releasing capture cancels a pan running on this view (OnLostMouseCapture).
+		if (_platformView!.IsMouseCaptured)
+			_platformView.ReleaseMouseCapture();
 		var dataObject = new DataObject(typeof(DataPackage), _dragData);
-		var effect = DragDrop.DoDragDrop(_platformView!, dataObject, DragDropEffects.Copy | DragDropEffects.Move);
-		drag.SendDropCompleted(new DropCompletedEventArgs());
-		if (effect == DragDropEffects.None)
+		if (!string.IsNullOrEmpty(_dragData.Text))
+			dataObject.SetText(_dragData.Text);
+		try
+		{
+			DragDrop.DoDragDrop(_platformView, dataObject, DragDropEffects.Copy | DragDropEffects.Move);
+		}
+		finally
+		{
+			// DoDragDrop is modal and consumes the button release that ends the drag, so OnMouseUp
+			// never runs for this press; any drop on this view has already been delivered.
 			_dragData = null;
+			ResetPress();
+		}
+		drag.SendDropCompleted(new DropCompletedEventArgs());
 	}
+
+	bool HasDropRecognizer() => Recognizers<DropGestureRecognizer>().Any();
 
 	void OnDragOver(object sender, System.Windows.DragEventArgs e)
 	{
+		if (!Recognizers<DropGestureRecognizer>().Any(static recognizer => recognizer.AllowDrop))
+			return;
 		var package = GetDragData(e);
 		var args = new Microsoft.Maui.Controls.DragEventArgs(package);
 		foreach (var drop in Recognizers<DropGestureRecognizer>().Where(static recognizer => recognizer.AllowDrop))
@@ -258,6 +533,8 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 
 	void OnDragLeave(object sender, System.Windows.DragEventArgs e)
 	{
+		if (!HasDropRecognizer())
+			return;
 		var args = new Microsoft.Maui.Controls.DragEventArgs(GetDragData(e));
 		foreach (var drop in Recognizers<DropGestureRecognizer>())
 			drop.SendDragLeave(args);
@@ -265,14 +542,52 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 
 	async void OnDrop(object sender, System.Windows.DragEventArgs e)
 	{
-		var args = new DropEventArgs(GetDragData(e).View);
-		foreach (var drop in Recognizers<DropGestureRecognizer>().Where(static recognizer => recognizer.AllowDrop))
-			await drop.SendDrop(args);
+		var drops = Recognizers<DropGestureRecognizer>().Where(static recognizer => recognizer.AllowDrop).ToArray();
+		if (drops.Length == 0)
+			return;
+		// Mark handled before awaiting: the routed event continues to ancestors at the first await.
 		e.Handled = true;
+		var args = new DropEventArgs(GetDragData(e).View);
+		foreach (var drop in drops)
+			await drop.SendDrop(args);
 	}
 
 	DataPackage GetDragData(System.Windows.DragEventArgs e) =>
-		e.Data.GetData(typeof(DataPackage)) as DataPackage ?? _dragData ?? new DataPackage();
+		e.Data.GetData(typeof(DataPackage)) as DataPackage ?? _dragData ?? FromExternalData(e.Data);
+
+	static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".ico", ".webp"];
+
+	// Data dragged in from another application carries no MAUI DataPackage; map the common formats so
+	// drop targets can read them as they do on WinUI.
+	internal static DataPackage FromExternalData(IDataObject data)
+	{
+		var package = new DataPackage();
+		var text = TryGet<string>(data, DataFormats.UnicodeText) ?? TryGet<string>(data, DataFormats.Text);
+		if (text is not null)
+			package.Text = text;
+
+		if (TryGet<string[]>(data, DataFormats.FileDrop) is { Length: > 0 } files)
+		{
+			package.Properties["FileDrop"] = files;
+			var image = files.FirstOrDefault(static file => ImageExtensions.Contains(System.IO.Path.GetExtension(file), StringComparer.OrdinalIgnoreCase));
+			if (image is not null)
+				package.Image = Microsoft.Maui.Controls.ImageSource.FromFile(image);
+		}
+
+		return package;
+	}
+
+	static T? TryGet<T>(IDataObject data, string format) where T : class
+	{
+		try
+		{
+			return data.GetDataPresent(format) ? data.GetData(format) as T : null;
+		}
+		catch (System.Runtime.InteropServices.COMException)
+		{
+			return null;
+		}
+	}
 
 	IEnumerable<T> Recognizers<T>() where T : IGestureRecognizer =>
 		_view!.GestureRecognizers.OfType<T>();
@@ -300,9 +615,11 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 
 	void CancelLongPress()
 	{
+#if !NET10_0
 		foreach (var longPress in _longPresses)
 			longPress.Timer.Stop();
 		_longPresses.Clear();
+#endif
 	}
 
 	static double Distance(WpfPoint first, WpfPoint second) =>
@@ -330,4 +647,3 @@ sealed class WPFGesturePlatformManager : IGesturePlatformManager
 		_platformView?.ReleaseMouseCapture();
 	}
 }
-#endif
