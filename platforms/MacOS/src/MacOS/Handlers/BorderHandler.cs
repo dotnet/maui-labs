@@ -111,6 +111,7 @@ public class BorderNSView : NSView
 
     public override CGRect Bounds
     {
+        get => base.Bounds;
         set
         {
             base.Bounds = value;
@@ -227,6 +228,8 @@ public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
     Size VirtualViewArrange(Rect bounds) =>
         (this as IViewHandler).VirtualView is IBorderView view ? view.CrossPlatformArrange(bounds) : Size.Zero;
 
+    public override void PlatformArrange(Rect rect) => base.PlatformArrange(rect);
+
     public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
     {
         // Like iOS, the content is measured within the border's own size requests, so text wraps inside a
@@ -325,7 +328,7 @@ public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
     public static void MapShadow(BorderHandler handler, IBorderView border)
     {
         if (handler.PlatformView is { } platformView)
-            MacOSShadows.Apply(platformView, border.Shadow);
+            MacOSViewShadow.Set(platformView, border.Shadow);
     }
 
     public static void MapStrokeShape(BorderHandler handler, IBorderView border) => handler.UpdateBorder();

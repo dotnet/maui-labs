@@ -196,7 +196,7 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
     }
 
     public static void MapShadow(ShapeViewHandler handler, IShapeView shapeView) =>
-        MacOSShadows.Apply(handler.PlatformView, shapeView.Shadow);
+        MacOSViewShadow.Set(handler.PlatformView, shapeView.Shadow);
 
     void UpdatePointsSubscription() => SubscribeToPoints((this as IViewHandler).VirtualView switch
     {

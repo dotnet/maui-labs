@@ -172,7 +172,7 @@ public partial class FrameHandler : MacOSViewHandler<IContentView, BorderNSView>
                 Brush = Microsoft.Maui.Controls.Brush.Black,
             }
             : null;
-        MacOSShadows.Apply(platformView, shadow);
+        MacOSViewShadow.Set(platformView, shadow);
     }
 }
 #pragma warning restore CS0618
