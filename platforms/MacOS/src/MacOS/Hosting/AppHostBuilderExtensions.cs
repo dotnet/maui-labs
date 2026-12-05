@@ -64,7 +64,7 @@ public static partial class AppHostBuilderExtensions
         handlersCollection.AddHandler<CollectionView, CollectionViewHandler>();
 		handlersCollection.AddHandler<CarouselView, CarouselViewHandler>();
 #pragma warning disable CS0618 // Keep handlers registered for obsolete controls that MAUI still exposes.
-        handlersCollection.AddHandler<Microsoft.Maui.Controls.Frame, BorderHandler>();
+        handlersCollection.AddHandler<Microsoft.Maui.Controls.Frame, FrameHandler>();
         handlersCollection.AddHandler<ListView, ListViewHandler>();
         handlersCollection.AddHandler<TableView, TableViewHandler>();
 #pragma warning restore CS0618
