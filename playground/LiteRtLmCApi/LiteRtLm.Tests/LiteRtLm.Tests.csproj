@@ -4,8 +4,10 @@
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <IsTestProject>true</IsTestProject>
+    <!-- Essentials.AI grants this name InternalsVisibleTo (ChatModelStatus has an internal constructor). -->
+    <AssemblyName>Microsoft.Maui.Essentials.AI.DeviceTests</AssemblyName>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <NoWarn>$(NoWarn);MEAI001;CA1416</NoWarn>
+    <NoWarn>$(NoWarn);MEAI001;CA1416;MAUIAI0001</NoWarn>
     <LiteRtLmNativeDir Condition="'$(LiteRtLmNativeDir)' == ''">$(HOME)/litert-spike/capi/lib/macos_arm64</LiteRtLmNativeDir>
     <SharedTests>..\..\..\tests\AI\Microsoft.Maui.Essentials.AI.DeviceTests\</SharedTests>
   </PropertyGroup>
@@ -14,9 +16,11 @@
     <Compile Include="..\LiteRtLm.CApi\**\*.cs" Exclude="..\LiteRtLm.CApi\obj\**;..\LiteRtLm.CApi\bin\**" Link="Library\%(RecursiveDir)%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Extensions.AI" />
     <PackageReference Include="xunit" />
+    <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj" SetTargetFramework="TargetFramework=net11.0" />
     <Compile Include="$(SharedTests)TestTraits.cs" Link="Shared\TestTraits.cs" />
     <Compile Include="$(SharedTests)Tests\ChatClient*.cs" Link="Shared\%(Filename)%(Extension)" />
     <Compile Include="$(SharedTests)Tests\EmbeddingGenerator*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="$(SharedTests)Tests\ModelQuality.cs" Link="Shared\ModelQuality.cs" />
     <None Include="$(LiteRtLmNativeDir)/*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

@@ -8,14 +8,14 @@ namespace Microsoft.Maui.Essentials.AI.DeviceTests;
 /// Callers resume on their own SynchronizationContext (a UI thread, for example) without the client marshalling:
 /// native chunks arrive on library threads, but the caller's awaits capture and restore its context.
 /// </summary>
-[Collection(nameof(CApiCollection))]
+[Collection(nameof(LiteRtLmCollection))]
 public class CApiThreadingTests
 {
 	[Fact]
 	public Task StreamingAndResponses_ResumeOnCallersContext() => SingleThreadContext.RunAsync(async () =>
 	{
 		var uiThread = Environment.CurrentManagedThreadId;
-		using var client = new CApiTestChatClient();
+		using var client = new LiteRtLmTestChatClient();
 		var options = new ChatOptions { Temperature = 0, MaxOutputTokens = 16 };
 
 		var response = await client.GetResponseAsync("Say hello.", options);

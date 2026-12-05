@@ -56,7 +56,7 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 			return;
 		LiteRtLmLibrary.EnsureLoaded();
 		if (!File.Exists(ModelPath))
-			throw new FileNotFoundException($"The LiteRT-LM model file '{ModelPath}' does not exist.", ModelPath);
+			throw new InvalidOperationException($"The LiteRT-LM model file '{ModelPath}' does not exist. Download or copy it before using it.");
 		var info = LiteRtLmModelInfo.Read(ModelPath);
 		if (!info.IsEmbeddingModel)
 			throw new InvalidOperationException($"'{Path.GetFileName(ModelPath)}' is not a LiteRT-LM embedding model.");
@@ -97,7 +97,9 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 		await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
-			var vectors = await Task.Run(() => { EnsureLoaded(); return Compute(texts, options?.Dimensions); }, CancellationToken.None)
+			// "normalize" (bool) in AdditionalProperties scales vectors to unit length; unset keeps the model's default.
+			bool? normalize = options?.AdditionalProperties?.TryGetValue("normalize", out bool value) == true ? value : null;
+			var vectors = await Task.Run(() => { EnsureLoaded(); return Compute(texts, options?.Dimensions, normalize); }, CancellationToken.None)
 				.ConfigureAwait(false);
 			cancellationToken.ThrowIfCancellationRequested();
 			var result = new GeneratedEmbeddings<Embedding<float>>(texts.Length);
@@ -113,7 +115,7 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 	}
 
 	// Returns one managed array per input, each copied once from native memory.
-	private unsafe float[][] Compute(string[] texts, int? dimensions)
+	private unsafe float[][] Compute(string[] texts, int? dimensions, bool? normalize)
 	{
 		var inputs = new nint[texts.Length];
 		nint options = 0, responses = 0;
@@ -126,6 +128,8 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 					LiteRtLmNative.Check(LiteRtLmNative.InputDataCreate(InputDataType.Text, data, (nuint)bytes.Length, out inputs[i]), "litert_lm_input_data_create");
 			}
 			LiteRtLmNative.Check(LiteRtLmNative.EmbeddingOptionsCreate(out options), "litert_lm_embedding_options_create");
+			if (normalize is { } unit)
+				LiteRtLmNative.Check(LiteRtLmNative.EmbeddingOptionsSetNormalize(options, unit), "litert_lm_embedding_options_set_normalize");
 			if (dimensions is { } size)
 				LiteRtLmNative.Check(LiteRtLmNative.EmbeddingOptionsSetOutputSize(options, size), "litert_lm_embedding_options_set_output_size");
 

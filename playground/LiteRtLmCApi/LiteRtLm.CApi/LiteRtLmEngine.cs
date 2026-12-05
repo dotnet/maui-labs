@@ -59,7 +59,7 @@ internal sealed class LiteRtLmEngine : IDisposable
 	{
 		LiteRtLmLibrary.EnsureLoaded();
 		if (!File.Exists(modelPath))
-			throw new FileNotFoundException($"The LiteRT-LM model file '{modelPath}' does not exist. Download or copy it before using it.", modelPath);
+			throw new InvalidOperationException($"The LiteRT-LM model file '{modelPath}' does not exist. Download or copy it before using it.");
 
 		var info = LiteRtLmModelInfo.Read(modelPath);
 		if (!info.IsLanguageModel)

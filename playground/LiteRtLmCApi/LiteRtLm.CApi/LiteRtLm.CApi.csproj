@@ -7,16 +7,20 @@
     <Nullable>enable</Nullable>
     <SupportedOSPlatformVersion Condition="$(TargetFramework.Contains('-android'))">26.0</SupportedOSPlatformVersion>
     <IsPackable>true</IsPackable>
+    <!-- The end-state assembly name, which Essentials.AI grants InternalsVisibleTo (ChatModelStatus). -->
+    <AssemblyName>Microsoft.Maui.Essentials.AI.LiteRtLm</AssemblyName>
+    <RootNamespace>LiteRtLm.CApi</RootNamespace>
     <PackageId>LiteRtLm.CApi.Spike</PackageId>
     <Version>0.0.1-spike</Version>
     <!-- Directory of the extracted litert_lm_c_api-*.zip (lib/<platform>/...). -->
     <LiteRtLmCApiDir Condition="'$(LiteRtLmCApiDir)' == ''">$(HOME)/litert-spike/capi/lib</LiteRtLmCApiDir>
-    <NoWarn>$(NoWarn);NU5100;NU5128</NoWarn>
+    <NoWarn>$(NoWarn);NU5100;NU5128;MAUIAI0001</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="LiteRtLm.Console" />
     <InternalsVisibleTo Include="LiteRtLm.AndroidProbe" />
     <PackageReference Include="Microsoft.Extensions.AI" />
+    <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj" />
   </ItemGroup>
   <!-- Google's prebuilt C API libraries, under the names [LibraryImport("litert-lm")] probes for. -->
   <ItemGroup>

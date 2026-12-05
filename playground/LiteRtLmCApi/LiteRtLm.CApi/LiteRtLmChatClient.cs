@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Microsoft.Extensions.AI;
+using Microsoft.Maui.Essentials.AI;
 
 namespace LiteRtLm.CApi;
 
@@ -21,7 +22,7 @@ public sealed class LiteRtLmChatClient : IChatClient
 
 	private readonly LiteRtLmBackend _backend;
 	private readonly ChatClientMetadata _metadata;
-	private readonly SemaphoreSlim _loadGate = new(1, 1);
+	private Task<LiteRtLmEngine>? _loading;
 	private readonly CancellationTokenSource _disposed = new();
 	private LiteRtLmEngine? _engine;
 
@@ -62,30 +63,60 @@ public sealed class LiteRtLmChatClient : IChatClient
 	/// <summary>Native measurements of the last turn: time to first token and prefill/decode rates.</summary>
 	internal (double? TimeToFirstTokenSeconds, double? PrefillTokensPerSecond, double? DecodeTokensPerSecond, long? PrefillTokens, long? DecodeTokens) LastTurnStats { get; private set; }
 
+	/// <summary>Reads a model file's metadata, without loading its weights, to report whether it can run and what it supports.</summary>
+	public static Task<ChatModelStatus> GetModelStatusAsync(string modelPath, CancellationToken cancellationToken = default)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(modelPath);
+		cancellationToken.ThrowIfCancellationRequested();
+		// The package ships 64-bit natives only.
+		if (System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture is not
+			(System.Runtime.InteropServices.Architecture.Arm64 or System.Runtime.InteropServices.Architecture.X64))
+			return Task.FromResult(new ChatModelStatus(ChatModelAvailability.NotSupported, []));
+		if (!File.Exists(modelPath))
+			return Task.FromResult(new ChatModelStatus(ChatModelAvailability.NotReady, null));
+		return Task.Run(() =>
+		{
+			LiteRtLmModelInfo info;
+			try
+			{
+				info = LiteRtLmModelInfo.Read(modelPath);
+			}
+			catch (InvalidOperationException)
+			{
+				return new ChatModelStatus(ChatModelAvailability.Unavailable, null);
+			}
+			if (!info.IsLanguageModel)
+				return new ChatModelStatus(ChatModelAvailability.Unavailable, null);
+			List<ChatModelCapability> capabilities =
+				[ChatModelCapability.Text, ChatModelCapability.Streaming, ChatModelCapability.TokenUsage, ChatModelCapability.StructuredOutput];
+			if (info.ToolCalling) capabilities.Add(ChatModelCapability.ToolCalling);
+			if (info.Thinking) capabilities.Add(ChatModelCapability.Reasoning);
+			if (info.Vision) capabilities.Add(ChatModelCapability.ImageInput);
+			return new ChatModelStatus(ChatModelAvailability.Available, capabilities);
+		}, cancellationToken);
+	}
+
 	/// <summary>Loads the model now rather than on the first request.</summary>
 	public async Task LoadModelAsync(CancellationToken cancellationToken = default) =>
 		await GetEngineAsync(cancellationToken).ConfigureAwait(false);
 
-	private async Task<LiteRtLmEngine> GetEngineAsync(CancellationToken cancellationToken)
+	private Task<LiteRtLmEngine> GetEngineAsync(CancellationToken cancellationToken)
 	{
-		if (Volatile.Read(ref _engine) is { } engine)
-			return engine;
-		await _loadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-		try
+		ObjectDisposedException.ThrowIf(_disposed.IsCancellationRequested, this);
+		// Native loading can't be interrupted: cancelling stops waiting, and the load finishes for later requests.
+		lock (_disposed)
 		{
-			ObjectDisposedException.ThrowIf(_disposed.IsCancellationRequested, this);
-			if (_engine is not null)
-				return _engine;
-			var cache = Path.Combine(Path.GetTempPath(), "litertlm");
-			// Loading blocks in native code; a load in progress completes so later requests can use it.
-			var loaded = await Task.Run(() => LiteRtLmEngine.Create(ModelPath, _backend, cache, MaxContextTokens), CancellationToken.None)
-				.WaitAsync(cancellationToken).ConfigureAwait(false);
-			Volatile.Write(ref _engine, loaded);
-			return loaded;
-		}
-		finally
-		{
-			_loadGate.Release();
+			if (_loading is null || _loading.IsFaulted)
+			{
+				var cache = Path.Combine(Path.GetTempPath(), "litertlm");
+				_loading = Task.Run(() =>
+				{
+					var engine = LiteRtLmEngine.Create(ModelPath, _backend, cache, MaxContextTokens);
+					Volatile.Write(ref _engine, engine);
+					return engine;
+				}, CancellationToken.None);
+			}
+			return _loading.WaitAsync(cancellationToken);
 		}
 	}
 
@@ -133,6 +164,11 @@ public sealed class LiteRtLmChatClient : IChatClient
 					Contents = contents,
 				});
 				channel.Writer.TryComplete();
+			}
+			catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
+			{
+				// Report the caller's token, not the internal linked one.
+				channel.Writer.TryComplete(new OperationCanceledException(exception.Message, exception, cancellationToken));
 			}
 			catch (Exception exception)
 			{
@@ -274,9 +310,9 @@ public sealed class LiteRtLmChatClient : IChatClient
 		return calls;
 	}
 
-	private sealed record Request(string? SystemJson, string? HistoryJson, string MessageJson, string? Tools, string? ToolChoice, string? Schema, bool Thinking, string? ImageMediaType);
+	internal sealed record Request(string? SystemJson, string? HistoryJson, string MessageJson, string? Tools, string? ToolChoice, string? Schema, bool Thinking, string? ImageMediaType);
 
-	private static Request Validate(List<ChatMessage> messages, ChatOptions? options)
+	internal static Request Validate(List<ChatMessage> messages, ChatOptions? options)
 	{
 		ValidateOptions(options);
 		string? schema = null;
@@ -500,18 +536,22 @@ public sealed class LiteRtLmChatClient : IChatClient
 
 	public void Dispose()
 	{
-		if (_disposed.IsCancellationRequested)
-			return;
-		_disposed.Cancel();
-		_loadGate.Wait();
+		Task<LiteRtLmEngine>? loading;
+		lock (_disposed)
+		{
+			if (_disposed.IsCancellationRequested)
+				return;
+			_disposed.Cancel();
+			loading = _loading;
+		}
+		// Running turns observe the cancellation; the engine waits for its turn gate before it is deleted.
 		try
 		{
-			_engine?.Dispose();
-			_engine = null;
+			loading?.GetAwaiter().GetResult().Dispose();
 		}
-		finally
+		catch
 		{
-			_loadGate.Release();
 		}
+		_engine = null;
 	}
 }
