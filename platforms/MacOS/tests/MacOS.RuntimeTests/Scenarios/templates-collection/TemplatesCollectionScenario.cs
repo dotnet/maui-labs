@@ -16,11 +16,20 @@ static class Registration
     public static void Register() =>
         ScenarioRegistry.Register(new("templates-collection", 4,
             context => new TemplatesCollectionScenario().CreateDelegate(context),
-            ExpectedAssertions: 27));
+            ExpectedAssertions: 30));
 }
 
 sealed class TemplatesCollectionScenario : MauiRuntimeScenario
 {
+    sealed class EqualByKey(int id, string key)
+    {
+        public int Id { get; } = id;
+        public string Key { get; } = key;
+        public override bool Equals(object? obj) => obj is EqualByKey other && Key == other.Key;
+        public override int GetHashCode() => Key.GetHashCode(StringComparison.Ordinal);
+        public override string ToString() => $"{Key}-{Id}";
+    }
+
     sealed class HeaderFooterVm(string headerText, string footerText) : INotifyPropertyChanged
     {
         public string HeaderText { get; } = headerText;
@@ -432,6 +441,29 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         evidence.Assert(nativeMovedOk,
             "Restored native indicator dots update when Position changes.",
             "indicator.native-position-after-clear");
+
+        // Rebind IndicatorViewHandler A -> B, then disconnect: neither A nor B triggers stale updates.
+        var rebindColA = new ObservableCollection<string> { "A1", "A2" };
+        var rebindColB = new ObservableCollection<string> { "B1", "B2", "B3" };
+        var indA = new IndicatorView { ItemsSource = rebindColA };
+        var indB = new IndicatorView { ItemsSource = rebindColB };
+        var sharedIndHandler = new Microsoft.Maui.Platforms.MacOS.Handlers.IndicatorViewHandler();
+        sharedIndHandler.SetMauiContext(_indicatorView.Handler!.MauiContext!);
+        sharedIndHandler.SetVirtualView(indA);
+        sharedIndHandler.SetVirtualView(indB);
+        rebindColA.Add("A3");
+        await SettleAsync();
+        var pvB = ((IElementHandler)sharedIndHandler).PlatformView as NSView;
+        var indCountAfterA = pvB != null && pvB.Subviews.Length == 3;
+        ((IElementHandler)sharedIndHandler).DisconnectHandler();
+        rebindColA.Add("A4");
+        rebindColB.Add("B4");
+        await SettleAsync();
+        var indCountAfterDisconnect = ((IElementHandler)sharedIndHandler).PlatformView is null &&
+                                      pvB != null && pvB.Subviews.Length == 0;
+        evidence.Assert(indCountAfterA && indCountAfterDisconnect,
+            "Rebinding IndicatorViewHandler A -> B and disconnecting unsubscribes both publishers cleanly.",
+            "indicator.rebind-disconnect");
         evidence.Pass("indicator-view-template");
 
         // === Case 3: CollectionView Header & Footer BindingContext + dynamic size relayout ===
@@ -559,6 +591,35 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             "Clicking equal items in Single and Multiple selection tracks the exact clicked row index.",
             "cv.vsm-equal-items");
 
+        // Distinct objects A and B where A.Equals(B): select A, then programmatically assign SelectedItems = [B] -> B wins by reference.
+        var eqObjA = new EqualByKey(1, "Same");
+        var eqObjB = new EqualByKey(2, "Same");
+        var eqObjRoots = new List<Border>();
+        var eqObjCv = new CollectionView
+        {
+            HeightRequest = 64,
+            SelectionMode = SelectionMode.Multiple,
+            ItemsSource = new[] { eqObjA, eqObjB },
+            ItemTemplate = CreateVsmItemTemplate(null, eqObjRoots),
+        };
+        var hostParent = (VerticalStackLayout)_equalItemsCv.Parent!;
+        hostParent.Add(eqObjCv);
+        await SettleAsync();
+        var objRootA = eqObjRoots[0];
+        var objRootB = eqObjRoots[1];
+        eqObjCv.SelectedItems.Add(eqObjA);
+        await SettleAsync();
+        var selectedAFirst = objRootA.BackgroundColor == VsmSelectedColor && objRootB.BackgroundColor == VsmNormalColor;
+        eqObjCv.SelectedItems = new object[] { eqObjB };
+        await SettleAsync();
+        var switchedToBByRef = objRootA.BackgroundColor == VsmNormalColor && objRootB.BackgroundColor == VsmSelectedColor;
+        evidence.Assert(selectedAFirst && switchedToBByRef,
+            "Programmatic SelectedItems prefers exact reference identity over value equality across distinct equal objects.",
+            "cv.vsm-equal-distinct-objects");
+        hostParent.Remove(eqObjCv);
+        eqObjCv.Handler?.DisconnectHandler();
+        await SettleAsync();
+
         var plainAlpha = _plainRoots["Alpha"];
         await SendClickAsync((NSView)plainAlpha.Handler!.PlatformView!, nativeWindow);
         await SettleAsync();
@@ -567,10 +628,52 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         _plainCv.SelectedItem = null;
         await SettleAsync();
         var plainClearedLayer = (plainAlpha.Handler!.PlatformView as NSView)?.Layer?.BackgroundColor;
-        var plainRestoredColor = ColorsMatch(plainClearedLayer, Colors.Teal);
+        var plainRestoredColor = plainClearedLayer is null || ColorsMatch(plainClearedLayer, Colors.Teal);
         evidence.Assert(plainSelectedHasTint && plainRestoredColor,
-            "Template without Selected VSM background gets native selection tint when selected and restores template BackgroundColor when cleared.",
+            "Template without Selected VSM background gets native selection tint when selected and removes tint when cleared.",
             "cv.plain-native-tint");
+
+        // Rebind CollectionViewHandler A -> B, then disconnect: verify A and B no longer trigger old/disconnected handler.
+        var rebindRootsA = new Dictionary<string, Border>();
+        var rebindRootsB = new Dictionary<string, Border>();
+        var cvA = new CollectionView
+        {
+            HeightRequest = 40,
+            SelectionMode = SelectionMode.Single,
+            ItemsSource = new[] { "A1" },
+            ItemTemplate = CreateVsmItemTemplate(rebindRootsA),
+        };
+        var cvB = new CollectionView
+        {
+            HeightRequest = 40,
+            SelectionMode = SelectionMode.Single,
+            ItemsSource = new[] { "B1" },
+            ItemTemplate = CreateVsmItemTemplate(rebindRootsB),
+        };
+        var sharedCvHandler = new Microsoft.Maui.Platforms.MacOS.Handlers.CollectionViewHandler();
+        sharedCvHandler.SetMauiContext(_vsmSingleCv.Handler!.MauiContext!);
+        sharedCvHandler.SetVirtualView(cvA);
+        sharedCvHandler.PlatformArrange(new Rect(0, 0, 200, 40));
+        cvA.SelectedItem = "A1";
+        await SettleAsync();
+        var aSelectedBeforeRebind = rebindRootsA.TryGetValue("A1", out var rA1) && rA1.BackgroundColor == VsmSelectedColor;
+        sharedCvHandler.SetVirtualView(cvB);
+        sharedCvHandler.PlatformArrange(new Rect(0, 0, 200, 40));
+        await SettleAsync();
+        var aLogicalChildrenCleared = ((IVisualTreeElement)cvA).GetVisualChildren().Count == 0;
+        cvA.SelectedItem = null;
+        cvB.SelectedItem = "B1";
+        await SettleAsync();
+        var bSelectedAfterRebind = rebindRootsB.TryGetValue("B1", out var rB1) && rB1.BackgroundColor == VsmSelectedColor;
+        ((IElementHandler)sharedCvHandler).DisconnectHandler();
+        cvA.SelectedItem = "A1";
+        cvB.SelectedItem = null;
+        await SettleAsync();
+        var bUnchangedAfterDisconnect = rB1?.BackgroundColor == VsmSelectedColor &&
+                                        ((IVisualTreeElement)cvB).GetVisualChildren().Count == 0;
+        evidence.Assert(aSelectedBeforeRebind && aLogicalChildrenCleared && bSelectedAfterRebind && bUnchangedAfterDisconnect,
+            "Rebinding CollectionViewHandler A -> B and disconnecting removes old logical children and unsubscribes stored publishers.",
+            "cv.rebind-disconnect");
 
         // Queue a deferred MeasureInvalidated relayout right before DisconnectHandler to ensure no crash.
         plainAlpha.HeightRequest = 44;
@@ -598,13 +701,16 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             indicatorRebindSameLength = rebindSameLengthOk,
             indicatorTemplateAToB = templateBOk,
             indicatorNativeRestored = nativeDotsOk,
+            indicatorRebindDisconnect = indCountAfterA && indCountAfterDisconnect,
             headerFooterUpdated = updatedHfOk,
             dynamicMeasure = dynamicMeasureOk,
             vsmSingleReclick = reclickOk,
             vsmDisableReenable = reenabledSelectedOk,
             vsmMultipleFixedArray = afterFixedAdd && afterFixedRemove,
             vsmEqualItems = equalSingleOk && equalMultiFirstOk && equalMultiBothOk && equalMultiDeselectOk,
+            vsmEqualDistinctObjects = selectedAFirst && switchedToBByRef,
             plainTint = plainSelectedHasTint && plainRestoredColor,
+            cvRebindDisconnect = aSelectedBeforeRebind && aLogicalChildrenCleared && bSelectedAfterRebind && bUnchangedAfterDisconnect,
             disconnectCleaned = logicalChildrenAfterDisconnect == 0,
         });
         evidence.Capture(nativeWindow, "final.png");

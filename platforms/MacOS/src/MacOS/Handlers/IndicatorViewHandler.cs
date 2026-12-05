@@ -52,6 +52,25 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 		return _container;
 	}
 
+	public override void SetVirtualView(IView view)
+	{
+		var previousVirtualView = ((IElementHandler)this).VirtualView;
+		if (!ReferenceEquals(previousVirtualView, view) && previousVirtualView != null)
+		{
+			_templatedView?.RemoveFromSuperview();
+			_templatedLayout?.Handler?.DisconnectHandler();
+			_templatedView = null;
+			_templatedLayout = null;
+			_lastTemplatedItemsSource = null;
+		}
+
+		base.SetVirtualView(view);
+
+		var currentVirtualView = ((IElementHandler)this).VirtualView;
+		if (!ReferenceEquals(previousVirtualView, currentVirtualView))
+			SubscribeItemsSource((currentVirtualView as IndicatorView)?.ItemsSource);
+	}
+
 	protected override void ConnectHandler(NSView platformView)
 	{
 		base.ConnectHandler(platformView);

@@ -1,7 +1,7 @@
 {
   "name": "templates-collection",
   "expectedCases": 4,
-  "expectedAssertions": 27,
+  "expectedAssertions": 30,
   "evidence": [
     "results.json",
     "assertions.txt"

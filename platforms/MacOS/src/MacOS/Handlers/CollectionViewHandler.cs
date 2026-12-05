@@ -48,6 +48,8 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     INotifyCollectionChanged? _observableSource;
     NSObject? _scrollObserver;
     INotifyPropertyChanged? _itemsLayoutNotifier;
+    ItemsView? _subscribedScrollToSource;
+    SelectableItemsView? _subscribedSelectionSource;
 
     // Virtualization state
     readonly List<ItemInfo> _flatItems = new();
@@ -111,15 +113,34 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         return scrollView;
     }
 
+    public override void SetVirtualView(IView view)
+    {
+        var previousVirtualView = ((IElementHandler)this).VirtualView;
+        if (!ReferenceEquals(previousVirtualView, view) && previousVirtualView != null)
+        {
+            _disconnectGeneration++;
+            _relayoutScheduled = false;
+            ClearRealizedAndPooledViews();
+            RemoveEmptyView();
+            _flatItems.Clear();
+            _selectedIndices.Clear();
+            _lastUserSelectedIndex = null;
+            _positionsCalculated = false;
+            _remainingThresholdFired = false;
+        }
+
+        base.SetVirtualView(view);
+
+        var currentVirtualView = ((IElementHandler)this).VirtualView;
+        if (!ReferenceEquals(previousVirtualView, currentVirtualView))
+            SubscribeVirtualViewEvents(currentVirtualView);
+    }
+
     protected override void ConnectHandler(NSScrollView platformView)
     {
         base.ConnectHandler(platformView);
         SubscribeScroll();
-        SubscribeItemsLayout((VirtualView as StructuredItemsView)?.ItemsLayout);
-        if (VirtualView is ItemsView itemsView)
-            itemsView.ScrollToRequested += OnScrollToRequested;
-        if (VirtualView is SelectableItemsView selectable)
-            selectable.SelectionChanged += OnVirtualSelectionChanged;
+        SubscribeVirtualViewEvents(((IElementHandler)this).VirtualView);
     }
 
     protected override void DisconnectHandler(NSScrollView platformView)
@@ -128,11 +149,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         _relayoutScheduled = false;
         UnsubscribeScroll();
         UnsubscribeCollection();
-        SubscribeItemsLayout(null);
-        if (((IElementHandler)this).VirtualView is ItemsView itemsView)
-            itemsView.ScrollToRequested -= OnScrollToRequested;
-        if (((IElementHandler)this).VirtualView is SelectableItemsView selectable)
-            selectable.SelectionChanged -= OnVirtualSelectionChanged;
+        SubscribeVirtualViewEvents(null);
 
         ClearRealizedAndPooledViews();
         RemoveEmptyView();
@@ -143,6 +160,41 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         _remainingThresholdFired = false;
 
         base.DisconnectHandler(platformView);
+    }
+
+    void SubscribeVirtualViewEvents(object? virtualView)
+    {
+        if (!ReferenceEquals(_subscribedScrollToSource, virtualView))
+        {
+            if (_subscribedScrollToSource != null)
+            {
+                _subscribedScrollToSource.ScrollToRequested -= OnScrollToRequested;
+                _subscribedScrollToSource = null;
+            }
+
+            if (virtualView is ItemsView itemsView)
+            {
+                _subscribedScrollToSource = itemsView;
+                _subscribedScrollToSource.ScrollToRequested += OnScrollToRequested;
+            }
+        }
+
+        if (!ReferenceEquals(_subscribedSelectionSource, virtualView))
+        {
+            if (_subscribedSelectionSource != null)
+            {
+                _subscribedSelectionSource.SelectionChanged -= OnVirtualSelectionChanged;
+                _subscribedSelectionSource = null;
+            }
+
+            if (virtualView is SelectableItemsView selectable)
+            {
+                _subscribedSelectionSource = selectable;
+                _subscribedSelectionSource.SelectionChanged += OnVirtualSelectionChanged;
+            }
+        }
+
+        SubscribeItemsLayout((virtualView as StructuredItemsView)?.ItemsLayout);
     }
 
     void ClearRealizedAndPooledViews()
@@ -482,6 +534,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             var info = _flatItems[idx];
             IView mauiView;
             NSView platformView;
+            bool newlyRealized = false;
             if (_visibleViews.TryGetValue(idx, out var visible))
             {
                 if (info.Measured && viewportOverride is null)
@@ -490,6 +543,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             }
             else
             {
+                newlyRealized = true;
                 (mauiView, platformView) = CreateOrReuseView(idx, info);
                 _itemsContainer.AddSubview(platformView);
                 _visibleViews[idx] = (mauiView, platformView);
@@ -506,8 +560,6 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                         ve.PropertyChanged += OnItemPropertyChanged;
                     }
                 }
-                if (!info.IsGroupHeader && !info.IsGroupFooter && !info.IsHeader && !info.IsFooter)
-                    UpdateSelectionVisual(idx, _selectedIndices.Contains(idx));
             }
 
             // Measure and position
@@ -550,6 +602,9 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
             PositionItem(platformView, info, idx, isHorizontal, span, containerWidth, containerHeight,
                 itemSpacing, lineSpacing);
+
+            if (newlyRealized && !info.IsGroupHeader && !info.IsGroupFooter && !info.IsHeader && !info.IsFooter)
+                UpdateSelectionVisual(idx, _selectedIndices.Contains(idx));
         }
 
         // If any measurements changed, recalculate positions and reposition all visible items,
@@ -562,9 +617,15 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             var updatedHeight = (nfloat)_itemsContainer.Frame.Height;
             foreach (var kvp in _visibleViews)
             {
-                PositionItem(kvp.Value.platformView, _flatItems[kvp.Key], kvp.Key,
+                var itemInfo = _flatItems[kvp.Key];
+                PositionItem(kvp.Value.platformView, itemInfo, kvp.Key,
                     isHorizontal, span, updatedWidth, updatedHeight,
                     itemSpacing, lineSpacing);
+                if (!itemInfo.IsGroupHeader && !itemInfo.IsGroupFooter && !itemInfo.IsHeader && !itemInfo.IsFooter &&
+                    _selectedIndices.Contains(kvp.Key))
+                {
+                    UpdateSelectionVisual(kvp.Key, true);
+                }
             }
             // Items shrank — more items may now fit in the viewport; re-run once
             UpdateVisibleItems(viewportOverride);
@@ -1418,6 +1479,16 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         selectable.SelectedItems = updated;
     }
 
+    static int FindExactReferenceIndex(IList<object> list, object item)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (ReferenceEquals(list[i], item))
+                return i;
+        }
+        return -1;
+    }
+
     static int FindMatchingListIndex(IList<object> list, object item)
     {
         for (int i = 0; i < list.Count; i++)
@@ -1451,23 +1522,38 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                     var selectedItem = selectable.SelectedItem;
                     if (selectedItem != null)
                     {
-                        var candidate = preferredIndex ?? _lastUserSelectedIndex;
-                        if (candidate is int idx &&
-                            IsSelectableDataItem(idx) &&
-                            (preferredIndex.HasValue
-                                ? Equals(_flatItems[idx].DataItem, selectedItem)
-                                : ReferenceEquals(_flatItems[idx].DataItem, selectedItem) || Equals(_flatItems[idx].DataItem, selectedItem)))
+                        if (preferredIndex is int pref && IsSelectableDataItem(pref) && Equals(_flatItems[pref].DataItem, selectedItem))
                         {
-                            _selectedIndices.Add(idx);
-                            _lastUserSelectedIndex = idx;
+                            _selectedIndices.Add(pref);
+                            _lastUserSelectedIndex = pref;
+                        }
+                        else if (_lastUserSelectedIndex is int prevUser &&
+                                 IsSelectableDataItem(prevUser) &&
+                                 ReferenceEquals(_flatItems[prevUser].DataItem, selectedItem))
+                        {
+                            _selectedIndices.Add(prevUser);
                         }
                         else
                         {
-                            _lastUserSelectedIndex = null;
-                            int? matched = FindFirstMatchingDataIndex(selectedItem, preferReference: true)
-                                           ?? FindFirstMatchingDataIndex(selectedItem, preferReference: false);
-                            if (matched is int m)
-                                _selectedIndices.Add(m);
+                            int? refMatch = FindFirstMatchingDataIndex(selectedItem, preferReference: true);
+                            if (refMatch is int rm)
+                            {
+                                _selectedIndices.Add(rm);
+                                _lastUserSelectedIndex = null;
+                            }
+                            else if (_lastUserSelectedIndex is int prevVal &&
+                                     IsSelectableDataItem(prevVal) &&
+                                     Equals(_flatItems[prevVal].DataItem, selectedItem))
+                            {
+                                _selectedIndices.Add(prevVal);
+                            }
+                            else
+                            {
+                                _lastUserSelectedIndex = null;
+                                int? valMatch = FindFirstMatchingDataIndex(selectedItem, preferReference: false);
+                                if (valMatch is int vm)
+                                    _selectedIndices.Add(vm);
+                            }
                         }
                     }
                     else
@@ -1493,6 +1579,37 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                             }
                         }
 
+                        // Pass 1: Match exact references across all rows before any value-equality fallback.
+                        foreach (var prev in previousSelected.OrderBy(x => x))
+                        {
+                            if (toggledIndex == prev && toggledSelected == false)
+                                continue;
+                            if (!IsSelectableDataItem(prev) || _selectedIndices.Contains(prev))
+                                continue;
+
+                            var matchIdx = FindExactReferenceIndex(remaining, _flatItems[prev].DataItem!);
+                            if (matchIdx >= 0)
+                            {
+                                _selectedIndices.Add(prev);
+                                remaining.RemoveAt(matchIdx);
+                            }
+                        }
+
+                        for (int r = 0; r < remaining.Count;)
+                        {
+                            var matched = FindUnselectedMatchingDataIndex(remaining[r], preferReference: true);
+                            if (matched is int m)
+                            {
+                                _selectedIndices.Add(m);
+                                remaining.RemoveAt(r);
+                            }
+                            else
+                            {
+                                r++;
+                            }
+                        }
+
+                        // Pass 2: Value-equality fallback for remaining unmatched entries.
                         foreach (var prev in previousSelected.OrderBy(x => x))
                         {
                             if (toggledIndex == prev && toggledSelected == false)
@@ -1510,8 +1627,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
                         foreach (var entry in remaining)
                         {
-                            var matched = FindUnselectedMatchingDataIndex(entry, preferReference: true)
-                                          ?? FindUnselectedMatchingDataIndex(entry, preferReference: false);
+                            var matched = FindUnselectedMatchingDataIndex(entry, preferReference: false);
                             if (matched is int m)
                                 _selectedIndices.Add(m);
                         }
@@ -1674,10 +1790,9 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         }
         else
         {
+            platformView.Layer.BackgroundColor = null;
             if (mauiView.Handler != null)
                 mauiView.Handler.UpdateValue(nameof(IView.Background));
-            else
-                platformView.Layer.BackgroundColor = null;
         }
     }
 
