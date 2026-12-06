@@ -134,9 +134,13 @@ public class ShellNavigationBarRuntimeTests
 				await WaitUntil(() => !bar.Visible, "navbar-hidden");
 				Shell.SetNavBarIsVisible(hidden, true);
 				await WaitUntil(() => bar.Visible && bar.BackVisible, "navbar-shown");
-				var titleView = new Label { Text = "Custom title" };
+				var titleLabel = new Label { Text = "Custom title" };
+				var titleView = new HorizontalStackLayout { Spacing = 8, Children = { titleLabel, new Switch() } };
 				Shell.SetTitleView(hidden, titleView);
 				await WaitUntil(() => bar.TitleViewWidget == titleView.Handler?.PlatformView && !bar.TitleLabelVisible, "title-view");
+				// A layout TitleView must not stretch the bar, and must be laid out inside it.
+				await WaitUntil(() => bar.BarHeight is > 0 and < 80 && titleLabel.Width > 0 && titleLabel.Height is > 0 and < 40,
+					$"title-view-layout (bar {bar.BarHeight}, label {titleLabel.Width}x{titleLabel.Height})");
 				Shell.SetTitleView(hidden, null);
 				await WaitUntil(() => bar.TitleViewWidget == null && bar.TitleLabelVisible && bar.Title == "Hidden", "title-view-removed");
 				await section.Navigation.PopAsync(false);
@@ -262,6 +266,7 @@ public class ShellNavigationBarRuntimeTests
 		public bool TitleLabelVisible => TitleLabel.GetVisible();
 		public Gtk.Widget? TitleViewWidget => TitleLabel.GetNextSibling();
 		public bool OverflowVisible => Overflow.GetVisible();
+		public int BarHeight => Bar.GetAllocatedHeight();
 
 		public List<Gtk.Button> PrimaryItems
 		{

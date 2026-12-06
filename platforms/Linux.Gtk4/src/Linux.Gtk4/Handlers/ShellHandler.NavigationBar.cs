@@ -54,6 +54,8 @@ public partial class ShellHandler
 		_navBar.SetName("maui-shell-nav-bar");
 		_navBar.AddCssClass("maui-shell-nav-bar");
 		_navBar.SetVisible(false);
+		// MAUI layout panels expand vertically; keep that from propagating so the bar keeps its own height.
+		_navBar.SetVexpand(false);
 
 		_backButton = Gtk.Button.New();
 		_backButton.AddCssClass("flat");
@@ -66,8 +68,10 @@ public partial class ShellHandler
 
 		_titleHost = Gtk.Box.New(Gtk.Orientation.Horizontal, 0);
 		_titleHost.SetHexpand(true);
-		_titleHost.SetValign(Gtk.Align.Center);
+		_titleHost.SetVexpand(false);
+		_titleHost.SetValign(Gtk.Align.Fill);
 		_titleLabel = Gtk.Label.New(string.Empty);
+		_titleLabel.SetValign(Gtk.Align.Center);
 		_titleLabel.SetXalign(0);
 		_titleLabel.SetHexpand(true);
 		_titleLabel.SetEllipsize(Pango.EllipsizeMode.End);
@@ -379,7 +383,9 @@ public partial class ShellHandler
 				if (titleWidget.GetParent() is Gtk.Box oldParent)
 					oldParent.Remove(titleWidget);
 				titleWidget.SetHexpand(true);
-				titleWidget.SetValign(Gtk.Align.Center);
+				// A layout panel's natural size comes from its last arrangement, so give it the bar height to lay out in.
+				titleWidget.SetVexpand(false);
+				titleWidget.SetValign(Gtk.Align.Fill);
 				_titleHost.Append(titleWidget);
 				_titleViewWidget = titleWidget;
 			}
