@@ -35,6 +35,11 @@ public partial class ShellHandler
 	INotifyCollectionChanged? _observedPageToolbarItems;
 	readonly List<ToolbarItem> _observedToolbarItems = new();
 	readonly List<Gtk.Widget> _registeredNavBarElements = new();
+	readonly NavigationBarAppearanceObserver _appearanceObserver = new();
+	readonly List<(ToolbarItem Item, Gtk.Button Button)> _toolbarItemButtons = new();
+	List<object?>? _toolbarItemsSignature;
+	Shell? _appearanceShell;
+	Element? _appearancePivot;
 
 	bool _navBarConnected;
 	bool _navBarRefreshQueued;
@@ -119,6 +124,8 @@ public partial class ShellHandler
 		// Mouse "back" side button (X1 is button 8 on X11/Wayland).
 		_backMouseGesture = Gtk.GestureClick.New();
 		_backMouseGesture.SetButton(8);
+		// Capture, so child gestures that accept any button cannot swallow it.
+		_backMouseGesture.SetPropagationPhase(Gtk.PropagationPhase.Capture);
 		_backMouseGesture.OnPressed += OnBackMousePressed;
 		platformView.AddController(_backMouseGesture);
 
@@ -203,6 +210,8 @@ public partial class ShellHandler
 
 	void ObserveNavigationState(Toolbar? toolbar, Page? page, BackButtonBehavior? behavior)
 	{
+		ObserveAppearance(_navBarConnected ? VirtualView : null, VirtualView?.CurrentItem?.CurrentItem);
+
 		if (!ReferenceEquals(_observedToolbar, toolbar))
 		{
 			if (_observedToolbar != null)
@@ -258,6 +267,43 @@ public partial class ShellHandler
 	}
 
 	void OnNavigationStateChanged(object? sender, PropertyChangedEventArgs e) => ScheduleNavigationBarRefresh();
+
+	/// <summary>
+	/// Shell only copies Shell-level appearance (BackgroundColor, TitleColor, ...) onto its Toolbar
+	/// for pivots that have a registered observer; the bar then picks it up from the Toolbar.
+	/// </summary>
+	void ObserveAppearance(Shell? shell, Element? pivot)
+	{
+		if (ReferenceEquals(_appearanceShell, shell) && ReferenceEquals(_appearancePivot, pivot))
+			return;
+		if (_appearanceShell != null)
+			((IShellController)_appearanceShell).RemoveAppearanceObserver(_appearanceObserver);
+		_appearanceShell = shell;
+		_appearancePivot = pivot;
+		if (shell != null && pivot != null)
+			((IShellController)shell).AddAppearanceObserver(_appearanceObserver, pivot);
+		else
+			_appearanceShell = null;
+	}
+
+	void OnObservedShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
+	{
+		// Shell-level values apply to every page that does not set its own; ShellToolbar may not
+		// raise a change for them (for example a new BackButtonBehavior with the same visibility).
+		if (e.PropertyName == Shell.BackButtonBehaviorProperty.PropertyName
+			|| e.PropertyName == Shell.TitleViewProperty.PropertyName
+			|| e.PropertyName == Shell.NavBarIsVisibleProperty.PropertyName)
+		{
+			ScheduleNavigationBarRefresh();
+		}
+	}
+
+	sealed class NavigationBarAppearanceObserver : IAppearanceObserver
+	{
+		public void OnAppearanceChanged(ShellAppearance appearance)
+		{
+		}
+	}
 
 	void OnBackCommandCanExecuteChanged(object? sender, EventArgs e) => ScheduleNavigationBarRefresh();
 
@@ -412,7 +458,18 @@ public partial class ShellHandler
 		if (_toolbarItemsBox == null || _overflowBox == null || _overflowButton == null)
 			return;
 
+		// Rebuilding loses keyboard focus and an open overflow popover, so only rebuild when something shown changed.
+		var signature = new List<object?> { _observedToolbar?.BarTextColor };
+		foreach (var item in _observedToolbarItems)
+			signature.AddRange([item, item.Text, item.IsEnabled, item.Order, item.IconImageSource, AutomationProperties.GetName(item)]);
+		if (_toolbarItemsSignature != null && signature.SequenceEqual(_toolbarItemsSignature))
+		{
+			foreach (var (item, button) in _toolbarItemButtons)
+				RegisterNativeElement(item, button, "ShellToolbarItem", _registeredNavBarElements);
+			return;
+		}
 		ClearToolbarItems();
+		_toolbarItemsSignature = signature;
 		CancelAndDispose(ref _toolbarIconsCts);
 		var cts = _toolbarIconsCts = new CancellationTokenSource();
 		var hasSecondary = false;
@@ -430,6 +487,7 @@ public partial class ShellHandler
 			{
 				_toolbarItemsBox.Append(button);
 			}
+			_toolbarItemButtons.Add((item, button));
 			RegisterNativeElement(item, button, "ShellToolbarItem", _registeredNavBarElements);
 		}
 
@@ -481,6 +539,8 @@ public partial class ShellHandler
 
 	void ClearToolbarItems()
 	{
+		_toolbarItemButtons.Clear();
+		_toolbarItemsSignature = null;
 		if (_toolbarItemsBox != null)
 		{
 			while (_toolbarItemsBox.GetFirstChild() is Gtk.Widget child)
@@ -518,15 +578,15 @@ public partial class ShellHandler
 	/// Sends a back request through Shell so BackButtonBehavior.Command, page and Shell
 	/// OnBackButtonPressed overrides, and navigation cancellation all apply.
 	/// </summary>
-	bool TryNavigateBack()
+	internal bool TryNavigateBack()
 	{
 		var shell = VirtualView;
 		if (shell == null || !CanNavigateBack(shell, requireStack: true))
 			return false;
 
-		shell.SendBackButtonPressed();
+		var handled = shell.SendBackButtonPressed();
 		ScheduleNavigationBarRefresh();
-		return true;
+		return handled;
 	}
 
 	static bool CanNavigateBack(Shell shell, bool requireStack)
@@ -534,10 +594,11 @@ public partial class ShellHandler
 		// A modal page sits above Shell: its own window/back handling owns the request.
 		if (shell.Navigation.ModalStack.Count > 0)
 			return false;
-		if (requireStack && (shell.CurrentItem?.CurrentItem?.Stack.Count ?? 0) <= 1)
-			return false;
 
 		var behavior = GetEffectiveBackButtonBehavior(shell, shell.CurrentPage);
+		// Shell runs BackButtonBehavior.Command before it checks the stack, so a command also works on a root page.
+		if (requireStack && behavior?.Command == null && (shell.CurrentItem?.CurrentItem?.Stack.Count ?? 0) <= 1)
+			return false;
 		if (behavior == null)
 			return true;
 		if (!behavior.IsEnabled)

@@ -1,6 +1,7 @@
 using System.Windows.Input;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Hosting;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 
@@ -126,6 +127,37 @@ public class ShellNavigationBarRuntimeTests
 				behavior.Command = null;
 				await section.Navigation.PopAsync(false);
 				await WaitUntil(() => bar.BackText == null && !bar.BackVisible, "behavior-reset");
+
+				// Keyboard/mouse back runs a BackButtonBehavior.Command on the root page too (Shell runs it before
+				// checking the stack, like Android's hardware back); the bar button itself stays hidden there.
+				var rootCommand = new TestCommand();
+				Shell.SetBackButtonBehavior(root, new BackButtonBehavior { Command = rootCommand, CommandParameter = "root" });
+				var shellHandler = (ShellHandler)shell.Handler!;
+				await WaitUntil(() => !bar.BackVisible && shellHandler.TryNavigateBack(), "root-command");
+				Assert.Equal(["root"], rootCommand.Executed);
+				Assert.Single(section.Stack);
+				Shell.SetBackButtonBehavior(root, null);
+				await Frames(5);
+				Assert.False(shellHandler.TryNavigateBack());
+				Assert.Single(rootCommand.Executed);
+
+				// Replacing the Shell-level behavior refreshes the bar for pages without their own.
+				await section.Navigation.PushAsync(new ContentPage { Title = "Shell behavior" }, false);
+				Shell.SetBackButtonBehavior(shell, new BackButtonBehavior { TextOverride = "Done" });
+				await WaitUntil(() => bar.BackText == "Done", "shell-behavior");
+				Shell.SetBackButtonBehavior(shell, new BackButtonBehavior { TextOverride = "Close" });
+				await WaitUntil(() => bar.BackText == "Close", "shell-behavior-replaced");
+				Shell.SetBackButtonBehavior(shell, null);
+				await WaitUntil(() => bar.BackText == null, "shell-behavior-cleared");
+
+				// Shell-level appearance set at runtime reaches the Toolbar the bar reads (needs a registered observer).
+				var shellToolbar = (Toolbar)((IToolbarElement)shell).Toolbar!;
+				Shell.SetBackgroundColor(shell, Colors.DarkRed);
+				await WaitUntil(() => (shellToolbar.BarBackground as SolidColorBrush)?.Color == Colors.DarkRed, "shell-background");
+				Shell.SetBackgroundColor(shell, null);
+				await WaitUntil(() => shellToolbar.BarBackground is not SolidColorBrush { Color: not null }, "shell-background-cleared");
+				await section.Navigation.PopAsync(false);
+				await WaitUntil(() => !bar.BackVisible, "shell-behavior-pop");
 
 				// NavBarIsVisible hides the whole bar; TitleView replaces the title.
 				var hidden = new ContentPage { Title = "Hidden" };

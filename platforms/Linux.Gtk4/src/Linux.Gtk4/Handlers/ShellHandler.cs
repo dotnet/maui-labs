@@ -72,10 +72,16 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (_observedShell == shell)
 			return;
 		if (_observedShell != null)
+		{
 			_observedShell.Navigated -= OnShellNavigated;
+			_observedShell.PropertyChanged -= OnObservedShellPropertyChanged;
+		}
 		_observedShell = shell;
 		if (_observedShell != null)
+		{
 			_observedShell.Navigated += OnShellNavigated;
+			_observedShell.PropertyChanged += OnObservedShellPropertyChanged;
+		}
 	}
 
 	protected override Gtk.Box CreatePlatformView()
