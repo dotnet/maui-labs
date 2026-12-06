@@ -34,7 +34,7 @@ namespace Microsoft.Maui.Handlers.WPF
 	/// <summary>
 	/// Shell container — provides flyout navigation, toolbar with back button, and content area.
 	/// </summary>
-	public class ShellContainerView : WGrid
+	public partial class ShellContainerView : WGrid
 	{
 		readonly WGrid _flyoutPanel;
 		readonly global::System.Windows.Controls.StackPanel _flyoutItems;
@@ -166,6 +166,7 @@ namespace Microsoft.Maui.Handlers.WPF
 			SetRow(_toolbar, 0);
 			mainGrid.Children.Add(_toolbar);
 
+			AddTabBarBackground(mainGrid);
 			_tabControl = new global::System.Windows.Controls.TabControl { Visibility = WVisibility.Collapsed };
 			_tabControl.SelectionChanged += TabControl_SelectionChanged;
 			SetRow(_tabControl, 1);
@@ -723,6 +724,7 @@ namespace Microsoft.Maui.Handlers.WPF
 					{
 						var section = (ShellSection)tab.Tag;
 						tab.Header = section.Title ?? section.Route ?? "Tab";
+						UpdateTabIcon(tab, section);
 						tab.IsEnabled = section.IsEnabled;
 						if (!_registeredNativeElements.Contains(tab))
 							RegisterNativeElement(section, tab, "ShellTab");
@@ -754,6 +756,7 @@ namespace Microsoft.Maui.Handlers.WPF
 					Tag = section,
 					IsEnabled = section.IsEnabled,
 				};
+				UpdateTabIcon(tab, section);
 				_tabControl.Items.Add(tab);
 				RegisterNativeElement(section, tab, "ShellTab");
 			}
@@ -776,6 +779,8 @@ namespace Microsoft.Maui.Handlers.WPF
 			try
 			{
 				tab.IsEnabled = section.IsEnabled;
+				// The disabled colour is a per-tab foreground, so it is reapplied here.
+				UpdateTabBarAppearance(shell);
 			}
 			finally
 			{
@@ -796,6 +801,7 @@ namespace Microsoft.Maui.Handlers.WPF
 			{
 				_updatingTabs = false;
 			}
+			UpdateTabBarAppearance(shell);
 		}
 
 		void RegisterNativeElement(object owner, DependencyObject nativeElement, string role)

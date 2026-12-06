@@ -4,6 +4,12 @@ namespace Microsoft.Maui.Handlers.WPF
 	{
 		public static IPropertyMapper<ISearchBar, SearchBarHandler> Mapper = new PropertyMapper<ISearchBar, SearchBarHandler>(ViewHandler.ViewMapper)
 		{
+			[nameof(IView.Background)] = MapBackground,
+			["BackgroundColor"] = MapBackground,
+			[nameof(IView.Semantics)] = MapSemantics,
+			// Legacy AutomationProperties.Name/HelpText changes arrive under their own names.
+			["Name"] = MapSemantics,
+			["HelpText"] = MapSemantics,
 			[nameof(ISearchBar.Text)] = MapText,
 			[nameof(ISearchBar.Placeholder)] = MapPlaceholder,
 			[nameof(ITextStyle.TextColor)] = MapTextColor,
