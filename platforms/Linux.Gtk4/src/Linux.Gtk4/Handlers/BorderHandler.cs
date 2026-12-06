@@ -81,7 +81,11 @@ public class BorderHandler : GtkViewHandler<IBorderView, Platform.GtkLayoutPanel
 		var css = string.Empty;
 
 		if (border.Background is SolidPaint solidPaint && solidPaint.Color != null)
-			css += $"background-color: {ToGtkColor(solidPaint.Color)}; ";
+			css += $"background-color: {ToGtkColor(solidPaint.Color)}; background-image: none; ";
+		else if (border.Background is LinearGradientPaint linearPaint)
+			css += BuildLinearGradientCss(linearPaint) + " ";
+		else if (border.Background is RadialGradientPaint radialPaint)
+			css += BuildRadialGradientCss(radialPaint) + " ";
 
 		if (border.Stroke is SolidPaint strokePaint && strokePaint.Color != null)
 		{

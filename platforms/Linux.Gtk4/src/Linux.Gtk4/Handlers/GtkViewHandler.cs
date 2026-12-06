@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Maui;
 using Microsoft.Maui.Graphics;
@@ -428,7 +429,7 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		}
 	}
 
-	static string BuildLinearGradientCss(LinearGradientPaint paint)
+	protected static string BuildLinearGradientCss(LinearGradientPaint paint)
 	{
 		// MAUI uses StartPoint/EndPoint in 0-1 relative coordinates
 		var angle = CalculateGradientAngle(paint.StartPoint, paint.EndPoint);
@@ -449,7 +450,7 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		return (degrees + 360) % 360;
 	}
 
-	static string BuildRadialGradientCss(RadialGradientPaint paint)
+	protected static string BuildRadialGradientCss(RadialGradientPaint paint)
 	{
 		// MAUI: Center (0-1), Radius (0-1 of element size)
 		var cx = paint.Center.X * 100;
@@ -459,7 +460,9 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 			paint.GradientStops
 				.OrderBy(s => s.Offset)
 				.Select(s => $"{ToGtkColor(s.Color)} {s.Offset * 100:F0}%"));
-		return $"background-image: radial-gradient(circle {r:F0}% at {cx:F0}% {cy:F0}%, {stops}); background-color: transparent;";
+		// GTK rejects a percentage size for a circular gradient, so use an ellipse
+		// with the same relative radius on both axes.
+		return $"background-image: radial-gradient(ellipse {r:F0}% {r:F0}% at {cx:F0}% {cy:F0}%, {stops}); background-color: transparent;";
 	}
 
 	static void MapOpacity(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
@@ -590,7 +593,14 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 
 	protected static string ToGtkColor(Color color)
 	{
-		return $"rgba({(int)(color.Red * 255)},{(int)(color.Green * 255)},{(int)(color.Blue * 255)},{color.Alpha})";
+		return ToGtkColor(color, color.Alpha);
+	}
+
+	static string ToGtkColor(Color color, double alpha)
+	{
+		// GTK CSS needs '.' decimals regardless of the current culture.
+		return string.Create(CultureInfo.InvariantCulture,
+			$"rgba({(int)(color.Red * 255)},{(int)(color.Green * 255)},{(int)(color.Blue * 255)},{Math.Clamp(alpha, 0, 1):0.###})");
 	}
 
 	static void MapShadow(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
@@ -605,7 +615,15 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 			return;
 		}
 
-		var color = ToGtkColor(paint.Color);
+		// Shadow.Opacity scales the brush's own alpha, as on the other platforms.
+		var alpha = paint.Color.Alpha * shadow.Opacity;
+		if (alpha <= 0)
+		{
+			handler.UpdateCss(widget, null);
+			return;
+		}
+
+		var color = ToGtkColor(paint.Color, alpha);
 		var ox = shadow.Offset.X;
 		var oy = shadow.Offset.Y;
 		var radius = shadow.Radius;
