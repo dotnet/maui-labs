@@ -194,6 +194,35 @@ public class GestureParityTests
 	}
 
 	[Fact]
+	public void LeftClickRightAfterARightClick_IsASingleTapNotADoubleTap()
+	{
+		WpfApplicationHost.Run(_ =>
+		{
+			var taps = new List<string>();
+			var view = new MauiGrid();
+			var single = new TapGestureRecognizer { NumberOfTapsRequired = 1 };
+			single.Tapped += (_, _) => taps.Add("single");
+			var @double = new TapGestureRecognizer { NumberOfTapsRequired = 2 };
+			@double.Tapped += (_, _) => taps.Add("double");
+			var right = new TapGestureRecognizer { Buttons = ButtonsMask.Secondary };
+			right.Tapped += (_, _) => taps.Add("right");
+			view.GestureRecognizers.Add(single);
+			view.GestureRecognizers.Add(@double);
+			view.GestureRecognizers.Add(right);
+			var border = new Border();
+
+			using var manager = new WPFGesturePlatformManager(border, view);
+			// The left click follows the right one closely, within the double-click time and area
+			// (WPF restarts ClickCount when the button changes).
+			Click(border, MouseButton.Right, clickCount: 1, timestamp: s_clock += 10_000);
+			Click(border, MouseButton.Left, clickCount: 1, timestamp: s_clock + 50);
+			Click(border, MouseButton.Left, clickCount: 2);
+
+			Assert.Equal(["right", "single", "double"], taps);
+		});
+	}
+
+	[Fact]
 	public void DoubleClick_WithoutDoubleTapRecognizers_FiresTheSingleTapAgain()
 	{
 		WpfApplicationHost.Run(_ =>

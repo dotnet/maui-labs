@@ -257,13 +257,15 @@ namespace Microsoft.Maui.Handlers.WPF
 			if (window.Content is WindowRootViewContainer direct)
 				return direct;
 
-			// ModalNavigationManager may have wrapped it in a Grid
+			// ModalNavigationManager may have wrapped it in a Grid, inside its own base layer
 			if (window.Content is System.Windows.Controls.Panel panel)
 			{
 				foreach (var child in panel.Children)
 				{
 					if (child is WindowRootViewContainer rvc)
 						return rvc;
+					if (child is System.Windows.Controls.Decorator { Child: WindowRootViewContainer layered })
+						return layered;
 				}
 			}
 

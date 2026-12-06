@@ -16,6 +16,8 @@ namespace Microsoft.Maui.Handlers.WPF
 	{
 		WPasswordBox? _passwordBox;
 		TextBlock? _placeholderBlock;
+		PlaceholderAdorner? _placeholderAdorner;
+		FrameworkElement? _placeholderPending;
 
 		protected override WTextBox CreatePlatformView() => new WTextBox();
 
@@ -44,6 +46,8 @@ namespace Microsoft.Maui.Handlers.WPF
 				_passwordBox.GotFocus -= OnFocusChanged;
 				_passwordBox.LostFocus -= OnFocusChanged;
 			}
+
+			DetachPlaceholder();
 
 			base.DisconnectHandler(platformView);
 		}
@@ -91,14 +95,69 @@ namespace Microsoft.Maui.Handlers.WPF
 			if (VirtualView == null || _passwordBox == null) return;
 			if (!string.Equals(VirtualView.Text ?? string.Empty, _passwordBox.Password, StringComparison.Ordinal))
 				VirtualView.Text = _passwordBox.Password;
+			UpdatePlaceholderVisibility();
 		}
+
+		// In password mode the PasswordBox replaces the collapsed TextBox, so it carries the hint.
+		WPasswordBox? ActivePasswordBox => _passwordBox is { Visibility: System.Windows.Visibility.Visible } box ? box : null;
 
 		void UpdatePlaceholderVisibility()
 		{
 			if (_placeholderBlock == null) return;
-			_placeholderBlock.Visibility = string.IsNullOrEmpty(PlatformView.Text) && !PlatformView.IsFocused
+			var password = ActivePasswordBox;
+			var empty = password != null ? password.Password.Length == 0 : string.IsNullOrEmpty(PlatformView.Text);
+			var focused = password != null ? password.IsFocused : PlatformView.IsFocused;
+			_placeholderBlock.Visibility = empty && !focused
 				? System.Windows.Visibility.Visible
 				: System.Windows.Visibility.Collapsed;
+		}
+
+		void AttachPlaceholder()
+		{
+			if (_placeholderBlock == null) return;
+			FrameworkElement target = (FrameworkElement?)ActivePasswordBox ?? PlatformView;
+			if (!ReferenceEquals(_placeholderAdorner?.AdornedElement, target))
+			{
+				DetachPlaceholder();
+				var layer = System.Windows.Documents.AdornerLayer.GetAdornerLayer(target);
+				if (layer == null)
+				{
+					// Adorner layer not available yet; defer until Loaded
+					_placeholderPending = target;
+					target.Loaded += OnPlaceholderTargetLoaded;
+				}
+				else
+				{
+					_placeholderAdorner = new PlaceholderAdorner(target, _placeholderBlock);
+					layer.Add(_placeholderAdorner);
+				}
+			}
+			UpdatePlaceholderVisibility();
+		}
+
+		void DetachPlaceholder()
+		{
+			if (_placeholderPending != null)
+			{
+				_placeholderPending.Loaded -= OnPlaceholderTargetLoaded;
+				_placeholderPending = null;
+			}
+			if (_placeholderAdorner != null)
+			{
+				(System.Windows.Media.VisualTreeHelper.GetParent(_placeholderAdorner) as System.Windows.Documents.AdornerLayer)?.Remove(_placeholderAdorner);
+				_placeholderAdorner.Detach();
+				_placeholderAdorner = null;
+			}
+		}
+
+		void OnPlaceholderTargetLoaded(object sender, RoutedEventArgs e)
+		{
+			((FrameworkElement)sender).Loaded -= OnPlaceholderTargetLoaded;
+			if (ReferenceEquals(_placeholderPending, sender))
+			{
+				_placeholderPending = null;
+				AttachPlaceholder();
+			}
 		}
 
 		void EnsurePlaceholderBlock()
@@ -112,24 +171,7 @@ namespace Microsoft.Maui.Handlers.WPF
 				VerticalAlignment = System.Windows.VerticalAlignment.Center,
 				Margin = new System.Windows.Thickness(4, 0, 0, 0),
 			};
-
-			var adornerLayer = System.Windows.Documents.AdornerLayer.GetAdornerLayer(PlatformView);
-			if (adornerLayer != null)
-			{
-				adornerLayer.Add(new PlaceholderAdorner(PlatformView, _placeholderBlock));
-			}
-			else
-			{
-				// Adorner layer not available yet; defer until Loaded
-				void OnLoaded(object s, RoutedEventArgs e)
-				{
-					PlatformView.Loaded -= OnLoaded;
-					var layer = System.Windows.Documents.AdornerLayer.GetAdornerLayer(PlatformView);
-					if (layer != null && _placeholderBlock != null)
-						layer.Add(new PlaceholderAdorner(PlatformView, _placeholderBlock));
-				}
-				PlatformView.Loaded += OnLoaded;
-			}
+			AttachPlaceholder();
 		}
 
 		static WBrush? ToBrush(Graphics.Color? color)
@@ -263,6 +305,7 @@ namespace Microsoft.Maui.Handlers.WPF
 				if (handler._passwordBox != null)
 					handler._passwordBox.Visibility = System.Windows.Visibility.Collapsed;
 			}
+			handler.AttachPlaceholder();
 			MapIsEnabled(handler, entry);
 		}
 
@@ -351,8 +394,17 @@ namespace Microsoft.Maui.Handlers.WPF
 			AddVisualChild(_placeholder);
 			// The adorner layer sits above the box, so a box hidden by an ancestor would still show its hint.
 			UpdateVisibility();
-			adornedElement.IsVisibleChanged += (_, _) => UpdateVisibility();
+			adornedElement.IsVisibleChanged += OnAdornedVisibleChanged;
 		}
+
+		/// <summary>Releases the placeholder so another adorner can host it.</summary>
+		public void Detach()
+		{
+			AdornedElement.IsVisibleChanged -= OnAdornedVisibleChanged;
+			RemoveVisualChild(_placeholder);
+		}
+
+		void OnAdornedVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateVisibility();
 
 		void UpdateVisibility()
 			=> Visibility = AdornedElement.IsVisible ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;

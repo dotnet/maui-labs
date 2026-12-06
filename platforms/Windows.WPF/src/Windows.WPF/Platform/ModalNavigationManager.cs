@@ -54,12 +54,14 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			var existingContent = window.Content as UIElement;
 			if (existingContent == null) return;
 
-			// Wrap existing content in a Grid that can host modal overlays
+			// Wrap existing content in a Grid that can host modal overlays. The content itself sits in
+			// a layer this manager owns, so covering it never touches the app's own values or bindings.
 			var host = new WGrid();
 			window.Content = host;
-			host.Children.Add(existingContent);
+			var baseLayer = new System.Windows.Controls.Decorator { Child = existingContent, Style = null };
+			host.Children.Add(baseLayer);
 
-			var ctx = new ModalContext(host, existingContent);
+			var ctx = new ModalContext(host, baseLayer);
 			SetContext(window, ctx);
 
 			// Keyboard focus and access keys belong to the top presentation only, however they are
@@ -228,9 +230,14 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				}));
 		}
 
+		// Every layer is an element this manager owns (the base layer wraps the app's content), so
+		// its local values can be set and cleared freely.
 		static void SetLayer(UIElement layer, bool visible, bool interactive)
 		{
-			layer.Visibility = visible ? System.Windows.Visibility.Visible : System.Windows.Visibility.Hidden;
+			if (visible)
+				layer.ClearValue(UIElement.VisibilityProperty);
+			else
+				layer.Visibility = System.Windows.Visibility.Hidden;
 			if (interactive)
 			{
 				layer.ClearValue(UIElement.IsHitTestVisibleProperty);

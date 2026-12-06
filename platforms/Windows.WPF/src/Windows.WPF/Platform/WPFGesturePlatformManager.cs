@@ -39,6 +39,7 @@ sealed class WPFGesturePlatformManager : IDisposable
 	int _pressClickCount;
 	int _pressTimestamp;
 	bool _lastPressWasTap;
+	ButtonsMask _lastTapButton;
 	int _lastTapTimestamp;
 	WpfPoint _lastTapPoint;
 	// Cleared once the press moves beyond tap tolerance or a pan is cancelled, even if it returns.
@@ -205,7 +206,8 @@ sealed class WPFGesturePlatformManager : IDisposable
 		// does not pair with the next one. WPF's ClickCount cannot decide this: it stays anchored to
 		// the first click of its series, including such a rejected press, so the pairing window is
 		// measured from the previous tap instead.
-		_pressClickCount = _lastPressWasTap && button == ButtonsMask.Primary && IsDoubleClick(e.Timestamp, point)
+		_pressClickCount = _lastPressWasTap && button == ButtonsMask.Primary && _lastTapButton == ButtonsMask.Primary
+			&& IsDoubleClick(e.Timestamp, point)
 			? _pressClickCount + 1
 			: 1;
 		_pressTimestamp = e.Timestamp;
@@ -356,6 +358,7 @@ sealed class WPFGesturePlatformManager : IDisposable
 		{
 			_lastTapTimestamp = _pressTimestamp;
 			_lastTapPoint = start;
+			_lastTapButton = button;
 		}
 	}
 

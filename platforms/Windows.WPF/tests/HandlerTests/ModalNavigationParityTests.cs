@@ -612,6 +612,76 @@ public class ModalNavigationParityTests
 		});
 	}
 
+	[Fact]
+	public void PushModal_OverAppContent_RestoresTheAppsOwnLocalValuesAndBindingsOnPop()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var app = CreateApp(nativeApp);
+			var context = new WPFMauiContext(app.Handler!.MauiContext!.Services);
+			var source = new System.Windows.Controls.CheckBox();
+			var content = new System.Windows.Controls.StackPanel { IsHitTestVisible = false };
+			System.Windows.Input.KeyboardNavigation.SetTabNavigation(content, System.Windows.Input.KeyboardNavigationMode.Cycle);
+			// A two-way binding would write anything the modal set on the content back into the app.
+			System.Windows.Data.BindingOperations.SetBinding(content, System.Windows.UIElement.VisibilityProperty,
+				new System.Windows.Data.Binding(nameof(System.Windows.Controls.CheckBox.Visibility))
+				{
+					Source = source,
+					Mode = System.Windows.Data.BindingMode.TwoWay,
+					UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged,
+				});
+			var nativeWindow = new WWindow { Content = content, Width = 400, Height = 300, ShowActivated = false };
+			try
+			{
+				nativeWindow.Show();
+				ModalNavigationManager.PushModal(nativeWindow, new ContentPage { Content = new Label { Text = "modal" } }, context, false);
+				Assert.False(content.IsVisible);
+				Assert.Equal(System.Windows.Visibility.Visible, source.Visibility);
+
+				ModalNavigationManager.PopModal(nativeWindow, false);
+				Assert.False(ModalNavigationManager.HasModalsOn(nativeWindow));
+				Assert.False(content.IsHitTestVisible);
+				Assert.Equal(System.Windows.Input.KeyboardNavigationMode.Cycle, System.Windows.Input.KeyboardNavigation.GetTabNavigation(content));
+				Assert.NotNull(System.Windows.Data.BindingOperations.GetBindingExpression(content, System.Windows.UIElement.VisibilityProperty));
+				Assert.Equal(System.Windows.Visibility.Visible, content.Visibility);
+
+				source.Visibility = System.Windows.Visibility.Collapsed;
+				Assert.Equal(System.Windows.Visibility.Collapsed, content.Visibility);
+			}
+			finally
+			{
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushModal_InAnAppWithAnImplicitDecoratorStyle_KeepsTheContentVisibleAfterPop()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var app = CreateApp(nativeApp);
+			var context = new WPFMauiContext(app.Handler!.MauiContext!.Services);
+			var content = new System.Windows.Controls.StackPanel();
+			var style = new System.Windows.Style(typeof(System.Windows.Controls.Decorator));
+			style.Setters.Add(new System.Windows.Setter(System.Windows.UIElement.VisibilityProperty, System.Windows.Visibility.Collapsed));
+			var nativeWindow = new WWindow { Content = content, Width = 400, Height = 300, ShowActivated = false };
+			nativeWindow.Resources.Add(typeof(System.Windows.Controls.Decorator), style);
+			try
+			{
+				nativeWindow.Show();
+				ModalNavigationManager.PushModal(nativeWindow, new ContentPage { Content = new Label { Text = "modal" } }, context, false);
+				ModalNavigationManager.PopModal(nativeWindow, false);
+				nativeWindow.UpdateLayout();
+				Assert.True(content.IsVisible);
+			}
+			finally
+			{
+				nativeWindow.Close();
+			}
+		});
+	}
+
 	static (Application App, Window Window) OpenWindow(System.Windows.Application nativeApp, Page page)
 	{
 		var app = CreateApp(nativeApp);
