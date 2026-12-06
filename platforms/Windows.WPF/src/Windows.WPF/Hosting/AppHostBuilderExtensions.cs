@@ -214,6 +214,40 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 				RunOnUIElement(handler, ue => ue.InvalidateMeasure());
 			});
 
+			// Focus lifecycle: track which view owns WPF focus so IsFocused/Focused/Unfocused work for
+			// every control, and implement Focus()/Unfocus() for handlers that don't map them. The
+			// mappers are process-wide, so wrap them only once however many apps are built.
+			Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.EnsureClassHandlers();
+			lock (s_focusMappingsLock)
+			{
+				if (!s_focusMappingsInstalled)
+				{
+					Microsoft.Maui.Handlers.ViewHandler.ViewMapper.AppendToMapping("WPFFocusTracking", (handler, view) =>
+					{
+						Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Register(handler);
+						Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Synchronize(handler);
+					});
+
+					Microsoft.Maui.Handlers.ViewHandler.ViewCommandMapper.ModifyMapping(nameof(IView.Focus), (handler, view, args, next) =>
+					{
+						// Depending on registration order, Controls' Focus mapping may wrap this one or be
+						// wrapped by it; let it run first so its "already focused" shortcut still applies.
+						next?.Invoke(handler, view, args);
+						if (args is FocusRequest request && !HasResult(request))
+							request.TrySetResult(Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Focus(view, handler.PlatformView as System.Windows.DependencyObject));
+					});
+
+					Microsoft.Maui.Handlers.ViewHandler.ViewCommandMapper.ModifyMapping(nameof(IView.Unfocus), (handler, view, args, next) =>
+					{
+						next?.Invoke(handler, view, args);
+						Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Unfocus(view, handler.PlatformView as System.Windows.DependencyObject);
+					});
+
+					// Published only after every mapping above exists, so a concurrent build can't skip them.
+					s_focusMappingsInstalled = true;
+				}
+			}
+
 			// Override base ViewMapper entries that target WinUI types
 			// so they work with WPF FrameworkElement instead
 			Microsoft.Maui.Handlers.ViewHandler.ViewMapper.ModifyMapping(nameof(IView.Width), (handler, view, _) =>
@@ -525,6 +559,22 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 			});
 
 			return builder;
+		}
+
+		static readonly object s_focusMappingsLock = new();
+		static bool s_focusMappingsInstalled;
+
+		static bool HasResult(FocusRequest request)
+		{
+			try
+			{
+				_ = request.Result;
+				return true;
+			}
+			catch (InvalidOperationException)
+			{
+				return false;
+			}
 		}
 
 		static void UpdateTransformGroup(System.Windows.FrameworkElement fe, IView view)
