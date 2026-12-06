@@ -480,7 +480,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_templateAllocations[box] = new GtkAllocationObserver(box, (width, height) =>
 		{
 			var generation = LayoutGeneration;
-			box.SetSizeRequest(-1, EmptyRowHeight());
+			box.SetSizeRequest(-1, EmptyRowHeight(width));
 
 			view.InvalidateMeasure();
 			var measured = ((IView)view).Measure(width, double.PositiveInfinity);
@@ -503,15 +503,41 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_ => Gtk.Align.Fill,
 	};
 
-	int EmptyRowHeight()
+	int EmptyRowHeight(int width = 0)
 	{
 		var height = PlatformView?.GetAllocatedHeight() ?? 0;
-		foreach (var row in new[] { HeaderRow, FooterRow })
+		if (width <= 0)
+			width = _listView?.GetAllocatedWidth() ?? 400;
+		if (width <= 0)
+			width = 400;
+
+		if (VirtualView is CollectionView collectionView)
 		{
-			if (_specialViews.TryGetValue(row, out var entry) && entry.View.Handler?.PlatformView is Gtk.Widget widget)
-				height -= widget.GetAllocatedHeight();
+			height -= SpecialRowHeight(collectionView, HeaderRow, width);
+			height -= SpecialRowHeight(collectionView, FooterRow, width);
 		}
+
 		return Math.Max(height, 0);
+	}
+
+	int SpecialRowHeight(CollectionView collectionView, SpecialRow row, int width)
+	{
+		if (_specialViews.TryGetValue(row, out var entry))
+		{
+			if (entry.View.Handler?.PlatformView is Gtk.Widget widget && widget.GetAllocatedHeight() > 0)
+				return widget.GetAllocatedHeight();
+
+			var measured = ((IView)entry.View).Measure(width, double.PositiveInfinity);
+			return Math.Max((int)Math.Ceiling(measured.Height), 20);
+		}
+
+		var (content, _) = GetSpecialRowContent(collectionView, row);
+		if (content == null || content is View)
+			return 0;
+
+		using var label = CreateItemLabel(content.ToString() ?? string.Empty);
+		label.Measure(Gtk.Orientation.Vertical, width, out _, out var naturalHeight, out _, out _);
+		return naturalHeight;
 	}
 
 	void OnViewportAllocated(int width, int height)
@@ -740,9 +766,44 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 		if (e.Mode == ScrollToMode.Position)
 		{
-			if (e.Index < 0 || e.Index >= _dataRows.Count)
+			var dataIndex = e.Index;
+			if (e.GroupIndex >= 0)
+			{
+				if (VirtualView is not CollectionView { IsGrouped: true })
+					return;
+
+				var currentGroup = -1;
+				var groupStart = -1;
+				var groupEnd = _dataRows.Count;
+				for (var i = 0; i < _dataRows.Count; i++)
+				{
+					if (!_dataRows[i].IsGroupHeader)
+						continue;
+
+					currentGroup++;
+					if (currentGroup == e.GroupIndex)
+					{
+						groupStart = i + 1;
+						continue;
+					}
+
+					if (groupStart >= 0)
+					{
+						groupEnd = i;
+						break;
+					}
+				}
+
+				if (groupStart < 0 || e.Index < 0 || groupStart + e.Index >= groupEnd)
+					return;
+				dataIndex = groupStart + e.Index;
+			}
+			else if (e.Index < 0 || e.Index >= _dataRows.Count)
+			{
 				return;
-			index = e.Index + _headerRowCount;
+			}
+
+			index = dataIndex + _headerRowCount;
 		}
 		else if (e.Item != null)
 		{
