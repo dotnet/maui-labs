@@ -29,18 +29,18 @@ public partial class ShellHandler
 	}
 
 	// Raised for Shell.FlyoutItemIsVisible changes, which the item collections don't report.
-	void OnFlyoutItemsChanged(object? sender, EventArgs e) => OnItemsCollectionChanged(sender, null);
+	void OnFlyoutItemsChanged(object? sender, EventArgs e) => OnItemsCollectionChanged(sender, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
 
 	void DisconnectShellItems()
 	{
-		if (_observedShell != null)
-			((IShellController)_observedShell).FlyoutItemsChanged -= OnFlyoutItemsChanged;
 		Interlocked.Increment(ref _itemsGeneration);
 		_itemsRefresh?.Abort();
 		_itemsRefresh = null;
 		foreach (var collection in _itemCollections)
 			collection.CollectionChanged -= OnItemsCollectionChanged;
 		_itemCollections.Clear();
+		if (_observedShell != null)
+			((IShellController)_observedShell).FlyoutItemsChanged -= OnFlyoutItemsChanged;
 		foreach (var controller in _itemControllers)
 			controller.ItemsCollectionChanged -= OnItemsCollectionChanged;
 		_itemControllers.Clear();
@@ -119,7 +119,7 @@ public partial class ShellHandler
 			platformView.Dispatcher.InvokeAsync(UpdateEnabled);
 	}
 
-	void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs? e)
+	void OnItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
 	{
 		UpdateItemCollectionSubscriptions();
 		if (_itemsRefresh != null || _observedShell == null)
