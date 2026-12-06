@@ -21,6 +21,168 @@ public sealed class CollectionViewNativeLifecycleCollection;
 public class CollectionViewHandlerTests
 {
 	[Fact]
+	public void GridLayout_SpanChange_ReflowsRealizedItems()
+	{
+		Run((collection, handler, list, created) =>
+		{
+			collection.ItemsSource = new[] { "One", "Two", "Three", "Four" };
+			var layout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+			collection.ItemsLayout = layout;
+			Realize(list);
+			var first = GetContainer(list, 0);
+			var second = GetContainer(list, 1);
+			var before = first.ActualWidth;
+			var views = ((IVisualTreeElement)collection).GetVisualChildren().ToArray();
+			var firstView = Assert.IsType<Label>(views[0]);
+			var firstHandler = firstView.Handler;
+			firstView.Text = "Edited in place";
+			Assert.Equal(0, second.TransformToAncestor(list).Transform(new System.Windows.Point()).Y
+				- first.TransformToAncestor(list).Transform(new System.Windows.Point()).Y, 1);
+
+			layout.Span = 1;
+			Realize(list);
+			first = GetContainer(list, 0);
+			second = GetContainer(list, 1);
+			Assert.True(first.ActualWidth > before * 1.8, "Changing Span must update existing item widths.");
+			Assert.True(second.TransformToAncestor(list).Transform(new System.Windows.Point()).Y
+				> first.TransformToAncestor(list).Transform(new System.Windows.Point()).Y);
+			Assert.Equal(views, ((IVisualTreeElement)collection).GetVisualChildren().ToArray());
+			Assert.Same(firstHandler, firstView.Handler);
+			Assert.Equal("Edited in place", firstView.Text);
+		});
+	}
+
+	[Fact]
+	public void GridLayout_SpanChange_ReflowsWhenLaidOutThroughMauiParent()
+	{
+		RunOnSta(() =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			using var app = MauiApp.CreateBuilder().UseMauiAppWPF<Application>().Build();
+			var layout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+			var collection = new CollectionView
+			{
+				ItemsSource = new[] { "One", "Two", "Three", "Four" },
+				ItemsLayout = layout,
+				HeightRequest = 300,
+				ItemTemplate = new DataTemplate(() =>
+				{
+					var label = new Label();
+					label.SetBinding(Label.TextProperty, ".");
+					return label;
+				}),
+			};
+			var root = new ContentView { Content = collection };
+			try
+			{
+				var native = Assert.IsAssignableFrom<System.Windows.FrameworkElement>(
+					Microsoft.Maui.Platform.ElementExtensions.ToPlatform(root, new WPFMauiContext(app.Services)));
+				void LayOut()
+				{
+					native.Measure(new System.Windows.Size(400, 300));
+					native.Arrange(new System.Windows.Rect(0, 0, 400, 300));
+					native.UpdateLayout();
+				}
+				LayOut();
+				var list = Assert.IsType<MauiCollectionListBox>(
+					Assert.IsType<WGrid>(collection.Handler!.PlatformView).Children[0]);
+				var before = GetContainer(list, 0).ActualWidth;
+				Assert.True(before > 0);
+				Assert.Equal(GetContainer(list, 0).TransformToAncestor(list).Transform(new System.Windows.Point()).Y,
+					GetContainer(list, 1).TransformToAncestor(list).Transform(new System.Windows.Point()).Y, 1);
+
+				layout.Span = 1;
+				LayOut();
+				var first = GetContainer(list, 0);
+				var second = GetContainer(list, 1);
+				Assert.True(first.ActualWidth > before * 1.8, "Changing Span must reflow items laid out through a MAUI parent.");
+				Assert.True(second.TransformToAncestor(list).Transform(new System.Windows.Point()).Y
+					> first.TransformToAncestor(list).Transform(new System.Windows.Point()).Y);
+			}
+			finally
+			{
+				root.Handler?.DisconnectHandler();
+				collection.Handler?.DisconnectHandler();
+			}
+		});
+	}
+
+	[Fact]
+	public void GridLayout_SpacingChange_UpdatesRealizedItemGaps()
+	{
+		Run((collection, handler, list, created) =>
+		{
+			collection.ItemsSource = new[] { "One", "Two", "Three", "Four" };
+			var layout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+			collection.ItemsLayout = layout;
+			Realize(list);
+			layout.HorizontalItemSpacing = 20;
+			layout.VerticalItemSpacing = 12;
+			Realize(list);
+			var first = GetContainer(list, 0);
+			var second = GetContainer(list, 1);
+			var third = GetContainer(list, 2);
+			var firstPosition = first.TransformToAncestor(list).Transform(new System.Windows.Point());
+			var secondPosition = second.TransformToAncestor(list).Transform(new System.Windows.Point());
+			var thirdPosition = third.TransformToAncestor(list).Transform(new System.Windows.Point());
+			Assert.Equal(20, secondPosition.X - firstPosition.X - first.ActualWidth, 1);
+			Assert.Equal(12, thirdPosition.Y - firstPosition.Y - first.ActualHeight, 1);
+		});
+	}
+
+	[Fact]
+	public void GridLayout_NonFiniteSpacing_DoesNotPreventLaterFiniteLayout()
+	{
+		Run((collection, handler, list, created) =>
+		{
+			collection.ItemsSource = new[] { "One", "Two", "Three", "Four" };
+			var layout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+			collection.ItemsLayout = layout;
+			layout.HorizontalItemSpacing = double.PositiveInfinity;
+			layout.VerticalItemSpacing = double.PositiveInfinity;
+			Realize(list);
+			Assert.True(double.IsFinite(GetContainer(list, 0).ActualWidth));
+			layout.HorizontalItemSpacing = 20;
+			layout.VerticalItemSpacing = 12;
+			Realize(list);
+			var first = GetContainer(list, 0);
+			var second = GetContainer(list, 1);
+			Assert.Equal(20, second.TransformToAncestor(list).Transform(new System.Windows.Point()).X
+				- first.TransformToAncestor(list).Transform(new System.Windows.Point()).X - first.ActualWidth, 1);
+		});
+	}
+
+	[Fact]
+	public void GridLayout_ReplacementAndResize_PreserveItemsAndSelection()
+	{
+		Run((collection, handler, list, created) =>
+		{
+			var source = new[] { "One", "Two", "Three", "Four" };
+			collection.ItemsSource = source;
+			collection.SelectionMode = SelectionMode.Single;
+			collection.SelectedItem = source[1];
+			var oldLayout = new GridItemsLayout(1, ItemsLayoutOrientation.Vertical);
+			collection.ItemsLayout = oldLayout;
+			Realize(list);
+			collection.ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+			Realize(list);
+			var before = GetContainer(list, 0).ActualWidth;
+			oldLayout.Span = 3;
+			Realize(list);
+			Assert.Equal(before, GetContainer(list, 0).ActualWidth);
+			list.Measure(new System.Windows.Size(600, 300));
+			list.Arrange(new System.Windows.Rect(0, 0, 600, 300));
+			list.UpdateLayout();
+			Assert.True(GetContainer(list, 0).ActualWidth > before * 1.4);
+			Assert.Same(source, collection.ItemsSource);
+			Assert.Same(source[1], collection.SelectedItem);
+			Assert.Same(source[1], list.SelectedItem);
+			((IElementHandler)handler).DisconnectHandler();
+			((GridItemsLayout)collection.ItemsLayout).Span = 4;
+		});
+	}
+
+	[Fact]
 	public void PreparedItem_IsParented_AndVisibleToDevFlow()
 	{
 		Run((collection, handler, list, created) =>

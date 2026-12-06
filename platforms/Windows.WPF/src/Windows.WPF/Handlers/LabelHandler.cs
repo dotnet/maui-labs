@@ -6,6 +6,8 @@ namespace Microsoft.Maui.Handlers.WPF
 	{
 		public static IPropertyMapper<ILabel, LabelHandler> Mapper = new PropertyMapper<ILabel, LabelHandler>(ViewHandler.ViewMapper)
 		{
+			[nameof(IView.Background)] = MapBackground,
+			["BackgroundColor"] = MapBackground,
 			[nameof(ILabel.Text)] = MapText,
 			[nameof(ITextStyle.TextColor)] = MapTextColor,
 			[nameof(ITextStyle.Font)] = MapFont,

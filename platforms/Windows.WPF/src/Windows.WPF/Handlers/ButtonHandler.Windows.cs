@@ -8,7 +8,84 @@ namespace Microsoft.Maui.Handlers.WPF
 		System.Windows.Controls.Image? _fontImage;
 		System.Windows.Controls.TextBlock? _fontImageLabel;
 
-		protected override WButton CreatePlatformView() => new WButton();
+		// WinUI's default Button padding and corner radius, used when MAUI leaves them unset.
+		internal static readonly System.Windows.Thickness DefaultPadding = new(11, 5, 11, 6);
+		internal static readonly System.Windows.CornerRadius DefaultCornerRadius = new(4);
+
+		internal static readonly System.Windows.DependencyProperty CornerRadiusProperty =
+			System.Windows.DependencyProperty.RegisterAttached(
+				"CornerRadius", typeof(System.Windows.CornerRadius), typeof(ButtonHandler),
+				new System.Windows.PropertyMetadata(DefaultCornerRadius));
+
+		static readonly System.Windows.Media.SolidColorBrush HoverOverlayBrush = CreateFrozenBrush(System.Windows.Media.Colors.Black);
+
+		static System.Windows.Media.SolidColorBrush CreateFrozenBrush(System.Windows.Media.Color color)
+		{
+			var brush = new System.Windows.Media.SolidColorBrush(color);
+			brush.Freeze();
+			return brush;
+		}
+
+		protected override WButton CreatePlatformView() => new WButton
+		{
+			Template = CreateButtonTemplate(),
+			Padding = DefaultPadding,
+		};
+
+		// The Aero2 template replaces Background/BorderBrush on hover, press and disable, so a
+		// MAUI BackgroundColor (e.g. navy with white text) turned light blue on hover. This
+		// template keeps the app's brushes and expresses interaction states as an overlay.
+		internal static System.Windows.Controls.ControlTemplate CreateButtonTemplate()
+		{
+			var template = new System.Windows.Controls.ControlTemplate(typeof(WButton));
+
+			var cornerRadiusBinding = new System.Windows.Data.Binding
+			{
+				Path = new System.Windows.PropertyPath("(0)", CornerRadiusProperty),
+				RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent,
+			};
+
+			var border = new System.Windows.FrameworkElementFactory(typeof(System.Windows.Controls.Border), "Bd");
+			border.SetValue(System.Windows.Controls.Border.BackgroundProperty, new System.Windows.TemplateBindingExtension(System.Windows.Controls.Control.BackgroundProperty));
+			border.SetValue(System.Windows.Controls.Border.BorderBrushProperty, new System.Windows.TemplateBindingExtension(System.Windows.Controls.Control.BorderBrushProperty));
+			border.SetValue(System.Windows.Controls.Border.BorderThicknessProperty, new System.Windows.TemplateBindingExtension(System.Windows.Controls.Control.BorderThicknessProperty));
+			border.SetBinding(System.Windows.Controls.Border.CornerRadiusProperty, cornerRadiusBinding);
+			border.SetValue(System.Windows.UIElement.SnapsToDevicePixelsProperty, true);
+
+			var grid = new System.Windows.FrameworkElementFactory(typeof(System.Windows.Controls.Grid));
+
+			var overlay = new System.Windows.FrameworkElementFactory(typeof(System.Windows.Controls.Border), "Overlay");
+			overlay.SetValue(System.Windows.Controls.Border.BackgroundProperty, HoverOverlayBrush);
+			overlay.SetValue(System.Windows.UIElement.OpacityProperty, 0.0);
+			overlay.SetValue(System.Windows.UIElement.IsHitTestVisibleProperty, false);
+			overlay.SetBinding(System.Windows.Controls.Border.CornerRadiusProperty, cornerRadiusBinding);
+
+			var presenter = new System.Windows.FrameworkElementFactory(typeof(System.Windows.Controls.ContentPresenter));
+			presenter.SetValue(System.Windows.FrameworkElement.MarginProperty, new System.Windows.TemplateBindingExtension(System.Windows.Controls.Control.PaddingProperty));
+			presenter.SetValue(System.Windows.FrameworkElement.HorizontalAlignmentProperty, new System.Windows.TemplateBindingExtension(System.Windows.Controls.Control.HorizontalContentAlignmentProperty));
+			presenter.SetValue(System.Windows.FrameworkElement.VerticalAlignmentProperty, new System.Windows.TemplateBindingExtension(System.Windows.Controls.Control.VerticalContentAlignmentProperty));
+			presenter.SetValue(System.Windows.Controls.ContentPresenter.RecognizesAccessKeyProperty, false);
+			presenter.SetValue(System.Windows.UIElement.SnapsToDevicePixelsProperty, true);
+
+			grid.AppendChild(overlay);
+			grid.AppendChild(presenter);
+			border.AppendChild(grid);
+			template.VisualTree = border;
+
+			var hover = new System.Windows.Trigger { Property = System.Windows.UIElement.IsMouseOverProperty, Value = true };
+			hover.Setters.Add(new System.Windows.Setter(System.Windows.UIElement.OpacityProperty, 0.08, "Overlay"));
+			template.Triggers.Add(hover);
+
+			var pressed = new System.Windows.Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
+			pressed.Setters.Add(new System.Windows.Setter(System.Windows.UIElement.OpacityProperty, 0.16, "Overlay"));
+			template.Triggers.Add(pressed);
+
+			var disabled = new System.Windows.Trigger { Property = System.Windows.UIElement.IsEnabledProperty, Value = false };
+			disabled.Setters.Add(new System.Windows.Setter(System.Windows.UIElement.OpacityProperty, 0.45, "Bd"));
+			template.Triggers.Add(disabled);
+
+			return template;
+		}
 
 		protected override void ConnectHandler(WButton platformView)
 		{
@@ -91,9 +168,14 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		public static void MapPadding(ButtonHandler handler, IButton button)
 		{
-			handler.PlatformView.Padding = new System.Windows.Thickness(
-				button.Padding.Left, button.Padding.Top,
-				button.Padding.Right, button.Padding.Bottom);
+			var padding = button.Padding;
+			handler.PlatformView.Padding = padding.IsNaN
+				? DefaultPadding
+				: new System.Windows.Thickness(
+					double.IsNaN(padding.Left) ? DefaultPadding.Left : padding.Left,
+					double.IsNaN(padding.Top) ? DefaultPadding.Top : padding.Top,
+					double.IsNaN(padding.Right) ? DefaultPadding.Right : padding.Right,
+					double.IsNaN(padding.Bottom) ? DefaultPadding.Bottom : padding.Bottom);
 		}
 
 		public static void MapImageSource(ButtonHandler handler, IButton button)
@@ -159,8 +241,11 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		public static void MapBackground(ButtonHandler handler, IButton button)
 		{
-			if (button.Background is Microsoft.Maui.Graphics.SolidPaint sp && sp.Color != null)
-				handler.PlatformView.Background = ToBrush(sp.Color);
+			var brush = Microsoft.Maui.Controls.Hosting.WPF.AppHostBuilderExtensions.ConvertPaintToBrush(button.Background);
+			if (brush != null)
+				handler.PlatformView.Background = brush;
+			else
+				handler.PlatformView.ClearValue(System.Windows.Controls.Control.BackgroundProperty);
 		}
 
 		public static void MapStrokeColor(ButtonHandler handler, IButton button)
@@ -181,7 +266,10 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		public static void MapCornerRadius(ButtonHandler handler, IButton button)
 		{
-			// WPF Button does not directly support CornerRadius without a custom ControlTemplate.
+			if (button is IButtonStroke bs && bs.CornerRadius >= 0)
+				handler.PlatformView.SetValue(CornerRadiusProperty, new System.Windows.CornerRadius(bs.CornerRadius));
+			else
+				handler.PlatformView.ClearValue(CornerRadiusProperty);
 		}
 	}
 }

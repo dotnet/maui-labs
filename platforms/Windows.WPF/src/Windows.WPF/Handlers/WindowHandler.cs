@@ -24,6 +24,7 @@ namespace Microsoft.Maui.Handlers.WPF
 			[nameof(IWindow.MaximumHeight)] = MapMaximumHeight,
 			[nameof(IWindow.MinimumWidth)] = MapMinimumWidth,
 			[nameof(IWindow.MinimumHeight)] = MapMinimumHeight,
+			["TitleBar"] = MapTitleBar,
 		};
 
 		public static CommandMapper<IWindow, IWindowHandler> CommandMapper = new(ElementCommandMapper)
@@ -149,6 +150,8 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		protected override void DisconnectHandler(PlatformView platformView)
 		{
+			DisconnectTitleBar(platformView);
+
 			if (_onThemeChanged != null)
 				ThemeManager.ThemeChanged -= _onThemeChanged;
 			if (_onSizeChanged != null)
@@ -188,11 +191,13 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		static WindowRootViewContainer? FindRootViewContainer(System.Windows.Window window)
 		{
-			if (window.Content is WindowRootViewContainer direct)
+			var content = window.Content is WindowTitleBarHost titleBarHost ? titleBarHost.Body : window.Content;
+
+			if (content is WindowRootViewContainer direct)
 				return direct;
 
 			// ModalNavigationManager may have wrapped it in a Grid
-			if (window.Content is System.Windows.Controls.Panel panel)
+			if (content is System.Windows.Controls.Panel panel)
 			{
 				foreach (var child in panel.Children)
 				{
