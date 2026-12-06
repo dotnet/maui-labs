@@ -1,3 +1,6 @@
+using CoreGraphics;
+using Foundation;
+using Microsoft.Maui.Controls;
 using Microsoft.Maui.Handlers;
 using AppKit;
 
@@ -10,26 +13,87 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 	public static readonly IPropertyMapper<IRadioButton, RadioButtonHandler> Mapper =
 		new PropertyMapper<IRadioButton, RadioButtonHandler>(ViewMapper)
 		{
+			[nameof(IView.Background)] = MapBackground,
 			[nameof(IRadioButton.IsChecked)] = MapIsChecked,
 			[nameof(ITextStyle.TextColor)] = MapTextColor,
 			[nameof(IText.Text)] = MapContent,
 			[nameof(IContentView.Content)] = MapContent,
+			[nameof(TemplatedView.ControlTemplate)] = MapControlTemplate,
 		};
 
+	static readonly NSString ValueChangedNotificationName = new("AXValueChanged");
+
 	bool _updating;
+	bool _isTemplated;
+	bool _nativeChromeCleared;
+	bool _defaultBordered;
+	NSCellImagePosition _defaultImagePosition;
+	NSView? _templatedPlatformView;
+	IView? _templatedContentView;
 
 	public RadioButtonHandler() : base(Mapper)
 	{
 	}
 
+	static bool ShouldUseTemplate(IRadioButton? view) =>
+		view is RadioButton rb && (rb.ResolveControlTemplate() != null || rb.Content is View);
+
+	static void EnsureTemplateApplied(IRadioButton? view)
+	{
+		if (view is RadioButton rb && rb.Content is View && rb.ResolveControlTemplate() == null)
+			rb.ControlTemplate = RadioButton.DefaultTemplate;
+	}
+
 	protected override NSButton CreatePlatformView()
 	{
-		var button = new NSButton
+		var button = new MacOSRadioButton
 		{
 			Title = string.Empty,
+			IsTemplated = () => _isTemplated,
+			IsCheckedValue = () => ((IElementHandler)this).VirtualView is IRadioButton rb && rb.IsChecked,
+			SyncState = () =>
+			{
+				if (((IElementHandler)this).VirtualView is IRadioButton rb && ((IElementHandler)this).PlatformView is NSButton btn)
+					btn.State = rb.IsChecked ? NSCellStateValue.On : NSCellStateValue.Off;
+			},
 		};
 		button.SetButtonType(NSButtonType.Radio);
+		_defaultBordered = button.Bordered;
+		_defaultImagePosition = button.ImagePosition;
+
+		var virtualView = ((IElementHandler)this).VirtualView as IRadioButton;
+		if (ShouldUseTemplate(virtualView))
+		{
+			EnsureTemplateApplied(virtualView);
+			_isTemplated = true;
+			ConfigureTemplatedChrome(button);
+		}
+		else
+		{
+			_isTemplated = false;
+		}
+
 		return button;
+	}
+
+	void ConfigureTemplatedChrome(NSButton button)
+	{
+		_nativeChromeCleared = true;
+		// Avoid NSButtonType.Radio in templated mode so AppKit does not auto-group across MAUI GroupNames.
+		button.SetButtonType(NSButtonType.PushOnPushOff);
+		button.Title = string.Empty;
+		button.Bordered = false;
+		button.Transparent = true;
+		button.ImagePosition = NSCellImagePosition.NoImage;
+	}
+
+	void RestoreNativeChrome(NSButton button)
+	{
+		_nativeChromeCleared = false;
+		button.SetButtonType(NSButtonType.Radio);
+		button.Bordered = _defaultBordered;
+		button.Transparent = false;
+		button.ImagePosition = _defaultImagePosition;
 	}
 
 	protected override void ConnectHandler(NSButton platformView)
@@ -41,18 +105,57 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 	protected override void DisconnectHandler(NSButton platformView)
 	{
 		platformView.Activated -= OnActivated;
+		_templatedPlatformView?.RemoveFromSuperview();
+		_templatedPlatformView = null;
+		_templatedContentView = null;
 		base.DisconnectHandler(platformView);
+	}
+
+	public override Graphics.Size GetDesiredSize(double widthConstraint, double heightConstraint) =>
+		_isTemplated && ((IElementHandler)this).VirtualView is IRadioButton view
+			? view.CrossPlatformMeasure(widthConstraint, heightConstraint)
+			: base.GetDesiredSize(widthConstraint, heightConstraint);
+
+	public override void PlatformArrange(Graphics.Rect rect)
+	{
+		base.PlatformArrange(rect);
+
+		if (_isTemplated && ((IElementHandler)this).VirtualView is IRadioButton view)
+			view.CrossPlatformArrange(new Graphics.Rect(0, 0, rect.Width, rect.Height));
 	}
 
 	void OnActivated(object? sender, EventArgs e)
 	{
-		if (_updating || VirtualView == null)
+		if (_updating ||
+			((IElementHandler)this).VirtualView is not IRadioButton virtualView ||
+			((IElementHandler)this).PlatformView is not NSButton platformView)
+		{
 			return;
+		}
 
 		_updating = true;
 		try
 		{
-			VirtualView.IsChecked = PlatformView.State == NSCellStateValue.On;
+			if (_isTemplated)
+			{
+				if (virtualView is not VisualElement ve || ve.IsEnabled)
+					virtualView.IsChecked = true;
+				platformView.State = virtualView.IsChecked ? NSCellStateValue.On : NSCellStateValue.Off;
+			}
+			else
+			{
+				virtualView.IsChecked = platformView.State == NSCellStateValue.On;
+				SyncSiblingRadioStates(platformView);
+				// AppKit unchecks sibling NSButtonType.Radio buttons in the same Superview after Activated returns.
+				CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
+				{
+					if (((IElementHandler)this).VirtualView is not null &&
+						((IElementHandler)this).PlatformView is NSButton currentButton)
+					{
+						SyncSiblingRadioStates(currentButton);
+					}
+				});
+			}
 		}
 		finally
 		{
@@ -60,21 +163,121 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 		}
 	}
 
+	static void SyncSiblingRadioStates(NSButton currentButton)
+	{
+		if (currentButton.Superview is { } superview)
+		{
+			foreach (var sibling in superview.Subviews)
+			{
+				if (sibling is MacOSRadioButton radioSibling)
+					radioSibling.SyncState?.Invoke();
+			}
+		}
+	}
+
+	public static new void MapBackground(IViewHandler handler, IView view)
+	{
+		if (handler is RadioButtonHandler { _isTemplated: true })
+		{
+			if (((IElementHandler)handler).PlatformView is NSView pv && pv.Layer != null)
+				pv.Layer.BackgroundColor = null;
+			return;
+		}
+
+		MacOSViewHandler<IRadioButton, NSButton>.MapBackground(handler, view);
+	}
+
 	public static void MapIsChecked(RadioButtonHandler handler, IRadioButton view)
 	{
-		if (handler._updating)
+		if (handler._updating || ((IElementHandler)handler).PlatformView is not NSButton platformView)
 			return;
 
-		handler.PlatformView.State = view.IsChecked ? NSCellStateValue.On : NSCellStateValue.Off;
+		platformView.State = view.IsChecked ? NSCellStateValue.On : NSCellStateValue.Off;
+		if (handler._isTemplated)
+			NSAccessibility.PostNotification(platformView, ValueChangedNotificationName);
 	}
 
 	public static void MapTextColor(RadioButtonHandler handler, IRadioButton view)
 	{
-		if (view is ITextStyle textStyle && textStyle.TextColor != null)
-			handler.PlatformView.ContentTintColor = textStyle.TextColor.ToPlatformColor();
+		if (!handler._isTemplated &&
+			((IElementHandler)handler).PlatformView is NSButton platformView &&
+			view is ITextStyle textStyle && textStyle.TextColor != null)
+		{
+			platformView.ContentTintColor = textStyle.TextColor.ToPlatformColor();
+		}
 	}
 
+	public static void MapControlTemplate(RadioButtonHandler handler, IRadioButton view)
+		=> handler.UpdateContent();
+
 	public static void MapContent(RadioButtonHandler handler, IRadioButton view)
+		=> handler.UpdateContent();
+
+	void UpdateContent()
+	{
+		if (((IElementHandler)this).PlatformView is not NSButton platformView ||
+			((IElementHandler)this).VirtualView is not IRadioButton virtualView)
+		{
+			return;
+		}
+
+		var shouldBeTemplated = ShouldUseTemplate(virtualView);
+		if (shouldBeTemplated)
+			EnsureTemplateApplied(virtualView);
+
+		_isTemplated = shouldBeTemplated;
+
+		if (_isTemplated)
+		{
+			if (!_nativeChromeCleared)
+				ConfigureTemplatedChrome(platformView);
+
+			var presented = virtualView.PresentedContent;
+			if (!ReferenceEquals(presented, _templatedContentView) || _templatedPlatformView?.Superview != platformView)
+			{
+				foreach (var subview in platformView.Subviews)
+					subview.RemoveFromSuperview();
+
+				_templatedContentView = null;
+				_templatedPlatformView = null;
+
+				if (presented is IView contentView && MauiContext != null)
+				{
+					_templatedContentView = contentView;
+					_templatedPlatformView = contentView.ToMacOSPlatform(MauiContext);
+					platformView.AddSubview(_templatedPlatformView);
+				}
+			}
+
+			MapIsChecked(this, virtualView);
+			MapBackground(this, virtualView);
+			platformView.InvalidateIntrinsicContentSize();
+			platformView.NeedsLayout = true;
+			virtualView.InvalidateMeasure();
+			return;
+		}
+
+		// Native untemplated NSButton radio
+		if (_templatedPlatformView != null)
+		{
+			_templatedPlatformView.RemoveFromSuperview();
+			_templatedPlatformView = null;
+			_templatedContentView = null;
+		}
+
+		if (_nativeChromeCleared)
+			RestoreNativeChrome(platformView);
+
+		ApplyNativeContent(virtualView);
+		MapIsChecked(this, virtualView);
+		MapTextColor(this, virtualView);
+		MapBackground(this, virtualView);
+		platformView.InvalidateIntrinsicContentSize();
+		platformView.NeedsLayout = true;
+		virtualView.InvalidateMeasure();
+	}
+
+	void ApplyNativeContent(IRadioButton view)
 	{
 		var text = ExtractContentText(view) ?? string.Empty;
 
@@ -89,8 +292,8 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 			};
 		}
 
-		handler.PlatformView.Title = text;
-		handler.PlatformView.InvalidateIntrinsicContentSize();
+		PlatformView.Title = text;
+		PlatformView.InvalidateIntrinsicContentSize();
 	}
 
 	static string? ExtractContentText(IRadioButton view)
@@ -138,5 +341,42 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 		}
 
 		return null;
+	}
+
+	sealed class MacOSRadioButton : NSButton
+	{
+		public Func<bool>? IsTemplated { get; set; }
+		public Func<bool>? IsCheckedValue { get; set; }
+		public Action? SyncState { get; set; }
+
+		public override bool AcceptsFirstMouse(NSEvent? theEvent) => true;
+
+		public override NSView? HitTest(CGPoint point) =>
+			IsTemplated?.Invoke() == true ? (Frame.Contains(point) ? this : null) : base.HitTest(point);
+
+		public override string? AccessibilityRole =>
+			IsTemplated?.Invoke() == true ? NSAccessibilityRoles.RadioButtonRole : base.AccessibilityRole;
+
+		public override NSObject? AccessibilityValue
+		{
+			get => IsTemplated?.Invoke() == true
+				? NSNumber.FromInt32((IsCheckedValue?.Invoke() ?? (State == NSCellStateValue.On)) ? 1 : 0)
+				: base.AccessibilityValue;
+			set => base.AccessibilityValue = value;
+		}
+
+		public override bool AccessibilityPerformPress()
+		{
+			if (IsTemplated?.Invoke() == true)
+			{
+				if (!Enabled)
+					return false;
+
+				PerformClick(this);
+				return true;
+			}
+
+			return base.AccessibilityPerformPress();
+		}
 	}
 }
