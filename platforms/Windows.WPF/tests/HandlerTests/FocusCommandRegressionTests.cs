@@ -47,6 +47,160 @@ public class FocusCommandRegressionTests
 	}
 
 	[Fact]
+	public void ClearFocused_AppSubscriberThrows_DoesNotBlockLaterFocused()
+	{
+		WpfApplicationHost.Run(_ =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			using var app = MauiApp.CreateBuilder().UseMauiAppWPF<Application>().Build();
+			var context = new WPFMauiContext(app.Services);
+			var first = new Editor();
+			var second = new Editor();
+			var firstPlatform = (System.Windows.UIElement)first.ToPlatform(context);
+			var secondPlatform = (System.Windows.UIElement)second.ToPlatform(context);
+			var panel = new System.Windows.Controls.StackPanel();
+			panel.Children.Add(firstPlatform);
+			panel.Children.Add(secondPlatform);
+			var window = new System.Windows.Window { Content = panel };
+			try
+			{
+				System.Windows.Input.FocusManager.SetFocusedElement(window, firstPlatform);
+				Assert.True(first.IsFocused);
+				// Subscribed before the tracker's one-shot handler, so a throw skips that handler.
+				first.PropertyChanged += (_, e) =>
+				{
+					if (e.PropertyName == nameof(VisualElement.IsFocused) && !first.IsFocused)
+						throw new InvalidOperationException("app subscriber");
+				};
+				Assert.Throws<InvalidOperationException>(() => first.Handler!.DisconnectHandler());
+				Assert.False(first.IsFocused);
+
+				System.Windows.Input.FocusManager.SetFocusedElement(window, secondPlatform);
+				Assert.True(second.IsFocused);
+			}
+			finally
+			{
+				window.Content = null;
+				second.Handler?.DisconnectHandler();
+			}
+		});
+	}
+
+	[Fact]
+	public void QueuedClearFromFocusedCallback_AppSubscriberThrows_DoesNotBlockLaterFocused()
+	{
+		WpfApplicationHost.Run(_ =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			using var app = MauiApp.CreateBuilder().UseMauiAppWPF<Application>().Build();
+			var context = new WPFMauiContext(app.Services);
+			var a = new Editor();
+			var b = new Editor();
+			var c = new Editor();
+			var panel = new System.Windows.Controls.StackPanel();
+			var platforms = new System.Collections.Generic.List<System.Windows.UIElement>();
+			var scopes = new System.Collections.Generic.List<System.Windows.DependencyObject>();
+			foreach (var editor in new[] { a, b, c })
+			{
+				var scope = new System.Windows.Controls.StackPanel();
+				System.Windows.Input.FocusManager.SetIsFocusScope(scope, true);
+				var platform = (System.Windows.UIElement)editor.ToPlatform(context);
+				scope.Children.Add(platform);
+				panel.Children.Add(scope);
+				platforms.Add(platform);
+				scopes.Add(scope);
+			}
+			var window = new System.Windows.Window { Content = panel };
+			try
+			{
+				var thrown = false;
+				// Subscribed before the tracker's one-shot handler; the clear is queued (requested from A's
+				// own Focused callback), so it throws later from the outer IsFocused=true write.
+				a.PropertyChanged += (_, e) =>
+				{
+					if (e.PropertyName == nameof(VisualElement.IsFocused) && !a.IsFocused && !thrown)
+					{
+						thrown = true;
+						throw new InvalidOperationException("app subscriber");
+					}
+				};
+				a.Focused += (_, _) => System.Windows.Input.FocusManager.SetFocusedElement(scopes[1], platforms[1]);
+				Assert.Throws<InvalidOperationException>(() => System.Windows.Input.FocusManager.SetFocusedElement(scopes[0], platforms[0]));
+				Assert.True(thrown);
+				Assert.False(a.IsFocused);
+
+				System.Windows.Input.FocusManager.SetFocusedElement(scopes[2], platforms[2]);
+				window.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+				Assert.True(c.IsFocused);
+				Assert.False(b.IsFocused);
+			}
+			finally
+			{
+				window.Content = null;
+				foreach (var editor in new[] { a, b, c })
+					editor.Handler?.DisconnectHandler();
+			}
+		});
+	}
+
+	[Fact]
+	public void FocusedCallbackThrowsAfterRequestingTransfer_DoesNotBlockLaterFocused()
+	{
+		WpfApplicationHost.Run(_ =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			using var app = MauiApp.CreateBuilder().UseMauiAppWPF<Application>().Build();
+			var context = new WPFMauiContext(app.Services);
+			var a = new Editor();
+			var b = new Editor();
+			var c = new Editor();
+			var panel = new System.Windows.Controls.StackPanel();
+			var platforms = new System.Collections.Generic.List<System.Windows.UIElement>();
+			var scopes = new System.Collections.Generic.List<System.Windows.DependencyObject>();
+			foreach (var editor in new[] { a, b, c })
+			{
+				var scope = new System.Windows.Controls.StackPanel();
+				System.Windows.Input.FocusManager.SetIsFocusScope(scope, true);
+				var platform = (System.Windows.UIElement)editor.ToPlatform(context);
+				scope.Children.Add(platform);
+				panel.Children.Add(scope);
+				platforms.Add(platform);
+				scopes.Add(scope);
+			}
+			var window = new System.Windows.Window { Content = panel };
+			try
+			{
+				var thrown = false;
+				// The transfer queues A's clear (and its barrier); the throw aborts A's setter before the
+				// queued clear can apply. MAUI then leaves A's IsFocused setter marked as being set, so A keeps
+				// reading focused (not recoverable by the tracker). This checks other views can still be focused,
+				// not full recovery: focusing A again would leave its next clear queued forever.
+				a.Focused += (_, _) =>
+				{
+					if (thrown)
+						return;
+					thrown = true;
+					System.Windows.Input.FocusManager.SetFocusedElement(scopes[1], platforms[1]);
+					throw new InvalidOperationException("app Focused handler");
+				};
+				Assert.Throws<InvalidOperationException>(() => System.Windows.Input.FocusManager.SetFocusedElement(scopes[0], platforms[0]));
+				Assert.True(thrown);
+
+				System.Windows.Input.FocusManager.SetFocusedElement(scopes[2], platforms[2]);
+				window.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+				Assert.True(c.IsFocused);
+				Assert.False(b.IsFocused);
+			}
+			finally
+			{
+				window.Content = null;
+				foreach (var editor in new[] { a, b, c })
+					editor.Handler?.DisconnectHandler();
+			}
+		});
+	}
+
+	[Fact]
 	public void Focus_PartRetainingLogicalFocusInOwnScopeInBackgroundWindow_ReportsFocused()
 	{
 		// A background (never activated) window has no keyboard focus, so Focus() leaves only logical
@@ -836,6 +990,26 @@ public class FocusCommandRegressionTests
 				source.IsChecked = false;
 				Assert.False(platform.Focusable);
 				Assert.NotNull(System.Windows.Data.BindingOperations.GetBinding(platform, System.Windows.UIElement.FocusableProperty));
+
+				// Dynamic-resource references keep tracking their resources after round trips.
+				var resourceTemplate = new System.Windows.Controls.ControlTemplate(typeof(System.Windows.Controls.TextBox));
+				platform.Resources["AppTabStop"] = true;
+				platform.Resources["AppTemplate"] = resourceTemplate;
+				platform.SetResourceReference(System.Windows.Controls.Control.IsTabStopProperty, "AppTabStop");
+				platform.SetResourceReference(System.Windows.Controls.Control.TemplateProperty, "AppTemplate");
+				for (int i = 0; i < 2; i++)
+				{
+					entry.IsPassword = true;
+					Assert.False(platform.IsTabStop);
+					entry.IsPassword = false;
+					Assert.True(platform.IsTabStop);
+					Assert.Same(resourceTemplate, platform.Template);
+				}
+				var updatedTemplate = new System.Windows.Controls.ControlTemplate(typeof(System.Windows.Controls.TextBox));
+				platform.Resources["AppTabStop"] = false;
+				platform.Resources["AppTemplate"] = updatedTemplate;
+				Assert.False(platform.IsTabStop);
+				Assert.Same(updatedTemplate, platform.Template);
 
 				// A read-only password Entry rejects user edits.
 				entry.IsReadOnly = true;

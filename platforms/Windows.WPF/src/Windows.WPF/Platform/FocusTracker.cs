@@ -279,6 +279,8 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 		sealed class Barrier(IView view, bool releasedByEvent)
 		{
 			public readonly WeakReference<IView> View = new(view);
+			// Unsubscribes and releases a handler-released barrier whose write threw before its handler ran.
+			public Action? Drop;
 			// When true, only the release event (Unfocused) ends the barrier, not the property value.
 			public readonly bool ReleasedByEvent = releasedByEvent;
 
@@ -330,8 +332,12 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				barriers.Add(barrier);
 			}
 
+			var released = false;
 			void Release()
 			{
+				if (released)
+					return;
+				released = true;
 				lock (barriers)
 					barriers.Remove(barrier);
 				dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() => PublishPending(root)));
@@ -344,15 +350,19 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				// must wait. Releasing here, rather than from Unfocused, keeps a request made from an
 				// app's Unfocused handler synchronous: Unfocused is already being raised by then. A
 				// stored request is published by the Send post, after the write's Unfocused has run.
+				// The sender is used instead of capturing the view, so Drop (held by the root's barrier
+				// list) doesn't keep the view alive.
 				System.ComponentModel.PropertyChangedEventHandler? changed = null;
-				changed = (_, e) =>
+				changed = (sender, e) =>
 				{
-					if (e.PropertyName != nameof(IView.IsFocused) || visualElement.IsFocused)
+					var element = (Microsoft.Maui.Controls.VisualElement)sender!;
+					if (e.PropertyName != nameof(IView.IsFocused) || element.IsFocused)
 						return;
-					visualElement.PropertyChanged -= changed;
+					element.PropertyChanged -= changed;
 					Release();
 				};
 				visualElement.PropertyChanged += changed;
+				barrier.Drop = CreateDrop(visualElement, changed, Release);
 				return;
 			}
 
@@ -371,6 +381,44 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				Release();
 			};
 			notifier.PropertyChanged += handler;
+		}
+
+		static Action CreateDrop(Microsoft.Maui.Controls.VisualElement view, System.ComponentModel.PropertyChangedEventHandler handler, Action release)
+		{
+			var weakView = new WeakReference<Microsoft.Maui.Controls.VisualElement>(view);
+			var weakHandler = new WeakReference<System.ComponentModel.PropertyChangedEventHandler>(handler);
+			return () =>
+			{
+				if (weakView.TryGetTarget(out var target) && weakHandler.TryGetTarget(out var changed))
+					target.PropertyChanged -= changed;
+				release();
+			};
+		}
+
+		/// <summary>
+		/// Drops handler-released barriers in <paramref name="root"/> for views matching
+		/// <paramref name="match"/>. Used when an IsFocused write threw: an app subscriber that threw ahead
+		/// of the one-shot handler must not block publication in the window for good.
+		/// </summary>
+		static void DropBarriers(DependencyObject root, Func<IView, bool> match)
+		{
+			if (!s_barriers.TryGetValue(root, out var barriers))
+				return;
+			System.Collections.Generic.List<Action>? drops = null;
+			lock (barriers)
+			{
+				foreach (var barrier in barriers)
+				{
+					if (barrier.Drop != null && barrier.View.TryGetTarget(out var target) && match(target))
+						(drops ??= new()).Add(barrier.Drop);
+				}
+			}
+
+			if (drops != null)
+			{
+				foreach (var drop in drops)
+					drop();
+			}
 		}
 
 		/// <summary>
@@ -396,7 +444,15 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			// the write applies synchronously, and must not publish another view yet.
 			if (view is Microsoft.Maui.Controls.VisualElement)
 				AddBarrier(root, view, element.Dispatcher);
-			view.IsFocused = false;
+			try
+			{
+				view.IsFocused = false;
+			}
+			catch
+			{
+				DropBarriers(root, v => ReferenceEquals(v, view));
+				throw;
+			}
 			// MAUI queues this write when it is made from that view's own Focused/Unfocused callback;
 			// it applies once that setter returns.
 			if (view.IsFocused && view is not Microsoft.Maui.Controls.VisualElement)
@@ -484,8 +540,23 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			// Tracked before Focused is raised, so a transfer from a Focused handler can retire it.
 			Track(owner);
 			s_focusRoots.AddOrUpdate(owner, new WeakReference<DependencyObject>(root));
-			if (!owner.IsFocused)
+			if (owner.IsFocused)
+				return;
+			try
+			{
 				owner.IsFocused = true;
+			}
+			catch
+			{
+				// A clear of this view requested from its own Focused callback is queued and applies inside
+				// this setter. If the callback or that queued write threw, the clear may never run (or ran
+				// without its one-shot handler), so drop this view's barriers whatever IsFocused reads. If
+				// the callback threw, MAUI leaves this view's setter marked as being set and it keeps reading
+				// focused. This only unblocks the window for other views: if that stuck view is focused
+				// again, its next clear queues forever and can stall focus publication in its window.
+				DropBarriers(root, v => ReferenceEquals(v, owner));
+				throw;
+			}
 		}
 
 		static bool KeyboardHeldElsewhere(DependencyObject element, DependencyObject root, IView? owner) =>
