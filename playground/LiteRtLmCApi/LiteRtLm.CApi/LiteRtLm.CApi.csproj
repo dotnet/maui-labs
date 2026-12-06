@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Spike: P/Invoke of the LiteRT-LM C API. Portable managed code; the package carries the natives under runtimes/<rid>/native. -->
+  <PropertyGroup>
+    <TargetFrameworks>net11.0;net11.0-android;net11.0-maccatalyst;net11.0-ios</TargetFrameworks>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Nullable>enable</Nullable>
+    <SupportedOSPlatformVersion Condition="$(TargetFramework.Contains('-android'))">26.0</SupportedOSPlatformVersion>
+    <IsPackable>true</IsPackable>
+    <!-- The end-state assembly name, which Essentials.AI grants InternalsVisibleTo (ChatModelStatus). -->
+    <AssemblyName>Microsoft.Maui.Essentials.AI.LiteRtLm</AssemblyName>
+    <RootNamespace>LiteRtLm.CApi</RootNamespace>
+    <PackageId>LiteRtLm.CApi.Spike</PackageId>
+    <Version>0.0.1-spike</Version>
+    <!-- Directory of the extracted litert_lm_c_api-*.zip (lib/<platform>/...). -->
+    <LiteRtLmCApiDir Condition="'$(LiteRtLmCApiDir)' == ''">$(HOME)/litert-spike/capi/lib</LiteRtLmCApiDir>
+    <NoWarn>$(NoWarn);NU5100;NU5128;MAUIAI0001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LiteRtLm.Console" />
+    <InternalsVisibleTo Include="LiteRtLm.AndroidProbe" />
+    <InternalsVisibleTo Include="LiteRtLm.AppleProbe" />
+    <InternalsVisibleTo Include="Microsoft.Maui.Essentials.AI.DeviceTests" />
+    <PackageReference Include="Microsoft.Extensions.AI" />
+    <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj" />
+  </ItemGroup>
+  <!-- Google's prebuilt C API libraries, under the names [LibraryImport("litert-lm")] probes for. -->
+  <ItemGroup>
+    <None Include="$(LiteRtLmCApiDir)/android_arm64/liblitert-lm.so" Pack="true" PackagePath="runtimes/android-arm64/native/" />
+    <None Include="$(LiteRtLmCApiDir)/android_x86_64/liblitert-lm.so" Pack="true" PackagePath="runtimes/android-x64/native/" />
+    <None Include="$(LiteRtLmCApiDir)/macos_arm64/liblitert-lm.dylib" Pack="true" PackagePath="runtimes/osx-arm64/native/" />
+    <None Include="$(LiteRtLmCApiDir)/windows_x86_64/bin/litert-lm.dll" Pack="true" PackagePath="runtimes/win-x64/native/" />
+    <None Include="$(LiteRtLmCApiDir)/linux_x86_64/liblitert-lm.so" Pack="true" PackagePath="runtimes/linux-x64/native/" Condition="'$(PackLinux)' == 'true'" />
+    <None Include="$(LiteRtLmCApiDir)/linux_arm64/liblitert-lm.so" Pack="true" PackagePath="runtimes/linux-arm64/native/" Condition="'$(PackLinux)' == 'true'" />
+  </ItemGroup>
+</Project>

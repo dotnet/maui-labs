@@ -34,6 +34,8 @@ internal static class EmbeddingServiceCollectionExtensions
             if (embedding is not null)
                 services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(CreateAppleEmbeddingGenerator);
         }
+        if (OperatingSystem.IsIOSVersionAtLeast(17) || OperatingSystem.IsMacCatalystVersionAtLeast(17))
+            services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(CreateLiteRtLmEmbeddingGenerator);
 #elif ANDROID
         if (OperatingSystem.IsAndroidVersionAtLeast(26))
             services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(CreateLiteRtLmEmbeddingGenerator);
@@ -59,8 +61,10 @@ internal static class EmbeddingServiceCollectionExtensions
                 "On-device English sentence embeddings from Apple's NaturalLanguage framework."));
 #endif
 
-#if ANDROID
+#if ANDROID || IOS || MACCATALYST
     [SupportedOSPlatform("android26.0")]
+    [SupportedOSPlatform("ios17.0")]
+    [SupportedOSPlatform("maccatalyst17.0")]
     private static IEmbeddingGenerator<string, Embedding<float>> CreateLiteRtLmEmbeddingGenerator(IServiceProvider provider) =>
         new DescribedEmbeddingGenerator(
             new LiteRtLmDownloadingEmbeddingGenerator().AsBuilder()

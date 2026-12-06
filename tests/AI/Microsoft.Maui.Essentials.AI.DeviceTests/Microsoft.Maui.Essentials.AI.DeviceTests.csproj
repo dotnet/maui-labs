@@ -78,7 +78,24 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj" />
-    <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI.LiteRtLm\Microsoft.Maui.Essentials.AI.LiteRtLm.csproj" />
+    <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI.LiteRtLm\Microsoft.Maui.Essentials.AI.LiteRtLm.csproj" Condition="'$(UseLiteRtLmCApi)' != 'true'" />
+  </ItemGroup>
+
+  <!-- Spike: -p:UseLiteRtLmCApi=true runs the LiteRT-LM suites against the C API client (playground/LiteRtLmCApi)
+       instead of the Kotlin package, with the same test files the macOS unit tests run. -->
+  <PropertyGroup Condition="'$(UseLiteRtLmCApi)' == 'true'">
+    <LiteRtLmCApiDir Condition="'$(LiteRtLmCApiDir)' == ''">$(HOME)/litert-spike/capi/lib</LiteRtLmCApiDir>
+    <LiteRtLmCApiTests>..\..\..\playground\LiteRtLmCApi\LiteRtLm.Tests\</LiteRtLmCApiTests>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseLiteRtLmCApi)' == 'true'">
+    <ProjectReference Include="..\..\..\playground\LiteRtLmCApi\LiteRtLm.CApi\LiteRtLm.CApi.csproj" />
+    <!-- Only the LiteRT-LM suites run in this mode; the bases with #970's hook replace the current ones. -->
+    <Compile Remove="Tests\Android\**\*.cs;Tests\ChatClientMessagesTestsBase.cs;Tests\ChatClientOptionsTestsBase.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseLiteRtLmCApi)' == 'true' and $(TargetFramework.Contains('-android'))">
+    <Compile Include="$(LiteRtLmCApiTests)*.cs;$(LiteRtLmCApiTests)SharedFrom970\*.cs" Link="LiteRtLmCApi\%(Filename)%(Extension)" />
+    <AndroidNativeLibrary Include="$(LiteRtLmCApiDir)/android_arm64/liblitert-lm.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="$(LiteRtLmCApiDir)/android_x86_64/liblitert-lm.so" Abi="x86_64" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(EnableOpenAIClient)' == 'true' or '$(EnableOpenAITests)' == 'true'">

@@ -1,6 +1,7 @@
-#if ANDROID
+#if ANDROID || IOS || MACCATALYST
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using LiteRtLm.CApi;
 using Microsoft.Extensions.AI;
 using Microsoft.Maui.Essentials.AI;
 
@@ -41,6 +42,8 @@ internal static class LiteRtLmModels
         All.FirstOrDefault(model => model.Id == id) ?? All[0];
 
     [SupportedOSPlatform("android26.0")]
+    [SupportedOSPlatform("ios17.0")]
+    [SupportedOSPlatform("maccatalyst17.0")]
     public static Task<ChatModelStatus> GetStatusAsync(string? id, CancellationToken cancellationToken) =>
         LiteRtLmChatClient.GetModelStatusAsync(Get(id).Path, cancellationToken);
 
@@ -100,10 +103,11 @@ internal static class LiteRtLmModels
 /// Downloads the pinned embedding model on first use, then embeds with a <see cref="LiteRtLmEmbeddingGenerator"/>.
 /// </summary>
 [SupportedOSPlatform("android26.0")]
+    [SupportedOSPlatform("ios17.0")]
+    [SupportedOSPlatform("maccatalyst17.0")]
 internal sealed class LiteRtLmDownloadingEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
 {
-    private readonly LiteRtLmEmbeddingGenerator _inner =
-        new(LiteRtLmModels.Embedding.Path, new() { ModelId = LiteRtLmModels.Embedding.Id });
+    private readonly LiteRtLmEmbeddingGenerator _inner = new(LiteRtLmModels.Embedding.Path);
     private readonly SemaphoreSlim _download = new(1, 1);
     private bool _downloaded;
 
@@ -138,10 +142,13 @@ internal sealed class LiteRtLmDownloadingEmbeddingGenerator : IEmbeddingGenerato
 /// Only one model stays loaded: switching models releases the previous one's memory.
 /// </summary>
 [SupportedOSPlatform("android26.0")]
+    [SupportedOSPlatform("ios17.0")]
+    [SupportedOSPlatform("maccatalyst17.0")]
 internal sealed class LiteRtLmModelSwitchingChatClient : IChatClient
 {
     private readonly Lock _gate = new();
     private LiteRtLmChatClient? _client;
+    private string? _clientPath;
 
     public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
         GetClient(options?.ModelId).GetResponseAsync(messages, options, cancellationToken);
@@ -176,10 +183,11 @@ internal sealed class LiteRtLmModelSwitchingChatClient : IChatClient
         var model = LiteRtLmModels.Get(modelId);
         lock (_gate)
         {
-            if (_client?.ModelPath != model.Path)
+            if (_client is null || _clientPath != model.Path)
             {
                 _client?.Dispose();
-                _client = new LiteRtLmChatClient(model.Path, new() { ModelId = model.Id });
+                _client = new LiteRtLmChatClient(model.Path);
+                _clientPath = model.Path;
             }
             return _client;
         }

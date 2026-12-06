@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <!-- Directory holding liblitert-lm.dylib/.so/.dll from litert_lm_c_api-*.zip (lib/<platform>). -->
+    <LiteRtLmNativeDir Condition="'$(LiteRtLmNativeDir)' == ''">$(HOME)/litert-spike/capi/lib/macos_arm64</LiteRtLmNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LiteRtLm.CApi\LiteRtLm.CApi.csproj" />
+    <None Include="$(LiteRtLmNativeDir)/*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Android probe for the LiteRT-LM C API: runs the shared scenarios and logs to logcat (tag LiteRtLmProbe). -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ApplicationId>com.microsoft.maui.ai.litertlmcapi</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <LiteRtLmCApiDir Condition="'$(LiteRtLmCApiDir)' == ''">$(HOME)/litert-spike/capi/lib</LiteRtLmCApiDir>
+    <!-- Optional: the litert-gpu ClGl accelerator plugin. Not needed: liblitert-lm.so statically links an OpenCL accelerator. -->
+    <LiteRtLmGpuDir Condition="'$(LiteRtLmGpuDir)' == ''">$(HOME)/litert-spike/gpu/gpu/jni</LiteRtLmGpuDir>
+    <IncludeLiteRtGpuAccelerator Condition="'$(IncludeLiteRtGpuAccelerator)' == ''">false</IncludeLiteRtGpuAccelerator>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\LiteRtLm.Console\Scenarios.cs" Link="Scenarios.cs" />
+  </ItemGroup>
+  <!-- -p:UseSpikePackage=true consumes the packed library, so the natives come from runtimes/<rid>/native. -->
+  <PropertyGroup Condition="'$(UseSpikePackage)' == 'true'">
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <RestoreAdditionalProjectSources>$(HOME)/litert-spike/feed</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseSpikePackage)' == 'true'">
+    <PackageReference Include="LiteRtLm.CApi.Spike" Version="0.1.0-dev" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseSpikePackage)' != 'true'">
+    <ProjectReference Include="..\LiteRtLm.CApi\LiteRtLm.CApi.csproj" />
+    <AndroidNativeLibrary Include="$(LiteRtLmCApiDir)/android_arm64/liblitert-lm.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="$(LiteRtLmCApiDir)/android_x86_64/liblitert-lm.so" Abi="x86_64" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(IncludeLiteRtGpuAccelerator)' == 'true'">
+    <AndroidNativeLibrary Include="$(LiteRtLmGpuDir)/arm64-v8a/libLiteRtClGlAccelerator.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="$(LiteRtLmGpuDir)/x86_64/libLiteRtClGlAccelerator.so" Abi="x86_64" />
+  </ItemGroup>
+</Project>
