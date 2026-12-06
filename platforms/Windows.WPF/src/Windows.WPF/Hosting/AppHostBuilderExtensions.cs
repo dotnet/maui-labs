@@ -130,6 +130,8 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 			Microsoft.Maui.Platforms.Windows.WPF.WPFDialogService.Register(builder.Services);
 			builder.Services.TryAddSingleton<Microsoft.Maui.Controls.Platform.IGesturePlatformManagerFactory,
 				Microsoft.Maui.Platforms.Windows.WPF.WPFGesturePlatformManagerFactory>();
+			builder.Services.TryAddSingleton<Microsoft.Maui.Controls.Platform.IModalNavigationPlatformFactory,
+				Microsoft.Maui.Platforms.Windows.WPF.WPFModalNavigationPlatformFactory>();
 #endif
 
 			// The WPF BlazorWebViewHandler hosts Wpf.BlazorWebView, which requires the WPF Blazor
