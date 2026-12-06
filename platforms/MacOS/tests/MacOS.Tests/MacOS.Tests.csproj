@@ -29,6 +29,8 @@
              Link="Platform/WindowCloseCoordinator.cs" />
     <Compile Include="../../src/MacOS/Platform/EmbeddedFontResourceResolver.cs"
              Link="Platform/EmbeddedFontResourceResolver.cs" />
+    <Compile Include="../../src/MacOS/Platform/MacOSShapePaths.cs"
+             Link="Platform/MacOSShapePaths.cs" />
     <Compile Include="../../src/MacOS.Essentials/MediaCaptureCoordinator.cs"
              Link="Essentials/MediaCaptureCoordinator.cs" />
   </ItemGroup>
