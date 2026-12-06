@@ -95,15 +95,18 @@ sealed class TextControlsScenario : MauiRuntimeScenario
 
         await RuntimeTestContext.FlushMainQueueAsync();
         var rows = new List<(int top, int bottom, int pixels)>();
+        // Backing pixels per point: 2 on Retina, 1 on CI's non-Retina displays.
+        var scale = 1.0;
         for (var i = 0; i < _vertical.Length; i++)
         {
             var bitmap = context.CaptureBitmap(Field(_vertical[i]), $"vertical-{i}.png");
+            scale = bitmap.Width / (double)Field(_vertical[i]).Bounds.Width;
             var glyphs = RedRows(bitmap);
             rows.Add(glyphs);
             context.Assert(glyphs.pixels > 100, "The label has visible red glyphs.");
         }
         var centers = rows.Select(r => (r.top + r.bottom) / 2.0).ToArray();
-        context.Assert(centers[1] > centers[0] + 20 && centers[2] > centers[1] + 20,
+        context.Assert(centers[1] > centers[0] + 10 * scale && centers[2] > centers[1] + 10 * scale,
             "Start, Center and End place the same glyphs at three different vertical positions.");
         context.Assert(Math.Abs((centers[0] + centers[2]) / 2 - centers[1]) <= 2,
             "Centered text is halfway between Start and End to within two backing pixels.");
