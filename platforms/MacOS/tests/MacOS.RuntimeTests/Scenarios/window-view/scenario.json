@@ -1,0 +1,18 @@
+{
+  "name": "window-view",
+  "expectedCases": 11,
+  "expectedAssertions": 38,
+  "evidence": ["window.json", "assertions.txt"],
+  "fixedEvidence": ["geometry.json", "paint.png", "rotation.png", "review-linear-and-clipped.png", "review-radial-and-moved.png", "review-shadow-removed.png"],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/WindowHandler.cs",
+    "replace": {
+      "old": "        _reportFrame = true;\n        ReportFrame(window);",
+      "new": "        _reportFrame = false;"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "window-view.stale-frame",
+    "message": "The native resize did not update the MAUI window frame."
+  }
+}

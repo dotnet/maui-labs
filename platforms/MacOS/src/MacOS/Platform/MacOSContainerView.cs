@@ -8,6 +8,9 @@ namespace Microsoft.Maui.Platforms.MacOS.Platform;
 
 public class MacOSContainerView : NSView
 {
+    Graphics.Size? _parentMeasureConstraint;
+    bool _measureInvalidated;
+
     public Func<double, double, Graphics.Size>? CrossPlatformMeasure { get; set; }
     public Func<Graphics.Rect, Graphics.Size>? CrossPlatformArrange { get; set; }
 
@@ -128,6 +131,8 @@ public class MacOSContainerView : NSView
             height -= (double)(insets.Top + insets.Bottom);
         }
 
+        _parentMeasureConstraint = new Graphics.Size(width, height);
+        _measureInvalidated = false;
         var result = CrossPlatformMeasure(width, height);
 
         if (ShouldApplySafeArea())
@@ -144,6 +149,7 @@ public class MacOSContainerView : NSView
     public override void Layout()
     {
         base.Layout();
+        MacOSViewShadow.EnsureChildrenAttached(this);
 
         var bounds = Bounds;
         if (bounds.Width <= 0 || bounds.Height <= 0)
@@ -164,8 +170,19 @@ public class MacOSContainerView : NSView
 
             // Measure pass must happen before arrange — MAUI's layout engine
             // requires IView.Measure() to be called (which sets DesiredSize) before
-            // IView.Arrange() can produce correct results.
-            CrossPlatformMeasure?.Invoke(measureWidth, measureHeight);
+            // IView.Arrange() can produce correct results. If the parent already measured,
+            // reuse that measurement instead of measuring again against the arranged bounds.
+            var parentConstraint = IsMeasuredBySuperView() ? _parentMeasureConstraint : null;
+            if (parentConstraint is null || _measureInvalidated)
+            {
+                _measureInvalidated = false;
+                // A local invalidation may not go through the parent's managed measure pass.
+                // Reuse the original offer, not the smaller arranged bounds (e.g. Flex margins).
+                if (parentConstraint is { } cached)
+                    CrossPlatformMeasure?.Invoke(cached.Width, cached.Height);
+                else
+                    CrossPlatformMeasure?.Invoke(measureWidth, measureHeight);
+            }
 
             if (applySafeArea)
             {
@@ -174,6 +191,7 @@ public class MacOSContainerView : NSView
                     (double)insets.Left, (double)insets.Top,
                     measureWidth, measureHeight));
             }
+
             else
             {
                 CrossPlatformArrange?.Invoke(new Graphics.Rect(
@@ -188,6 +206,32 @@ public class MacOSContainerView : NSView
             Console.Error.WriteLine($"[MacOSContainerView.Layout] {ex}");
         }
     }
+
+    internal void InvalidateCrossPlatformMeasure() => _measureInvalidated = true;
+
+    public override void DidAddSubview(NSView subview)
+    {
+        base.DidAddSubview(subview);
+        MacOSViewShadow.EnsureAttached(subview);
+    }
+
+    public override void ViewDidMoveToSuperview()
+    {
+        base.ViewDidMoveToSuperview();
+        _parentMeasureConstraint = null;
+        MacOSViewShadow.EnsureAttached(this);
+    }
+
+    public override void ViewDidMoveToWindow()
+    {
+        base.ViewDidMoveToWindow();
+        MacOSViewShadow.EnsureAttached(this);
+    }
+
+    bool IsMeasuredBySuperView() => Superview is
+        MacOSContainerView { CrossPlatformMeasure: not null } or
+        BorderNSView { CrossPlatformMeasure: not null } or
+        FlippedDocumentView;
 
     public override CGSize IntrinsicContentSize => new CGSize(NSView.NoIntrinsicMetric, NSView.NoIntrinsicMetric);
 
