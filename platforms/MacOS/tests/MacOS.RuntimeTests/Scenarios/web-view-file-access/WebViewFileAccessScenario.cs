@@ -56,7 +56,9 @@ sealed class WebViewFileAccessScenario : MauiRuntimeScenario
         }
 
         // A page and a style sheet outside the app package, reachable from it through a symbolic link.
-        _outside = Path.Combine(evidence.EvidenceDirectory, "outside");
+        // Under the temporary folder, which WebKit's content process may read without being granted access (hosted
+        // runners do not allow reading the user's folders, which hides a leak), so only the app can withhold it.
+        _outside = Path.Combine(Path.GetTempPath(), "appkit-web-view-file-access-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_outside);
         File.WriteAllText(Path.Combine(_outside, "page.html"),
             "<html><head><title>Outside page</title><link rel='stylesheet' href='style.css'></head><body><p id='box'>Outside</p></body></html>");
@@ -141,6 +143,7 @@ sealed class WebViewFileAccessScenario : MauiRuntimeScenario
 
         File.Delete(link);
         Directory.Delete(inPackage, true);
+        Directory.Delete(_outside, true);
     }
 
     public override Window CreateWindow(IActivationState? activationState)

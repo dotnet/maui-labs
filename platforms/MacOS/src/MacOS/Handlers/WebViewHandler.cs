@@ -107,8 +107,8 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
 
     // Like MAUI's iOS WebView, a page without a base URL resolves its relative links against the app package: iOS uses
     // the bundle root, where its MauiAsset files are, which on macOS is the bundle's Resources folder. A file base URL
-    // only gives the page access to its folder when it is in the package; a relative one that does not resolve there
-    // is not read as a path of the process's current directory.
+    // outside the package, or a relative one that does not resolve there, becomes about:blank: WebKit lets a page read
+    // the files next to a file base URL, and a relative path is never read against the process's current directory.
     static NSUrl ResolveBaseUrl(string? baseUrl, out bool inAppPackage)
     {
         inAppPackage = false;
@@ -132,11 +132,12 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
             local = AppPackageFiles.Find(Uri.UnescapeDataString(baseUrl));
         }
 
-        if (local == null)
+        // WebKit lets a page read the files next to a file base URL, so only one in the package is passed on.
+        if (local == null || !AppPackageFiles.IsInside(local, root))
             return new NSUrl("about:blank");
 
         // A folder URL ends in a slash, or relative links would resolve beside the folder.
-        inAppPackage = AppPackageFiles.IsInside(local, root);
+        inAppPackage = true;
         return new NSUrl(local, Directory.Exists(local));
     }
 
