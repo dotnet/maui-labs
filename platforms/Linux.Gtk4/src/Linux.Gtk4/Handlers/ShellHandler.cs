@@ -14,6 +14,7 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 /// - Gtk.Paned for flyout sidebar | content split
 /// - Gtk.ListBox for flyout menu items
 /// - Gtk.Notebook for section tabs
+/// - A navigation bar (back button, title, toolbar items) above the tabs
 /// - A stable Gtk.Box per section for its current navigation page
 /// </summary>
 public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
@@ -63,6 +64,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	{
 		base.SetVirtualView(view);
 		ObserveShell(VirtualView);
+		ScheduleNavigationBarRefresh();
 	}
 
 	void ObserveShell(Shell? shell)
@@ -127,7 +129,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_notebook.SetVexpand(true);
 		_notebook.SetHexpand(true);
 		_notebook.OnSwitchPage += OnNotebookPageSwitched;
-		_paned.SetEndChild(_notebook);
+		_paned.SetEndChild(CreateNavigationBarArea(_notebook));
 
 		root.Append(_paned);
 		return root;
@@ -158,10 +160,12 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			RebuildFlyoutItems();
 			RebuildTabs();
 		}
+		ConnectNavigationBar(platformView);
 	}
 
 	protected override void DisconnectHandler(Gtk.Box platformView)
 	{
+		DisconnectNavigationBar(platformView);
 		ObserveShell(null);
 		ClearSectionObservers();
 		UnregisterNativeElements(_registeredFlyoutElements);
@@ -354,6 +358,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		foreach (var observer in _sectionObservers.ToArray())
 			observer.Refresh();
 		SyncCurrentSection();
+		ScheduleNavigationBarRefresh();
 	}
 
 	// GoToAsync can switch sections inside the current ShellItem without changing
@@ -453,6 +458,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	public static void MapCurrentItem(ShellHandler handler, Shell shell)
 	{
 		handler.RebuildTabs();
+		handler.ScheduleNavigationBarRefresh();
 
 		// Update flyout selection
 		if (handler._flyoutListBox != null && shell.CurrentItem != null)
