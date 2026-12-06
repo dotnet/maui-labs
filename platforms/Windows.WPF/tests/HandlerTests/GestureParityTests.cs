@@ -582,6 +582,139 @@ public class GestureParityTests
 	}
 
 	[Fact]
+	public void DragMovingBetweenPartsOfTheTarget_RaisesDragLeaveOnlyWhenItLeavesTheTarget()
+	{
+		WpfApplicationHost.Run(_ =>
+		{
+			var events = new List<string>();
+			var view = new MauiGrid();
+			var drop = new DropGestureRecognizer();
+			drop.DragOver += (_, _) => events.Add("DragOver");
+			drop.DragLeave += (_, _) => events.Add("DragLeave");
+			drop.Drop += (_, _) => events.Add("Drop");
+			view.GestureRecognizers.Add(drop);
+
+			var child = new Border { Width = 40, Height = 40, Background = System.Windows.Media.Brushes.Red };
+			var target = new Border { Width = 100, Height = 100, Margin = new System.Windows.Thickness(100, 50, 0, 0), Background = System.Windows.Media.Brushes.Beige, Child = child, HorizontalAlignment = System.Windows.HorizontalAlignment.Left, VerticalAlignment = System.Windows.VerticalAlignment.Top };
+			var sibling = new Border { Width = 90, Height = 300, AllowDrop = true, Background = System.Windows.Media.Brushes.Gray, HorizontalAlignment = System.Windows.HorizontalAlignment.Left };
+			var root = new System.Windows.Controls.Grid { Background = System.Windows.Media.Brushes.White, Children = { sibling, target } };
+			var window = new WpfWindow { Content = root, Width = 300, Height = 300, ShowActivated = false, WindowStyle = WindowStyle.None, Left = -10000, Top = -10000 };
+			using var manager = new WPFGesturePlatformManager(target, view);
+			// An app handler that pumps the dispatcher while the leave is still being routed.
+			target.DragLeave += (_, _) => target.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.Background);
+			// A part that handles the preview, so the bubbling DragEnter is never raised.
+			child.PreviewDragEnter += (_, e) => e.Handled = true;
+			window.Show();
+			try
+			{
+				window.UpdateLayout();
+				var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+				var oleTarget = new OleDropTarget(hwnd);
+				var data = new DataObject();
+				data.SetText("payload");
+				const int leftButton = 1;
+
+				oleTarget.Enter(data, leftButton, Screen(target, 80, 80)); // onto the target
+				oleTarget.Over(leftButton, Screen(target, 80, 80));
+				oleTarget.Over(leftButton, Screen(target, 50, 50)); // onto a part of the target
+				oleTarget.Over(leftButton, Screen(target, 50, 50));
+				oleTarget.Over(leftButton, Screen(target, 90, 90)); // back to the target itself
+				oleTarget.Over(leftButton, Screen(target, -50, 50)); // onto a sibling drop target
+				Assert.Equal(["DragOver", "DragOver", "DragLeave"], events);
+
+				events.Clear();
+				oleTarget.Over(leftButton, Screen(target, 80, 80));
+				oleTarget.Over(leftButton, Screen(target, 80, 80));
+				oleTarget.Over(leftButton, Screen(target, 50, -20)); // off the target onto nothing that accepts drops
+				Assert.Equal(["DragOver", "DragLeave"], events);
+
+				events.Clear();
+				oleTarget.Over(leftButton, Screen(target, 50, 50));
+				oleTarget.Over(leftButton, Screen(target, 50, 50));
+				oleTarget.Leave(); // out of the window
+				Assert.Equal(["DragOver", "DragLeave"], events);
+
+				// Off the target and straight back, before the drag loop pumps.
+				oleTarget.Enter(data, leftButton, Screen(target, 80, 80));
+				oleTarget.Over(leftButton, Screen(target, 80, 80));
+				events.Clear();
+				oleTarget.Over(leftButton, Screen(target, 50, -20), pump: false);
+				oleTarget.Over(leftButton, Screen(target, 80, 80), pump: false);
+				oleTarget.Over(leftButton, Screen(target, 80, 80));
+				Assert.Equal(["DragLeave", "DragOver"], events);
+
+				// The same, where the client pixels the drag leaves at equal the point inside the target it
+				// comes back to.
+				if (PresentationSource.FromVisual(window)!.CompositionTarget!.TransformToDevice.M11 == 1)
+				{
+					events.Clear();
+					oleTarget.Over(leftButton, Screen(target, -5, -30), pump: false); // client (95, 20)
+					oleTarget.Over(leftButton, Screen(target, 95, 20), pump: false);
+					oleTarget.Over(leftButton, Screen(target, 95, 20));
+					Assert.Equal(["DragLeave", "DragOver"], events);
+				}
+
+				// An app handler on the window that pumps while the leave is still being routed, after the
+				// manager has started watching the window.
+				window.DragLeave += (_, _) => window.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.Background);
+				events.Clear();
+				oleTarget.Over(leftButton, Screen(target, 50, 50));
+				oleTarget.Over(leftButton, Screen(target, 50, 50));
+				oleTarget.Over(leftButton, Screen(target, -50, 50));
+				Assert.Equal(["DragOver", "DragLeave"], events);
+
+				// The window stops referencing the view once it leaves the tree.
+				oleTarget.Over(leftButton, Screen(target, 80, 80));
+				Assert.NotNull(DragRoot(manager));
+				root.Children.Remove(target);
+				OleDropTarget.Pump();
+				Assert.Null(DragRoot(manager));
+			}
+			finally
+			{
+				window.Close();
+			}
+		});
+
+		static object? DragRoot(WPFGesturePlatformManager manager) =>
+			typeof(WPFGesturePlatformManager).GetField("_dragRoot", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(manager);
+
+		static long Screen(UIElement element, double x, double y)
+		{
+			var point = element.PointToScreen(new System.Windows.Point(x, y));
+			return ((long)(int)point.Y << 32) | (uint)(int)point.X;
+		}
+	}
+
+	// WPF's own OLE drop target (registered for every WPF window), driven directly so a test can feed it
+	// the same callbacks a real drag sends without moving the mouse.
+	sealed class OleDropTarget
+	{
+		static readonly Type s_type = typeof(UIElement).Assembly.GetType("System.Windows.OleDropTarget", throwOnError: true)!;
+		static readonly Type s_interface = s_type.GetInterfaces().Single(i => i.Name == "IOleDropTarget");
+		readonly object _target;
+
+		public OleDropTarget(IntPtr hwnd) =>
+			_target = Activator.CreateInstance(s_type, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic, null, [hwnd], null)!;
+
+		public void Enter(object data, int keys, long point) => Call("OleDragEnter", true, data, keys, point, (int)DragDropEffects.Copy);
+		public void Over(int keys, long point, bool pump = true) => Call("OleDragOver", pump, keys, point, (int)DragDropEffects.Copy);
+		public void Leave() => Call("OleDragLeave", true);
+
+		// OLE's drag loop pumps messages between callbacks once it is idle; a fast drag may run several
+		// callbacks before that, which `pump: false` reproduces.
+		void Call(string name, bool pump, params object[] args)
+		{
+			s_interface.GetMethod(name)!.Invoke(_target, args);
+			if (pump)
+				Pump();
+		}
+
+		public static void Pump() =>
+			System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.SystemIdle);
+	}
+
+	[Fact]
 	public void TwoQuickTapsAfterARejectedPress_AreADoubleTapEvenWhenWpfRestartsItsClickCount()
 	{
 		WpfApplicationHost.Run(_ =>

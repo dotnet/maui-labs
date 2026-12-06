@@ -63,6 +63,8 @@ sealed class WPFGesturePlatformManager : IDisposable
 	int _panId;
 	bool _isPanning;
 	bool _dragStarted;
+	PendingDragLeave? _pendingDragLeave;
+	UIElement? _dragRoot;
 	bool _dragAttempted;
 	bool _longPressCompleted;
 
@@ -169,11 +171,19 @@ sealed class WPFGesturePlatformManager : IDisposable
 		DragEventHandler over = OnDragOver;
 		DragEventHandler leave = OnDragLeave;
 		DragEventHandler drop = OnDrop;
+		DragEventHandler previewEnter = OnPreviewDragEnter;
+		RoutedEventHandler unloaded = OnDragTargetUnloaded;
+		platformView.AddHandler(UIElement.PreviewDragEnterEvent, previewEnter, handledEventsToo: true);
+		platformView.Unloaded += unloaded;
 		platformView.DragOver += over;
 		platformView.DragLeave += leave;
 		platformView.Drop += drop;
 		_detach.Add(() =>
 		{
+			_pendingDragLeave = null;
+			SetDragRoot(null);
+			platformView.RemoveHandler(UIElement.PreviewDragEnterEvent, previewEnter);
+			platformView.Unloaded -= unloaded;
 			platformView.DragOver -= over;
 			platformView.DragLeave -= leave;
 			platformView.Drop -= drop;
@@ -534,13 +544,142 @@ sealed class WPFGesturePlatformManager : IDisposable
 		e.Handled = true;
 	}
 
+	// WPF raises DragLeave on the element the drag moves off, and it bubbles, so moving between two parts of
+	// this view arrives here although the drag is still over it; WinUI raises DragLeave only when the drag
+	// leaves the view. WPF's drop target handles one pointer move by routing DragLeave to the old element
+	// and then, straight after in the same call and at the same drop point, DragEnter to the new one (or
+	// nothing, if no element under the pointer accepts drops). So the leave is held and resolved by what
+	// follows: dropped if it is that DragEnter and it is for a part of this view, and otherwise sent before
+	// the next drag event, or once the dispatcher is idle if there is none.
+	sealed class PendingDragLeave(Microsoft.Maui.Controls.DragEventArgs args, object source, System.Windows.Point dropPoint)
+	{
+		public Microsoft.Maui.Controls.DragEventArgs Args { get; } = args;
+		public object Source { get; } = source;
+		public System.Windows.Point DropPoint { get; } = dropPoint;
+		public bool InRoute { get; set; } = true;
+	}
+
+	void OnPreviewDragEnter(object sender, System.Windows.DragEventArgs e)
+	{
+		// The root is the only element every drag event in the window passes through, before and after its
+		// target, so it is where the end of a leave and what follows it can be observed. It is only needed
+		// while this view raises DragLeave, and is released when the view leaves the tree.
+		_pendingDragLeave = null;
+		var root = Recognizers<DropGestureRecognizer>().Any(static recognizer => recognizer.AllowDrop)
+			? PresentationSource.FromVisual(_platformView!)?.RootVisual as UIElement
+			: null;
+		SetDragRoot(root);
+	}
+
+	void OnDragTargetUnloaded(object sender, RoutedEventArgs e)
+	{
+		// A drag cannot still be over a view that left the tree.
+		FlushDragLeave();
+		SetDragRoot(null);
+	}
+
+	void SetDragRoot(UIElement? root)
+	{
+		if (ReferenceEquals(root, _dragRoot))
+			return;
+		if (_dragRoot is { } previous)
+		{
+			previous.RemoveHandler(UIElement.DragLeaveEvent, (DragEventHandler)OnRootDragLeave);
+			previous.RemoveHandler(UIElement.PreviewDragEnterEvent, (DragEventHandler)OnRootPreviewDragEnter);
+			previous.RemoveHandler(UIElement.PreviewDragOverEvent, (DragEventHandler)OnRootPreviewDragEvent);
+			previous.RemoveHandler(UIElement.PreviewDragLeaveEvent, (DragEventHandler)OnRootPreviewDragEvent);
+			previous.RemoveHandler(UIElement.PreviewDropEvent, (DragEventHandler)OnRootPreviewDragEvent);
+		}
+		_dragRoot = root;
+		if (root is null)
+			return;
+		root.AddHandler(UIElement.DragLeaveEvent, (DragEventHandler)OnRootDragLeave, handledEventsToo: true);
+		root.AddHandler(UIElement.PreviewDragEnterEvent, (DragEventHandler)OnRootPreviewDragEnter, handledEventsToo: true);
+		root.AddHandler(UIElement.PreviewDragOverEvent, (DragEventHandler)OnRootPreviewDragEvent, handledEventsToo: true);
+		root.AddHandler(UIElement.PreviewDragLeaveEvent, (DragEventHandler)OnRootPreviewDragEvent, handledEventsToo: true);
+		root.AddHandler(UIElement.PreviewDropEvent, (DragEventHandler)OnRootPreviewDragEvent, handledEventsToo: true);
+	}
+
 	void OnDragLeave(object sender, System.Windows.DragEventArgs e)
 	{
-		if (!HasDropRecognizer())
+		if (!Recognizers<DropGestureRecognizer>().Any(static recognizer => recognizer.AllowDrop))
 			return;
 		var args = new Microsoft.Maui.Controls.DragEventArgs(GetDragData(e));
-		foreach (var drop in Recognizers<DropGestureRecognizer>())
+		// A drag that leaves the window or is cancelled reports no buttons and is never followed by a DragEnter.
+		const DragDropKeyStates buttons = DragDropKeyStates.LeftMouseButton | DragDropKeyStates.RightMouseButton | DragDropKeyStates.MiddleMouseButton;
+		if ((e.KeyStates & buttons) == 0 || _dragRoot is null)
+		{
+			_pendingDragLeave = null;
+			SendDragLeave(args);
+			return;
+		}
+		_pendingDragLeave ??= new PendingDragLeave(args, e.OriginalSource, DropPoint(e));
+	}
+
+	// The point WPF's drop target stored for the call that raised the event: relative to the element under
+	// the pointer, or in client pixels when there is none. Every event of one call carries the same value.
+	static System.Windows.Point DropPoint(System.Windows.DragEventArgs e) =>
+		e.OriginalSource is IInputElement source ? e.GetPosition(source) : default;
+
+	void OnRootDragLeave(object sender, System.Windows.DragEventArgs e)
+	{
+		if (_pendingDragLeave is not { InRoute: true } pending)
+			return;
+		pending.InRoute = false;
+		// Idle priority keeps a handler that pumps the dispatcher later in this route (as Dispatcher.Invoke at
+		// a busier priority does) from sending the leave before the DragEnter that follows it; one that waits
+		// for the dispatcher to go idle there, or shows a modal window, still can.
+		_platformView!.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
+		{
+			if (ReferenceEquals(_pendingDragLeave, pending))
+				FlushDragLeave();
+		});
+	}
+
+	void OnRootPreviewDragEnter(object sender, System.Windows.DragEventArgs e)
+	{
+		if (_pendingDragLeave is not { InRoute: false } pending)
+			return;
+		var point = DropPoint(e);
+		// One call moves the drag between two different elements, at one drop point. A later call that
+		// re-enters can only collide with that when it enters a different element at a point local to it
+		// that equals, to a hundredth, the client pixels where the drag left; the leave is then lost while
+		// the drag is back over this view.
+		var sameMove = !ReferenceEquals(e.OriginalSource, pending.Source) &&
+			Math.Abs(point.X - pending.DropPoint.X) < 0.01 && Math.Abs(point.Y - pending.DropPoint.Y) < 0.01;
+		if (sameMove && IsPartOfThisView(e.OriginalSource))
+			_pendingDragLeave = null;
+		else
+			FlushDragLeave();
+	}
+
+	void OnRootPreviewDragEvent(object sender, System.Windows.DragEventArgs e)
+	{
+		if (_pendingDragLeave is { InRoute: false })
+			FlushDragLeave();
+	}
+
+	void FlushDragLeave()
+	{
+		var pending = _pendingDragLeave;
+		_pendingDragLeave = null;
+		if (pending is not null)
+			SendDragLeave(pending.Args);
+	}
+
+	void SendDragLeave(Microsoft.Maui.Controls.DragEventArgs args)
+	{
+		foreach (var drop in Recognizers<DropGestureRecognizer>().Where(static recognizer => recognizer.AllowDrop).ToArray())
 			drop.SendDragLeave(args);
+	}
+
+	bool IsPartOfThisView(object source)
+	{
+		var element = source as DependencyObject;
+		while (element is ContentElement content)
+			element = ContentOperations.GetParent(content) ?? LogicalTreeHelper.GetParent(content);
+		return ReferenceEquals(element, _platformView) ||
+			(element is Visual or System.Windows.Media.Media3D.Visual3D && _platformView!.IsAncestorOf(element));
 	}
 
 	async void OnDrop(object sender, System.Windows.DragEventArgs e)
