@@ -68,6 +68,24 @@ The `native-runtime` CI matrix uploads screenshots, navigation state and all 59
 assertions as `appkit-runtime-shell-sections-default`. See the
 [shared runner](tests/MacOS.RuntimeTests/README.md) for local macOS usage.
 
+## Control sizing and resources
+
+- `Switch`, `Stepper` and `CheckBox` keep their native intrinsic width at the leading edge of the space they fill, like
+  their UIKit counterparts, unless a `WidthRequest` or another `HorizontalOptions` says otherwise.
+- `SwipeView` measures and arranges its content. `DatePicker` and `TimePicker` measure the native picker's cell, so the
+  control grows when `Format` or the value changes the elements it shows.
+- `WebView` and `BlazorWebView` size by `WidthRequest`/`HeightRequest` and the minimum and maximum requests; without a
+  request they take the space offered (400 points when unconstrained).
+- A relative `WebView.Source` (or a `file:` URL, with its query and fragment) loads from the app package (the bundle's
+  `Resources`, where `MauiAsset` files go) with read access to it; paths are resolved with symbolic links followed and
+  nothing outside the package loads, because WebKit would expose the whole folder of any file it is given. An
+  `HtmlWebViewSource` without a `BaseUrl` resolves relative links against the package, the macOS counterpart of the bundle
+  root MAUI's iOS WebView uses. A relative `BaseUrl` is resolved in the package, or is `about:blank` when it is not there.
+- `OrientationSensor` is registered as an unsupported sensor (`IsSupported` is `false`, `Start` throws
+  `FeatureNotSupportedException`) like the other motion sensors.
+- `MauiIcon` honors `Color`, `ForegroundFile` and `ForegroundScale` when it builds `AppIcon.icns` (through MAUI's
+  Resizetizer; without it only a plain icon file is supported).
+
 ## Prerequisites
 
 - .NET SDK `11.0.100`

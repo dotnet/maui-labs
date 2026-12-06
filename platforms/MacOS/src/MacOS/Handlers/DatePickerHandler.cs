@@ -62,7 +62,12 @@ public class DatePickerHandler : MacOSViewHandler<IDatePicker, NSDatePicker>
         {
             _updating = false;
         }
+
+        DatePickerMeasurement.Invalidate(PlatformView, VirtualView);
     }
+
+    public override Size GetDesiredSize(double widthConstraint, double heightConstraint) =>
+        DatePickerMeasurement.Measure(PlatformView, VirtualView, base.GetDesiredSize(widthConstraint, heightConstraint), widthConstraint, heightConstraint);
 
     static NSDate ToNSDate(DateTime dt)
     {
@@ -78,6 +83,8 @@ public class DatePickerHandler : MacOSViewHandler<IDatePicker, NSDatePicker>
 
         if (datePicker.Date is DateTime date)
             handler.PlatformView.DateValue = ToNSDate(date);
+
+        DatePickerMeasurement.Invalidate(handler.PlatformView, datePicker);
     }
 
     public static void MapMinimumDate(DatePickerHandler handler, IDatePicker datePicker)
@@ -110,5 +117,6 @@ public class DatePickerHandler : MacOSViewHandler<IDatePicker, NSDatePicker>
             elements |= NSDatePickerElementFlags.HourMinuteSecond;
 
         handler.PlatformView.DatePickerElements = elements;
+        DatePickerMeasurement.Invalidate(handler.PlatformView, datePicker);
     }
 }

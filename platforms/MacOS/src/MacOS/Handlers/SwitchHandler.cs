@@ -54,6 +54,9 @@ public partial class SwitchHandler : MacOSViewHandler<ISwitch, NSSwitch>
         }
     }
 
+    public override void PlatformArrange(Rect rect) =>
+        base.PlatformArrange(IntrinsicSizeArrangement.KeepIntrinsicWidth(VirtualView, PlatformView, rect));
+
     public static void MapIsOn(SwitchHandler handler, ISwitch view)
     {
         if (handler._updating)

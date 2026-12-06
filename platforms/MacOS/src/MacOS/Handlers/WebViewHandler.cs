@@ -53,18 +53,92 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
 
     public void LoadHtml(string? html, string? baseUrl)
     {
-        if (html != null)
-            PlatformView.LoadHtmlString(html, baseUrl != null ? new NSUrl(baseUrl) : new NSUrl("about:blank"));
+        if (html == null)
+            return;
+
+        var resolved = ResolveBaseUrl(baseUrl, out var inAppPackage);
+        // A simulated request, unlike LoadHtmlString, lets a page based in the app package read the files next to it.
+        if (inAppPackage)
+            PlatformView.LoadSimulatedRequest(new NSUrlRequest(resolved), html);
+        else
+            PlatformView.LoadHtmlString(html, resolved);
     }
 
     public void LoadUrl(string? url)
     {
-        if (url != null)
+        if (string.IsNullOrEmpty(url))
+            return;
+
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && !uri.IsFile)
         {
-            var nsUrl = new NSUrl(url);
-            var request = new NSUrlRequest(nsUrl);
-            PlatformView.LoadRequest(request);
+            PlatformView.LoadRequest(new NSUrlRequest(new NSUrl(url)));
+            return;
         }
+
+        // A relative path names a file of the app package, and so may a file URL; WKWebView only loads files by file URL.
+        // Nothing outside the package loads: WebKit gives a page read access to the whole folder of the file it is given
+        // and cannot be narrowed to the file, so a file elsewhere is not exposed with its neighbors.
+        var root = AppPackageFiles.Root;
+        string? file;
+        string suffix;
+        if (uri != null)
+        {
+            file = AppPackageFiles.Canonical(uri.LocalPath);
+            suffix = uri.Query + uri.Fragment;
+        }
+        else
+        {
+            var (path, rest) = AppPackageFiles.Split(url);
+            file = AppPackageFiles.Find(Uri.UnescapeDataString(path));
+            suffix = rest;
+        }
+
+        var allowed = file != null && AppPackageFiles.IsInside(file, root);
+        var fileUrl = allowed && File.Exists(file) ? AppPackageFiles.FileUrl(file!, suffix) : null;
+        if (fileUrl == null)
+        {
+            VirtualView?.Navigated(WebNavigationEvent.NewPage, url, WebNavigationResult.Failure);
+            return;
+        }
+
+        // Read access covers the page's own links and style sheets.
+        PlatformView.LoadFileUrl(fileUrl, NSUrl.FromFilename(root!));
+    }
+
+    // Like MAUI's iOS WebView, a page without a base URL resolves its relative links against the app package: iOS uses
+    // the bundle root, where its MauiAsset files are, which on macOS is the bundle's Resources folder. A file base URL
+    // outside the package, or a relative one that does not resolve there, becomes about:blank: WebKit lets a page read
+    // the files next to a file base URL, and a relative path is never read against the process's current directory.
+    static NSUrl ResolveBaseUrl(string? baseUrl, out bool inAppPackage)
+    {
+        inAppPackage = false;
+        var root = AppPackageFiles.Root;
+        if (string.IsNullOrEmpty(baseUrl))
+        {
+            inAppPackage = root != null;
+            return root != null ? new NSUrl(root, true) : new NSUrl("about:blank");
+        }
+
+        string? local;
+        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri))
+        {
+            if (!uri.IsFile)
+                return NSUrl.FromString(baseUrl) ?? new NSUrl("about:blank");
+
+            local = AppPackageFiles.Canonical(uri.LocalPath);
+        }
+        else
+        {
+            local = AppPackageFiles.Find(Uri.UnescapeDataString(baseUrl));
+        }
+
+        // WebKit lets a page read the files next to a file base URL, so only one in the package is passed on.
+        if (local == null || !AppPackageFiles.IsInside(local, root))
+            return new NSUrl("about:blank");
+
+        // A folder URL ends in a slash, or relative links would resolve beside the folder.
+        inAppPackage = true;
+        return new NSUrl(local, Directory.Exists(local));
     }
 
     static void MapSource(WebViewHandler handler, IWebView webView)
@@ -136,12 +210,8 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
         }
     }
 
-    public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
-    {
-        var width = double.IsPositiveInfinity(widthConstraint) ? 400 : widthConstraint;
-        var height = double.IsPositiveInfinity(heightConstraint) ? 400 : heightConstraint;
-        return new Size(width, height);
-    }
+    public override Size GetDesiredSize(double widthConstraint, double heightConstraint) =>
+        WebViewSizing.Measure(VirtualView, widthConstraint, heightConstraint);
 
     class WebViewNavigationDelegate : WKNavigationDelegate
     {

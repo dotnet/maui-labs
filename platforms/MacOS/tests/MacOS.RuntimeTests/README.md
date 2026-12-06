@@ -35,6 +35,14 @@ sentinel and all 59 fixed assertions remain required.
 | `tap-buttons` | 3 | Left click routed to secondary recognizer / primary, secondary and dynamic `Buttons` changes |
 | `focus-state` | 5 | Entry is first responder but `IsFocused` stays false / Entry, focus moves, Editor, `Unfocus()` with ordered Focused/Unfocused events, focus redirected from an `Unfocused` handler (13 assertions) |
 | `window-reopen` | 7 | `Application.ActivateWindow` leaves a minimized window in the Dock / activation restores a minimized or inactive window; Dock reopen preserves visible-window defaults, reuses minimized or hidden windows, creates a fresh window after the last close, and cannot reopen during termination (20 assertions) |
+| `control-leading-edge` | 6 | Fill NSSwitch spans its whole slot / Switch, Stepper and CheckBox keep their intrinsic width at the leading edge, End/Center options and WidthRequest are honored, right-to-left stacks (22 assertions) |
+| `swipe-view-measure` | 3 | SwipeView without a HeightRequest measured 0 tall / content-height measure, content arrange, HeightRequest and padding (9 assertions) |
+| `swipe-view-offset` | 4 | Swiping replaces the content's own frame / padded content keeps its frame inside a host that carries the pan offset, relayout while open, close, padding change (12 assertions) |
+| `date-time-picker-measure` | 3 | TimePicker stays narrower than its text / remeasured after Format and value changes, DatePicker with a time, WidthRequest (9 assertions) |
+| `web-view-sizing` | 3 | WebView ignores HeightRequest / Width/HeightRequest, minimum and maximum clamps, 400 point default (8 assertions) |
+| `web-view-app-package` | 3 | Relative Source never loads / page and style sheet from the app package, relative links, query and fragment, HtmlWebViewSource default and relative base URL (6 assertions) |
+| `web-view-file-access` | 3 | A file URL outside the app package loads and exposes its folder / only package files load, symlink and .. escapes, query/fragment on file URLs, unresolved or outside base URLs (8 assertions) |
+| `orientation-sensor` | 1 | OrientationSensor.Default has no implementation / unsupported sensor that throws FeatureNotSupportedException on Start (6 assertions) |
 | `bundle-resources` | 4 | Linked image missing / processed resources, embedded fonts, view capture, and assets loaded from the app bundle |
 | `media-capture` | 1 | Camera-equipped, pre-authorized runner records and verifies a non-empty native `.mov` before deleting it |
 | `menu-localization` | 5 per launch | English defaults in a German app / native bundle localization, app overrides, localized app names, responder actions, custom-menu replacement and option resets |
