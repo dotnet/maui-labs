@@ -114,7 +114,17 @@ internal sealed class LiteRtLmEngine : IDisposable
 	{
 		var stream = new Stream();
 		var handle = GCHandle.Alloc(stream);
-		var conversation = await Task.Run(() => Start(turn, GCHandle.ToIntPtr(handle)), CancellationToken.None).ConfigureAwait(false);
+		nint conversation;
+		try
+		{
+			conversation = await Task.Run(() => Start(turn, GCHandle.ToIntPtr(handle)), CancellationToken.None).ConfigureAwait(false);
+		}
+		catch
+		{
+			// Start deleted the conversation, so no stream can call back with the handle.
+			handle.Free();
+			throw;
+		}
 		stream.Conversation = conversation;
 		var result = new LiteRtLmTurnResult();
 		try

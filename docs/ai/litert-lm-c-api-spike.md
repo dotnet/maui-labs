@@ -112,6 +112,23 @@ are replaced by the same assertions on the JSON the client sends.
 | Pixel 10, Android 17, CPU (`Default`) | Gemma 4 E2B + EmbeddingGemma | 289/289 |
 | macOS, CPU | Qwen3.5 0.8B + EmbeddingGemma | 276/289; the 13 failures are model quality (no tool call where one was needed, wrong content in schema answers, a raw newline inside a constrained JSON string). The Kotlin client had the same categories with this model (237/249 on the Pixel). |
 
+Larger Qwen models from litert-community, macOS GPU, full suite:
+
+| Model (file) | Size | Result |
+|---|---|---|
+| Qwen3.5 0.8B (`Qwen3.5-0.8B_mixed48_h1024`) | 487 MB | 276/289 (CPU) |
+| Qwen3.5 2B (`Qwen3.5-2B_int8`) | 2.1 GB | 244/289: never calls tools, even on the CPU, and its constrained JSON starts with a stray `}`. This looks like a problem with that file, not model quality. |
+| Qwen3.5 4B (`Qwen3.5-4B_mixed_int4`) | 2.75 GB | 280/289: content mistakes only (a JSON object nested in a string field, a literal `{location}` placeholder, a tool called twice) |
+| Gemma 4 E2B (`gemma-4-E2B-it`) | 2.6 GB | 289/289 |
+
+At about 2.6 GB, Gemma 4 E2B remains the best tested model; the 4B Qwen is close but no better.
+
+Android emulator (Pixel API 37, arm64), CPU, Qwen2.5 1.5B + EmbeddingGemma: all shared suites except the long
+function-calling and JSON-schema suites (the same scope as the Kotlin route's emulator baseline) passed, 166/166.
+After the last result, LiteRT-LM aborted the process in `litert_lm_engine_create` with "No space left on device": the
+emulator's 6 GB data partition could not hold another XNNPACK weight cache for the 1.6 GB model. LiteRT-LM aborts
+instead of failing when it can't write caches; the Kotlin route documents the same behavior.
+
 The 289 tests include the system-instruction hook from PR #970 (copied into `playground/.../SharedFrom970` until it
 merges). With it, the C API client passes the trailing-system-instruction contract test that Qwen previously failed.
 

@@ -106,6 +106,8 @@ public sealed class LiteRtLmChatClient : IChatClient
 		// Native loading can't be interrupted: cancelling stops waiting, and the load finishes for later requests.
 		lock (_disposed)
 		{
+			// Rechecked under the lock Dispose takes, so a load never starts after Dispose has looked for one.
+			ObjectDisposedException.ThrowIf(_disposed.IsCancellationRequested, this);
 			if (_loading is null || _loading.IsFaulted)
 			{
 				var cache = Path.Combine(Path.GetTempPath(), "litertlm");

@@ -133,11 +133,14 @@ public sealed class LiteRtLmEmbeddingGenerator : IEmbeddingGenerator<string, Emb
 			if (dimensions is { } size)
 				LiteRtLmNative.Check(LiteRtLmNative.EmbeddingOptionsSetOutputSize(options, size), "litert_lm_embedding_options_set_output_size");
 
-			// Each batch item is a one-element input list.
-			var rows = stackalloc nint*[texts.Length];
-			var counts = stackalloc nuint[texts.Length];
+			// Each batch item is a one-element input list. Heap arrays: batches can be large.
+			var rowArray = new nint[texts.Length];
+			var countArray = new nuint[texts.Length];
+			fixed (nint* rowPointers = rowArray)
+			fixed (nuint* counts = countArray)
 			fixed (nint* items = inputs)
 			{
+				var rows = (nint**)rowPointers;
 				for (var i = 0; i < texts.Length; i++)
 				{
 					rows[i] = items + i;
