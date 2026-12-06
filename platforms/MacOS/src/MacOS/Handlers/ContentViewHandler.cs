@@ -67,8 +67,7 @@ public partial class ContentViewHandler : MacOSViewHandler<IContentView, MacOSCo
         }
 
         // New content needs measurement and layout
-        handler.PlatformView.InvalidateIntrinsicContentSize();
-        handler.PlatformView.NeedsLayout = true;
+        MacOSViewMappings.InvalidateNativeLayout(handler.PlatformView);
     }
 
     public static void MapClipsToBounds(ContentViewHandler handler, IContentView contentView)

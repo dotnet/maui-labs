@@ -78,24 +78,21 @@ public partial class LayoutHandler : MacOSViewHandler<ILayout, MacOSContainerVie
 
         var platformView = child.ToMacOSPlatform(MauiContext);
         PlatformView.AddSubview(platformView);
-        PlatformView.InvalidateIntrinsicContentSize();
-        PlatformView.NeedsLayout = true;
+        MacOSViewMappings.InvalidateNativeLayout(PlatformView);
     }
 
     public void Remove(IView child)
     {
         if (child.Handler?.PlatformView is NSView platformView)
             platformView.RemoveFromSuperview();
-        PlatformView.InvalidateIntrinsicContentSize();
-        PlatformView.NeedsLayout = true;
+        MacOSViewMappings.InvalidateNativeLayout(PlatformView);
     }
 
     public void Clear()
     {
         foreach (var subview in PlatformView.Subviews)
             subview.RemoveFromSuperview();
-        PlatformView.InvalidateIntrinsicContentSize();
-        PlatformView.NeedsLayout = true;
+        MacOSViewMappings.InvalidateNativeLayout(PlatformView);
     }
 
     public void Insert(int index, IView child)
@@ -115,8 +112,7 @@ public partial class LayoutHandler : MacOSViewHandler<ILayout, MacOSContainerVie
         {
             PlatformView.AddSubview(platformView);
         }
-        PlatformView.InvalidateIntrinsicContentSize();
-        PlatformView.NeedsLayout = true;
+        MacOSViewMappings.InvalidateNativeLayout(PlatformView);
     }
 
     public void Update(int index, IView child)
@@ -139,8 +135,7 @@ public partial class LayoutHandler : MacOSViewHandler<ILayout, MacOSContainerVie
         {
             PlatformView.AddSubview(platformView);
         }
-        PlatformView.InvalidateIntrinsicContentSize();
-        PlatformView.NeedsLayout = true;
+        MacOSViewMappings.InvalidateNativeLayout(PlatformView);
     }
 
     public static void MapAdd(LayoutHandler handler, ILayout layout, object? arg)

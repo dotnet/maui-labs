@@ -485,6 +485,8 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         if (platformView == null)
             return;
 
+        MacOSViewShadow.EnsureAttached(platformView);
+
         // Auto Layout and modal owners must retain their resolved native frames.
         if (HasExternalFrame(platformView))
             return;

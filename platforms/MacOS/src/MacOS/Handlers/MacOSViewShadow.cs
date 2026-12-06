@@ -76,6 +76,18 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
             state.Apply();
     }
 
+    internal static void EnsureAttached(NSView view)
+    {
+        if (States.TryGetValue(view, out var state) && state._caster is not null)
+            state.Attach();
+    }
+
+    internal static void EnsureChildrenAttached(NSView parent)
+    {
+        foreach (var child in parent.Subviews)
+            EnsureAttached(child);
+    }
+
     void Apply()
     {
         if (_shadow is not { } shadow || _view.Layer is not { } layer)
@@ -121,8 +133,7 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
 
     void PlacementChanged()
     {
-        _caster?.RemoveFromSuperLayer();
-        QueueAttach();
+        Attach();
     }
 
     void QueueAttach()
@@ -157,17 +168,40 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
             _geometryObserver = new(this, layer, placement: false, GeometryKeys);
         }
 
-        if (layer.SuperLayer is { } parent)
+        var ownerLayer = _view.Superview.Layer;
+        var parent = layer.SuperLayer;
+        if (parent is not null && (ownerLayer is null || IsWithin(parent, ownerLayer)))
         {
             if (caster.SuperLayer != parent)
                 parent.InsertSublayerBelow(caster, layer);
         }
-        else if (queueIfUnattached && _view.Superview is not null)
+        else if (parent is null && ownerLayer is not null)
         {
-            QueueAttach();
+            // DidAddSubview may precede AppKit inserting the child's backing layer.
+            // Attach now; the arrange/layout hooks reconcile AppKit's final layer hierarchy.
+            if (caster.SuperLayer != ownerLayer)
+                ownerLayer.AddSublayer(caster);
+            if (queueIfUnattached)
+                QueueAttach();
+        }
+        else
+        {
+            caster.RemoveFromSuperLayer();
+            if (queueIfUnattached)
+                QueueAttach();
         }
 
         UpdateGeometry();
+    }
+
+    static bool IsWithin(CALayer layer, CALayer owner)
+    {
+        for (CALayer? current = layer; current is not null; current = current.SuperLayer)
+        {
+            if (current == owner)
+                return true;
+        }
+        return false;
     }
 
     void UpdateGeometry()

@@ -17,8 +17,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("window-view", 9, context => new WindowViewScenario().CreateDelegate(context),
-            ExpectedAssertions: 33));
+        ScenarioRegistry.Register(new("window-view", 11, context => new WindowViewScenario().CreateDelegate(context),
+            ExpectedAssertions: 38));
 }
 
 sealed class WindowViewScenario : MauiRuntimeScenario
@@ -210,8 +210,10 @@ sealed class WindowViewScenario : MauiRuntimeScenario
 
         await VerifyNarrowSlotAsync(context, window);
         await VerifyClampedContainerRequestsAsync(context, window);
+        await VerifyNestedMutationsAsync(context, window);
         await VerifyNativeFramesAsync(context, window);
         await VerifyCompositingAsync(context, window, nativeWindow);
+        await VerifyShadowAttachmentAsync(context, window, nativeWindow);
     }
 
     static async Task VerifyNarrowSlotAsync(RuntimeTestContext context, Window window)
@@ -303,6 +305,35 @@ sealed class WindowViewScenario : MauiRuntimeScenario
         }
     }
 
+    static async Task VerifyNestedMutationsAsync(RuntimeTestContext context, Window window)
+    {
+        var label = new Label { Text = "Short", LineBreakMode = LineBreakMode.WordWrap };
+        var stack = new VerticalStackLayout { WidthRequest = 160, Children = { label } };
+        var grid = new Grid { RowDefinitions = { new(GridLength.Auto), new(GridLength.Auto) } };
+        Grid.SetRow(stack, 1);
+        grid.Children.Add(stack);
+        SetScene(window, grid);
+        await SettleAsync();
+
+        var initialHeight = Native(label).Frame.Height;
+        var added = new BoxView { HeightRequest = 64, Color = Colors.Green };
+        stack.Children.Add(added);
+        await SettleAsync();
+        context.Assert(Near(Native(added).Frame.Height, 64),
+            $"Dynamic child arranged at {Native(added).Frame.Height} DIP, expected 64.", "window-view.nested-add");
+
+        label.Text = string.Join(" ", Enumerable.Repeat("New wrapping content", 12));
+        await SettleAsync();
+        context.Assert(Native(label).Frame.Height > initialHeight + 20 && Near(Native(added).Frame.Y, Native(label).Frame.GetMaxY()),
+            $"Growing text did not remeasure the stack: {Native(label).Frame}, {Native(added).Frame}.", "window-view.nested-grow");
+
+        stack.Children.Remove(label);
+        await SettleAsync();
+        context.Assert(Near(Native(added).Frame.Y, 0) && Near(Native(stack).Bounds.Height, 64),
+            $"Removing text left stale positions or height: {Native(added).Frame}, {Native(stack).Bounds}.", "window-view.nested-remove");
+        context.Pass("nested-container-mutations");
+    }
+
     static async Task VerifyNativeFramesAsync(RuntimeTestContext context, Window window)
     {
         var swipeContent = new Grid { BackgroundColor = Colors.Orange };
@@ -327,11 +358,13 @@ sealed class WindowViewScenario : MauiRuntimeScenario
         // Drive the native pan callback directly without depending on synthetic AppKit input.
         var pan = handler.GetType().GetMethod("HandlePan",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        double SwipeContentX() => Native(swipeContent).ConvertRectToView(Native(swipeContent).Bounds, Native(swipe)).X;
+        var startX = SwipeContentX();
         pan.Invoke(handler, [(nfloat)32, false]);
-        context.Assert(Near(Native(swipeContent).Frame.X, 32),
-            $"RTL moved swipe content to {Native(swipeContent).Frame.X} for a positive pan.", "window-view.rtl-swipe");
+        context.Assert(Near(SwipeContentX(), startX + 32),
+            $"RTL moved swipe content from {startX} to {SwipeContentX()} for a positive pan.", "window-view.rtl-swipe");
         swipeContent.TranslationX = 7;
-        context.Assert(Near(Native(swipeContent).Frame.X, 39),
+        context.Assert(Near(SwipeContentX(), startX + 39),
             "A later transform mirrored the native swipe frame.", "window-view.rtl-swipe-transform");
         context.Assert(Near(Native(scrollContent).Frame.X, 17),
             $"RTL moved scroll content off the physical left padding: {Native(scrollContent).Frame.X}.", "window-view.rtl-scroll");
@@ -410,6 +443,44 @@ sealed class WindowViewScenario : MauiRuntimeScenario
         context.Assert(IsWhite(Pixel(removed, nativeWindow, Native(host), imageBounds.X + 40, imageBounds.Y + 88)),
             "Removing the view left its shadow behind.", "window-view.shadow-detach");
         context.Pass("composited-shadows-and-zindex");
+    }
+
+    static async Task VerifyShadowAttachmentAsync(RuntimeTestContext context, Window window, NSWindow nativeWindow)
+    {
+        var host = new AbsoluteLayout { BackgroundColor = Colors.White };
+        SetScene(window, host);
+        await SettleAsync();
+
+        var attached = 0;
+        var removed = 0;
+        for (var cycle = 0; cycle < 8; cycle++)
+        {
+            var image = new Image
+            {
+                BackgroundColor = Colors.Blue,
+                Clip = new EllipseGeometry { Center = new Point(30, 30), RadiusX = 30, RadiusY = 30 },
+                Shadow = new Shadow { Brush = new SolidColorBrush(Colors.Red), Opacity = 1, Radius = 2, Offset = new Point(0, 12) },
+            };
+            var x = 30 + cycle * 75;
+            AbsoluteLayout.SetLayoutBounds(image, new Rect(x, 60, 60, 60));
+            host.Children.Add(image);
+            var frame = await CaptureCompositedAsync(context, nativeWindow, $"shadow-attach-{cycle}.png");
+            var shadowPoint = Native(image).ConvertPointToView(new CGPoint(30, 66), Native(host));
+            var pixel = Pixel(frame, nativeWindow, Native(host), shadowPoint.X, shadowPoint.Y);
+            if (pixel.R > 180 && pixel.G < 70 && pixel.B < 70)
+                attached++;
+            host.Children.Remove(image);
+            var cleared = await CaptureCompositedAsync(context, nativeWindow, $"shadow-detach-{cycle}.png");
+            if (IsWhite(Pixel(cleared, nativeWindow, Native(host), shadowPoint.X, shadowPoint.Y)))
+                removed++;
+            image.Handler?.DisconnectHandler();
+        }
+
+        context.Assert(attached == 8, $"Only {attached}/8 inserted clipped native views rendered their shadow.",
+            "window-view.shadow-stress-attach");
+        context.Assert(removed == 8, $"Only {removed}/8 shadow positions became clear after removal.",
+            "window-view.shadow-stress-detach");
+        context.Pass("repeated-clipped-shadow-attachment");
     }
 
     static async Task<RuntimeBitmap> CaptureCompositedAsync(RuntimeTestContext context, NSWindow window, string name)

@@ -50,6 +50,10 @@ internal static class MacOSViewMappings
     {
         platformView.InvalidateIntrinsicContentSize();
         for (var ancestor = platformView; ancestor != null; ancestor = ancestor.Superview)
+        {
+            if (ancestor is Platform.MacOSContainerView container)
+                container.InvalidateCrossPlatformMeasure();
             ancestor.NeedsLayout = true;
+        }
     }
 }
