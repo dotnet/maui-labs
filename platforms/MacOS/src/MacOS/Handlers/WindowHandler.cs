@@ -150,6 +150,7 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         if (!_closeCoordinator.ShouldHandleClose(this, closedNsWindow))
             return;
 
+        DetachToolbar();
         var macApp = IPlatformApplication.Current as MacOSMauiApplication;
         if (_closeCoordinator.Close(this, window => macApp?.RemoveWindow(window)))
         {
@@ -173,6 +174,7 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
 
     protected override void DisconnectHandler(NSWindow platformView)
     {
+        DetachToolbar();
         _focusTracker?.Dispose();
         _focusTracker = null;
 
@@ -184,13 +186,23 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         UnsubscribePageChanges();
         _observedContent = null;
         if (_contentContainer != null)
+        {
             _contentContainer.ContentView = null;
+            foreach (var subview in _contentContainer.Subviews)
+                subview.RemoveFromSuperview();
+        }
 
         if (((IElementHandler)this).VirtualView is IWindow window &&
             IPlatformApplication.Current is MacOSMauiApplication macApp)
             macApp.RemoveWindow(window);
 
         base.DisconnectHandler(platformView);
+    }
+
+    void DetachToolbar()
+    {
+        _toolbarManager?.Detach();
+        _toolbarManager = null;
     }
 
     protected override NSWindow CreatePlatformElement()

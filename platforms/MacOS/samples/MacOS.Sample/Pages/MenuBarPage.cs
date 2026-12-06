@@ -184,7 +184,11 @@ public class MenuBarPage : ContentPage
 		var menu = new MenuBarItem { Text = $"Shortcuts {_customMenuCount}" };
 
 		var item1 = new MenuFlyoutItem { Text = "Action ⌘1" };
-		item1.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "1" });
+		item1.KeyboardAccelerators.Add(new KeyboardAccelerator
+		{
+			Key = "1",
+			Modifiers = KeyboardAcceleratorModifiers.Cmd,
+		});
 		item1.Clicked += (s, args) => _statusLabel.Text = "Shortcut ⌘1 triggered";
 		menu.Add(item1);
 
@@ -192,7 +196,7 @@ public class MenuBarPage : ContentPage
 		item2.KeyboardAccelerators.Add(new KeyboardAccelerator
 		{
 			Key = "2",
-			Modifiers = KeyboardAcceleratorModifiers.Shift,
+			Modifiers = KeyboardAcceleratorModifiers.Cmd | KeyboardAcceleratorModifiers.Shift,
 		});
 		item2.Clicked += (s, args) => _statusLabel.Text = "Shortcut ⇧⌘2 triggered";
 		menu.Add(item2);
@@ -201,7 +205,7 @@ public class MenuBarPage : ContentPage
 		item3.KeyboardAccelerators.Add(new KeyboardAccelerator
 		{
 			Key = "3",
-			Modifiers = KeyboardAcceleratorModifiers.Alt,
+			Modifiers = KeyboardAcceleratorModifiers.Cmd | KeyboardAcceleratorModifiers.Alt,
 		});
 		item3.Clicked += (s, args) => _statusLabel.Text = "Shortcut ⌥⌘3 triggered";
 		menu.Add(item3);
@@ -229,14 +233,22 @@ public class MenuBarPage : ContentPage
 		var editMenu = new MenuBarItem { Text = "Edit" };
 
 		var customUndo = new MenuFlyoutItem { Text = "Custom Undo" };
-		customUndo.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "z" });
+		customUndo.KeyboardAccelerators.Add(new KeyboardAccelerator
+		{
+			Key = "z",
+			Modifiers = KeyboardAcceleratorModifiers.Cmd,
+		});
 		customUndo.Clicked += (s, args) => _statusLabel.Text = "Custom Undo clicked!";
 		editMenu.Add(customUndo);
 
 		editMenu.Add(new MenuFlyoutSeparator());
 
 		var findItem = new MenuFlyoutItem { Text = "Find…" };
-		findItem.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "f" });
+		findItem.KeyboardAccelerators.Add(new KeyboardAccelerator
+		{
+			Key = "f",
+			Modifiers = KeyboardAcceleratorModifiers.Cmd,
+		});
 		findItem.Clicked += (s, args) => _statusLabel.Text = "Find clicked!";
 		editMenu.Add(findItem);
 
@@ -244,7 +256,7 @@ public class MenuBarPage : ContentPage
 		replaceItem.KeyboardAccelerators.Add(new KeyboardAccelerator
 		{
 			Key = "f",
-			Modifiers = KeyboardAcceleratorModifiers.Shift,
+			Modifiers = KeyboardAcceleratorModifiers.Cmd | KeyboardAcceleratorModifiers.Shift,
 		});
 		replaceItem.Clicked += (s, args) => _statusLabel.Text = "Replace clicked!";
 		editMenu.Add(replaceItem);

@@ -86,14 +86,15 @@ public static class MacOSWindow
 		=> obj.SetValue(TitlebarStyleProperty, value);
 
 	/// <summary>
-	/// When true, the titlebar blends with the window content. Defaults to true.
+	/// When true, the titlebar blends with the window content. Defaults to false,
+	/// so scrolling content does not show through the standard toolbar.
 	/// </summary>
 	public static readonly BindableProperty TitlebarTransparentProperty =
 		BindableProperty.CreateAttached(
 			"TitlebarTransparent",
 			typeof(bool),
 			typeof(MacOSWindow),
-			true);
+			false);
 
 	public static bool GetTitlebarTransparent(BindableObject obj)
 		=> (bool)obj.GetValue(TitlebarTransparentProperty);
