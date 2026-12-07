@@ -128,9 +128,9 @@
     <MicrosoftAgentsAIHostingVersion>1.0.0-preview.260225.1</MicrosoftAgentsAIHostingVersion>
     <!-- DeviceRunners (device test runner OSS replacement) -->
     <DeviceRunnersVersion>0.1.0-preview.12</DeviceRunnersVersion>
-    <!-- Stable library baseline; development apps override the umbrella SDK only. -->
-    <MicrosoftWindowsAppSDKAIVersion>2.4.4</MicrosoftWindowsAppSDKAIVersion>
-    <MicrosoftWindowsAppSDKVersion_Experimental>2.5.4-experimental</MicrosoftWindowsAppSDKVersion_Experimental>
+    <!-- Stable Windows App SDK 2.7.0 aligns library and packaged Windows apps without LAF tokens. -->
+    <MicrosoftWindowsAppSDKAIVersion>2.7.0</MicrosoftWindowsAppSDKAIVersion>
+    <MicrosoftWindowsAppSDKVersion>2.7.0</MicrosoftWindowsAppSDKVersion>
     <!-- Windows: enables dotnet run for packaged MSIX apps -->
     <MicrosoftWindowsSDKBuildToolsWinAppVersion>0.7.1</MicrosoftWindowsSDKBuildToolsWinAppVersion>
     <MicrosoftWindowsSdkNetRefVersion>10.0.26100.87</MicrosoftWindowsSdkNetRefVersion>

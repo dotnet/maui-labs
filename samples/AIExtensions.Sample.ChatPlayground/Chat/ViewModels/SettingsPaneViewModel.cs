@@ -76,7 +76,9 @@ public sealed partial class SettingsPaneViewModel : ObservableObject
     public bool HasModels => Models.Count > 0;
     public string? RequestModelId => HasModels ? SelectedModelId : null;
     public bool SupportsToolCalling => SelectedDescriptor?.SupportsToolCalling == true &&
-        (ModelStatus?.Capabilities is not { } capabilities || capabilities.Contains(ChatModelCapability.ToolCalling));
+        (SelectedDescriptor.AdapterProvidesToolCalling ||
+         ModelStatus?.Capabilities is not { } capabilities ||
+         capabilities.Contains(ChatModelCapability.ToolCalling));
     public bool SupportsStructuredOutput => SelectedDescriptor?.SupportsStructuredOutput == true &&
         (ModelStatus?.Capabilities is not { } capabilities || capabilities.Contains(ChatModelCapability.StructuredOutput));
 

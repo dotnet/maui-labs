@@ -49,7 +49,7 @@ internal sealed class WindowsAIToolEvaluationClient(
 
 	internal static string? PlannerPhase(ChatResponseFormat? format) =>
 		format is ChatResponseFormatJson { Schema: not null } json &&
-		json.SchemaName is "tool_selection" or "batch_tool_plan" or "evidence_tool_argument"
+		json.SchemaName is "windows_step_select" or "windows_step_arguments" or "tool_selection" or "batch_tool_plan" or "evidence_tool_argument"
 			? json.SchemaName : null;
 
 	private static string RenderTranscript(IEnumerable<ChatMessage> messages) =>

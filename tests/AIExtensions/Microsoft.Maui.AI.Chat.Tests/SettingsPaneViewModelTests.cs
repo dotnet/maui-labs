@@ -28,6 +28,21 @@ public sealed class SettingsPaneViewModelTests
     }
 
     [Fact]
+    public void AdapterProvidedToolCalling_RemainsEnabledWhenNativeModelStatusLacksToolCapability()
+    {
+        using var client = new DescribedChatClient(new StubChatClient(),
+            new ChatClientDescriptor("windows-ai-chat", "Windows AI", "Ready",
+                SupportsToolCalling: true, AdapterProvidesToolCalling: true));
+        var settings = new SettingsPaneViewModel([client]);
+        var tool = AIFunctionFactory.Create(() => "ok", "lookup");
+        settings.ModelStatus = new(ChatModelAvailability.Available,
+            [ChatModelCapability.Text, ChatModelCapability.Streaming, ChatModelCapability.StructuredOutput]);
+
+        Assert.True(settings.SupportsToolCalling);
+        Assert.Same(tool, Assert.Single(settings.CreateChatOptions([tool]).Tools!));
+    }
+
+    [Fact]
     public void ChatDescriptor_ToolCallingIsOptIn()
     {
         Assert.False(new ChatClientDescriptor("test", "Test", "Ready").SupportsToolCalling);

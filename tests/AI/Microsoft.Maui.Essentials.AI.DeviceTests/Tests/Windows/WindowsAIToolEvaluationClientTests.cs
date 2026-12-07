@@ -14,18 +14,18 @@ public sealed class WindowsAIToolEvaluationClientTests
 	public async Task GetResponseAsync_ProductionAdapter_CountsAndOverridesRealPhases(bool providerDefaults)
 	{
 		using var inner = new CapturingClient(
-			"""{"reason":"The user requests the date.","decision":"tool_needed:get_date"}""",
-			"""{"evidence":["date"],"arguments":{}}""",
-			"Monday");
+			"""{"tool":"lookup_order"}""",
+			"""{"focus":"ORD-204","arguments":{"orderId":"ORD-204"}}""",
+			"Shipped");
 		var measured = new WindowsAIToolEvaluationClient(inner, providerDefaults, false);
 		using var client = new WindowsAIToolCallingClient(measured)
 			.AsBuilder().UseFunctionInvocation().Build();
 
 		var response = await client.GetResponseAsync(
-			[new(ChatRole.User, "date")],
-			new ChatOptions { Tools = [AIFunctionFactory.Create(() => "Monday", "get_date")] });
+			[new(ChatRole.User, "order ORD-204")],
+			new ChatOptions { Tools = [AIFunctionFactory.Create((string orderId) => "Shipped", "lookup_order")] });
 
-		Assert.Equal("Monday", response.Text);
+		Assert.Equal("Shipped", response.Text);
 		Assert.Equal(3, measured.NativeRequests);
 		Assert.Equal(2, measured.PhaseRequests);
 		Assert.Equal(providerDefaults ? 2 : 0, measured.PhaseOverrides);
@@ -33,6 +33,8 @@ public sealed class WindowsAIToolEvaluationClientTests
 	}
 
 	[Theory]
+	[InlineData("windows_step_select")]
+	[InlineData("windows_step_arguments")]
 	[InlineData("tool_selection")]
 	[InlineData("batch_tool_plan")]
 	[InlineData("evidence_tool_argument")]

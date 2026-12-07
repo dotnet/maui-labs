@@ -29,10 +29,10 @@ Switching providers preserves your Structured JSON preference, but providers
 that opt out receive plain-text requests and their responses display as text.
 
 Windows Chat always layers the experimental `WindowsAIToolCallingClient` over
-the native text client. It selects functions with constrained JSON and validates
-evidence and argument schemas before emitting standard tool calls. The model
-can still choose the wrong function or infer a wrong schema-valid value.
-Use only harmless tools; this is not an authorization boundary. See
+the native text client. Each round picks at most one next function via a flat enum
+schema and extracts nullable arguments from user messages and completed tool results
+before emitting standard tool calls. Neither selection nor schema validation
+guarantees semantically correct arguments; use only harmless tools. See
 [experimental tool calling](../../docs/ai/windows-ai-tool-calling.md).
 Windows phases have a 30-second total deadline. After Stop or a timeout, restart
 the app before using that Windows client again because native termination is
@@ -99,10 +99,10 @@ the asset may be absent on simulators.
 dotnet run --project samples\AIExtensions.Sample.ChatPlayground\AIExtensions.Sample.ChatPlayground.csproj -f net11.0-windows10.0.19041.0
 ```
 
-Keep the Windows sample MSIX-packaged for on-device AI. It bundles an
-experimental Windows App SDK runtime while the library uses stable APIs.
+Keep the Windows sample MSIX-packaged for on-device AI. Both the sample and library
+align on stable Windows App SDK 2.7.0 (no LAF token required).
 See the [Windows AI language models guide](../../docs/ai/windows-ai-language-models.md)
-for hardware, capability, packaging, and access requirements.
+for hardware, capability, packaging, and readiness requirements.
 
 ### Android
 
