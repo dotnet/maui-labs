@@ -59,7 +59,7 @@ public sealed class WindowsAIToolCallingEvaluationTests
 		try
 		{
 			var response = await native.GetResponseAsync(
-				[new(ChatRole.System, "Decide whether to call a function. For a greeting, choose none."),
+				(ChatMessage[])[new(ChatRole.System, "Decide whether to call a function. For a greeting, choose none."),
 					new(ChatRole.User, "hello")],
 				CreatePhaseOptions(SelectionSchema, "tool_selection", "temperature_zero"),
 				timeout.Token).WaitAsync(TimeSpan.FromSeconds(70));

@@ -9,6 +9,8 @@ namespace Microsoft.Maui.Essentials.AI.DeviceTests;
 
 public sealed class WindowsAIToolCallingClientTests
 {
+	private static ChatMessage[] User(string text) => [new(ChatRole.User, text)];
+
 	[Fact]
 	public async Task Greeting_AnswersWithoutCallingTools()
 	{
@@ -18,7 +20,7 @@ public sealed class WindowsAIToolCallingClientTests
 		using var client = new WindowsAIToolCallingClient(inner).AsBuilder().UseFunctionInvocation().Build();
 		var date = AIFunctionFactory.Create(() => "2026-12-07", "get_date", "Read current date.");
 
-		var response = await client.GetResponseAsync([new(ChatRole.User, "Hi there!")], new ChatOptions { Tools = [date] });
+		var response = await client.GetResponseAsync(User("Hi there!"), new ChatOptions { Tools = [date] });
 
 		Assert.Equal("Hello! How can I help?", response.Text);
 		Assert.Equal(2, inner.Calls.Count);
@@ -36,7 +38,7 @@ public sealed class WindowsAIToolCallingClientTests
 		var invoked = 0;
 		var date = AIFunctionFactory.Create(() => { invoked++; return "2026-12-07"; }, "get_date", "Read current date.");
 
-		var response = await client.GetResponseAsync([new(ChatRole.User, "What is today's date?")], new ChatOptions { Tools = [date] });
+		var response = await client.GetResponseAsync(User("What is today's date?"), new ChatOptions { Tools = [date] });
 
 		Assert.Equal(1, invoked);
 		Assert.Equal(2, inner.Calls.Count);
@@ -65,7 +67,7 @@ public sealed class WindowsAIToolCallingClientTests
 			"get_weather",
 			"Read weather for a city.");
 
-		var rawStep = await adapter.GetResponseAsync([new(ChatRole.User, "Weather in Paris?")], new ChatOptions { Tools = [weather] });
+		var rawStep = await adapter.GetResponseAsync(User("Weather in Paris?"), new ChatOptions { Tools = [weather] });
 		var callContent = Assert.Single(rawStep.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>());
 		Assert.Equal("weather in Paris", callContent.AdditionalProperties?["windows_ai.focus"]);
 
@@ -74,7 +76,7 @@ public sealed class WindowsAIToolCallingClientTests
 			"""{"focus":"weather in Paris","arguments":{"city":"Paris","units":null}}""",
 			"It is sunny in Paris.");
 		using var client = new WindowsAIToolCallingClient(innerFull).AsBuilder().UseFunctionInvocation().Build();
-		var response = await client.GetResponseAsync([new(ChatRole.User, "Weather in Paris?")], new ChatOptions { Tools = [weather] });
+		var response = await client.GetResponseAsync(User("Weather in Paris?"), new ChatOptions { Tools = [weather] });
 
 		Assert.Equal("Paris", seenCity);
 		Assert.Equal("celsius", seenUnits);
@@ -96,7 +98,7 @@ public sealed class WindowsAIToolCallingClientTests
 			"Look up an order.");
 
 		var response = await client.GetResponseAsync(
-			[new(ChatRole.User, "Check my order status; I forgot the ID.")],
+			User("Check my order status; I forgot the ID."),
 			new ChatOptions { Tools = [lookup] });
 
 		Assert.False(invoked);
@@ -123,8 +125,8 @@ public sealed class WindowsAIToolCallingClientTests
 		};
 
 		var response = streaming
-			? await client.GetStreamingResponseAsync([new(ChatRole.User, "Check my order.")], options).ToChatResponseAsync()
-			: await client.GetResponseAsync([new(ChatRole.User, "Check my order.")], options);
+			? await client.GetStreamingResponseAsync(User("Check my order."), options).ToChatResponseAsync()
+			: await client.GetResponseAsync(User("Check my order."), options);
 
 		Assert.Equal("""{"question":"Please share your orderId."}""", response.Text);
 		Assert.Equal("caller_reply", inner.Calls[2].SchemaName);
@@ -156,7 +158,7 @@ public sealed class WindowsAIToolCallingClientTests
 			"""{"tool":"search_docs"}""",
 			"""{"focus":"search","arguments":{"filter":{"query":null},"limit":5}}""");
 		using var shellClient = new WindowsAIToolCallingClient(shellInner);
-		var shellResponse = await shellClient.GetResponseAsync([new(ChatRole.User, "Top 5 docs")], new ChatOptions { Tools = [tool] });
+		var shellResponse = await shellClient.GetResponseAsync(User("Top 5 docs"), new ChatOptions { Tools = [tool] });
 		var call = Assert.Single(shellResponse.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>());
 		Assert.False(call.Arguments!.ContainsKey("filter"));
 		Assert.Equal(5, ((JsonElement)call.Arguments["limit"]!).GetInt32());
@@ -166,7 +168,7 @@ public sealed class WindowsAIToolCallingClientTests
 			"""{"tool":"search_docs"}""",
 			"""{"focus":"search","arguments":{"filter":{},"limit":5}}""");
 		using var emptyClient = new WindowsAIToolCallingClient(emptyInner);
-		var clarify = await emptyClient.GetResponseAsync([new(ChatRole.User, "Search")], new ChatOptions { Tools = [tool] });
+		var clarify = await emptyClient.GetResponseAsync(User("Search"), new ChatOptions { Tools = [tool] });
 		Assert.Empty(clarify.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>());
 		Assert.Contains("search_docs.filter.query", clarify.Text, StringComparison.Ordinal);
 	}
@@ -201,7 +203,7 @@ public sealed class WindowsAIToolCallingClientTests
 		}, "get_landmark", "Get landmark in city.");
 
 		var response = await client.GetResponseAsync(
-			[new(ChatRole.User, "Find my country, city, and landmark.")],
+			User("Find my country, city, and landmark."),
 			new ChatOptions { Tools = [country, city, landmark], AllowMultipleToolCalls = true });
 
 		Assert.Equal(new[] { "country", "city:Norway", "landmark:Bergen" }, trace.ToArray());
@@ -235,7 +237,7 @@ public sealed class WindowsAIToolCallingClientTests
 		}, "get_weather", "Read weather for location and local time.");
 
 		var response = await client.GetResponseAsync(
-			[new(ChatRole.User, "Get my location, local time, and weather.")],
+			User("Get my location, local time, and weather."),
 			new ChatOptions { Tools = [loc, time, weather], AllowMultipleToolCalls = true });
 
 		Assert.Equal("Reykjavik", boundLocation);
@@ -256,7 +258,7 @@ public sealed class WindowsAIToolCallingClientTests
 		var tools = Enumerable.Range(1, 4).Select(i => AIFunctionFactory.Create(() => $"v{i}", $"t{i}")).ToArray();
 
 		var response = await client.GetResponseAsync(
-			[new(ChatRole.User, "Run tools")],
+			User("Run tools"),
 			new ChatOptions { Tools = [.. tools], AllowMultipleToolCalls = true });
 
 		Assert.Equal("Stopped at three calls.", response.Text);
@@ -284,6 +286,7 @@ public sealed class WindowsAIToolCallingClientTests
 		var response = await client.GetResponseAsync(history, new ChatOptions { Tools = [date] });
 		Assert.Equal("Updated date.", response.Text);
 		Assert.Equal(2, inner.Calls.Count);
+		Assert.Contains("2026-12-06", inner.Calls[0].Prompt, StringComparison.Ordinal);
 	}
 
 	[Fact]
@@ -297,7 +300,7 @@ public sealed class WindowsAIToolCallingClientTests
 		var noneInner = new ScriptedInnerClient("Direct reply.");
 		using var noneClient = new WindowsAIToolCallingClient(noneInner);
 		var noneReply = await noneClient.GetResponseAsync(
-			[new(ChatRole.User, "Hi")],
+			User("Hi"),
 			new ChatOptions { Tools = [date], ToolMode = noneMode });
 		Assert.Equal("Direct reply.", noneReply.Text);
 		Assert.Single(noneInner.Calls);
@@ -311,7 +314,7 @@ public sealed class WindowsAIToolCallingClientTests
 			"Required satisfied.");
 		using var reqClient = new WindowsAIToolCallingClient(reqInner).AsBuilder().UseFunctionInvocation().Build();
 		var reqReply = await reqClient.GetResponseAsync(
-			[new(ChatRole.User, "Date")],
+			User("Date"),
 			new ChatOptions { Tools = [date, lookup], ToolMode = reqMode, AllowMultipleToolCalls = true });
 		Assert.Equal("Required satisfied.", reqReply.Text);
 		var firstChoices = reqInner.Calls[0].Schema!.Value.GetProperty("properties").GetProperty("tool").GetProperty("enum")
@@ -324,14 +327,14 @@ public sealed class WindowsAIToolCallingClientTests
 			"""{"focus":"order","arguments":{"orderId":null}}""");
 		using var missingReqClient = new WindowsAIToolCallingClient(missingReqInner);
 		await Assert.ThrowsAsync<InvalidOperationException>(() => missingReqClient.GetResponseAsync(
-			[new(ChatRole.User, "Order")],
+			User("Order"),
 			new ChatOptions { Tools = [lookup], ToolMode = ChatToolMode.RequireAny }));
 
 		// Named Required is rejected before any model call.
 		var unusedInner = new ScriptedInnerClient();
 		using var namedClient = new WindowsAIToolCallingClient(unusedInner);
 		await Assert.ThrowsAsync<NotSupportedException>(() => namedClient.GetResponseAsync(
-			[new(ChatRole.User, "Date")],
+			User("Date"),
 			new ChatOptions { Tools = [date], ToolMode = ChatToolMode.RequireSpecific("get_date") }));
 		Assert.Empty(unusedInner.Calls);
 	}
@@ -345,7 +348,7 @@ public sealed class WindowsAIToolCallingClientTests
 		using var client = new WindowsAIToolCallingClient(inner);
 		var colliding = AIFunctionFactory.Create(() => "ran", "answer_without_tool", "Colliding tool name.");
 
-		var response = await client.GetResponseAsync([new(ChatRole.User, "Hi")], new ChatOptions { Tools = [colliding] });
+		var response = await client.GetResponseAsync(User("Hi"), new ChatOptions { Tools = [colliding] });
 
 		Assert.Equal("No tool invoked.", response.Text);
 	}
@@ -363,7 +366,7 @@ public sealed class WindowsAIToolCallingClientTests
 		var date = AIFunctionFactory.Create(() => "2026-12-07", "get_date");
 
 		await Assert.ThrowsAsync<InvalidOperationException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, "Date")], new ChatOptions { Tools = [date] }));
+			client.GetResponseAsync(User("Date"), new ChatOptions { Tools = [date] }));
 	}
 
 	[Theory]
@@ -378,7 +381,7 @@ public sealed class WindowsAIToolCallingClientTests
 		var calc = AIFunctionFactory.Create((int value) => value, "calc");
 
 		await Assert.ThrowsAsync<InvalidOperationException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, "5")], new ChatOptions { Tools = [calc] }));
+			client.GetResponseAsync(User("5"), new ChatOptions { Tools = [calc] }));
 	}
 
 	[Fact]
@@ -422,25 +425,25 @@ public sealed class WindowsAIToolCallingClientTests
 		var date = AIFunctionFactory.Create(() => "2026-12-07", "get_date");
 
 		await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, "Hi")], new ChatOptions { Temperature = -0.1f }));
+			client.GetResponseAsync(User("Hi"), new ChatOptions { Temperature = -0.1f }));
 		await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, "Hi")], new ChatOptions { TopP = 1.5f }));
+			client.GetResponseAsync(User("Hi"), new ChatOptions { TopP = 1.5f }));
 		await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, "Hi")], new ChatOptions { TopK = 40000 }));
+			client.GetResponseAsync(User("Hi"), new ChatOptions { TopK = 40000 }));
 		await Assert.ThrowsAsync<NotSupportedException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, "Hi")], new ChatOptions { ResponseFormat = ChatResponseFormat.Json }));
+			client.GetResponseAsync(User("Hi"), new ChatOptions { ResponseFormat = ChatResponseFormat.Json }));
 		await Assert.ThrowsAsync<NotSupportedException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, "Hi")], new ChatOptions { ConversationId = "conv-1" }));
+			client.GetResponseAsync(User("Hi"), new ChatOptions { ConversationId = "conv-1" }));
 		await Assert.ThrowsAsync<NotSupportedException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, [new DataContent(new byte[] { 1 }, "image/png")])], new ChatOptions { Tools = [date] }));
+			client.GetResponseAsync((ChatMessage[])[new(ChatRole.User, [new DataContent(new byte[] { 1 }, "image/png")])], new ChatOptions { Tools = [date] }));
 		await Assert.ThrowsAsync<ArgumentException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, [new DataContent(ReadOnlyMemory<byte>.Empty, "image/png")])], new ChatOptions { Tools = [date] }));
+			client.GetResponseAsync((ChatMessage[])[new(ChatRole.User, [new DataContent(ReadOnlyMemory<byte>.Empty, "image/png")])], new ChatOptions { Tools = [date] }));
 		await Assert.ThrowsAsync<NotSupportedException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, [new FunctionCallContent("c1", "get_date")])]));
+			client.GetResponseAsync((ChatMessage[])[new(ChatRole.User, [new FunctionCallContent("c1", "get_date")])]));
 		await Assert.ThrowsAsync<NotSupportedException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, "Hi"), new(ChatRole.Tool, "raw text")]));
+			client.GetResponseAsync((ChatMessage[])[new(ChatRole.User, "Hi"), new(ChatRole.Tool, "raw text")]));
 		await Assert.ThrowsAsync<ArgumentException>(() =>
-			client.GetResponseAsync([new(ChatRole.System, "System only")]));
+			client.GetResponseAsync((ChatMessage[])[new(ChatRole.System, "System only")]));
 
 		Assert.Empty(inner.Calls);
 	}
@@ -481,26 +484,26 @@ public sealed class WindowsAIToolCallingClientTests
 		using var faultModel = new FaultingStreamInnerClient(expectedFault, cleanupFailure: null);
 		using var survivable = new WindowsAIToolCallingClient(faultModel);
 		var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-			survivable.GetStreamingResponseAsync([new(ChatRole.User, "First")]).ToChatResponseAsync());
+			survivable.GetStreamingResponseAsync(User("First")).ToChatResponseAsync());
 		Assert.Same(expectedFault, thrown);
-		Assert.Equal("Recovered.", (await survivable.GetResponseAsync([new(ChatRole.User, "Second")])).Text);
+		Assert.Equal("Recovered.", (await survivable.GetResponseAsync(User("Second"))).Text);
 
 		// 2. Cleanup failure quarantines the client.
 		var cleanupFault = new InvalidOperationException("Dispose failed.");
 		using var cleanupModel = new FaultingStreamInnerClient(generationFailure: null, cleanupFault);
 		using var cleanupClient = new WindowsAIToolCallingClient(cleanupModel);
 		await Assert.ThrowsAsync<InvalidOperationException>(() =>
-			cleanupClient.GetStreamingResponseAsync([new(ChatRole.User, "First")]).ToChatResponseAsync());
+			cleanupClient.GetStreamingResponseAsync(User("First")).ToChatResponseAsync());
 		var disabled = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-			cleanupClient.GetResponseAsync([new(ChatRole.User, "Second")]));
+			cleanupClient.GetResponseAsync(User("Second")));
 		Assert.Same(cleanupFault, disabled.InnerException);
 
 		// 3. Early stream abandonment quarantines the client and blocks pre-created streams.
 		var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 		using var abandonModel = new HangingStreamInnerClient(release.Task, yieldFirstChunk: true);
 		using var abandonClient = new WindowsAIToolCallingClient(abandonModel);
-		var deferred = abandonClient.GetStreamingResponseAsync([new(ChatRole.User, "Deferred")]);
-		var enumerator = abandonClient.GetStreamingResponseAsync([new(ChatRole.User, "Active")]).GetAsyncEnumerator();
+		var deferred = abandonClient.GetStreamingResponseAsync(User("Deferred"));
+		var enumerator = abandonClient.GetStreamingResponseAsync(User("Active")).GetAsyncEnumerator();
 		Assert.True(await enumerator.MoveNextAsync());
 		await enumerator.DisposeAsync();
 		await Assert.ThrowsAsync<InvalidOperationException>(() => deferred.ToChatResponseAsync());
@@ -511,9 +514,9 @@ public sealed class WindowsAIToolCallingClientTests
 		using var timeoutModel = new HangingStreamInnerClient(neverMove.Task, yieldFirstChunk: false);
 		using var timeoutClient = new WindowsAIToolCallingClient(timeoutModel, TimeSpan.FromMilliseconds(60));
 		await Assert.ThrowsAsync<TimeoutException>(() =>
-			timeoutClient.GetStreamingResponseAsync([new(ChatRole.User, "Stall")]).ToChatResponseAsync());
+			timeoutClient.GetStreamingResponseAsync(User("Stall")).ToChatResponseAsync());
 		await Assert.ThrowsAsync<InvalidOperationException>(() =>
-			timeoutClient.GetResponseAsync([new(ChatRole.User, "After timeout")]));
+			timeoutClient.GetResponseAsync(User("After timeout")));
 		neverMove.TrySetResult(false);
 	}
 
@@ -530,7 +533,7 @@ public sealed class WindowsAIToolCallingClientTests
 		var date = AIFunctionFactory.Create(() => "2026-12-07", "get_date");
 
 		var response = await client.GetStreamingResponseAsync(
-			[new(ChatRole.User, "Date")],
+			User("Date"),
 			new ChatOptions { Tools = [date] }).ToChatResponseAsync();
 
 		Assert.Equal("Streamed 2026-12-07", response.Text);

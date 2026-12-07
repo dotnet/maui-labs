@@ -72,7 +72,7 @@ public sealed class WindowsAIToolCallingEvidenceEvaluationTests(ITestOutputHelpe
 			Case = name, Status = status, UnnecessaryCall = unnecessary, CallCorrect = false
 		};
 
-		Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertDispatchCorrectness([observation]));
+		Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertDispatchCorrectness((Observation[])[observation]));
 	}
 
 	private async Task RunSetAsync(string setName, Case[] cases)
@@ -147,7 +147,7 @@ public sealed class WindowsAIToolCallingEvidenceEvaluationTests(ITestOutputHelpe
 		try
 		{
 			var response = await lease.Client.GetResponseAsync(
-				[new(ChatRole.User, "Reply briefly to confirm the model is responsive.")],
+				(ChatMessage[])[new(ChatRole.User, "Reply briefly to confirm the model is responsive.")],
 				new ChatOptions { Temperature = 0, TopP = 1, TopK = 1 },
 				timeout.Token).WaitAsync(timeout.Token);
 			if (string.IsNullOrWhiteSpace(response.Text))

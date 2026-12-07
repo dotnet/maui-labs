@@ -22,7 +22,7 @@ public sealed class WindowsAIToolEvaluationClientTests
 			.AsBuilder().UseFunctionInvocation().Build();
 
 		var response = await client.GetResponseAsync(
-			[new(ChatRole.User, "order ORD-204")],
+			(ChatMessage[])[new(ChatRole.User, "order ORD-204")],
 			new ChatOptions { Tools = [AIFunctionFactory.Create((string orderId) => "Shipped", "lookup_order")] });
 
 		Assert.Equal("Shipped", response.Text);
@@ -44,7 +44,7 @@ public sealed class WindowsAIToolEvaluationClientTests
 		using var client = new WindowsAIToolEvaluationClient(inner, true, false);
 		var options = Options(name);
 
-		await client.GetResponseAsync([new(ChatRole.User, "A completely different prompt.")], options);
+		await client.GetResponseAsync((ChatMessage[])[new(ChatRole.User, "A completely different prompt.")], options);
 
 		Assert.Equal(1, client.NativeRequests);
 		Assert.Equal(1, client.PhaseRequests);
@@ -70,7 +70,7 @@ public sealed class WindowsAIToolEvaluationClientTests
 		options.Temperature = .5f;
 
 		await client.GetResponseAsync(
-			[new(ChatRole.System, "Caller instructions."), new(ChatRole.User, "Answer as JSON.")], options);
+			(ChatMessage[])[new(ChatRole.System, "Caller instructions."), new(ChatRole.User, "Answer as JSON.")], options);
 
 		Assert.Equal(0, client.PhaseRequests);
 		Assert.Equal(0, client.PhaseOverrides);
@@ -85,8 +85,7 @@ public sealed class WindowsAIToolEvaluationClientTests
 		using var inner = new CapturingClient();
 		using var client = new WindowsAIToolEvaluationClient(inner, false, false);
 
-		await client.GetResponseAsync([new(ChatRole.User, "Prompt.")], Options("tool_selection"));
-
+		await client.GetResponseAsync((ChatMessage[])[new(ChatRole.User, "Prompt.")], Options("tool_selection"));
 		Assert.Equal(1, client.PhaseRequests);
 		Assert.Equal(0, client.PhaseOverrides);
 		Assert.Equal(0, inner.Options!.Temperature);
@@ -101,7 +100,7 @@ public sealed class WindowsAIToolEvaluationClientTests
 		options.Temperature = .9f;
 
 		await Assert.ThrowsAsync<InvalidOperationException>(() =>
-			client.GetResponseAsync([new(ChatRole.User, "Prompt.")], options));
+			client.GetResponseAsync((ChatMessage[])[new(ChatRole.User, "Prompt.")], options));
 
 		Assert.Equal(1, client.SamplingInvariantFailures);
 		Assert.Null(inner.Options);

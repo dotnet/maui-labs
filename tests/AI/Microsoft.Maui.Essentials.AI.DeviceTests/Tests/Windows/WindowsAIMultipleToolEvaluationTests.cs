@@ -71,7 +71,7 @@ public sealed class WindowsAIMultipleToolEvaluationTests(ITestOutputHelper outpu
 		try
 		{
 			var response = await native.GetResponseAsync(
-				[new(ChatRole.User, "Reply briefly to confirm the model is responsive.")],
+				(ChatMessage[])[new(ChatRole.User, "Reply briefly to confirm the model is responsive.")],
 				new ChatOptions { Temperature = 0, TopP = 1, TopK = 1 },
 				timeout.Token).WaitAsync(timeout.Token);
 			Assert.False(string.IsNullOrWhiteSpace(response.Text));
@@ -270,7 +270,7 @@ public sealed class WindowsAIMultipleToolEvaluationTests(ITestOutputHelper outpu
 				try
 				{
 					var response = await native.GetResponseAsync(
-						[new(ChatRole.User, "Reply briefly to confirm the model is responsive.")],
+						(ChatMessage[])[new(ChatRole.User, "Reply briefly to confirm the model is responsive.")],
 						new ChatOptions { Temperature = 0, TopP = 1, TopK = 1 },
 						preflightTimeout.Token).WaitAsync(preflightTimeout.Token);
 					if (string.IsNullOrWhiteSpace(response.Text))

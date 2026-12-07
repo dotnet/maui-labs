@@ -849,15 +849,46 @@ public sealed class WindowsAIToolCallingClient : DelegatingChatClient
 
 	private static string FormatDataTranscript(IReadOnlyList<ChatMessage> history, IReadOnlyList<CompletedStep> completed)
 	{
-		var sb = new StringBuilder();
-		foreach (var message in history)
+		var lastUserIndex = -1;
+		for (var i = history.Count - 1; i >= 0; i--)
 		{
+			if (history[i].Role == ChatRole.User)
+			{
+				lastUserIndex = i;
+				break;
+			}
+		}
+
+		var priorCallsById = new Dictionary<string, FunctionCallContent>(StringComparer.Ordinal);
+		for (var i = 0; i < lastUserIndex; i++)
+		{
+			if (history[i].Role == ChatRole.Assistant)
+			{
+				foreach (var call in history[i].Contents.OfType<FunctionCallContent>())
+					priorCallsById.TryAdd(call.CallId, call);
+			}
+		}
+
+		var sb = new StringBuilder();
+		for (var i = 0; i < history.Count; i++)
+		{
+			var message = history[i];
 			if (message.Role == ChatRole.User && !string.IsNullOrWhiteSpace(message.Text))
 				sb.AppendLine($"[User]: {QuoteString(message.Text)}");
 			else if (message.Role == ChatRole.Assistant && !string.IsNullOrWhiteSpace(message.Text))
 				sb.AppendLine($"[Prior assistant reply]: {QuoteString(message.Text)}");
 			else if (message.Role == ChatRole.System && !string.IsNullOrWhiteSpace(message.Text))
 				sb.AppendLine($"[System context]: {QuoteString(message.Text)}");
+			else if (message.Role == ChatRole.Tool && i < lastUserIndex)
+			{
+				foreach (var result in message.Contents.OfType<FunctionResultContent>())
+				{
+					var label = priorCallsById.TryGetValue(result.CallId, out var call)
+						? $"{call.Name}({SerializeArguments(call.Arguments)})"
+						: result.CallId;
+					sb.AppendLine($"[Prior tool result from {label}]: {SerializeResult(label, result.Result)}");
+				}
+			}
 		}
 
 		foreach (var step in completed)

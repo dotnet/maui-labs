@@ -16,7 +16,7 @@ internal sealed class WindowsAIToolEvaluationClient(
 		IEnumerable<ChatMessage> messages, ChatOptions? options = null,
 		CancellationToken cancellationToken = default)
 	{
-		var request = messages as IReadOnlyList<ChatMessage> ?? [.. messages];
+		var request = messages as IReadOnlyList<ChatMessage> ?? messages.ToArray();
 		var isPhase = PlannerPhase(options?.ResponseFormat) is not null;
 		NativeRequests++;
 		if (jsonHistory)
@@ -24,8 +24,8 @@ internal sealed class WindowsAIToolEvaluationClient(
 			var first = request.FirstOrDefault();
 			var system = first?.Role == ChatRole.System ? first : null;
 			request = system is null
-				? [new(ChatRole.User, RenderTranscript(request))]
-				: [new(ChatRole.System, system.Text), new(ChatRole.User, RenderTranscript(request.Skip(1)))];
+				? new ChatMessage[] { new(ChatRole.User, RenderTranscript(request)) }
+				: new ChatMessage[] { new(ChatRole.System, system.Text), new(ChatRole.User, RenderTranscript(request.Skip(1))) };
 		}
 		if (!isPhase)
 			return base.GetResponseAsync(request, options, cancellationToken);
