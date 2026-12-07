@@ -335,7 +335,7 @@ public class InsetLayoutTests(ITestOutputHelper output)
 		});
 	}
 
-	[Theory(Skip = "Requires #968's ContentPanel remeasure; un-skip when #969 is rebased on merged #968.")]
+	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
 	public void Margin_NegativeInContentView_KeepsMauiMeasurement(bool useBorder)
