@@ -117,7 +117,7 @@ jobs:
                   Get-Content "$output\process.log"
                   throw 'Cached-measure revision did not reproduce the nested flex stale-height failure'
                 }
-              } elseif ($exitCode -ne 0 -or $counters.failed -ne 0 -or $counters.executed -ne 16) {
+              } elseif ($exitCode -ne 0 -or $counters.failed -ne 0 -or $counters.executed -ne 20) {
                 Get-Content "$output\process.log"
                 throw 'Fixed native WPF layout regression failed'
               }
