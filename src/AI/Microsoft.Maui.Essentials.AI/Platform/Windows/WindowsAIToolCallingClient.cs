@@ -58,6 +58,26 @@ public sealed class WindowsAIToolCallingClient : DelegatingChatClient
 	{
 	}
 
+#if WINDOWS
+	/// <summary>Reads current native availability and effective capabilities including adapter-managed tool calling.</summary>
+	[System.Runtime.Versioning.SupportedOSPlatform("windows10.0.26100.0")]
+	public static async Task<ChatModelStatus> GetModelStatusAsync(CancellationToken cancellationToken = default) =>
+		WithToolCalling(await WindowsAIChatClient.GetModelStatusAsync(cancellationToken).ConfigureAwait(false));
+#endif
+
+	internal static ChatModelStatus WithToolCalling(ChatModelStatus status)
+	{
+		ArgumentNullException.ThrowIfNull(status);
+		if (status.Capabilities is not { } capabilities ||
+			!capabilities.Contains(ChatModelCapability.StructuredOutput) ||
+			capabilities.Contains(ChatModelCapability.ToolCalling))
+		{
+			return status;
+		}
+
+		return new ChatModelStatus(status.Availability, (ChatModelCapability[])[.. capabilities, ChatModelCapability.ToolCalling]);
+	}
+
 	internal WindowsAIToolCallingClient(IChatClient inner, TimeSpan phaseTimeout)
 		: base(inner)
 	{

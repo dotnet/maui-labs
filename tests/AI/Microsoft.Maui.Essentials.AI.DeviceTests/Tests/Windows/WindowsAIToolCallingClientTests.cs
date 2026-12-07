@@ -12,6 +12,20 @@ public sealed class WindowsAIToolCallingClientTests
 	private static ChatMessage[] User(string text) => [new(ChatRole.User, text)];
 
 	[Fact]
+	public void WithToolCalling_AddsToolCallingOnlyWhenStructuredOutputSupported()
+	{
+		var structured = new ChatModelStatus(
+			ChatModelAvailability.Available,
+			(ChatModelCapability[])[ChatModelCapability.Text, ChatModelCapability.Streaming, ChatModelCapability.StructuredOutput]);
+		var withTools = WindowsAIToolCallingClient.WithToolCalling(structured);
+		Assert.Equal(ChatModelAvailability.Available, withTools.Availability);
+		Assert.Contains(ChatModelCapability.ToolCalling, withTools.Capabilities!);
+
+		var textOnly = new ChatModelStatus(ChatModelAvailability.NotReady, (ChatModelCapability[])[ChatModelCapability.Text]);
+		Assert.Same(textOnly, WindowsAIToolCallingClient.WithToolCalling(textOnly));
+	}
+
+	[Fact]
 	public async Task Greeting_AnswersWithoutCallingTools()
 	{
 		var inner = new ScriptedInnerClient(

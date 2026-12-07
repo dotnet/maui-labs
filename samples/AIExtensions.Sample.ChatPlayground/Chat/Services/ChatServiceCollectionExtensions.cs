@@ -62,8 +62,7 @@ internal static class ChatServiceCollectionExtensions
                 "Check model readiness above the composer and prepare the model when needed. Direct image input is unavailable. " +
                 "Experimental tool selection can choose the wrong function or arguments; use only harmless playground tools.",
                 SupportsToolCalling: true,
-                AdapterProvidesToolCalling: true,
-                GetModelStatusAsync: (_, cancellationToken) => WindowsAIChatClient.GetModelStatusAsync(cancellationToken),
+                GetModelStatusAsync: (_, cancellationToken) => WindowsAIToolCallingClient.GetModelStatusAsync(cancellationToken),
                 PrepareModelAsync: (_, _, cancellationToken) => WindowsAIChatClient.EnsureReadyAsync(cancellationToken)))
             .UsePlaygroundTelemetry()
             .UseLogging(serviceProvider.GetRequiredService<ILoggerFactory>())
