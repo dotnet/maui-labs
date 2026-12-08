@@ -227,6 +227,33 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 	}
 
 	[Theory]
+	[InlineData("entry")]
+	[InlineData("searchbar")]
+	[InlineData("editor")]
+	public void TextInput_HeightRequestBelowNativeMinimum_ClampsInUnconstrainedStack(string kind)
+	{
+		// WinUI text controls keep their 32px theme MinHeight over a smaller HeightRequest when the
+		// parent does not constrain the height (a vertical stack measures children with infinite height).
+		Run(context =>
+		{
+			View input = kind switch
+			{
+				"entry" => new Entry { HeightRequest = 20 },
+				"searchbar" => new SearchBar { HeightRequest = 20 },
+				_ => new Editor { HeightRequest = 20 },
+			};
+			var below = new Label { Text = "below" };
+			var layout = new VerticalStackLayout { input, below };
+			WithNativeLayout(layout, context, panel =>
+			{
+				MeasureAndArrange(panel, 400);
+				Assert.Equal(32, input.Frame.Height, 0.5);
+				Assert.True(below.Frame.Y >= input.Frame.Bottom - 0.1);
+			});
+		});
+	}
+
+	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
 	public void NestedLayout_WidthChanges_RemeasuresWrappingLabel(bool useGrid)

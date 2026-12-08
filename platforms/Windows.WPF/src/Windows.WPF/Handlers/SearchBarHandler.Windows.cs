@@ -16,7 +16,9 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		protected override WGrid CreatePlatformView()
 		{
-			var grid = new WGrid();
+			// MAUI measures and sizes the outer grid (HeightRequest maps to it), so the text-control minimum
+			// must live here too; otherwise a smaller HeightRequest clips the inner TextBox.
+			var grid = new WGrid { MinHeight = EntryHandler.TextControlMinHeight };
 			grid.ColumnDefinitions.Add(new WColumnDefinition { Width = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
 			grid.ColumnDefinitions.Add(new WColumnDefinition { Width = System.Windows.GridLength.Auto });
 
