@@ -32,6 +32,32 @@ Native scrolling and swipe offsets remain in physical coordinates in RTL layouts
 | `Microsoft.Maui.Platforms.MacOS.Essentials` | MAUI Essentials implementations (clipboard, preferences, sensors, …) |
 | `Microsoft.Maui.Platforms.MacOS.BlazorWebView` | Blazor Hybrid (`BlazorWebView`) support |
 
+## Text controls
+
+Labels measure wrapped text within requested/maximum widths, vertically align padded text,
+and support multiline tail truncation with `MaxLines`. Formatted spans inherit unset font,
+color, paragraph and `TextTransform` properties from their label; all text mappings preserve the complete style.
+Like the base AppKit measure and other MAUI platforms, explicit `WidthRequest`/`HeightRequest` values are
+reported even when larger than the offered constraint, still clamped by minimum/maximum requests.
+Identical render inputs reuse attributed text, and paragraph-only HTML changes reuse the imported
+document. Same-direction recycling does not rebuild text.
+Label and Entry Start/End alignment follows effective parent flow direction, including runtime
+changes, through the `FlowDirection` mapping that Controls raises on affected descendants (no
+ancestor subscriptions). Restyling a focused Entry (for example from a `Focused` visual state)
+restyles the text being edited without ending the edit or moving the caret. Text fields, paragraphs and Entry field editors retain natural writing direction so
+Hebrew/Arabic and Latin text order punctuation correctly regardless of layout flow.
+Zero character spacing leaves built-in pair kerning enabled for labels, spans, HTML and other text controls.
+Editors measure their text (or placeholder) with a six-point vertical inset. With
+`AutoSize="TextChanges"` they re-measure as text, placeholder or `MaxLength` truncation changes;
+with `AutoSize="Disabled"` they keep their size, as in Controls.
+Button attributed titles update on live theme changes. ImageButtons are borderless and honor
+MAUI padding, background and border properties; rounded clipping preserves an external rounded
+shadow through the shared clip-aware shadow helper. That helper now honors `layer.CornerRadius` for
+any clipped view, so the bounds mask and shadow path are rounded exactly as Core Animation's own
+corner clipping would be. Slider `MinimumTrackColor` maps to native track
+fill; maximum-track and thumb colors retain AppKit defaults (no native tint properties).
+The `text-controls` runtime scenario covers these behaviors, including glyph-pixel alignment.
+
 ## Shell navigation
 
 Shell displays native segmented tabs for a `TabBar` (including a single tab) and for
