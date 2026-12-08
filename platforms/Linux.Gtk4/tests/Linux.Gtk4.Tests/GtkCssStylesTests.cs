@@ -196,6 +196,15 @@ public class GtkCssStylesTests
 	}
 
 	[Theory]
+	[InlineData(-0.5, "-0.5px")]
+	[InlineData(1.5, "1.5px")]
+	[InlineData(0d, "0px")]
+	public void CssPx_CommaDecimalCulture_UsesInvariantNumbers(double value, string expected)
+	{
+		Assert.Equal(expected, WithCulture(CommaDecimalCulture(), () => GtkViewHandler<IView, Gtk.Widget>.CssPx(value)));
+	}
+
+	[Theory]
 	[InlineData(1f, 0f)]
 	[InlineData(0f, 1f)]
 	[InlineData(-1f, 1f)]

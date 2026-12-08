@@ -593,6 +593,9 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		return fontManager?.BuildFontCss(font) ?? GtkFontManager.BuildFallbackFontCss(font);
 	}
 
+	// GTK CSS needs '.' decimals and an ASCII minus sign, which some cultures don't use.
+	internal static string CssPx(double value) => value.ToString(CultureInfo.InvariantCulture) + "px";
+
 	protected static string ToGtkColor(Color color)
 	{
 		return ToGtkColor(color, color.Alpha);

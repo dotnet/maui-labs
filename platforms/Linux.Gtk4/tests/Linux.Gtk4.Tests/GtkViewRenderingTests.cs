@@ -1,4 +1,7 @@
+using System.Collections;
 using System.Diagnostics;
+using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -133,6 +136,64 @@ public class GtkViewRenderingTests(ITestOutputHelper output)
 			Assert.True(matches, $"BoxView did not paint the expected color during {phase}; center={pixel}.");
 		}
 	}
+
+	[GtkRuntimeFact]
+	public void LetterSpacingAndBorderWidth_ParseInCultureWithCommaDecimalsAndUnicodeMinus()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		var culture = (CultureInfo)CultureInfo.GetCultureInfo("sv-SE").Clone();
+		culture.NumberFormat.NumberDecimalSeparator = ",";
+		culture.NumberFormat.NegativeSign = "\u2212";
+		var previous = CultureInfo.CurrentCulture;
+		CultureInfo.CurrentCulture = culture;
+		var label = new Label { Text = "Label", CharacterSpacing = -0.5 };
+		var button = new Button { Text = "Button", CharacterSpacing = 1.5, BorderWidth = 2.5 };
+		var imageButton = new ImageButton { BorderColor = Colors.Red, BorderWidth = 1.5 };
+		try
+		{
+			label.ToPlatform(context);
+			button.ToPlatform(context);
+			imageButton.ToPlatform(context);
+
+			// GTK drops declarations it can't parse, so the serialized provider shows what GTK accepted.
+			var labelCss = ParsedCss(label.Handler!);
+			var buttonCss = ParsedCss(button.Handler!);
+			var imageButtonCss = ParsedCss(imageButton.Handler!);
+			output.WriteLine($"Label:\n{labelCss}\nButton:\n{buttonCss}\nImageButton:\n{imageButtonCss}");
+			Assert.Contains("letter-spacing: -0.5px", labelCss);
+			Assert.Contains("letter-spacing: 1.5px", buttonCss);
+			Assert.Contains("border-top-width: 2.5px", buttonCss);
+			Assert.Contains("border-top-width: 1.5px", imageButtonCss);
+		}
+		finally
+		{
+			CultureInfo.CurrentCulture = previous;
+			label.Handler?.DisconnectHandler();
+			button.Handler?.DisconnectHandler();
+			imageButton.Handler?.DisconnectHandler();
+		}
+	}
+
+	static string ParsedCss(IElementHandler handler)
+	{
+		FieldInfo? field = null;
+		for (var type = handler.GetType(); type != null && field == null; type = type.BaseType)
+			field = type.GetField("_cssProviders", BindingFlags.Instance | BindingFlags.NonPublic);
+		var providers = (IDictionary)field!.GetValue(handler)!;
+		var css = new List<string>();
+		foreach (var style in providers.Values)
+		{
+			var provider = (Gtk.CssProvider)style!.GetType().GetField("Item2")!.GetValue(style)!;
+			css.Add(Marshal.PtrToStringUTF8(gtk_css_provider_to_string(provider.Handle.DangerousGetHandle())) ?? string.Empty);
+		}
+		return string.Join("\n", css);
+	}
+
+	[DllImport("libgtk-4.so.1")]
+	static extern IntPtr gtk_css_provider_to_string(IntPtr provider);
 
 	// GDK downloads textures as BGRA on little-endian machines.
 	static bool IsRed(byte[] pixels, int width, int x, int y)

@@ -152,7 +152,7 @@ public class ImageButtonHandler : GtkViewHandler<IImageButton, Gtk.Button>
 			css += $"border-radius: {(int)imageButton.CornerRadius}px; ";
 
 		if (imageButton.StrokeColor != null && imageButton.StrokeThickness > 0)
-			css += $"border: {imageButton.StrokeThickness}px solid {ToGtkColor(imageButton.StrokeColor)}; ";
+			css += $"border: {CssPx(imageButton.StrokeThickness)} solid {ToGtkColor(imageButton.StrokeColor)}; ";
 		else if (imageButton.StrokeThickness <= 0)
 			css += "border: none; ";
 
