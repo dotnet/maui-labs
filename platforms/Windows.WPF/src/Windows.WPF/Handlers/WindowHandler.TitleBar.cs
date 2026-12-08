@@ -25,13 +25,38 @@ namespace Microsoft.Maui.Handlers.WPF
 			if (titleBarView is not { } titleBar)
 			{
 				WindowTitleBarHost.Detach(platformWindow);
+				handler.SetTitleBarBody(null);
 				return;
 			}
 
 			var host = WindowTitleBarHost.Attach(platformWindow);
 			host.Bar.Content = (FrameworkElement)titleBar.ToPlatform(context);
+			handler.SetTitleBarBody(host.BodyHost);
 			handler.UpdateTitleBarBackground();
 			handler.UpdateTitleBarPassthrough();
+		}
+
+		FrameworkElement? _titleBarBody;
+
+		// The content is arranged to the body below the title row, which changes size with
+		// the row as well as with the window.
+		void SetTitleBarBody(FrameworkElement? body)
+		{
+			if (ReferenceEquals(_titleBarBody, body))
+				return;
+			if (_titleBarBody != null)
+				_titleBarBody.SizeChanged -= OnTitleBarBodySizeChanged;
+			_titleBarBody = body;
+			if (body != null)
+				body.SizeChanged += OnTitleBarBodySizeChanged;
+			if (PlatformView is { } window)
+				UpdateVirtualViewFrame(window);
+		}
+
+		void OnTitleBarBodySizeChanged(object sender, SizeChangedEventArgs e)
+		{
+			if (PlatformView is { } window)
+				UpdateVirtualViewFrame(window);
 		}
 
 		void SetTitleBarSubscription(ITitleBar? titleBar, System.Windows.Window platformWindow)
@@ -124,6 +149,9 @@ namespace Microsoft.Maui.Handlers.WPF
 		{
 			SetTitleBarSubscription(null, platformView);
 			WindowTitleBarHost.Detach(platformView);
+			if (_titleBarBody != null)
+				_titleBarBody.SizeChanged -= OnTitleBarBodySizeChanged;
+			_titleBarBody = null;
 		}
 	}
 }

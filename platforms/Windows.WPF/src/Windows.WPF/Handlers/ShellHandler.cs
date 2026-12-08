@@ -1178,6 +1178,7 @@ namespace Microsoft.Maui.Handlers.WPF
 		protected override void DisconnectHandler(ShellContainerView platformView)
 		{
 			platformView.OnShellSectionSelected = null;
+			platformView.CancelTabIconLoads();
 			UntrackNavBarIsVisible();
 			DisconnectShellSelection();
 			platformView.UnregisterNativeElements();
