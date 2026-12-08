@@ -20,7 +20,12 @@ namespace Microsoft.Maui.Handlers.WPF
 			grid.ColumnDefinitions.Add(new WColumnDefinition { Width = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
 			grid.ColumnDefinitions.Add(new WColumnDefinition { Width = System.Windows.GridLength.Auto });
 
-			_textBox = new WTextBox { MinWidth = 100 };
+			_textBox = new WTextBox
+			{
+				MinWidth = 100,
+				MinHeight = EntryHandler.TextControlMinHeight,
+				VerticalContentAlignment = System.Windows.VerticalAlignment.Center,
+			};
 
 			// Watermark placeholder overlay
 			_placeholderBlock = new System.Windows.Controls.TextBlock

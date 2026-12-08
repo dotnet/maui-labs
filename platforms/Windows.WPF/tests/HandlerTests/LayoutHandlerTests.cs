@@ -194,8 +194,9 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 			var second = new Entry { Text = "Second", WidthRequest = 140 };
 			if (explicitHeight)
 			{
-				first.HeightRequest = 25;
-				second.HeightRequest = 35;
+				// Above the 32px text-control minimum, which (as on WinUI) wins over a smaller HeightRequest.
+				first.HeightRequest = 40;
+				second.HeightRequest = 50;
 			}
 			layout.Add(first);
 			layout.Add(second);
@@ -209,8 +210,8 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 				AssertNativeChild(second, panel);
 				if (explicitHeight)
 				{
-					Assert.Equal(25, first.Frame.Height);
-					Assert.Equal(35, second.Frame.Height);
+					Assert.Equal(40, first.Frame.Height);
+					Assert.Equal(50, second.Frame.Height);
 				}
 				if (layout is HorizontalStackLayout)
 				{

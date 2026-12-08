@@ -18,7 +18,7 @@ namespace Microsoft.Maui.Handlers.WPF
 				AcceptsReturn = true,
 				TextWrapping = System.Windows.TextWrapping.Wrap,
 				VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
-				MinHeight = 80
+				MinHeight = EntryHandler.TextControlMinHeight,
 			};
 		}
 
