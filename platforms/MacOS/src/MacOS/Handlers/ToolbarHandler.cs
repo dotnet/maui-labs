@@ -989,7 +989,12 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     {
         if (_toolbar != null)
         {
-            if (e.PropertyName == nameof(ToolbarItem.Order) && _currentPage != null)
+            // More is added or removed by a rebuild. The item's parent page may not be the page whose
+            // toolbar this is, so reconcile here rather than relying on its IsVisible refresh.
+            var moreVisibilityChanged = e.PropertyName == MacOSToolbarItem.IsVisibleProperty.PropertyName &&
+                _secondaryItems.Any(MacOSToolbarItem.GetIsVisible) !=
+                _toolbar.Items.Any(item => item.Identifier == SecondaryMenuId);
+            if ((e.PropertyName == nameof(ToolbarItem.Order) || moreVisibilityChanged) && _currentPage != null)
             {
                 RefreshToolbar(_currentPage.ToolbarItems);
                 return;

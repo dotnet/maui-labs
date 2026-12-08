@@ -238,6 +238,26 @@ public static class MenuBarManager
             .Where(item => item.Enabled && item.KeyEquivalent.Length > 0)
             .Select(item => (item.KeyEquivalent, item.KeyEquivalentModifierMask))
             .ToHashSet();
+
+        // A disabled MAUI item must not keep a shortcut that an enabled or standard command uses:
+        // AppKit resolves duplicates as the menu bar is assembled, and a disabled match swallows the key.
+        var reserved = new HashSet<(string, NSEventModifierMask)>(claimed);
+        using (var defaults = new NSMenu())
+        {
+            AddDefaultEditMenu(defaults);
+            AddDefaultWindowMenu(defaults, register: false);
+            var appSubmenu = mainMenu.ItemAt(0)?.Submenu;
+            foreach (var item in AllItems(defaults).Concat(appSubmenu is null ? [] : AllItems(appSubmenu)))
+                if (item.KeyEquivalent.Length > 0)
+                    reserved.Add((item.KeyEquivalent, item.KeyEquivalentModifierMask));
+        }
+        if (menus.Any(menu => IsNamed(menu.Title, "File", fileTitle)))
+            reserved.Add(("w", NSEventModifierMask.CommandKeyMask));
+        foreach (var item in menus.SelectMany(menu => AllItems(menu.Submenu)))
+            if (!item.Enabled && MauiMenuBuilder.IsMauiItem(item) &&
+                reserved.Contains((item.KeyEquivalent, item.KeyEquivalentModifierMask)))
+                item.KeyEquivalent = string.Empty;
+
         NSMenu AddStandardMenu(bool edit)
         {
             if (edit) AddDefaultEditMenu(mainMenu);

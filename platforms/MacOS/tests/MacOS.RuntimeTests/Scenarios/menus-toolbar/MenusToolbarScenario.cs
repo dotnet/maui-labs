@@ -11,7 +11,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("menus-toolbar", 11,
-        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 75));
+        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 76));
 }
 
 sealed class MenusToolbarScenario : MauiRuntimeScenario
@@ -236,6 +236,24 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
             item.KeyEquivalentModifierMask == NSEventModifierMask.CommandKeyMask).ToList();
         evidence.Assert(disabledCommandZ.Count == 1 && disabledCommandZ[0].Action?.Name == "undo:",
             "A disabled custom ⌘Z gives the shortcut back to the standard Undo.");
+        var pageUndo = new MenuFlyoutItem
+        {
+            Text = "Page undo", IsEnabled = false,
+            KeyboardAccelerators = { new KeyboardAccelerator { Key = "z", Modifiers = KeyboardAcceleratorModifiers.Cmd } },
+        };
+        _pageMenu.Add(pageUndo);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var earlierCommandZ = AllItems(main).Where(item => item.KeyEquivalent == "z" &&
+            item.KeyEquivalentModifierMask == NSEventModifierMask.CommandKeyMask).ToList();
+        evidence.WriteJson("disabled-earlier-cmdz.json", new { top = main.Items.Select(item => item.Title),
+            cmdz = earlierCommandZ.Select(item => new { item.Title, action = item.Action?.Name, item.Enabled }),
+            page = MenuNamed("Page").Items.Select(item => new { item.Title, item.KeyEquivalent, item.Enabled }) });
+        evidence.Assert(main.IndexOf(main.Items.Single(item => item.Title == "Page")) <
+            main.IndexOf(main.Items.Single(item => item.Title == "Edit")) &&
+            earlierCommandZ.Count == 1 && earlierCommandZ[0].Action?.Name == "undo:" &&
+            MenuNamed("Page").Items.Single(item => item.Title == "Page undo").KeyEquivalent.Length == 0,
+            "A disabled ⌘Z in a menu before Edit doesn't keep a shortcut that would swallow Undo.");
+        _pageMenu.Remove(pageUndo);
         var shellEdit = new MenuBarItem { Text = "Edit", IsEnabled = false };
         var shellEditClicks = 0;
         shellEdit.Add(new MenuFlyoutItem { Text = "Shell edit action", Command = new Command(() => shellEditClicks++) });
