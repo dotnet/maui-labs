@@ -54,12 +54,12 @@ foreach ($mode in @('normal', 'no-build')) {
     } finally {
         $archive.Dispose()
     }
-
+    & (Join-Path $PSScriptRoot 'test-devflow-maui-package-floors.ps1') -PackageDirectory $packages -PackageIds 'Microsoft.Maui.DevFlow.Agent.Core'
     Write-Host "PASS: $mode package contains the analyzer."
 }
 
 $consumerScenario = (New-Item -ItemType Directory -Path (Join-Path $work 'consumer')).FullName
-$packages = Join-Path $work 'normal'
+$packages = Join-Path $work 'no-build/packages'
 [xml] $config = Get-Content (Join-Path $repo 'NuGet.config') -Raw
 $source = $config.CreateElement('add')
 $source.SetAttribute('key', 'devflow-smoke')
@@ -79,6 +79,9 @@ Set-Content (Join-Path $consumer 'Consumer.csproj') @"
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.DevFlow.Agent.Core" Version="$version" />
+    <PackageReference Include="Microsoft.Maui.Controls" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Maui.Core" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Maui.Essentials" Version="11.0.0" />
     <MauiXaml Include="MainPage.xaml" />
   </ItemGroup>
 </Project>
@@ -91,6 +94,10 @@ Set-Content (Join-Path $consumer 'Consumer.csproj') @"
 '@
     Set-Content (Join-Path $consumer 'Program.cs') @'
 using System;
+using System.Linq;
+using System.Reflection;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.DevFlow.Agent.Core;
 using Microsoft.Maui.DevFlow.Agent.Core.SourceMapping;
 
 var map = XamlSourceMapRegistry.Instance.GetMap("PackagingProbe.MainPage");
@@ -98,7 +105,15 @@ if (map is null || !map.File.EndsWith("MainPage.xaml", StringComparison.Ordinal)
     || map.Count != 2 || !map.TryGet("0", out var label)
     || label.TypeName != "Label" || label.Text != "Packaging probe" || label.Line != 3)
     throw new InvalidOperationException("The packaged generator did not register the expected XAML source map.");
-Console.WriteLine("Packaged generator loaded and registered the Label source map.");
+
+var app = new Application();
+var page = new ContentPage { Content = new Label { AutomationId = "floor-label", Text = "MAUI floor" } };
+typeof(Application).GetMethod("AddWindow", BindingFlags.Instance | BindingFlags.NonPublic)!
+    .Invoke(app, new object[] { new Window(page) });
+var elements = VisualTreeWalker.FlattenElementInfos(new VisualTreeWalker().WalkTree(app));
+if (!elements.Any(element => element.AutomationId == "floor-label" && element.Text == "MAUI floor"))
+    throw new InvalidOperationException("The packaged agent could not walk the MAUI 11.0.0 visual tree.");
+Console.WriteLine("Packaged generator and MAUI 11.0.0 visual tree passed.");
 '@
 $project = Join-Path $consumer 'Consumer.csproj'
 Invoke-DotNet @('restore', $project, '--packages', (Join-Path $consumerScenario 'nuget'), '--nologo', '-v', 'minimal')
@@ -108,4 +123,4 @@ if ($generated.Count -ne 1) {
     throw "The clean consumer did not emit exactly one DevFlow XAML source-map file."
 }
 Invoke-DotNet @((Join-Path $consumer 'bin/Debug/net11.0/Consumer.dll'))
-Write-Host 'PASS: clean .NET 11 consumer loaded the generator and registered the Label source map.'
+Write-Host 'PASS: clean MAUI 11.0.0 consumer loaded the no-build package and walked its visual tree.'

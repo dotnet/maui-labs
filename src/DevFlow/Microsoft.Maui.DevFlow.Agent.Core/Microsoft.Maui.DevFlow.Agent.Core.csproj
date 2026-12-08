@@ -13,6 +13,7 @@
   <ItemGroup>
     <PackageReference Include="Fizzler" />
     <PackageReference Include="Microsoft.Maui.Controls" VersionOverride="$(DevFlowMauiMinVersion)" />
+    <PackageReference Include="Microsoft.Maui.Core" VersionOverride="$(DevFlowMauiMinVersion)" />
     <PackageReference Include="Microsoft.Maui.Essentials" VersionOverride="$(DevFlowMauiMinVersion)" />
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="System.Text.Json" />
@@ -63,4 +64,5 @@
     <None Include="buildTransitive\Microsoft.Maui.DevFlow.Agent.Core.targets" Pack="true" PackagePath="buildTransitive\" />
   </ItemGroup>
 
+  <Import Project="..\DevFlowMauiPack.targets" />
 </Project>
