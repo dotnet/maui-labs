@@ -296,9 +296,12 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         var isHorizontal = GetOrientation(VirtualView.ItemsLayout) == ItemsLayoutOrientation.Horizontal;
         var view = (IView)VirtualView;
         var explicitSize = isHorizontal ? view.Width : view.Height;
-        _measureContent = double.IsPositiveInfinity(isHorizontal ? widthConstraint : heightConstraint)
+        var measureContent = double.IsPositiveInfinity(isHorizontal ? widthConstraint : heightConstraint)
             && !(double.IsFinite(explicitSize) && explicitSize >= 0);
-        if (!_measureContent || _flatItems.Count == 0 || _itemsContainer == null)
+        // Sticky: a finite probe must not stop arrange-time row resizes from
+        // re-invalidating a parent that sizes us to content.
+        _measureContent |= measureContent;
+        if (!measureContent || _flatItems.Count == 0 || _itemsContainer == null)
             return size;
 
         // NSScrollView has no intrinsic content size. In a parent ScrollView,
@@ -312,7 +315,18 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             : ResolveCrossAxis(widthConstraint, view.Width, view.MaximumWidth, view.Margin.HorizontalThickness,
                 view.HorizontalLayoutAlignment, size.Width);
         if (!(cross > 0))
-            return size;
+        {
+            // A Fill list probed with an unbounded cross axis (e.g. a two-axis
+            // ScrollView) will still be arranged at a finite size; keep a
+            // provisional extent so it is arranged and its rows get measured.
+            var crossConstraint = isHorizontal ? heightConstraint : widthConstraint;
+            var alignment = isHorizontal ? view.VerticalLayoutAlignment : view.HorizontalLayoutAlignment;
+            var crossExplicit = isHorizontal ? view.Height : view.Width;
+            if (double.IsFinite(crossConstraint) || alignment != Microsoft.Maui.Primitives.LayoutAlignment.Fill ||
+                (double.IsFinite(crossExplicit) && crossExplicit >= 0))
+                return size;
+            cross = 0;
+        }
         var extent = (double)ComputeContentExtent(cross, isHorizontal);
         var minimum = isHorizontal ? view.MinimumWidth : view.MinimumHeight;
         var maximum = isHorizontal ? view.MaximumWidth : view.MaximumHeight;
@@ -334,20 +348,17 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         return Math.Max(0, Math.Min(constraint + margin, maximum) - margin);
     }
 
-    // Read-only prediction of the scroll-axis extent at the given cross size.
-    // Cached row sizes are reused only if they were measured at that size.
+    // Read-only prediction of the scroll-axis extent. Row sizes measured at the
+    // last arranged width serve as estimates for any probe width: arrange
+    // re-measures rows at the real width and re-invalidates if they change, so
+    // measure probes neither evict the cache nor settle on generic estimates.
     nfloat ComputeContentExtent(double cross, bool isHorizontal)
     {
-        var cacheValid = _lastMeasurementConstraint < 0 ||
-            (_lastMeasurementWasHorizontal == isHorizontal &&
-             Math.Abs((nfloat)cross - _lastMeasurementConstraint) <= 1);
-        var saved = new (nfloat Position, nfloat Size, int Cross, bool HasMeasurement)[_flatItems.Count];
+        var saved = new (nfloat Position, nfloat Size, int Cross)[_flatItems.Count];
         for (var i = 0; i < saved.Length; i++)
         {
             var info = _flatItems[i];
-            saved[i] = (info.Position, info.Size, info.CrossPosition, info.HasMeasurement);
-            if (!cacheValid)
-                info.HasMeasurement = false;
+            saved[i] = (info.Position, info.Size, info.CrossPosition);
         }
 
         var positionsCalculated = _positionsCalculated;
@@ -362,7 +373,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             for (var i = 0; i < saved.Length; i++)
             {
                 var info = _flatItems[i];
-                (info.Position, info.Size, info.CrossPosition, info.HasMeasurement) = saved[i];
+                (info.Position, info.Size, info.CrossPosition) = saved[i];
             }
             _positionsCalculated = positionsCalculated;
         }

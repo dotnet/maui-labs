@@ -286,9 +286,10 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
         var narrowBounds = native.Bounds;
 
         // Fill + MaximumWidthRequest + Margin: ComputeFrame caps the slot before
-        // subtracting the margin, so the arranged width is 320 - 2 * 10.
+        // subtracting the margin, so the arranged width is 380 - 2 * 10.
+        var measuresBeforeCap = ObservedCollectionViewHandler.Measures;
         _collection.WidthRequest = -1;
-        _collection.MaximumWidthRequest = 320;
+        _collection.MaximumWidthRequest = 380;
         _collection.Margin = new Thickness(10, 0);
         var cappedSettled = await WaitForLayoutQuiescenceAsync();
         var cappedImage = await CaptureAsync(context, nativeWindow, "narrow-capped.png");
@@ -297,6 +298,7 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
         var cappedGlyphs = cappedLabels.Select(label => CountPixels(cappedImage, nativeWindow, Native(label), cyan: false)).ToArray();
         context.WriteJson("narrow.json", new
         {
+            measuresBeforeCap,
             narrowSettled,
             cappedSettled,
             ObservedCollectionViewHandler.Measures,
@@ -311,8 +313,9 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
             "A list narrower than its measure constraint settles without perpetual measure/arrange invalidation.");
         context.Assert(Math.Abs(narrowBounds.Width - 300) < 1 && Math.Abs(narrowBounds.Height - 4 * _rowHeight) < 1,
             "An explicit-width content-sized list reports its measured row extent.");
-        context.Assert(Math.Abs(native.Bounds.Width - 300) < 1 && Math.Abs(native.Bounds.Height - 4 * _rowHeight) < 1,
-            "A maximum-width, margined content-sized list reports its measured row extent.");
+        context.Assert(ObservedCollectionViewHandler.Measures > measuresBeforeCap &&
+            Math.Abs(native.Bounds.Width - 360) < 1 && Math.Abs(native.Bounds.Height - 4 * _rowHeight) < 1,
+            "A maximum-width, margined content-sized list is re-measured and reports its measured row extent.");
         context.Assert(narrowGlyphs.Length == 8 && narrowGlyphs.All(count => count > 5) &&
             cappedGlyphs.Length == 8 && cappedGlyphs.All(count => count > 5),
             "Every width-constrained row label has visible compositor glyphs.");
