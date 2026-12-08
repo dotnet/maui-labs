@@ -47,7 +47,9 @@ internal static class MacOSShapePaths
     /// (src/Controls/src/Core/Shapes/Shape.cs, MIT license). MAUI only compiles that body into its platform
     /// builds (<c>#if PLATFORM</c>), and the AppKit backend runs on MAUI's platform-neutral build, so without this
     /// a Path keeps its own coordinates, an Ellipse ignores the rectangle's origin, and no shape is inset by half
-    /// its stroke. Applying it to a path that already fits its bounds changes nothing.
+    /// its stroke. Applying it to a path that already fits its bounds changes nothing. <c>Stretch.None</c> follows
+    /// MAUI 11 on both lanes: MAUI 10 translates by the view's origin rather than by the overflow, which leaves a
+    /// path outside the view.
     /// </remarks>
     public static Matrix3x2? GetAspectTransform(IShape shape, PathF path, Rect viewBounds, bool includeStroke = false)
     {

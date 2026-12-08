@@ -93,7 +93,6 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
     readonly ShapeViewDrawable _shapeDrawable;
     PointCollection? _subscribedPoints;
     ShapeNSView? _drawingSubview;
-    IDrawable? _customDrawable;
 
     public ShapeViewHandler() : base(Mapper)
     {
@@ -111,10 +110,11 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
 
         // The shape is drawn here rather than in CreatePlatformView, so a subclass that creates its own graphics
         // view still draws it, and one that creates any other view gets a drawing view inside it. A drawable the
-        // subclass already set keeps drawing, over the shape.
+        // subclass set before connecting keeps drawing, over the shape (iOS replaces it).
         if (platformView is MacOSGraphicsView graphicsView)
         {
-            _customDrawable = graphicsView.Drawable is ShapeViewDrawable ? null : graphicsView.Drawable;
+            var current = graphicsView.Drawable;
+            _shapeDrawable.Custom = current is ShapeViewDrawable previous ? previous.Custom : current;
             graphicsView.Drawable = _shapeDrawable;
         }
         else
@@ -135,9 +135,10 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
     protected override void DisconnectHandler(NSView platformView)
     {
         SubscribeToPoints(null);
-        if (platformView is MacOSGraphicsView { Drawable: ShapeViewDrawable } graphicsView)
-            graphicsView.Drawable = _customDrawable;
-        _customDrawable = null;
+        // Only this handler's own drawable: another handler may have connected the view since.
+        if (platformView is MacOSGraphicsView graphicsView && ReferenceEquals(graphicsView.Drawable, _shapeDrawable))
+            graphicsView.Drawable = _shapeDrawable.Custom;
+        _shapeDrawable.Custom = null;
         if (_drawingSubview is { } drawingSubview)
         {
             drawingSubview.RemoveFromSuperview();
@@ -160,7 +161,7 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
     {
         if (_drawingSubview is { } drawingSubview)
             drawingSubview.Invalidate();
-        else if ((this as IViewHandler).PlatformView is MacOSGraphicsView { Drawable: ShapeViewDrawable } view)
+        else if ((this as IViewHandler).PlatformView is MacOSGraphicsView view && ReferenceEquals(view.Drawable, _shapeDrawable))
             view.Invalidate();
     }
 
@@ -229,6 +230,9 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
     /// </summary>
     sealed class ShapeViewDrawable(ShapeViewHandler handler) : IDrawable
     {
+        /// <summary>The drawable a custom platform view already had, drawn over the shape.</summary>
+        public IDrawable? Custom { get; set; }
+
         public void Draw(ICanvas canvas, RectF dirtyRect)
         {
             if ((handler as IViewHandler).VirtualView is not IShapeView shapeView)
@@ -248,7 +252,7 @@ public partial class ShapeViewHandler : MacOSViewHandler<IShapeView, NSView>
             drawable.UpdateRenderTransform(GetTransform(shapeView, dirtyRect));
             drawable.Draw(canvas, dirtyRect);
 
-            var custom = handler._customDrawable;
+            var custom = Custom;
             if (custom is not null)
             {
                 canvas.SaveState();

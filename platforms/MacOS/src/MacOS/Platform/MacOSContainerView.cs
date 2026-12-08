@@ -228,10 +228,13 @@ public class MacOSContainerView : NSView
         MacOSViewShadow.EnsureAttached(this);
     }
 
-    bool IsMeasuredBySuperView() => Superview is
+    bool IsMeasuredBySuperView() => IsMeasuringParent(Superview);
+
+    /// <summary>Whether <paramref name="parent"/> measures its subviews through .NET MAUI before arranging them.</summary>
+    internal static bool IsMeasuringParent(NSView? parent) => parent is
         MacOSContainerView { CrossPlatformMeasure: not null } or
         BorderNSView { CrossPlatformMeasure: not null } or
-        MacOSBorderContentView { IsMeasured: true } or
+        MacOSBorderContentView { Superview: BorderNSView { CrossPlatformMeasure: not null } } or
         FlippedDocumentView;
 
     public override CGSize IntrinsicContentSize => new CGSize(NSView.NoIntrinsicMetric, NSView.NoIntrinsicMetric);

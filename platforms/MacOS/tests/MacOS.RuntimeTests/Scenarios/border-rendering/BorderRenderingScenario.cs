@@ -22,7 +22,7 @@ static class Registration
     [ModuleInitializer]
     public static void Register() =>
         ScenarioRegistry.Register(new("border-rendering", 19, context => new BorderRenderingScenario().CreateDelegate(context),
-            ExpectedAssertions: 57));
+            ExpectedAssertions: 60));
 }
 
 /// <summary>
@@ -332,19 +332,38 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         context.Assert(_measuredTaps == 1, $"A click on the content taps the Border ({_measuredTaps}).", "border-rendering.tap-content");
         context.Pass("border-tap");
 
-        // A custom shape that throws while AppKit resizes the border (-setFrameSize:, -layout) is logged; the exception
-        // must not cross into AppKit and terminate the app.
-        _throwingShape.Throw = true;
-        _throwingBorder.WidthRequest = SampleWidth - 40;
-        var thrown = await CaptureAsync(context, nativeWindow, "throwing-shape.png");
+        // A custom shape that throws while AppKit resizes the border (-setFrameSize:, -layout) is logged: the exception
+        // doesn't escape the AppKit override, the border draws nothing rather than layers sized for its old bounds, and
+        // the next layout at the same size draws it again once the shape works.
         var throwingView = Native(_throwingBorder);
-        context.Assert(Math.Abs(throwingView.Frame.Width - (SampleWidth - 40)) < 0.01,
-            $"A border whose shape throws is still resized ({throwingView.Frame}).", "border-rendering.throwing-shape");
-        var past = SampleInParent(thrown, nativeWindow, throwingView, SampleWidth - 20, SampleHeight / 2);
-        context.Assert(IsWhite(past), $"A border whose shape throws doesn't paint at its previous size ({past}).", "border-rendering.throwing-shape-stale");
+        context.Assert(HasBorderLayers(throwingView), "The throwing shape's border draws before it throws.", "border-rendering.throwing-shape-before");
+        _throwingShape.Throw = true;
+        Exception? escaped = null;
+        try
+        {
+            throwingView.SetFrameSize(new CGSize(SampleWidth - 40, SampleHeight));
+        }
+        catch (Exception ex)
+        {
+            escaped = ex;
+        }
+        context.Assert(escaped is null, $"A shape that throws during -setFrameSize: is logged, not thrown ({escaped?.Message}).", "border-rendering.throwing-shape");
+        context.Assert(!HasBorderLayers(throwingView), "A border whose shape throws drops its layers.", "border-rendering.throwing-shape-cleared");
         _throwingShape.Throw = false;
+        throwingView.NeedsLayout = true;
+        throwingView.LayoutSubtreeIfNeeded();
+        context.Assert(HasBorderLayers(throwingView), "The border draws again on its next layout once its shape works.", "border-rendering.throwing-shape-recovered");
+        var recovered = await CaptureAsync(context, nativeWindow, "throwing-shape.png");
+        var recoveredStroke = SampleInParent(recovered, nativeWindow, throwingView, throwingView.Frame.Width - 2, throwingView.Frame.Height / 2);
+        context.Assert(IsGreen(recoveredStroke), $"The recovered border draws its stroke at its edge ({recoveredStroke}).", "border-rendering.throwing-shape-stroke");
         context.Pass("throwing-shape");
     }
+
+    // The border's background and stroke layers, and the clip on its content host.
+    static bool HasBorderLayers(NSView border) =>
+        border.Layer?.Sublayers?.Any(layer => layer.Name is "MauiBorderBackground") == true &&
+        border.Layer.Sublayers.Any(layer => layer.Name is "MauiBorderStroke") &&
+        border.Subviews.FirstOrDefault()?.Layer?.Mask is not null;
 
     int _measuredTaps;
 
@@ -462,7 +481,9 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
             StrokeThickness = 2,
             Padding = 4,
             HorizontalOptions = LayoutOptions.Start,
-            Content = _probe,
+            // The probe sits in a ContentView, whose own native layout must also see the border's host as a measuring
+            // parent and keep the measure it was given.
+            Content = new ContentView { Content = _probe },
         };
         var tap = new TapGestureRecognizer();
         tap.Tapped += (_, _) => _measuredTaps++;

@@ -1,7 +1,7 @@
 {
   "name": "border-rendering",
   "expectedCases": 19,
-  "expectedAssertions": 57,
+  "expectedAssertions": 60,
   "evidence": [
     "borders.png",
     "measure.json",

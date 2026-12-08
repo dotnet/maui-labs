@@ -74,7 +74,7 @@ public class BorderNSView : NSView
             Console.Error.WriteLine($"[BorderNSView.Layout] {ex}");
         }
 
-        UpdateAppearance(force: false);
+        UpdateAppearanceFromAppKit(force: false);
     }
 
     // A bounds change with an unchanged frame (a scaled view's logical size) doesn't always lay the view out again.
@@ -108,20 +108,19 @@ public class BorderNSView : NSView
 
         _contentHost.Frame = bounds;
         NeedsLayout = true;
-        UpdateAppearance(force: false);
+        UpdateAppearanceFromAppKit(force: false);
     }
 
     public override void ViewDidChangeEffectiveAppearance()
     {
         base.ViewDidChangeEffectiveAppearance();
-        UpdateAppearance(force: true);
+        UpdateAppearanceFromAppKit(force: true);
     }
 
     /// <summary>Redraws the background, stroke and content clip when they changed or the view was resized.</summary>
     /// <remarks>
-    /// Runs from AppKit callbacks (-setFrameSize:, -layout, appearance changes), so a failure, e.g. in a custom
-    /// shape's PathForBounds, is logged rather than thrown across the Objective-C boundary, and the border draws
-    /// nothing rather than layers sized for its previous bounds.
+    /// When the update fails (e.g. a custom shape's PathForBounds throws), the border draws nothing rather than layers
+    /// sized for its previous bounds, the next layout pass tries again, and the exception propagates to the caller.
     /// </remarks>
     internal void UpdateAppearance(bool force)
     {
@@ -129,24 +128,36 @@ public class BorderNSView : NSView
         if (!force && _appearanceValid && bounds == _appearanceBounds)
             return;
 
-        _appearanceValid = bounds.Width > 0 && bounds.Height > 0;
+        _appearanceValid = false;
         _appearanceBounds = bounds;
         try
         {
             BorderLayers.Update(this, _contentHost, AppearanceProvider?.Invoke());
         }
+        catch
+        {
+            BorderLayers.Clear(_contentHost);
+            throw;
+        }
+
+        _appearanceValid = bounds.Width > 0 && bounds.Height > 0;
+    }
+
+    // AppKit callbacks (-layout, -setFrameSize:, -setBoundsSize:, -setBounds:, appearance changes) log a failure rather
+    // than let the exception cross the Objective-C boundary and terminate the app.
+    void UpdateAppearanceFromAppKit(bool force)
+    {
+        try
+        {
+            UpdateAppearance(force);
+        }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"[BorderNSView.UpdateAppearance] {ex}");
-            BorderLayers.Clear(_contentHost);
         }
     }
 
-    bool IsMeasuredBySuperView() => Superview is
-        MacOSContainerView { CrossPlatformMeasure: not null } or
-        BorderNSView { CrossPlatformMeasure: not null } or
-        MacOSBorderContentView { IsMeasured: true } or
-        FlippedDocumentView;
+    bool IsMeasuredBySuperView() => MacOSContainerView.IsMeasuringParent(Superview);
 }
 
 /// <summary>
@@ -161,9 +172,6 @@ internal sealed class MacOSBorderContentView : NSView
     }
 
     public override bool IsFlipped => true;
-
-    /// <summary>Whether a .NET MAUI border measures this host's content, like a .NET MAUI parent.</summary>
-    public bool IsMeasured => Superview is BorderNSView { CrossPlatformMeasure: not null };
 
     public override NSView? HitTest(CGPoint point)
     {
