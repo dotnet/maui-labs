@@ -10,6 +10,10 @@ internal static class MacOSViewMappings
     {
         var mapper = ViewHandler.ViewMapper;
         // Compose under existing app mappings, including customizations installed before hosting.
+        // Prepending keeps the previous entry, so MAUI's own ViewHandler mapper still runs afterwards. The backend
+        // uses MAUI's platform-neutral net10.0/net11.0 builds, where those mappers update nothing natively. MapClip
+        // and MapShadow also re-evaluate HasContainer, whose setup is a no-op there and whose change only re-runs the
+        // Visibility mapping. MAUI's ZIndex mapper is a command, not a key in this property mapper, so it is untouched.
         mapper.PrependToMapping(nameof(IView.Shadow), AppKitMappings.MapShadow);
         mapper.PrependToMapping(nameof(IView.Opacity), AppKitMappings.MapOpacity);
         mapper.PrependToMapping(nameof(IView.Visibility), AppKitMappings.MapVisibility);

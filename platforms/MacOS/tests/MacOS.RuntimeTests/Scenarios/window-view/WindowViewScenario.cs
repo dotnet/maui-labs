@@ -17,8 +17,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("window-view", 11, context => new WindowViewScenario().CreateDelegate(context),
-            ExpectedAssertions: 38));
+        ScenarioRegistry.Register(new("window-view", 12, context => new WindowViewScenario().CreateDelegate(context),
+            ExpectedAssertions: 40));
 }
 
 sealed class WindowViewScenario : MauiRuntimeScenario
@@ -122,6 +122,7 @@ sealed class WindowViewScenario : MauiRuntimeScenario
 
         var opacityCalls = 0;
         var visibilityCalls = 0;
+        // Each scenario runs in its own process, so these global mapper customizations are not undone.
         ViewHandler.ViewMapper.AppendToMapping(nameof(IView.Opacity), (_, view) =>
         {
             if (view is Probe)
@@ -214,6 +215,36 @@ sealed class WindowViewScenario : MauiRuntimeScenario
         await VerifyNativeFramesAsync(context, window);
         await VerifyCompositingAsync(context, window, nativeWindow);
         await VerifyShadowAttachmentAsync(context, window, nativeWindow);
+        await VerifyUnclippedShadowDirectionAsync(context, window, nativeWindow);
+    }
+
+    // NSShadow documents a positive height as "up"; check that AppKit's own shadow still falls down and right on
+    // both a flipped container and an unflipped view, as MAUI's offset means.
+    static async Task VerifyUnclippedShadowDirectionAsync(RuntimeTestContext context, Window window, NSWindow nativeWindow)
+    {
+        Shadow Cast() => new() { Brush = new SolidColorBrush(Colors.Black), Opacity = 1, Radius = 0, Offset = new Point(10, 14) };
+        var flipped = new ContentView { BackgroundColor = Colors.Lime, Shadow = Cast() };
+        var unflipped = new Probe { BackgroundColor = Colors.Lime, Shadow = Cast() };
+        var host = new AbsoluteLayout { BackgroundColor = Colors.White };
+        AbsoluteLayout.SetLayoutBounds(flipped, new Rect(60, 80, 100, 60));
+        AbsoluteLayout.SetLayoutBounds(unflipped, new Rect(240, 80, 100, 60));
+        host.Children.Add(flipped);
+        host.Children.Add(unflipped);
+        SetScene(window, host);
+        var bitmap = await CaptureCompositedAsync(context, nativeWindow, "shadow-direction.png");
+
+        bool FallsDownAndRight(View view) =>
+            Native(view).Shadow is not null &&
+            IsDark(Pixel(bitmap, nativeWindow, Native(view), 50, 67)) &&
+            IsDark(Pixel(bitmap, nativeWindow, Native(view), 105, 30)) &&
+            IsWhite(Pixel(bitmap, nativeWindow, Native(view), 50, -7)) &&
+            IsWhite(Pixel(bitmap, nativeWindow, Native(view), -5, 30));
+
+        context.Assert(Native(flipped).IsFlipped && FallsDownAndRight(flipped),
+            "A flipped view's unclipped shadow did not fall below and right of it.", "window-view.shadow-direction-flipped");
+        context.Assert(!Native(unflipped).IsFlipped && FallsDownAndRight(unflipped),
+            "An unflipped view's unclipped shadow did not fall below and right of it.", "window-view.shadow-direction-unflipped");
+        context.Pass("unclipped-shadow-direction");
     }
 
     static async Task VerifyNarrowSlotAsync(RuntimeTestContext context, Window window)

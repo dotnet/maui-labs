@@ -406,8 +406,9 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         var frame = platformWindow.Frame;
         var x = double.IsFinite(window.X) ? (nfloat)window.X : frame.X;
         var y = double.IsFinite(window.Y) ? PrimaryScreenTop(platformWindow) - (nfloat)window.Y - frame.Height : frame.Y;
-        if (frame.Location != new CGPoint(x, y))
-            platformWindow.SetFrameOrigin(new CGPoint(x, y));
+        var origin = new CGPoint(x, y);
+        if (frame.Location != origin)
+            platformWindow.SetFrameOrigin(origin);
     }
 
     void ObservePageChanges(IView content)

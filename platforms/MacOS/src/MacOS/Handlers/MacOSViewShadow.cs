@@ -286,6 +286,11 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
                 state.UpdateGeometry();
         }
 
+        // Registrations are removed only on an explicit Dispose: AppKit objects are main-thread-only and the source
+        // may already be finalized. MacOSViewShadow disposes the layer observer when the view leaves its superview,
+        // and both observers when the shadow is cleared, the handler disconnects, or the view stops clipping and
+        // returns to AppKit's own shadow. Otherwise its ConditionalWeakTable entry keeps them alive for as long as
+        // the view's managed wrapper, which a connected handler holds.
         protected override void Dispose(bool disposing)
         {
             if (disposing && _observing)
