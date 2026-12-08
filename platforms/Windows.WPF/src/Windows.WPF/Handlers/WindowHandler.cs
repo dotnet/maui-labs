@@ -122,7 +122,18 @@ namespace Microsoft.Maui.Handlers.WPF
 			double x = double.IsNaN(platformView.Left) ? 0 : platformView.Left;
 			double y = double.IsNaN(platformView.Top) ? 0 : platformView.Top;
 			window.FrameChanged(new Microsoft.Maui.Graphics.Rect(x, y, w, h));
+			ArrangeWindowContent(platformView, window, w, h);
+		}
 
+		// w/h are the window size; they are only used when there is no laid-out title-bar host.
+		internal void ArrangeWindowContent(double w, double h)
+		{
+			if (((IElementHandler)this).VirtualView is IWindow window && ((IElementHandler)this).PlatformView is PlatformView platformView)
+				ArrangeWindowContent(platformView, window, w, h);
+		}
+
+		static void ArrangeWindowContent(PlatformView platformView, IWindow window, double w, double h)
+		{
 			// Under a Window.TitleBar the content only gets the body below the title row (which
 			// can legitimately be zero high when the title row takes the whole window).
 			if (platformView.Content is WindowTitleBarHost { ActualWidth: > 0, ActualHeight: > 0 } host)
