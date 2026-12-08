@@ -128,7 +128,7 @@ public class AppleIntelligenceChatClientValidationTests
 			Assert.Contains("null", types);
 		}
 		Assert.True(properties.GetProperty("detail").TryGetProperty("title", out _));
-		var required = schema.Value.GetProperty("required").EnumerateArray().Select(value => value.GetString()).ToArray();
+		var required = schema.Value.GetProperty("required").EnumerateArray().Select(value => value.GetString()!).ToArray();
 		Assert.Equal(["quantity", "count", "name", "detail"], required);
 	}
 
@@ -163,6 +163,9 @@ public class AppleIntelligenceChatClientValidationTests
 	[Trait(TestTraits.RequiresModel, TestTraits.True)]
 	public async Task GetResponseAsync_WithNullableSchema_ReturnsParsableResponse()
 	{
+		if (!OperatingSystem.IsIOSVersionAtLeast(26, 4) && !OperatingSystem.IsMacCatalystVersionAtLeast(26, 4))
+			return;
+
 		var client = new AppleIntelligenceChatClient();
 		var options = new ChatOptions
 		{

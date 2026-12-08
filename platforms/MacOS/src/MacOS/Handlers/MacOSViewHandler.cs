@@ -17,7 +17,7 @@ internal interface IMacOSViewTransformHandler
 
 /// <summary>
 /// Base view handler for macOS that provides PlatformArrange and GetDesiredSize implementations.
-/// The net10.0 (platform-agnostic) ViewHandler has no-op PlatformArrange and returns Size.Zero from
+/// The platform-agnostic ViewHandler has no-op PlatformArrange and returns Size.Zero from
 /// GetDesiredSize, which means NSView frames are never set and all views measure as zero.
 /// This base class bridges MAUI's layout system to AppKit by setting NSView Frame in
 /// PlatformArrange and using IntrinsicContentSize/FittingSize/SizeThatFits in GetDesiredSize.
@@ -97,6 +97,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         _lastTransformedFrame = null;
         base.ConnectHandler(platformView);
         MacOSViewGeometry.Register(platformView, this);
+#if !NET11_0_OR_GREATER
         SetupGestures(platformView);
 
         if (VirtualView is Microsoft.Maui.Controls.View mauiView)
@@ -104,19 +105,23 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
             ((System.Collections.Specialized.INotifyCollectionChanged)mauiView.GestureRecognizers)
                 .CollectionChanged += OnGestureRecognizersChanged;
         }
+#endif
     }
 
     protected override void DisconnectHandler(TPlatformView platformView)
     {
         MacOSViewGeometry.Unregister(platformView, this);
+#if !NET11_0_OR_GREATER
         if (VirtualView is Microsoft.Maui.Controls.View mauiView)
         {
             ((System.Collections.Specialized.INotifyCollectionChanged)mauiView.GestureRecognizers)
                 .CollectionChanged -= OnGestureRecognizersChanged;
         }
+#endif
         base.DisconnectHandler(platformView);
     }
 
+#if !NET11_0_OR_GREATER
     void OnGestureRecognizersChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
         if (PlatformView != null)
@@ -125,9 +130,10 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
     void SetupGestures(NSView platformView)
     {
-        if (VirtualView is IView view)
+        if (VirtualView is Microsoft.Maui.Controls.View view)
             GestureManager.SetupGestures(platformView, view);
     }
+#endif
 
     public static new void MapShadow(IViewHandler handler, IView view)
     {
@@ -569,11 +575,27 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         {
             // AppKit must know the scale to make newly visible descendants drawable.
             var autoresizes = platformView.AutoresizesSubviews;
+            var oldSize = platformView.Bounds.Size;
             platformView.AutoresizesSubviews = false;
             try
             {
                 if (platformView.Layer is { } layer)
                     layer.Transform = CATransform3D.Identity;
+
+                // Autoresizing stays suspended for the scaled frame so a transform never resizes
+                // native children, but a change in the logical size still has to reach them -
+                // WKWebView, for one, sizes its content view this way and otherwise renders into a
+                // zero-sized view. AppKit autoresizes against the frame, so replay the logical
+                // change unscaled first, then apply the scaled geometry.
+                if (autoresizes && oldSize != bounds.Size)
+                {
+                    platformView.Frame = new CGRect(platformView.Frame.Location, oldSize);
+                    platformView.Bounds = new CGRect(platformView.Bounds.Location, oldSize);
+                    platformView.AutoresizesSubviews = true;
+                    platformView.SetFrameSize(bounds.Size);
+                    platformView.AutoresizesSubviews = false;
+                }
+
                 platformView.Frame = transformed;
                 platformView.Bounds = bounds;
             }

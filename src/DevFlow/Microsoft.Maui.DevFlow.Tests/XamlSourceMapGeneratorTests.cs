@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using Microsoft.Maui.DevFlow.Agent.Core.SourceMapping;
@@ -29,6 +30,76 @@ public class XamlSourceMapGeneratorTests
         "    </VerticalStackLayout>\n" +
         "</ContentPage>\n";
 
+    private const string GloballyDeclaredNamespacesXaml =
+        "<ContentPage x:Class=\"TestApp.MainPage\">\n" +
+        "    <VerticalStackLayout>\n" +
+        "        <Label Text=\"Hello\" />\n" +
+        "        <Button Text=\"Click\" />\n" +
+        "    </VerticalStackLayout>\n" +
+        "</ContentPage>\n";
+
+    private const string ProjectNamespacePrefixSource =
+        "[assembly: Microsoft.Maui.Controls.XmlnsPrefixAttribute("
+        + "\"http://schemas.test/widgets\", \"widgets\")]\n"
+        + "[assembly: Microsoft.Maui.Controls.XmlnsDefinitionAttribute("
+        + "\"http://schemas.test/widgets\", \"TestControls\")]\n"
+        + "[assembly: Microsoft.Maui.Controls.XmlnsPrefixAttribute("
+        + "\"http://schemas.test/helpers\", \"helpers\")]\n"
+        + "[assembly: Microsoft.Maui.Controls.XmlnsDefinitionAttribute("
+        + "\"http://schemas.test/helpers\", \"TestHelpers\")]\n"
+        + "namespace TestControls { public class CustomView { } public class SharedView { } }\n"
+        + "namespace TestHelpers { public class SharedView { } }\n";
+
+    private const string XamlWithProjectPrefix =
+        "<ContentPage x:Class=\"TestApp.MainPage\">\n" +
+        "    <widgets:CustomView>\n" +
+        "        <Label Text=\"Hello\" />\n" +
+        "    </widgets:CustomView>\n" +
+        "</ContentPage>\n";
+
+    private const string XamlWithCollidingTypeNames =
+        "<ContentPage x:Class=\"TestApp.MainPage\">\n" +
+        "    <widgets:SharedView />\n" +
+        "    <helpers:SharedView />\n" +
+        "</ContentPage>\n";
+
+    private const string XamlWithLocalTypeAndGlobalNamespace =
+        "<ContentPage x:Class=\"TestApp.MainPage\" xmlns:local=\"clr-namespace:TestControls\">\n" +
+        "    <local:Button />\n" +
+        "</ContentPage>\n";
+
+    private const string GlobalNamespaceAggregationSource =
+        "[assembly: Microsoft.Maui.Controls.XmlnsDefinitionAttribute("
+        + "\"http://schemas.microsoft.com/dotnet/maui/global\", "
+        + "\"http://schemas.microsoft.com/dotnet/2021/maui\")]\n"
+        + "namespace TestControls { public class Button { } }\n";
+
+    private const string PrefixCollisionXaml =
+        "<ContentPage x:Class=\"TestApp.MainPage\">\n" +
+        "    <widgets:SharedView />\n" +
+        "</ContentPage>\n";
+
+    private const string AppPrefixCollisionSource =
+        "[assembly: Microsoft.Maui.Controls.XmlnsPrefixAttribute("
+        + "\"http://schemas.test/app\", \"widgets\")]\n"
+        + "[assembly: Microsoft.Maui.Controls.XmlnsDefinitionAttribute("
+        + "\"http://schemas.test/app\", \"AppControls\")]\n"
+        + "namespace AppControls { public class SharedView { } }\n";
+
+    private const string DirectPrefixCollisionSource =
+        "[assembly: Microsoft.Maui.Controls.XmlnsPrefixAttribute("
+        + "\"http://schemas.test/direct\", \"widgets\")]\n"
+        + "[assembly: Microsoft.Maui.Controls.XmlnsDefinitionAttribute("
+        + "\"http://schemas.test/direct\", \"DirectControls\")]\n"
+        + "namespace DirectControls { public class SharedView : TransitiveControls.BaseView { } }\n";
+
+    private const string TransitivePrefixCollisionSource =
+        "[assembly: Microsoft.Maui.Controls.XmlnsPrefixAttribute("
+        + "\"http://schemas.test/transitive\", \"widgets\")]\n"
+        + "[assembly: Microsoft.Maui.Controls.XmlnsDefinitionAttribute("
+        + "\"http://schemas.test/transitive\", \"TransitiveControls\")]\n"
+        + "namespace TransitiveControls { public class BaseView { } }\n";
+
     private const string ResourceDictionaryXaml =
         "<ResourceDictionary xmlns=\"http://schemas.microsoft.com/dotnet/2021/maui\"\n" +
         "                    xmlns:x=\"http://schemas.microsoft.com/winfx/2009/xaml\">\n" +
@@ -53,6 +124,249 @@ public class XamlSourceMapGeneratorTests
     }
 
     [Fact]
+    public void GeneratedProvider_ReusesTypeMetadata_UntilInvalidated()
+    {
+        var (output, diagnostics, _) = Run(("MainPage.xaml", SampleXaml, true));
+        Assert.Empty(diagnostics);
+        using var ms = new System.IO.MemoryStream();
+        Assert.True(output.Emit(ms).Success);
+        var providerType = Assembly.Load(ms.ToArray()).GetType(
+            "Microsoft.Maui.DevFlow.Agent.Core.SourceMapping.Generated.__DevFlowXamlSourceMapProvider")!;
+        var provider = (IXamlSourceMapProvider)Activator.CreateInstance(providerType, nonPublic: true)!;
+        var metadataField = providerType.GetField("_metadata", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        Assert.NotNull(provider.GetMap("TestApp.MainPage"));
+        var first = metadataField.GetValue(provider);
+        Assert.NotNull(first);
+        Assert.NotNull(provider.GetMap("TestApp.MainPage"));
+        Assert.Same(first, metadataField.GetValue(provider));
+
+        provider.InvalidateCache();
+        Assert.NotNull(provider.GetMap("TestApp.MainPage"));
+        var rebuilt = metadataField.GetValue(provider);
+        Assert.NotNull(rebuilt);
+        Assert.NotSame(first, rebuilt);
+    }
+
+    [Fact]
+    public void Generator_XamlAndTypeMappingEdits_DoNotChangeFieldInitializers()
+    {
+        var (originalOutput, originalDiagnostics, original) =
+            Run(("MainPage.xaml", SampleXaml, true, "/project/MainPage.xaml"), ProjectNamespacePrefixSource);
+        var updatedXaml = SampleXaml.Replace(
+            "<Label Text=\"Hello\" />",
+            "<widgets:CustomView xmlns:widgets=\"http://schemas.test/widgets\" />");
+        var (updatedOutput, updatedDiagnostics, updated) =
+            Run(("MainPage.xaml", updatedXaml, true, "/project/MainPage.xaml"), ProjectNamespacePrefixSource);
+
+        Assert.Empty(originalDiagnostics);
+        Assert.Empty(updatedDiagnostics);
+        Assert.Empty(originalOutput.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(updatedOutput.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.NotNull(original);
+        Assert.NotNull(updated);
+        Assert.NotEqual(original, updated);
+        Assert.Contains("TestControls.CustomView", updated);
+
+        static string[] Fields(string source) => CSharpSyntaxTree.ParseText(source)
+            .GetRoot().DescendantNodes().OfType<FieldDeclarationSyntax>()
+            .Select(field => field.NormalizeWhitespace().ToFullString()).ToArray();
+
+        Assert.Equal(Fields(original!), Fields(updated!));
+    }
+
+    [Fact]
+    public void GeneratedProvider_RegistersMap_ForXamlWithProjectWideNamespaces()
+    {
+        var (output, diagnostics, generated) =
+            Run(("MainPage.xaml", GloballyDeclaredNamespacesXaml, true));
+
+        Assert.Empty(diagnostics);
+        Assert.NotNull(generated);
+        Assert.Contains("TestApp.MainPage", generated);
+        Assert.Contains("__DevFlowXamlSourceMapProvider", generated);
+        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+
+        XamlSourceMapRegistry.Instance.Reset();
+        try
+        {
+            LoadAndRunModuleInitializer(output);
+
+            var map = XamlSourceMapRegistry.Instance.GetMap("TestApp.MainPage");
+            Assert.NotNull(map);
+            Assert.True(map!.TryGet("0/0", out var entry));
+            Assert.Equal("Label", entry.TypeName);
+        }
+        finally
+        {
+            XamlSourceMapRegistry.Instance.Reset();
+        }
+    }
+
+    [Fact]
+    public void GeneratedProvider_UsesAssemblyXmlnsPrefix_ForProjectWideCustomNamespace()
+    {
+        var (output, diagnostics, generated) =
+            Run(
+                ("MainPage.xaml", XamlWithProjectPrefix, true, @"C:\proj\MainPage.xaml"),
+                ProjectNamespacePrefixSource);
+
+        Assert.Empty(diagnostics);
+        Assert.NotNull(generated);
+        Assert.Contains("widgets", generated);
+        Assert.Contains("http://schemas.test/widgets", generated);
+        Assert.Contains("TestControls.CustomView", generated);
+
+        XamlSourceMapRegistry.Instance.Reset();
+        try
+        {
+            LoadAndRunModuleInitializer(output);
+
+            var map = Assert.IsType<XamlSourceMap>(
+                XamlSourceMapRegistry.Instance.GetMap("TestApp.MainPage"));
+            Assert.True(map.TryGet("0", out var customControl));
+            Assert.Equal("CustomView", customControl.TypeName);
+            Assert.Equal("TestControls.CustomView", customControl.FullTypeName);
+            Assert.True(map.TryGet("0/0", out var label));
+            Assert.Equal("Label", label.TypeName);
+        }
+        finally
+        {
+            XamlSourceMapRegistry.Instance.Reset();
+        }
+    }
+
+    [Fact]
+    public void GeneratedProvider_ResolvesSameNamedTypes_ByXmlNamespace()
+    {
+        var (output, diagnostics, generated) =
+            Run(
+                ("MainPage.xaml", XamlWithCollidingTypeNames, true, @"C:\proj\MainPage.xaml"),
+                ProjectNamespacePrefixSource);
+
+        Assert.Empty(diagnostics);
+        Assert.NotNull(generated);
+        XamlSourceMapRegistry.Instance.Reset();
+        try
+        {
+            LoadAndRunModuleInitializer(output);
+
+            var map = Assert.IsType<XamlSourceMap>(
+                XamlSourceMapRegistry.Instance.GetMap("TestApp.MainPage"));
+            Assert.True(map.TryGet("0", out var widget));
+            Assert.Equal("TestControls.SharedView", widget.FullTypeName);
+            Assert.True(map.TryGet("1", out var helper));
+            Assert.Equal("TestHelpers.SharedView", helper.FullTypeName);
+        }
+        finally
+        {
+            XamlSourceMapRegistry.Instance.Reset();
+        }
+    }
+
+    [Fact]
+    public void GeneratedProvider_ResolvesLocalType_WhenAppAggregatesGlobalNamespace()
+    {
+        var (output, diagnostics, generated) =
+            Run(
+                ("MainPage.xaml", XamlWithLocalTypeAndGlobalNamespace, true, @"C:\proj\MainPage.xaml"),
+                GlobalNamespaceAggregationSource);
+
+        Assert.Empty(diagnostics);
+        Assert.NotNull(generated);
+        Assert.Contains("TestControls.Button", generated);
+        Assert.DoesNotContain("Microsoft.Maui.Controls.Button", generated);
+        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+
+        XamlSourceMapRegistry.Instance.Reset();
+        try
+        {
+            LoadAndRunModuleInitializer(output);
+
+            var map = Assert.IsType<XamlSourceMap>(
+                XamlSourceMapRegistry.Instance.GetMap("TestApp.MainPage"));
+            Assert.True(map.TryGet("0", out var localButton));
+            Assert.Equal("TestControls.Button", localButton.FullTypeName);
+        }
+        finally
+        {
+            XamlSourceMapRegistry.Instance.Reset();
+        }
+    }
+
+    [Fact]
+    public void Generator_UsesXmlnsPrefix_FromReferencedAssembly()
+    {
+        var (_, diagnostics, generated) =
+            Run(
+                ("MainPage.xaml", XamlWithProjectPrefix, true, @"C:\proj\MainPage.xaml"),
+                additionalReference: CreateNamespacePrefixReference());
+
+        Assert.Empty(diagnostics);
+        Assert.Contains("widgets", generated);
+        Assert.Contains("http://schemas.test/widgets", generated);
+        Assert.Contains("TestControls.CustomView", generated);
+    }
+
+    [Fact]
+    public void Generator_PrefixCollision_UsesAppThenDirectReferences_AndIgnoresTransitive()
+    {
+        var transitiveReference = CreateNamespacePrefixReference(
+            "TransitivePrefixReference",
+            TransitivePrefixCollisionSource);
+        var directReference = CreateNamespacePrefixReference(
+            "DirectPrefixReference",
+            DirectPrefixCollisionSource,
+            transitiveReference);
+        var (output, diagnostics, generated) =
+            Run(
+                ("MainPage.xaml", PrefixCollisionXaml, true, @"C:\proj\MainPage.xaml"),
+                AppPrefixCollisionSource,
+                directReference);
+
+        Assert.Empty(diagnostics);
+        Assert.NotNull(generated);
+        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Contains("DirectControls.SharedView", generated);
+        Assert.DoesNotContain("AppControls.SharedView", generated);
+        Assert.DoesNotContain("TransitiveControls.SharedView", generated);
+    }
+
+    [Fact]
+    public void Generator_CachesOutput_WhenUnrelatedCodeChanges()
+    {
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
+        var compilation = CSharpCompilation.Create(
+            "IncrementalTest",
+            references: References,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var file = new TestAdditionalText(@"C:\proj\MainPage.xaml", SampleXaml);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            generators: [new XamlSourceMapGenerator().AsSourceGenerator()],
+            additionalTexts: [file],
+            parseOptions: parseOptions,
+            optionsProvider: new TestOptionsProvider(file, marked: true),
+            driverOptions: new GeneratorDriverOptions(
+                IncrementalGeneratorOutputKind.None,
+                trackIncrementalGeneratorSteps: true));
+
+        driver = driver.RunGenerators(compilation);
+        compilation = compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText("class Other {}", parseOptions));
+        driver = driver.RunGenerators(compilation);
+
+        var outputSteps = driver.GetRunResult().Results.Single().TrackedOutputSteps
+            .SelectMany(step => step.Value)
+            .SelectMany(step => step.Outputs)
+            .ToArray();
+        Assert.NotEmpty(outputSteps);
+        Assert.All(outputSteps, output => Assert.Equal(IncrementalStepRunReason.Cached, output.Reason));
+
+        compilation = compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(ProjectNamespacePrefixSource, parseOptions));
+        driver = driver.RunGenerators(compilation);
+        Assert.Contains("widgets", driver.GetRunResult().GeneratedTrees.Single().ToString());
+    }
+
+    [Fact]
     public void Generator_Skips_WhenDevFlowXamlMetadataMissing()
     {
         // Same file, but not marked with DevFlowXaml=true → not consumed.
@@ -71,7 +385,7 @@ public class XamlSourceMapGeneratorTests
     [Fact]
     public void GeneratedProvider_EndToEnd_RegistersMapMatchingParser()
     {
-        const string path = @"C:\proj\TestApp\MainPage.xaml";
+        var path = System.IO.Path.Combine("proj", "TestApp", "MainPage.xaml");
         // The generator normalizes to a project-relative path (falling back to the file name when
         // MSBuildProjectDirectory is unavailable, as here) so shipped assemblies never embed
         // developer-machine paths. The inspector resolves it against the registered project.
@@ -125,16 +439,23 @@ public class XamlSourceMapGeneratorTests
 
     private static (Compilation Output, ImmutableArray<Diagnostic> Diagnostics, string? Generated) Run(
         (string Name, string Xaml, bool Marked) file)
-        => Run((file.Name, file.Xaml, file.Marked, @"C:\proj\" + file.Name));
+        => Run((file.Name, file.Xaml, file.Marked, @"C:\proj\" + file.Name), source: null);
 
     private static (Compilation Output, ImmutableArray<Diagnostic> Diagnostics, string? Generated) Run(
-        (string Name, string Xaml, bool Marked, string Path) file)
+        (string Name, string Xaml, bool Marked, string Path) file,
+        string? source = null,
+        MetadataReference? additionalReference = null)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
         var compilation = CSharpCompilation.Create(
             assemblyName: "GenTest_" + System.Guid.NewGuid().ToString("N"),
-            syntaxTrees: System.Array.Empty<SyntaxTree>(),
-            references: References,
+            syntaxTrees: source is null
+                ? System.Array.Empty<SyntaxTree>()
+                : ImmutableArray.Create<SyntaxTree>(
+                    CSharpSyntaxTree.ParseText(source, parseOptions)),
+            references: additionalReference is null
+                ? References
+                : References.Add(additionalReference),
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
         var additionalText = new TestAdditionalText(file.Path, file.Xaml);
@@ -153,6 +474,31 @@ public class XamlSourceMapGeneratorTests
             : runResult.GeneratedTrees[0].ToString();
 
         return (output, diagnostics, generated);
+    }
+
+    private static MetadataReference CreateNamespacePrefixReference()
+        => CreateNamespacePrefixReference(
+            "XmlnsPrefixReference_" + System.Guid.NewGuid().ToString("N"),
+            ProjectNamespacePrefixSource);
+
+    private static MetadataReference CreateNamespacePrefixReference(
+        string assemblyName,
+        string source,
+        params MetadataReference[] additionalReferences)
+    {
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
+        var compilation = CSharpCompilation.Create(
+            assemblyName,
+            syntaxTrees: ImmutableArray.Create<SyntaxTree>(
+                CSharpSyntaxTree.ParseText(source, parseOptions)),
+            references: References.AddRange(additionalReferences),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var ms = new System.IO.MemoryStream();
+        var emit = compilation.Emit(ms);
+        Assert.True(
+            emit.Success,
+            string.Join("\n", emit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        return MetadataReference.CreateFromImage(ms.ToArray());
     }
 
     private static void LoadAndRunModuleInitializer(Compilation output)
@@ -183,6 +529,8 @@ public class XamlSourceMapGeneratorTests
 
         AddIfMissing(typeof(object));
         AddIfMissing(typeof(XamlSourceMap)); // Agent.Core — so generated provider compiles.
+        AddIfMissing(typeof(Microsoft.Maui.Controls.XmlnsPrefixAttribute));
+        AddIfMissing(typeof(Microsoft.Maui.Controls.XmlnsDefinitionAttribute));
         return refs.ToImmutableArray();
     }
 
