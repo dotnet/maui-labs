@@ -16,6 +16,8 @@ public class TextInputHeightTests
 {
 	// WinUI lays out an empty Entry, Editor and SearchBar 32px tall (TextControlThemeMinHeight);
 	// WPF used to give Entry/SearchBar one text line (~21px) and Editor a hard-coded 80px.
+	// "password" measures the PasswordBox on its own: it checks the control's own minimum,
+	// not the layout height of a password Entry.
 	[Theory]
 	[InlineData("entry")]
 	[InlineData("password")]

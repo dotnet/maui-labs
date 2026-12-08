@@ -253,6 +253,24 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 		});
 	}
 
+	[Fact]
+	public void SearchBar_MinimumHeightRequestBelowDefault_InnerTextBoxFollowsGrid()
+	{
+		Run(context =>
+		{
+			var searchBar = new SearchBar { MinimumHeightRequest = 16, HeightRequest = 24 };
+			var layout = new VerticalStackLayout { searchBar };
+			WithNativeLayout(layout, context, panel =>
+			{
+				MeasureAndArrange(panel, 400);
+				Assert.Equal(24, searchBar.Frame.Height, 0.5);
+				var grid = (System.Windows.Controls.Grid)searchBar.Handler!.PlatformView!;
+				var textBox = grid.Children.OfType<System.Windows.Controls.TextBox>().Single();
+				Assert.Equal(24, textBox.RenderSize.Height, 0.5);
+			});
+		});
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
