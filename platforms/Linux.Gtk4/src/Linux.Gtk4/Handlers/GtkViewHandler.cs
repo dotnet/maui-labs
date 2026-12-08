@@ -436,8 +436,9 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		var stops = string.Join(", ",
 			paint.GradientStops
 				.OrderBy(s => s.Offset)
-				.Select(s => $"{ToGtkColor(s.Color)} {s.Offset * 100:F0}%"));
-		return $"background-image: linear-gradient({angle:F0}deg, {stops}); background-color: transparent;";
+				.Select(s => string.Create(CultureInfo.InvariantCulture, $"{ToGtkColor(s.Color)} {s.Offset * 100:F0}%")));
+		return string.Create(CultureInfo.InvariantCulture,
+			$"background-image: linear-gradient({angle:F0}deg, {stops}); background-color: transparent;");
 	}
 
 	static double CalculateGradientAngle(Point start, Point end)
@@ -459,10 +460,11 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		var stops = string.Join(", ",
 			paint.GradientStops
 				.OrderBy(s => s.Offset)
-				.Select(s => $"{ToGtkColor(s.Color)} {s.Offset * 100:F0}%"));
+				.Select(s => string.Create(CultureInfo.InvariantCulture, $"{ToGtkColor(s.Color)} {s.Offset * 100:F0}%")));
 		// GTK rejects a percentage size for a circular gradient, so use an ellipse
 		// with the same relative radius on both axes.
-		return $"background-image: radial-gradient(ellipse {r:F0}% {r:F0}% at {cx:F0}% {cy:F0}%, {stops}); background-color: transparent;";
+		return string.Create(CultureInfo.InvariantCulture,
+			$"background-image: radial-gradient(ellipse {r:F0}% {r:F0}% at {cx:F0}% {cy:F0}%, {stops}); background-color: transparent;");
 	}
 
 	static void MapOpacity(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
@@ -596,7 +598,7 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		return ToGtkColor(color, color.Alpha);
 	}
 
-	static string ToGtkColor(Color color, double alpha)
+	internal static string ToGtkColor(Color color, double alpha)
 	{
 		// GTK CSS needs '.' decimals regardless of the current culture.
 		return string.Create(CultureInfo.InvariantCulture,
@@ -608,26 +610,22 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		var widget = handler.PlatformView;
 		if (widget == null) return;
 
-		var shadow = view.Shadow;
+		handler.UpdateCss(widget, BuildShadowCss(view.Shadow));
+	}
+
+	internal static string? BuildShadowCss(IShadow? shadow)
+	{
 		if (shadow == null || shadow.Paint is not SolidPaint paint || paint.Color == null)
-		{
-			handler.UpdateCss(widget, null);
-			return;
-		}
+			return null;
 
 		// Shadow.Opacity scales the brush's own alpha, as on the other platforms.
 		var alpha = paint.Color.Alpha * shadow.Opacity;
 		if (alpha <= 0)
-		{
-			handler.UpdateCss(widget, null);
-			return;
-		}
+			return null;
 
-		var color = ToGtkColor(paint.Color, alpha);
-		var ox = shadow.Offset.X;
-		var oy = shadow.Offset.Y;
-		var radius = shadow.Radius;
-		handler.UpdateCss(widget, $"box-shadow: {ox:F0}px {oy:F0}px {radius:F0}px {color};");
+		// Some cultures format negative numbers with U+2212, which GTK CSS rejects.
+		return string.Create(CultureInfo.InvariantCulture,
+			$"box-shadow: {shadow.Offset.X:F0}px {shadow.Offset.Y:F0}px {shadow.Radius:F0}px {ToGtkColor(paint.Color, alpha)};");
 	}
 
 	static void MapInputTransparent(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)

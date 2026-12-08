@@ -772,29 +772,17 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 				if (VirtualView is not CollectionView { IsGrouped: true })
 					return;
 
-				var currentGroup = -1;
-				var groupStart = -1;
-				var groupEnd = _dataRows.Count;
-				for (var i = 0; i < _dataRows.Count; i++)
-				{
-					if (!_dataRows[i].IsGroupHeader)
-						continue;
+				var groupHeaders = _dataRows
+					.Select((row, rowIndex) => (row.IsGroupHeader, rowIndex))
+					.Where(row => row.IsGroupHeader)
+					.Select(row => row.rowIndex)
+					.ToList();
+				if (e.GroupIndex >= groupHeaders.Count)
+					return;
 
-					currentGroup++;
-					if (currentGroup == e.GroupIndex)
-					{
-						groupStart = i + 1;
-						continue;
-					}
-
-					if (groupStart >= 0)
-					{
-						groupEnd = i;
-						break;
-					}
-				}
-
-				if (groupStart < 0 || e.Index < 0 || groupStart + e.Index >= groupEnd)
+				var groupStart = groupHeaders[e.GroupIndex] + 1;
+				var groupEnd = e.GroupIndex + 1 < groupHeaders.Count ? groupHeaders[e.GroupIndex + 1] : _dataRows.Count;
+				if (e.Index < 0 || groupStart + e.Index >= groupEnd)
 					return;
 				dataIndex = groupStart + e.Index;
 			}

@@ -1,6 +1,8 @@
 using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
+using System.Globalization;
 using System.Reflection;
+using Microsoft.Maui.Graphics;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 
@@ -151,4 +153,66 @@ public class GtkCssStylesTests
 		Assert.Equal("* { letter-spacing: 0px; }", styles.Update(1, "*", "MapCharacterSpacing", "letter-spacing: 0px;"));
 		Assert.Equal(string.Empty, styles.Update(2, "*", "Unused", null));
 	}
+
+	// A culture with ',' decimals and the U+2212 minus sign that ICU uses for sv-SE, nb-NO and fi-FI.
+	static CultureInfo CommaDecimalCulture()
+	{
+		var culture = (CultureInfo)CultureInfo.GetCultureInfo("sv-SE").Clone();
+		culture.NumberFormat.NumberDecimalSeparator = ",";
+		culture.NumberFormat.NegativeSign = "\u2212";
+		return culture;
+	}
+
+	static T WithCulture<T>(CultureInfo culture, Func<T> action)
+	{
+		var previous = CultureInfo.CurrentCulture;
+		CultureInfo.CurrentCulture = culture;
+		try
+		{
+			return action();
+		}
+		finally
+		{
+			CultureInfo.CurrentCulture = previous;
+		}
+	}
+
+	[Fact]
+	public void ToGtkColor_CommaDecimalCulture_UsesInvariantAlpha()
+	{
+		var css = WithCulture(CommaDecimalCulture(), () =>
+			GtkViewHandler<IView, Gtk.Widget>.ToGtkColor(new Color(1f, 0f, 0f, 0.5f), 0.5));
+
+		Assert.Equal("rgba(255,0,0,0.5)", css);
+	}
+
+	[Fact]
+	public void BuildShadowCss_NegativeOffsetsInCommaDecimalCulture_UsesInvariantNumbers()
+	{
+		var css = WithCulture(CommaDecimalCulture(), () =>
+			GtkViewHandler<IView, Gtk.Widget>.BuildShadowCss(new TestShadow(new SolidPaint(Colors.Black), 8, 0.5f, new Point(-4, -4))));
+
+		Assert.Equal("box-shadow: -4px -4px 8px rgba(0,0,0,0.5);", css);
+	}
+
+	[Theory]
+	[InlineData(1f, 0f)]
+	[InlineData(0f, 1f)]
+	[InlineData(-1f, 1f)]
+	public void BuildShadowCss_NoVisibleAlpha_RemovesShadow(float colorAlpha, float opacity)
+	{
+		var shadow = new TestShadow(new SolidPaint(new Color(0f, 0f, 0f, colorAlpha)), 4, opacity, new Point(2, 2));
+
+		Assert.Null(GtkViewHandler<IView, Gtk.Widget>.BuildShadowCss(shadow));
+	}
+
+	[Fact]
+	public void BuildShadowCss_ScalesBrushAlphaByOpacity()
+	{
+		var shadow = new TestShadow(new SolidPaint(new Color(0f, 0f, 1f, 0.5f)), 4, 0.5f, new Point(2, 3));
+
+		Assert.Equal("box-shadow: 2px 3px 4px rgba(0,0,255,0.25);", GtkViewHandler<IView, Gtk.Widget>.BuildShadowCss(shadow));
+	}
+
+	sealed record TestShadow(Paint Paint, float Radius, float Opacity, Point Offset) : IShadow;
 }
