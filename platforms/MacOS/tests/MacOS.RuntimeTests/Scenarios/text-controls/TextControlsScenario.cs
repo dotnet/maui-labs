@@ -15,7 +15,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("text-controls", 14, context => new TextControlsScenario().CreateDelegate(context), ExpectedAssertions: 77));
+        new("text-controls", 19, context => new TextControlsScenario().CreateDelegate(context), ExpectedAssertions: 102));
 }
 
 sealed class TextControlsScenario : MauiRuntimeScenario
@@ -176,11 +176,11 @@ sealed class TextControlsScenario : MauiRuntimeScenario
                 { BaseWritingDirection: NSWritingDirection.Natural },
             "Mixed Hebrew/Latin text in an LTR Entry retains Natural field and paragraph writing direction.");
         _entry.Focus();
-        await RuntimeTestContext.FlushMainQueueAsync();
+        await UntilAsync(() => _entry.IsFocused);
         context.Assert(entryField.CurrentEditor is NSTextView { BaseWritingDirection: NSWritingDirection.Natural },
             "The Entry field editor retains Natural writing direction.");
         _entry.Unfocus();
-        await RuntimeTestContext.FlushMainQueueAsync();
+        await UntilAsync(() => entryField.CurrentEditor is null && !_entry.IsFocused);
         _states.Add(new
         {
             step = "mixed-direction-ltr",
@@ -289,6 +289,11 @@ sealed class TextControlsScenario : MauiRuntimeScenario
         _slider.MinimumTrackColor = null;
         context.Assert(nativeSlider.TrackFillColor is null, "Clearing MinimumTrackColor restores the native default.");
         context.Pass("slider-track");
+        await VerifyEntryEditingAsync(context, window);
+        await VerifyEditorAutoSizeAsync(context, window);
+        VerifyExplicitRequests(context);
+        VerifySpanTextTransform(context);
+        await VerifyDirectionSubscriptionsAsync(context, window);
         _states.Add(new { step = "complete", editorEmpty = empty, editorGrown = grown, imagePadded = padded, imageUnpadded = unpadded });
         context.WriteJson("states.json", _states);
         context.Capture((NSView)((IViewHandler)window.Page!.Handler!).PlatformView!, "controls.png");
@@ -384,7 +389,7 @@ sealed class TextControlsScenario : MauiRuntimeScenario
         newParent.FlowDirection = FlowDirection.LeftToRight;
         await RuntimeTestContext.FlushMainQueueAsync();
         context.Assert(Counter(labelHandler, "AttributedTextBuildCount") == builds,
-            "Disconnect removes the stored publisher subscriptions and cancels queued direction work.");
+            "A disconnected handler no longer rebuilds text when its former parent changes direction.");
         context.Pass("text-handler-rebind");
     }
 
@@ -436,6 +441,318 @@ sealed class TextControlsScenario : MauiRuntimeScenario
             "Removing the corner radius releases the bounds clip and restores the square external shadow.");
         context.Pass("imagebutton-rounded-shadow");
         context.WriteJson("states.json", _states);
+    }
+
+    // MacOSFocusTracker settles IsFocused on a later main-queue turn; Unfocus() is a no-op until then.
+    static async Task UntilAsync(Func<bool> condition)
+    {
+        await RuntimeTestContext.FlushMainQueueAsync();
+        for (var i = 0; i < 50 && !condition(); i++)
+        {
+            await Task.Delay(10);
+            await RuntimeTestContext.FlushMainQueueAsync();
+        }
+    }
+
+    static VerticalStackLayout Root(Window window) => (VerticalStackLayout)((ContentPage)window.Page!).Content!;
+
+    static async Task LayoutAsync(Window window)
+    {
+        await RuntimeTestContext.FlushMainQueueAsync();
+        ((NSWindow)window.Handler!.PlatformView!).ContentView!.LayoutSubtreeIfNeeded();
+        await RuntimeTestContext.FlushMainQueueAsync();
+    }
+
+    // Real key events through the window reach the field editor like keyboard input.
+    static void Type(NSWindow window, string text)
+    {
+        foreach (var character in text)
+        {
+            var value = character.ToString();
+            window.SendEvent(NSEvent.KeyEvent(NSEventType.KeyDown, CGPoint.Empty, 0,
+                NSProcessInfo.ProcessInfo.SystemUptime, window.WindowNumber, null, value, value, false,
+                (ushort)(character == '\r' ? 36 : 0))!);
+        }
+    }
+
+    async Task VerifyEntryEditingAsync(RuntimeTestContext context, Window window)
+    {
+        var nativeWindow = (NSWindow)window.Handler!.PlatformView!;
+        var entry = new Entry { Text = "hello world" };
+        Root(window).Add(entry);
+        await LayoutAsync(window);
+        var field = ((EntryHandler)entry.Handler!).PlatformView;
+        entry.Focus();
+        await UntilAsync(() => entry.IsFocused);
+        var editor = field.CurrentEditor as NSTextView;
+        context.Assert(editor is not null, "The focused Entry has an active field editor.");
+        editor!.SelectedRange = new NSRange(2, 0);
+        // The first keystroke raises controlTextDidBeginEditing.
+        Type(nativeWindow, "XY");
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var typed = new { step = "entry-typing", text = entry.Text, active = ReferenceEquals(field.CurrentEditor, editor),
+            caret = (long)editor.SelectedRange.Location, length = (long)editor.SelectedRange.Length };
+        _states.Add(typed);
+        context.WriteJson("states.json", _states);
+        context.Assert(typed.text == "heXYllo world" && typed.active && typed.caret == 4 && typed.length == 0,
+            $"Typing into the middle of a focused Entry keeps the caret after the typed text ({typed}).",
+            "text-controls.entry-typing-caret");
+
+        var length = editor.Value!.Length;
+        editor.SelectedRange = new NSRange(0, length);
+        var unstyledHeight = field.IntrinsicContentSize.Height;
+        // A Focused visual state commonly restyles the Entry while its field editor is active.
+        entry.TextColor = Colors.Red;
+        entry.FontSize = 18;
+        entry.CharacterSpacing = 2;
+        entry.HorizontalTextAlignment = TextAlignment.Center;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var storage = editor.TextStorage!;
+        context.Capture(field, "entry-restyled-while-editing.png");
+        var restyled = new { step = "entry-restyle-editing", text = editor.Value, active = ReferenceEquals(field.CurrentEditor, editor),
+            selection = (long)editor.SelectedRange.Length,
+            kern = (Attribute(storage, NSStringAttributeKey.KerningAdjustment) as NSNumber)?.DoubleValue,
+            size = (double?)(Attribute(storage, NSStringAttributeKey.Font) as NSFont)?.PointSize,
+            red = (Attribute(storage, NSStringAttributeKey.ForegroundColor) as NSColor)?.IsEqual(NSColor.Red) == true,
+            alignment = editor.Alignment.ToString(),
+            unstyledHeight = (double)unstyledHeight, styledHeight = (double)field.IntrinsicContentSize.Height };
+        _states.Add(restyled);
+        context.WriteJson("states.json", _states);
+        context.Assert(restyled.active && restyled.text == "heXYllo world" && restyled.selection == length,
+            $"Restyling a focused Entry keeps its field editor and selection ({restyled}).",
+            "text-controls.entry-restyle-selection");
+        context.Assert(restyled.kern == 2 && restyled.size == 18 && restyled.red && editor.Alignment == NSTextAlignment.Center,
+            "Restyling a focused Entry applies spacing, font, colour and alignment to the text being edited.");
+        context.Assert(restyled.styledHeight > restyled.unstyledHeight,
+            "A font change while focused also updates the field's measured height.");
+
+        editor.SelectedRange = new NSRange(length, 0);
+        Type(nativeWindow, "!");
+        await RuntimeTestContext.FlushMainQueueAsync();
+        context.Assert(entry.Text == "heXYllo world!" &&
+            (editor.TextStorage!.GetAttribute(NSStringAttributeKey.KerningAdjustment, length, out _) as NSNumber)?.DoubleValue == 2,
+            "Text typed after restyling uses the new character spacing.");
+        var completed = 0;
+        entry.Completed += (_, _) => completed++;
+        Type(nativeWindow, "\r");
+        await UntilAsync(() => completed > 0);
+        var afterReturn = field.CurrentEditor is NSTextView active ? active.TextStorage! : field.AttributedStringValue;
+        context.Assert(completed == 1 && entry.Text == "heXYllo world!" &&
+            (Attribute(afterReturn, NSStringAttributeKey.KerningAdjustment) as NSNumber)?.DoubleValue == 2 &&
+            (Attribute(afterReturn, NSStringAttributeKey.ForegroundColor) as NSColor)?.IsEqual(NSColor.Red) == true,
+            "Return completes the Entry and keeps the restyled text attributes.");
+        entry.Unfocus();
+        await UntilAsync(() => field.CurrentEditor is null && !entry.IsFocused);
+        var committed = field.AttributedStringValue;
+        _states.Add(new { step = "entry-committed", text = committed.Value, editing = field.CurrentEditor is not null,
+            kern = (Attribute(committed, NSStringAttributeKey.KerningAdjustment) as NSNumber)?.DoubleValue,
+            color = (Attribute(committed, NSStringAttributeKey.ForegroundColor) as NSColor)?.ToString(),
+            alignment = field.Alignment.ToString(), entryText = entry.Text });
+        context.WriteJson("states.json", _states);
+        context.Assert(committed.Value == "heXYllo world!" && field.CurrentEditor is null &&
+            (Attribute(committed, NSStringAttributeKey.KerningAdjustment) as NSNumber)?.DoubleValue == 2 &&
+            (Attribute(committed, NSStringAttributeKey.ForegroundColor) as NSColor)?.IsEqual(NSColor.Red) == true &&
+            field.Alignment == NSTextAlignment.Center,
+            "Ending the edit keeps the restyled text attributes on the field.");
+
+        // Restyle while focused but before any keystroke begins an edit.
+        entry.Focus();
+        await UntilAsync(() => entry.IsFocused);
+        editor = (NSTextView)field.CurrentEditor!;
+        editor.SelectedRange = new NSRange(3, 2);
+        entry.TextColor = Colors.Blue;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        context.Assert(ReferenceEquals(field.CurrentEditor, editor) && editor.SelectedRange.Location == 3 && editor.SelectedRange.Length == 2,
+            "Restyling a focused Entry before typing keeps its field editor and selection.");
+        entry.Unfocus();
+        await UntilAsync(() => field.CurrentEditor is null && !entry.IsFocused);
+        context.Assert(field.CurrentEditor is null && field.TextColor!.IsEqual(NSColor.Blue) &&
+            (Attribute(field.AttributedStringValue, NSStringAttributeKey.ForegroundColor) as NSColor)?.IsEqual(NSColor.Blue) == true,
+            "Unfocusing without typing applies the style set during focus.");
+
+        entry.IsPassword = true;
+        field = ((EntryHandler)entry.Handler!).PlatformView;
+        entry.Focus();
+        await UntilAsync(() => entry.IsFocused);
+        editor = (NSTextView)field.CurrentEditor!;
+        editor.SelectedRange = new NSRange(1, 3);
+        entry.TextColor = Colors.Green;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        context.Assert(field is NSSecureTextField && ReferenceEquals(field.CurrentEditor, editor) &&
+            editor.SelectedRange.Location == 1 && editor.SelectedRange.Length == 3,
+            "Restyling a focused password Entry keeps its secure field editor and selection.");
+        entry.Unfocus();
+        await UntilAsync(() => field.CurrentEditor is null && !entry.IsFocused);
+        Root(window).Remove(entry);
+        context.Pass("entry-editing");
+    }
+
+    async Task VerifyEditorAutoSizeAsync(RuntimeTestContext context, Window window)
+    {
+        var disabled = new Editor { FontSize = 16 };
+        var growing = new Editor { FontSize = 16, AutoSize = EditorAutoSizeOption.TextChanges };
+        var placeholder = new Editor { FontSize = 16, AutoSize = EditorAutoSizeOption.TextChanges, Placeholder = "Short", WidthRequest = 160 };
+        foreach (var editor in new[] { disabled, growing, placeholder })
+            Root(window).Add(editor);
+        await LayoutAsync(window);
+        var initial = new { disabled = disabled.Height, growing = growing.Height, placeholder = placeholder.Height };
+        var disabledInvalidations = 0;
+        // IView.InvalidateMeasure reaches the handler as a command, without raising MeasureInvalidated.
+        Microsoft.Maui.Handlers.ViewHandler.ViewCommandMapper.AppendToMapping(nameof(IView.InvalidateMeasure), (_, view, _) =>
+        {
+            if (ReferenceEquals(view, disabled))
+                disabledInvalidations++;
+        });
+        const string lines = "one\ntwo\nthree\nfour";
+        // InsertText is the user-input path and raises NSTextDidChange.
+        ((EditorHandler)disabled.Handler!).PlatformView.TextView.InsertText(new NSString(lines));
+        ((EditorHandler)growing.Handler!).PlatformView.TextView.InsertText(new NSString(lines));
+        await LayoutAsync(window);
+        var typed = new { disabled = disabled.Height, growing = growing.Height, disabledText = disabled.Text };
+        disabled.Text = lines + "\nfive\nsix";
+        await LayoutAsync(window);
+        var assigned = disabled.Height;
+        placeholder.Placeholder = "A much longer placeholder that has to wrap over several lines at this width.";
+        await LayoutAsync(window);
+        var wrappedPlaceholder = placeholder.Height;
+        growing.MaxLength = 3;
+        await LayoutAsync(window);
+        var truncated = growing.Height;
+        _states.Add(new { step = "editor-autosize", initial, typed, assigned, wrappedPlaceholder, truncated, disabledInvalidations });
+        context.WriteJson("states.json", _states);
+        context.Assert(typed.disabledText == lines && typed.disabled == initial.disabled && assigned == initial.disabled,
+            $"AutoSize=Disabled keeps its size while typing and after Text changes ({initial.disabled} -> {typed.disabled}, {assigned}).",
+            "text-controls.editor-autosize-disabled");
+        context.Assert(disabledInvalidations == 0,
+            $"Typing into or assigning Text to an AutoSize=Disabled Editor doesn't invalidate its measure ({disabledInvalidations}).");
+        context.Assert(typed.growing > initial.growing * 2,
+            "AutoSize=TextChanges grows while typing.");
+        context.Assert(wrappedPlaceholder > initial.placeholder * 1.5,
+            $"A wrapping placeholder re-measures an empty autosizing Editor ({initial.placeholder} -> {wrappedPlaceholder}).",
+            "text-controls.editor-placeholder-measure");
+        context.Assert(truncated < typed.growing / 2,
+            $"MaxLength truncation re-measures an autosizing Editor ({typed.growing} -> {truncated}).",
+            "text-controls.editor-maxlength-measure");
+        foreach (var editor in new[] { disabled, growing, placeholder })
+            Root(window).Remove(editor);
+        context.Pass("editor-autosize");
+    }
+
+    void VerifyExplicitRequests(RuntimeTestContext context)
+    {
+        var mauiContext = _directional.Handler!.MauiContext!;
+        THandler Attach<THandler>(THandler handler, IView view) where THandler : IViewHandler
+        {
+            handler.SetMauiContext(mauiContext);
+            handler.SetVirtualView(view);
+            return handler;
+        }
+        const string text = "One line at the requested width";
+        var label = new Label { Text = text, FontSize = 16 };
+        var labelHandler = Attach(new LabelHandler(), label);
+        var editorView = new Editor { Text = text, FontSize = 16 };
+        var editorHandler = Attach(new EditorHandler(), editorView);
+        var sliderHandler = Attach(new SliderHandler(), new Slider { WidthRequest = 400, HeightRequest = 40 });
+        // The request fits the text on one line; the offered constraint wraps it.
+        var natural = labelHandler.GetDesiredSize(double.PositiveInfinity, double.PositiveInfinity);
+        var request = Math.Ceiling(natural.Width) + 40;
+        var constraint = Math.Floor(natural.Width * 0.6);
+        var wrapped = labelHandler.GetDesiredSize(constraint, 1000);
+        var editorOneLine = editorHandler.GetDesiredSize(request, 1000);
+        var editorWrapped = editorHandler.GetDesiredSize(constraint, 1000);
+        label.WidthRequest = request;
+        editorView.WidthRequest = request;
+        var reference = sliderHandler.GetDesiredSize(constraint, 20);
+        var narrow = labelHandler.GetDesiredSize(constraint, 1000);
+        var editor = editorHandler.GetDesiredSize(constraint, 1000);
+        label.HeightRequest = 50;
+        var tall = labelHandler.GetDesiredSize(constraint, 20);
+        label.HeightRequest = -1;
+        label.MaximumWidthRequest = request - 10;
+        var maximum = labelHandler.GetDesiredSize(constraint, 1000);
+        _states.Add(new { step = "explicit-requests", natural, request, constraint, wrapped, reference, narrow,
+            editorOneLine, editorWrapped, editor, tall, maximum });
+        context.WriteJson("states.json", _states);
+        context.Assert(reference == new Size(400, 40) && wrapped.Height > natural.Height && editorWrapped.Height > editorOneLine.Height,
+            "The base AppKit measure keeps explicit requests, and the constraint alone wraps the text.");
+        context.Assert(narrow.Width == request && narrow.Height == natural.Height,
+            $"Label keeps a WidthRequest larger than its constraint and lays out on one line at it ({narrow}, natural {natural}).",
+            "text-controls.explicit-request-clamped");
+        context.Assert(editor.Width == request && editor.Height == editorOneLine.Height && tall.Height == 50,
+            $"Editor keeps a WidthRequest larger than its constraint and measures at it; a HeightRequest larger than the constraint is kept ({editor}).");
+        context.Assert(maximum.Width == request - 10, "MaximumWidthRequest still clamps an explicit WidthRequest.");
+        foreach (var handler in new IElementHandler[] { labelHandler, editorHandler, sliderHandler })
+            handler.DisconnectHandler();
+        context.Pass("explicit-requests");
+    }
+
+    void VerifySpanTextTransform(RuntimeTestContext context)
+    {
+        var label = new Label
+        {
+            TextTransform = TextTransform.Uppercase,
+            FormattedText = new FormattedString
+            {
+                Spans = { new Span { Text = "Own ", TextTransform = TextTransform.Lowercase }, new Span { Text = "Inherited" } }
+            },
+        };
+        var handler = new LabelHandler();
+        handler.SetMauiContext(_directional.Handler!.MauiContext!);
+        handler.SetVirtualView(label);
+        var initial = handler.PlatformView.AttributedStringValue.Value;
+        label.FormattedText.Spans[1].TextTransform = TextTransform.None;
+        var changed = handler.PlatformView.AttributedStringValue.Value;
+        _states.Add(new { step = "span-text-transform", initial, changed });
+        context.WriteJson("states.json", _states);
+        context.Assert(initial == "own INHERITED",
+            $"A span's own TextTransform overrides the label's, and an unset span inherits it ({initial}).",
+            "text-controls.span-text-transform");
+        context.Assert(changed == "own Inherited", $"Changing a span's TextTransform rebuilds the text ({changed}).");
+        ((IElementHandler)handler).DisconnectHandler();
+        context.Pass("span-text-transform");
+    }
+
+    static int Subscribers(BindableObject source) =>
+        (typeof(BindableObject).GetField(nameof(BindableObject.PropertyChanged), BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(source) as Delegate)?.GetInvocationList().Length ?? 0;
+
+    async Task VerifyDirectionSubscriptionsAsync(RuntimeTestContext context, Window window)
+    {
+        var page = (ContentPage)window.Page!;
+        var inner = new VerticalStackLayout();
+        var host = new VerticalStackLayout { Children = { new ContentView { Content = inner } } };
+        Root(window).Add(host);
+        await LayoutAsync(window);
+        int Count() => Subscribers(inner) + Subscribers(host) + Subscribers(Root(window)) + Subscribers(page);
+        var before = Count();
+        var labels = Enumerable.Range(0, 20).Select(i => new Label { Text = $"Label {i}" }).ToArray();
+        var entries = Enumerable.Range(0, 20).Select(i => new Entry { Text = $"Entry {i}" }).ToArray();
+        foreach (var view in labels.Cast<View>().Concat(entries))
+            inner.Add(view);
+        await LayoutAsync(window);
+        var after = Count();
+        // Checked before any layout pass, so the FlowDirection mapping, not PlatformArrange, must mirror.
+        host.FlowDirection = FlowDirection.RightToLeft;
+        var mirrored = labels.All(label => Field(label).Alignment == NSTextAlignment.Right) &&
+            entries.All(entry => ((EntryHandler)entry.Handler!).PlatformView.Alignment == NSTextAlignment.Right);
+        var moved = labels[0];
+        inner.Remove(moved);
+        var ltr = new VerticalStackLayout { FlowDirection = FlowDirection.LeftToRight };
+        Root(window).Add(ltr);
+        ltr.Add(moved);
+        var reparented = Field(moved).Alignment;
+        await LayoutAsync(window);
+        context.Capture((NSView)host.Handler!.PlatformView!, "rtl-nested-controls.png");
+        _states.Add(new { step = "direction-subscriptions", before, after, mirrored, reparented = reparented.ToString() });
+        context.WriteJson("states.json", _states);
+        context.Assert(after == before,
+            $"Label and Entry handlers don't subscribe to their ancestors ({before} -> {after} ancestor subscribers).",
+            "text-controls.ancestor-subscriptions");
+        context.Assert(mirrored, "A grandparent RTL change mirrors every nested Label and Entry.");
+        context.Assert(reparented == NSTextAlignment.Left, "Reparenting a Label under an LTR parent restores Start alignment.");
+        Root(window).Remove(host);
+        Root(window).Remove(ltr);
+        context.Pass("direction-subscriptions");
     }
 
     void VerifyFontKerning(RuntimeTestContext context)

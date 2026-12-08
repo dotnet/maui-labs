@@ -151,7 +151,7 @@ public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
         {
             VirtualView.Text = PlatformView.TextView.Value ?? string.Empty;
             PlatformView.TextView.NeedsDisplay = true;
-            VirtualView.InvalidateMeasure();
+            InvalidateTextMeasure(VirtualView);
         }
         finally
         {
@@ -166,7 +166,21 @@ public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
 
         handler.PlatformView.TextView.Value = editor.Text ?? string.Empty;
         handler.PlatformView.TextView.NeedsDisplay = true;
-        editor.InvalidateMeasure();
+        InvalidateTextMeasure(editor);
+    }
+
+    // Controls' Editor re-measures its own Text changes for AutoSize=TextChanges and keeps its size otherwise.
+    static void InvalidateTextMeasure(IEditor editor)
+    {
+        if (editor is not Microsoft.Maui.Controls.Editor)
+            editor.InvalidateMeasure();
+    }
+
+    // Other measured content changes follow the same AutoSize rule.
+    static void InvalidateContentMeasure(IEditor editor)
+    {
+        if (editor is not Microsoft.Maui.Controls.Editor { AutoSize: Microsoft.Maui.Controls.EditorAutoSizeOption.Disabled })
+            editor.InvalidateMeasure();
     }
 
     public static void MapTextColor(EditorHandler handler, IEditor editor)
@@ -188,6 +202,9 @@ public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
         {
             handler.PlatformView.TextView.PlaceholderText = placeholder.Placeholder;
             handler.PlatformView.TextView.AccessibilityPlaceholderValue = placeholder.Placeholder;
+            // An empty Editor measures its placeholder.
+            if (string.IsNullOrEmpty(handler.PlatformView.TextView.Value))
+                InvalidateContentMeasure(editor);
         }
     }
 
@@ -236,7 +253,10 @@ public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
         {
             var currentText = handler.PlatformView.TextView.Value ?? string.Empty;
             if (currentText.Length > editor.MaxLength)
+            {
                 handler.PlatformView.TextView.Value = currentText[..editor.MaxLength];
+                InvalidateContentMeasure(editor);
+            }
         }
     }
 }

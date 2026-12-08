@@ -1,7 +1,7 @@
 {
   "name": "text-controls",
-  "expectedCases": 14,
-  "expectedAssertions": 77,
+  "expectedCases": 19,
+  "expectedAssertions": 102,
   "evidence": ["states.json", "assertions.txt"],
   "fixedEvidence": ["vertical-0.png", "vertical-1.png", "vertical-2.png", "controls.png", "button-light.png", "button-dark.png", "imagebutton-rounded-shadow.png", "imagebutton-square-shadow.png"],
   "baseline": {

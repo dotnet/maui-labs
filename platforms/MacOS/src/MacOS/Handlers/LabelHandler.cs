@@ -27,10 +27,9 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
             [nameof(Label.LineHeight)] = MapLineHeight,
             [nameof(Label.TextType)] = MapTextType,
             [nameof(Label.TextTransform)] = MapTextTransform,
+            [nameof(IView.FlowDirection)] = MapFlowDirection,
         };
 
-    TextFlowDirectionObserver? _directionObserver;
-    IView? _directionView;
     bool _rightToLeft;
     RenderInputs? _lastRenderInputs;
     SpanInputs[] _lastSpans = [];
@@ -45,7 +44,7 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
 
     readonly record struct SpanInputs(string? Text, string? Family, double Size, FontAttributes Attributes,
         bool OwnAttributes, Color? Color, Color? Background, double Spacing, bool OwnSpacing,
-        TextDecorations Decorations, bool OwnDecorations, double LineHeight);
+        TextDecorations Decorations, bool OwnDecorations, double LineHeight, TextTransform Transform);
 
     public LabelHandler() : base(Mapper) { }
 
@@ -59,39 +58,18 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
         MaximumNumberOfLines = 0,
     };
 
-    protected override void ConnectHandler(MauiNSTextField platformView)
-    {
-        base.ConnectHandler(platformView);
-        ObserveDirection();
-    }
-
-    void ObserveDirection()
-    {
-        _directionView = VirtualView;
-        _directionObserver = new(VirtualView, () => UpdateAttributedText(this, VirtualView));
-        _directionObserver.Observe();
-    }
-
     public override void SetVirtualView(IView view)
     {
-        if (!ReferenceEquals(_directionView, view))
+        if (!ReferenceEquals(((IElementHandler)this).VirtualView, view))
         {
-            _directionObserver?.Dispose();
-            _directionObserver = null;
-            _directionView = null;
             _lastRenderInputs = null;
             _lastSpans = [];
         }
         base.SetVirtualView(view);
-        if (_directionObserver is null)
-            ObserveDirection();
     }
 
     protected override void DisconnectHandler(MauiNSTextField platformView)
     {
-        _directionObserver?.Dispose();
-        _directionObserver = null;
-        _directionView = null;
         _lastRenderInputs = null;
         _lastSpans = [];
         _importedHtml?.Dispose();
@@ -126,23 +104,25 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
             Resolve(height, heightConstraint, label.Height, label.MinimumHeight, label.MaximumHeight));
     }
 
+    // The size the view will report: explicit requests aren't limited by the parent's constraint,
+    // matching MacOSViewHandler.GetDesiredSize and the other MAUI platforms.
     internal static double Narrow(double constraint, double request, double minimum, double maximum)
     {
         if (double.IsNaN(constraint))
             constraint = double.PositiveInfinity;
-        if (IsExplicitSize(request))
-            constraint = Math.Min(constraint, Resolve(request, double.PositiveInfinity, request, minimum, maximum));
-        return IsExplicitSize(maximum) ? Math.Min(constraint, maximum) : constraint;
+        return Clamp(IsExplicitSize(request) ? request : constraint, minimum, maximum);
     }
 
-    internal static double Resolve(double measured, double constraint, double request, double minimum, double maximum)
+    internal static double Resolve(double measured, double constraint, double request, double minimum, double maximum) =>
+        Clamp(IsExplicitSize(request) ? request : Math.Min(measured, constraint), minimum, maximum);
+
+    static double Clamp(double size, double minimum, double maximum)
     {
-        var size = IsExplicitSize(request) ? request : measured;
         if (IsExplicitSize(minimum))
             size = Math.Max(size, minimum);
         if (IsExplicitSize(maximum))
             size = Math.Min(size, maximum);
-        return Math.Max(0, Math.Min(size, constraint));
+        return Math.Max(0, size);
     }
 
     static bool IsExplicitSize(double value) => double.IsFinite(value) && value >= 0;
@@ -161,7 +141,7 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
         var spans = mauiLabel?.FormattedText?.Spans.Select(span => new SpanInputs(
             span.Text, span.FontFamily, span.FontSize, span.FontAttributes, span.IsSet(Span.FontAttributesProperty),
             span.TextColor, span.BackgroundColor, span.CharacterSpacing, span.IsSet(Span.CharacterSpacingProperty),
-            span.TextDecorations, span.IsSet(Span.TextDecorationsProperty), span.LineHeight)).ToArray() ?? [];
+            span.TextDecorations, span.IsSet(Span.TextDecorationsProperty), span.LineHeight, span.TextTransform)).ToArray() ?? [];
         if (inputs == handler._lastRenderInputs && spans.AsSpan().SequenceEqual(handler._lastSpans))
             return;
 
@@ -233,7 +213,8 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
                     span.IsSet(Span.TextDecorationsProperty) ? span.TextDecorations : label.TextDecorations,
                     span.LineHeight >= 0 ? span.LineHeight : lineHeight);
                 attrs.BackgroundColor = span.BackgroundColor?.ToPlatformColor();
-                result.Append(new NSAttributedString(Transform(span.Text, mauiLabel.TextTransform), attrs));
+                var transform = span.TextTransform != TextTransform.Default ? span.TextTransform : mauiLabel.TextTransform;
+                result.Append(new NSAttributedString(Transform(span.Text, transform), attrs));
             }
         }
         else
@@ -322,6 +303,13 @@ public partial class LabelHandler : MacOSViewHandler<ILabel, MauiNSTextField>
     public static void MapLineBreakMode(LabelHandler handler, ILabel label) => UpdateAttributedText(handler, label);
     public static void MapMaxLines(LabelHandler handler, ILabel label) => UpdateAttributedText(handler, label);
     public static void MapFormattedText(LabelHandler handler, ILabel label) => UpdateAttributedText(handler, label);
+
+    // Controls raises FlowDirection on descendants whose effective direction changes, so Start/End follow ancestors.
+    public static void MapFlowDirection(LabelHandler handler, ILabel label)
+    {
+        ViewMapper.UpdateProperty(handler, label, nameof(IView.FlowDirection));
+        UpdateAttributedText(handler, label);
+    }
 
     public static void MapVerticalTextAlignment(LabelHandler handler, ILabel label)
     {
