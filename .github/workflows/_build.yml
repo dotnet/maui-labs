@@ -399,6 +399,13 @@ jobs:
 
           printf '%s\n' "$produced_packages"
 
+      - name: Verify DevFlow MAUI package floors
+        if: inputs.pack && inputs.project-name == 'devflow'
+        shell: pwsh
+        env:
+          DEVFLOW_FLOOR_FRAMEWORK: ${{ runner.os == 'Windows' && 'net11.0-windows10.0.19041.0' || '' }}
+        run: ./eng/smoke-tests/test-devflow-maui-package-floors.ps1 -PackageDirectory artifacts/packages/Release/Shipping -ConsumerFramework $env:DEVFLOW_FLOOR_FRAMEWORK
+
       - name: Upload packages
         if: inputs.pack
         uses: actions/upload-artifact@v7

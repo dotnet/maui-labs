@@ -117,7 +117,7 @@ jobs:
                   Get-Content "$output\process.log"
                   throw 'Cached-measure revision did not reproduce the nested flex stale-height failure'
                 }
-              } elseif ($exitCode -ne 0 -or $counters.failed -ne 0 -or $counters.executed -ne 16) {
+              } elseif ($exitCode -ne 0 -or $counters.failed -ne 0 -or $counters.executed -ne 20) {
                 Get-Content "$output\process.log"
                 throw 'Fixed native WPF layout regression failed'
               }
@@ -178,6 +178,10 @@ jobs:
         with:
           ref: 2fd4e24a553bcfb6e3ab39dc7ee3eb3500b0438d
           path: followup-baseline
+      - uses: actions/checkout@v6
+        with:
+          ref: d1b7ac48e85a2cb0125a6b184558b15edce6f084
+          path: lazy-return-baseline
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: fixed/global.json
@@ -193,7 +197,8 @@ jobs:
           Copy-Item "fixed\$relative\ShellSectionSwitchingTests.cs" "baseline\$relative"
           Copy-Item "fixed\$relative\ShellTabNavigationTests.cs" "baseline\$relative"
           Copy-Item "fixed\$relative\ShellTabNavigationTests.cs" "followup-baseline\$relative"
-          foreach ($variant in @('baseline', 'followup-baseline', 'fixed')) {
+          Copy-Item "fixed\$relative\ShellSectionSwitchingTests.cs" "lazy-return-baseline\$relative"
+          foreach ($variant in @('baseline', 'followup-baseline', 'lazy-return-baseline', 'fixed')) {
             Push-Location $variant
             try {
               $env:SHELL_SECTION_RESULTS = Join-Path $env:GITHUB_WORKSPACE "section-runtime-evidence\$variant"
@@ -204,8 +209,10 @@ jobs:
                 $filter = 'FullyQualifiedName~SwitchSection_ShowsLazyPageAndCompletesNavigation|FullyQualifiedName~SwitchContentWithinSection_ShowsLazyPage|FullyQualifiedName~NativeTabSelection_WithOrWithoutItemTemplate'
               } elseif ($variant -eq 'followup-baseline') {
                 $filter = 'FullyQualifiedName~TabPopulation_WhenVisibleSectionsChange|FullyQualifiedName~NativeTabSelection_WhenKeyboardFocused'
+              } elseif ($variant -eq 'lazy-return-baseline') {
+                $filter = 'FullyQualifiedName~ReturnToLazySectionFirstEnteredAtSubPage_ShowsSectionRoot'
               }
-              $framework = if ($variant -eq 'fixed') { @('-f', 'net10.0-windows10.0.17763.0') } else { @() }
+              $framework = if ($variant -in @('fixed', 'lazy-return-baseline')) { @('-f', 'net10.0-windows10.0.17763.0') } else { @() }
               dotnet test "$relative\HandlerTests.csproj" @framework -c Release -p:UseMaui=false -m:1 -nr:false --filter $filter --logger 'trx;LogFileName=sections.trx' --results-directory $env:SHELL_SECTION_RESULTS *> "$env:SHELL_SECTION_RESULTS\process.log"
               $exitCode = $LASTEXITCODE
               if (!(Test-Path "$env:SHELL_SECTION_RESULTS\sections.trx")) { throw "$variant produced no test results" }
@@ -226,8 +233,18 @@ jobs:
                   Get-Content "$env:SHELL_SECTION_RESULTS\process.log"
                   throw 'Follow-up baseline did not reproduce six population and two native keyboard-focus failures'
                 }
-              } elseif ($exitCode -ne 0 -or $counters.total -ne 30 -or $counters.executed -ne 30 -or
-                        $counters.passed -ne 30 -or $counters.failed -ne 0 -or $counters.notExecuted -ne 0) {
+              } elseif ($variant -eq 'lazy-return-baseline') {
+                $failures = @($results.TestRun.Results.UnitTestResult | Where-Object outcome -eq 'Failed')
+                $passes = @($results.TestRun.Results.UnitTestResult | Where-Object outcome -eq 'Passed')
+                if ($exitCode -ne 1 -or $counters.failed -ne 5 -or $counters.passed -ne 1 -or $counters.total -ne 6 -or
+                    $counters.executed -ne 6 -or $counters.notExecuted -ne 0 -or
+                    @($passes | Where-Object { $_.testName -match 'other-tab' }).Count -ne 1 -or
+                    @($failures | Where-Object { $_.Output.ErrorInfo.Message -notmatch '#966 lazy section root not created' }).Count -ne 0) {
+                  Get-Content "$env:SHELL_SECTION_RESULTS\process.log"
+                  throw 'Lazy-return baseline did not reproduce five lazy section root failures (#966)'
+                }
+              } elseif ($exitCode -ne 0 -or $counters.total -ne 37 -or $counters.executed -ne 37 -or
+                        $counters.passed -ne 37 -or $counters.failed -ne 0 -or $counters.notExecuted -ne 0) {
                 Get-Content "$env:SHELL_SECTION_RESULTS\process.log"
                 throw 'Fixed WPF section regression failed'
               }
