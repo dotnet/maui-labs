@@ -160,6 +160,54 @@ public class WindowTitleBarTests
 		});
 	}
 
+	// #991 review: window-free counterpart of TitleBar_PageFrameExcludesTitleRow. The title-bar
+	// host is laid out by hand in an unshown window and the content is arranged for that size.
+	[Fact]
+	public void TitleBar_ContentArrangedToBodyBelowTitleRow_WindowFree()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			var nativeWindow = new WWindow();
+			try
+			{
+				var builder = MauiApp.CreateBuilder().UseMauiAppWPF<Application>();
+				builder.Services.AddSingleton(nativeWindow);
+				using var app = builder.Build();
+				var context = new WPFMauiContext(app.Services);
+
+				var page = new ContentPage { Content = new Label { Text = "Body" } };
+				var titleBar = new TitleBar { Title = "Frame", HeightRequest = 48 };
+				var window = new Window(page) { TitleBar = titleBar };
+				var handler = Assert.IsType<Microsoft.Maui.Handlers.WPF.WindowHandler>(window.ToHandler(context));
+				try
+				{
+					var host = Assert.IsType<WindowTitleBarHost>(nativeWindow.Content);
+					// Host narrower than the window size passed below, so both dimensions must come from the body.
+					host.Measure(new System.Windows.Size(780, 400));
+					host.Arrange(new System.Windows.Rect(0, 0, 780, 400));
+					Assert.Equal(48, host.TitleRow.ActualHeight, 1);
+					Assert.Equal(780, host.BodyHost.ActualWidth, 1);
+					Assert.Equal(352, host.BodyHost.ActualHeight, 1);
+
+					handler.ArrangeWindowContent(800, 400);
+
+					Assert.Equal(780, page.Frame.Width, 1);
+					Assert.Equal(352, page.Frame.Height, 1);
+				}
+				finally
+				{
+					window.Page?.Handler?.DisconnectHandler();
+					window.Handler?.DisconnectHandler();
+				}
+			}
+			finally
+			{
+				nativeWindow.Close();
+			}
+		});
+	}
+
 	// D31 review: glyph contrast is judged on what shows through a translucent bar, and a
 	// geometry update still queued when the bar is removed must not touch the app's chrome.
 	[Fact]
