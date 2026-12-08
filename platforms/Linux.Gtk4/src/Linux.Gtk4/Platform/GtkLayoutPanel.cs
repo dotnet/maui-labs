@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Maui;
 using Microsoft.Maui.Graphics;
@@ -16,6 +17,15 @@ public partial class GtkLayoutPanel
 	ICrossPlatformLayout? _crossPlatformLayout;
 	readonly Dictionary<Gtk.Widget, Rect> _childBounds = new();
 	readonly Dictionary<Gtk.Widget, Gsk.Transform?> _childTransforms = new();
+	readonly Dictionary<Gtk.Widget, int> _unarrangedChildren = new();
+	uint _revealTickId;
+
+	// Opacity MAUI wants for a child that is held transparent until it is arranged.
+	static readonly ConditionalWeakTable<Gtk.Widget, StrongBox<double>> s_heldOpacity = new();
+
+	// Frames an unarranged child stays transparent before it is drawn anyway, so a child whose
+	// handler never reports bounds still appears (at its minimum size, as before).
+	const int MaxUnarrangedFrames = 3;
 
 	/// <summary>
 	/// Set to true when children or their measurements change so the root tick callback
@@ -156,13 +166,61 @@ public partial class GtkLayoutPanel
 	/// <summary>
 	/// Adds a child widget to this panel.
 	/// Uses SetParent directly (NOT Fixed.Put, which requires FixedLayout).
+	/// The child is drawn transparent until MAUI arranges it. The root layout pass runs in a
+	/// frame-clock tick and needs an allocated size, so a newly displayed page is painted
+	/// once before it is arranged; without this, every child of that frame is drawn piled
+	/// up at (0,0) at its minimum width. The child stays mapped, so focus, accessibility and
+	/// measurement are unaffected.
 	/// </summary>
 	public void AddChild(Gtk.Widget child)
 	{
 		child.SetParent(this);
 		_childBounds[child] = Rect.Zero;
+		HoldUntilArranged(child);
 		if (IsExternallyManaged)
 			MarkExternallyManaged(child);
+	}
+
+	/// <summary>
+	/// Applies a view's opacity, deferring it while the widget is held transparent until arranged.
+	/// </summary>
+	internal static void SetOpacity(Gtk.Widget widget, double opacity)
+	{
+		if (s_heldOpacity.TryGetValue(widget, out var held))
+			held.Value = opacity;
+		else
+			widget.SetOpacity(opacity);
+	}
+
+	void HoldUntilArranged(Gtk.Widget child)
+	{
+		if (!s_heldOpacity.TryGetValue(child, out _))
+		{
+			s_heldOpacity.Add(child, new StrongBox<double>(child.GetOpacity()));
+			child.SetOpacity(0);
+		}
+
+		_unarrangedChildren[child] = 0;
+		if (_revealTickId == 0)
+			_revealTickId = AddTickCallback((_, _) => RevealStaleChildren());
+	}
+
+	bool RevealStaleChildren()
+	{
+		foreach (var child in _unarrangedChildren.Keys.ToArray())
+		{
+			var frames = _unarrangedChildren[child] + 1;
+			if (frames >= MaxUnarrangedFrames || child.GetParent() != this)
+				RevealChild(child);
+			else
+				_unarrangedChildren[child] = frames;
+		}
+
+		if (_unarrangedChildren.Count > 0)
+			return true;
+
+		_revealTickId = 0;
+		return false;
 	}
 
 	internal static void MarkExternallyManaged(Gtk.Widget widget)
@@ -183,6 +241,7 @@ public partial class GtkLayoutPanel
 			_childBounds[child] = new Rect(x, y, bounds.Width, bounds.Height);
 		else
 			_childBounds[child] = new Rect(x, y, 0, 0);
+		RevealChild(child);
 		QueueAllocate();
 	}
 
@@ -193,6 +252,7 @@ public partial class GtkLayoutPanel
 	public void SetChildBounds(Gtk.Widget child, double x, double y, int width, int height)
 	{
 		_childBounds[child] = new Rect(x, y, width, height);
+		RevealChild(child);
 		// QueueResize (not QueueAllocate) so parent widgets like ScrolledWindow/Viewport
 		// re-measure and discover the full content extent for scrolling.
 		QueueResize();
@@ -214,6 +274,7 @@ public partial class GtkLayoutPanel
 	/// </summary>
 	public void RemoveChild(Gtk.Widget child)
 	{
+		RevealChild(child);
 		_childBounds.Remove(child);
 		_childTransforms.Remove(child);
 		child.Unparent();
@@ -242,7 +303,9 @@ public partial class GtkLayoutPanel
 		if (_crossPlatformLayout == null)
 			return bounds.Size;
 
-		return _crossPlatformLayout.CrossPlatformArrange(bounds);
+		var size = _crossPlatformLayout.CrossPlatformArrange(bounds);
+		RevealUnarrangedChildren();
+		return size;
 	}
 
 	/// <summary>
@@ -252,7 +315,30 @@ public partial class GtkLayoutPanel
 	public void ArrangeChild(Gtk.Widget child, Rect bounds)
 	{
 		_childBounds[child] = bounds;
+		RevealChild(child);
 		QueueAllocate();
+	}
+
+	/// <summary>
+	/// Draws any child that this panel's layout pass did not arrange (for example a view whose
+	/// handler does not report bounds), so it falls back to its minimum size as before.
+	/// </summary>
+	internal void RevealUnarrangedChildren()
+	{
+		foreach (var child in _unarrangedChildren.Keys.ToArray())
+			RevealChild(child);
+	}
+
+	void RevealChild(Gtk.Widget child)
+	{
+		if (!_unarrangedChildren.Remove(child))
+			return;
+
+		if (s_heldOpacity.TryGetValue(child, out var held))
+		{
+			s_heldOpacity.Remove(child);
+			child.SetOpacity(held.Value);
+		}
 	}
 
 	/// <summary>
@@ -261,6 +347,7 @@ public partial class GtkLayoutPanel
 	public override void Dispose()
 	{
 		s_instances.TryRemove(Handle.DangerousGetHandle(), out _);
+		RevealUnarrangedChildren();
 		while (GetFirstChild() is Gtk.Widget child)
 		{
 			_childBounds.Remove(child);
