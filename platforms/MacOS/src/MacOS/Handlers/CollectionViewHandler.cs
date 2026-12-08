@@ -106,6 +106,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     bool _measureContent;
     bool _measureContentWasHorizontal;
     nfloat _reportedContentExtent = -1;
+    nfloat _correctedArrangedExtent = -1;
     bool _contentMeasureInvalidationPending;
     int _contentMeasureInvalidationGeneration;
 
@@ -143,6 +144,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             _relayoutScheduled = false;
             _measureContent = false;
             _reportedContentExtent = -1;
+            _correctedArrangedExtent = -1;
             ClearRealizedAndPooledViews();
             RemoveEmptyView();
             _flatItems.Clear();
@@ -172,6 +174,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         _relayoutScheduled = false;
         _measureContent = false;
         _reportedContentExtent = -1;
+        _correctedArrangedExtent = -1;
         UnsubscribeScroll();
         UnsubscribeCollection();
         SubscribeVirtualViewEvents(null);
@@ -307,6 +310,8 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         // Sticky across finite probes so they cannot stop arrange-time row
         // resizes from re-invalidating a parent that sizes us to content;
         // ShouldInvalidateContentMeasure re-checks orientation/explicit size.
+        // Only the measure that just ran may serve as the arrange-time baseline.
+        _reportedContentExtent = -1;
         if (measureContent)
         {
             _measureContent = true;
@@ -328,12 +333,10 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         // An unknown (≤0) cross size, e.g. non-Fill or an unbounded cross axis,
         // keeps the pre-existing native size; see known limitations in #698.
         if (!(cross > 0))
-        {
-            _reportedContentExtent = -1;
             return size;
-        }
         var contentExtent = ComputeContentExtent(cross, isHorizontal);
         _reportedContentExtent = contentExtent;
+        _correctedArrangedExtent = -1;
         var extent = (double)contentExtent;
         var minimum = isHorizontal ? view.MinimumWidth : view.MinimumHeight;
         var maximum = isHorizontal ? view.MaximumWidth : view.MaximumHeight;
@@ -401,11 +404,18 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                 // without any row differing from its estimate; re-measure the
                 // parent whenever the arranged extent differs from the one
                 // last reported, so the slot always matches the document.
-                if (_reportedContentExtent >= 0 && _flatItems.Count > 0 &&
-                    Math.Abs((double)(_flatItems.Max(info => info.Position + info.Size) - _reportedContentExtent)) > 1 &&
-                    ShouldInvalidateContentMeasure())
+                // At most one correction per reported/arranged pair, so a parent
+                // that never re-measures with content cannot loop.
+                if (_reportedContentExtent >= 0 && _flatItems.Count > 0)
                 {
-                    InvalidateContentMeasure();
+                    var arrangedExtent = _flatItems.Max(info => info.Position + info.Size);
+                    if (Math.Abs((double)(arrangedExtent - _reportedContentExtent)) > 1 &&
+                        Math.Abs((double)(arrangedExtent - _correctedArrangedExtent)) > 1 &&
+                        ShouldInvalidateContentMeasure())
+                    {
+                        _correctedArrangedExtent = arrangedExtent;
+                        InvalidateContentMeasure();
+                    }
                 }
             }
             finally
