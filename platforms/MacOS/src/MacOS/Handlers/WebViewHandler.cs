@@ -76,8 +76,9 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
         }
 
         // A relative path names a file of the app package, and so may a file URL; WKWebView only loads files by file URL.
-        // Nothing outside the package loads: WebKit gives a page read access to the whole folder of the file it is given
-        // and cannot be narrowed to the file, so a file elsewhere is not exposed with its neighbors.
+        // Nothing outside the package loads: a page is only given read access to the package. A page needs its folder for
+        // its own links and style sheets, and even read access to just the file let a page in the app's caches folder load
+        // the files next to it, so a file elsewhere would expose its neighbors.
         var root = AppPackageFiles.Root;
         string? file;
         string suffix;

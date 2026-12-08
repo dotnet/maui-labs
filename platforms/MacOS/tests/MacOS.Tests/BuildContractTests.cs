@@ -142,10 +142,12 @@ public sealed class BuildContractTests
 			"MonochromeFile", "ResizeQuality"
 		})
 			Assert.Contains($"%({metadata})", inputs);
+		// So is the renderer: switching between Resizetizer and the plain fallback regenerates the icon.
+		Assert.Contains("$(UsingMicrosoftMauiResizetizerSdk)", inputs);
 	}
 
 	[Fact]
-	public void AppIcon_WithoutResizetizerScalesPlainIconsAndRejectsComposedOnes()
+	public void AppIcon_WithoutResizetizerScalesPlainIconsRejectsLayersAndWarnsOnIgnoredMetadata()
 	{
 		var targets = XDocument.Load(Path.Combine(GetBuildContractsDirectory(),
 			"Microsoft.Maui.Platforms.MacOS.targets"));
@@ -158,10 +160,26 @@ public sealed class BuildContractTests
 			element.Name.LocalName == "_MacOSIconHasResizetizer" &&
 			element.Attribute("Condition")?.Value == "'$(UsingMicrosoftMauiResizetizerSdk)' == 'true'");
 
-		// Without it, an icon that needs composing is a targeted error and a plain file is scaled as before.
+		// Without it, an icon that would lose a layer (ForegroundFile, Color) is a targeted error, metadata that was
+		// ignored before composition (TintColor, BaseSize, ForegroundScale) is a warning, and the file is scaled as before.
 		var error = icon.Descendants().Single(element =>
 			element.Name.LocalName == "Error" && element.Attribute("Code")?.Value == "MAUIAPPKIT003");
 		Assert.Contains("'$(_MacOSIconHasResizetizer)' != 'true'", error.Attribute("Condition")?.Value);
+		var composed = icon.Descendants().Single(element => element.Name.LocalName == "_MacOSComposedIcon")
+			.Attribute("Condition")?.Value;
+		Assert.Contains("%(MauiIcon.ForegroundFile)", composed);
+		Assert.Contains("%(MauiIcon.Color)", composed);
+		var ignored = icon.Descendants().Single(element => element.Name.LocalName == "_MacOSIgnoredIconMetadata")
+			.Attribute("Condition")?.Value;
+		foreach (var metadata in new[] { "TintColor", "BaseSize", "ForegroundScale" })
+		{
+			Assert.DoesNotContain($"%(MauiIcon.{metadata})", composed);
+			Assert.Contains($"%(MauiIcon.{metadata})", ignored);
+		}
+		var warning = icon.Descendants().Single(element =>
+			element.Name.LocalName == "Warning" && element.Attribute("Code")?.Value == "MAUIAPPKIT004");
+		Assert.Contains("'$(_MacOSIconHasResizetizer)' != 'true'", warning.Attribute("Condition")?.Value);
+		Assert.Contains("'@(_MacOSIgnoredIconMetadata)' != ''", warning.Attribute("Condition")?.Value);
 		Assert.Contains(icon.Descendants(), element =>
 			element.Name.LocalName == "_MacOSIconSource" &&
 			element.Attribute("Condition")?.Value == "'$(_MacOSIconHasResizetizer)' != 'true'" &&

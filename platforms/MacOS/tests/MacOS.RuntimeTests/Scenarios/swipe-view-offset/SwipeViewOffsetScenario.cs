@@ -11,8 +11,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("swipe-view-offset", 4, context => new SwipeViewOffsetScenario().CreateDelegate(context),
-            ExpectedAssertions: 12));
+        ScenarioRegistry.Register(new("swipe-view-offset", 5, context => new SwipeViewOffsetScenario().CreateDelegate(context),
+            ExpectedAssertions: 14));
 }
 
 /// <summary>
@@ -120,6 +120,26 @@ sealed class SwipeViewOffsetScenario : MauiRuntimeScenario
             $"The host keeps the container's size; {host.Frame.Width}.",
             "swipe-view-offset.host-size");
         evidence.Pass("padding-change");
+
+        // A handler instance that is disconnected and set again gets a new container; the content has to move into it.
+        var handler = _swipe.Handler;
+        handler.DisconnectHandler();
+        _swipe.Handler = handler;
+        var reconnected = (NSView)handler.PlatformView!;
+        // The layout still holds the old container; put the new one in its place and lay it out again.
+        container.Superview?.ReplaceSubviewWith(container, reconnected);
+        _swipe.InvalidateMeasure();
+        await SettleAsync();
+        evidence.Assert(reconnected != container && Content.Superview?.Superview == reconnected,
+            $"After reconnecting, the content is hosted in the new container; reconnected {reconnected != container}, " +
+            $"hosted in the new container {Content.Superview?.Superview == reconnected}, in the old one {Content.Superview?.Superview == container}, " +
+            $"same handler {ReferenceEquals(_swipe.Handler, handler)}.",
+            "swipe-view-offset.reconnect-host");
+        evidence.Assert(Content.Window != null && Math.Abs((double)Content.Frame.X) < 1 && Math.Abs((double)Content.Frame.Width - 300) < 1,
+            $"It is in the window and arranged again; window {Content.Window != null}, {Content.Frame}.",
+            "swipe-view-offset.reconnect-frame");
+        evidence.Capture(reconnected, "reconnected.png");
+        evidence.Pass("reconnect");
 
         static object Describe(NSView view) => new { X = (double)view.Frame.X, Width = (double)view.Frame.Width };
     }

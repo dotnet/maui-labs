@@ -30,10 +30,34 @@ whole icon. Resizetizer renders a 1024×1024 master image and `sips` and `iconut
 The 1024×1024 master is the same artwork Resizetizer renders for a Mac Catalyst app icon: it fills the canvas, with no inset or
 mask (Mac Catalyst leaves that to the system). Draw the shape and margins you want into the icon files.
 
-Composing needs MAUI's Resizetizer (`UseMaui`). Without it a plain icon file is scaled as is, and a `MauiIcon` with `Color`,
-`ForegroundFile`, `ForegroundScale`, `TintColor` or `BaseSize` fails the build with `MAUIAPPKIT003`.
+Composing needs MAUI's Resizetizer (`UseMaui`). Without it the icon file is scaled as is: a `MauiIcon` with a
+`ForegroundFile` or `Color` fails the build with `MAUIAPPKIT003`, since the icon would lose a layer, and `TintColor`,
+`BaseSize` and `ForegroundScale` are ignored with warning `MAUIAPPKIT004`.
 
 The `CFBundleIconFile` entry is automatically injected into `Info.plist`.
+
+## WebView files
+
+`WebView` loads local files from the app package, the bundle's `Contents/Resources` folder where `MauiAsset` files go:
+
+- A relative `Source` such as `webapp/index.html`, or a `file:` URL inside the package, loads with its query and fragment.
+  The page can load the package's other files (style sheets, images, scripts, linked pages).
+- A path is resolved with symbolic links and `..` followed, and has to stay inside the package. A `file:` URL outside it,
+  for example in `FileSystem.CacheDirectory` or `FileSystem.AppDataDirectory`, reports `Navigated` with
+  `WebNavigationResult.Failure`. The backend only gives pages read access to the package: a page needs its folder for
+  its own links and style sheets, and even read access to just the page let a page in the app's caches folder load the
+  files next to it. To show such content, pass it as an `HtmlWebViewSource`.
+- An `HtmlWebViewSource` without a `BaseUrl` resolves relative links against the package, the macOS counterpart of the
+  bundle root MAUI's iOS WebView uses. A relative or `file:` `BaseUrl` must resolve inside the package; otherwise the page
+  is based at `about:blank`.
+
+> [!IMPORTANT]
+> A page from an `HtmlWebViewSource` without a `BaseUrl` is not isolated: it has a `file:` origin in the package. WebKit
+> gives every `file:` URL its own origin, so the page's script cannot read package files with `fetch`,
+> `XMLHttpRequest` or a frame. It can still load any package file as a style sheet, image or script (a script runs in
+> the page, exposing what it defines), tell which files exist, and send what it learns to a server. For untrusted markup,
+> such as email bodies or HTML from a server, set `BaseUrl = "about:blank"`: the page then cannot load package files,
+> by relative or absolute URL. Don't ship secrets in the app package either way.
 
 ## Modal Pages
 

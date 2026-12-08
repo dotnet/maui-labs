@@ -53,6 +53,16 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 	{
 		if (_container != null)
 			_container.CrossPlatformMeasure = null;
+		if (_container is SwipeContainerView swipeContainer)
+			swipeContainer.Handler = null;
+		// The host and actions belong to this platform view; a reconnected handler builds them in its new container.
+		_actionContainer?.RemoveFromSuperview();
+		_actionContainer = null;
+		_contentView?.RemoveFromSuperview();
+		_contentView = null;
+		_contentHost?.RemoveFromSuperview();
+		_contentHost = null;
+		_panOffset = 0;
 		base.DisconnectHandler(platformView);
 	}
 
@@ -218,6 +228,9 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 		if (_contentView == null || _container == null) return;
 
 		_panOffset = targetX;
+		// The actions to remove once closed are the ones shown now, not any shown again (or by a reconnected
+		// handler) before the animation completes.
+		var actions = _actionContainer;
 		NSAnimationContext.RunAnimation(ctx =>
 		{
 			ctx.Duration = 0.25;
@@ -227,8 +240,9 @@ public partial class SwipeViewHandler : MacOSViewHandler<SwipeView, NSView>
 		{
 			if (targetX == 0)
 			{
-				_actionContainer?.RemoveFromSuperview();
-				_actionContainer = null;
+				actions?.RemoveFromSuperview();
+				if (_actionContainer == actions)
+					_actionContainer = null;
 			}
 		});
 	}

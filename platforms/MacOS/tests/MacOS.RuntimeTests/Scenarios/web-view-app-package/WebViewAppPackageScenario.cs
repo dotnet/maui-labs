@@ -9,8 +9,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("web-view-app-package", 3, context => new WebViewAppPackageScenario().CreateDelegate(context),
-            ExpectedAssertions: 6));
+        ScenarioRegistry.Register(new("web-view-app-package", 4, context => new WebViewAppPackageScenario().CreateDelegate(context),
+            ExpectedAssertions: 10));
 }
 
 /// <summary>
@@ -85,6 +85,11 @@ sealed class WebViewAppPackageScenario : MauiRuntimeScenario
         evidence.Assert(query == "?q=1|#intro|App package page",
             $"A query and a fragment are looked up as part of the URL, not the file name; got '{query}'.",
             "web-view-app-package.query-fragment");
+        var unencoded = await LoadAsync(new UrlWebViewSource { Url = "webapp/index.html?q=a b&r=%41#x y" },
+            "location.search + '|' + location.hash + '|' + document.title");
+        evidence.Assert(unencoded == "?q=a%20b&r=%41|#x%20y|App package page",
+            $"Characters a URL cannot hold as is, such as spaces, are encoded and escapes are kept; got '{unencoded}'.",
+            "web-view-app-package.unencoded-query");
         evidence.Pass("links");
 
         var html = await LoadAsync(new HtmlWebViewSource
@@ -102,7 +107,45 @@ sealed class WebViewAppPackageScenario : MauiRuntimeScenario
         evidence.Assert(withBase == "rgb(1, 2, 3)",
             $"A relative BaseUrl is resolved in the app package; got '{withBase}'.",
             "web-view-app-package.html-relative-base");
+        var rootBase = await LoadAsync(new HtmlWebViewSource
+        {
+            Html = "<html><head><link rel='stylesheet' href='webapp/style.css'></head><body><p id='box'>Inline</p></body></html>",
+            BaseUrl = "."
+        }, "getComputedStyle(document.getElementById('box')).color");
+        evidence.Assert(rootBase == "rgb(1, 2, 3)",
+            $"A BaseUrl naming the package folder itself resolves there; got '{rootBase}'.",
+            "web-view-app-package.html-root-base");
         evidence.Pass("html-base-url");
+
+        // A page based in the package can show its files (style sheets, images, scripts) but, as on iOS, WebKit gives
+        // every file URL its own origin, so its script cannot read them. BaseUrl about:blank gives it no package access.
+        const string Isolated = "<html><head><link rel='stylesheet' href='webapp/style.css'></head><body><p id='box'>Inline</p></body></html>";
+        await LoadAsync(new HtmlWebViewSource { Html = Isolated },
+            "window.fetchResult = 'pending'; fetch('webapp/style.css').then(r => r.text()).then(" +
+            "t => window.fetchResult = 'read ' + t.length, e => window.fetchResult = 'blocked'); 'started'");
+        var fetched = "pending";
+        for (var i = 0; i < 100 && fetched == "pending"; i++)
+        {
+            await Task.Delay(50);
+            fetched = await _web.EvaluateJavaScriptAsync("window.fetchResult") ?? "null";
+        }
+        var requested = await _web.EvaluateJavaScriptAsync(
+            "(function () { var x = new XMLHttpRequest(); try { x.open('GET', 'webapp/style.css', false); x.send(); " +
+            "return x.responseText.length > 0 ? 'read' : 'blocked'; } catch (e) { return 'blocked'; } })()") ?? "null";
+        evidence.Assert(fetched == "blocked" && requested == "blocked",
+            $"Script in a page without a BaseUrl cannot read package files; fetch '{fetched}', XMLHttpRequest '{requested}'.",
+            "web-view-app-package.html-script-isolation");
+
+        // The same absolute package URL styles a page based in the package, and not one based at about:blank.
+        var absoluteStyle = new Uri(Path.Combine(Foundation.NSBundle.MainBundle.ResourcePath!, "webapp", "style.css")).AbsoluteUri;
+        var absolute = "<html><head><link rel='stylesheet' href='" + absoluteStyle + "'></head><body><p id='box'>Inline</p></body></html>";
+        const string Style = "document.baseURI + '|' + getComputedStyle(document.getElementById('box')).color";
+        var packaged = await LoadAsync(new HtmlWebViewSource { Html = absolute }, Style);
+        var blank = await LoadAsync(new HtmlWebViewSource { Html = absolute, BaseUrl = "about:blank" }, Style);
+        evidence.Assert(packaged.EndsWith("|rgb(1, 2, 3)") && blank == "about:blank|rgb(0, 0, 0)",
+            $"BaseUrl about:blank keeps a page away from the package, even by absolute URL; in the package '{packaged}', about:blank '{blank}'.",
+            "web-view-app-package.html-about-blank");
+        evidence.Pass("html-isolation");
     }
 
     public override Window CreateWindow(IActivationState? activationState)

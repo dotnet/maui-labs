@@ -1,7 +1,7 @@
 {
   "name": "swipe-view-offset",
-  "expectedCases": 4,
-  "expectedAssertions": 12,
+  "expectedCases": 5,
+  "expectedAssertions": 14,
   "evidence": [
     "frames.json",
     "assertions.txt"

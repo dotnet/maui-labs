@@ -37,8 +37,15 @@ static class AppPackageFiles
         }
     }
 
-    internal static bool IsInside(string canonicalPath, string? canonicalRoot) =>
-        canonicalRoot != null && canonicalPath.StartsWith(canonicalRoot.TrimEnd('/') + "/", StringComparison.Ordinal);
+    /// <summary>Whether a canonical path is the root itself or below it.</summary>
+    internal static bool IsInside(string canonicalPath, string? canonicalRoot)
+    {
+        if (canonicalRoot == null)
+            return false;
+
+        var root = canonicalRoot.TrimEnd('/');
+        return canonicalPath.TrimEnd('/') == root || canonicalPath.StartsWith(root + "/", StringComparison.Ordinal);
+    }
 
     /// <summary>Finds an existing file or folder of the package from a relative path (already percent-decoded).</summary>
     internal static string? Find(string relativePath)
@@ -62,6 +69,44 @@ static class AppPackageFiles
     internal static NSUrl? FileUrl(string canonicalPath, string suffix)
     {
         var url = new NSUrl(canonicalPath, Directory.Exists(canonicalPath));
-        return suffix.Length == 0 ? url : NSUrl.FromString(url.AbsoluteString + suffix);
+        return suffix.Length == 0 ? url : NSUrl.FromString(url.AbsoluteString + EncodeSuffix(suffix));
+    }
+
+    /// <summary>
+    /// Percent-encodes what a URL's query and fragment cannot hold as is, such as spaces, while keeping existing escapes,
+    /// so "?q=a b" loads like "?q=a%20b" instead of failing to form a URL.
+    /// </summary>
+    internal static string EncodeSuffix(string suffix)
+    {
+        const string Allowed = "-._~!$&'()*+,;=:@/?";
+        var fragmentStart = suffix.IndexOf('#');
+        var builder = new System.Text.StringBuilder(suffix.Length);
+        for (var i = 0; i < suffix.Length; i++)
+        {
+            var c = suffix[i];
+            // The leading '?' or '#', and the '#' that starts the fragment, are delimiters.
+            if (i == 0 || i == fragmentStart)
+            {
+                builder.Append(c);
+            }
+            else if (c == '%' && i + 2 < suffix.Length && Uri.IsHexDigit(suffix[i + 1]) && Uri.IsHexDigit(suffix[i + 2]))
+            {
+                builder.Append(suffix, i, 3);
+                i += 2;
+            }
+            else if (char.IsAsciiLetterOrDigit(c) || Allowed.Contains(c))
+            {
+                builder.Append(c);
+            }
+            else
+            {
+                var length = char.IsSurrogatePair(suffix, i) ? 2 : 1;
+                foreach (var b in System.Text.Encoding.UTF8.GetBytes(suffix.Substring(i, length)))
+                    builder.Append('%').Append(b.ToString("X2"));
+                i += length - 1;
+            }
+        }
+
+        return builder.ToString();
     }
 }
