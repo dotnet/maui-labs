@@ -348,7 +348,7 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
             escaped = ex;
         }
         context.Assert(escaped is null, $"A shape that throws during -setFrameSize: is logged, not thrown ({escaped?.Message}).", "border-rendering.throwing-shape");
-        context.Assert(!HasBorderLayers(throwingView), "A border whose shape throws drops its layers.", "border-rendering.throwing-shape-cleared");
+        context.Assert(HasNoBorderLayers(throwingView), "A border whose shape throws drops its background, stroke and clip.", "border-rendering.throwing-shape-cleared");
         _throwingShape.Throw = false;
         throwingView.NeedsLayout = true;
         throwingView.LayoutSubtreeIfNeeded();
@@ -361,9 +361,14 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
 
     // The border's background and stroke layers, and the clip on its content host.
     static bool HasBorderLayers(NSView border) =>
-        border.Layer?.Sublayers?.Any(layer => layer.Name is "MauiBorderBackground") == true &&
-        border.Layer.Sublayers.Any(layer => layer.Name is "MauiBorderStroke") &&
-        border.Subviews.FirstOrDefault()?.Layer?.Mask is not null;
+        HasSublayer(border, "MauiBorderBackground") && HasSublayer(border, "MauiBorderStroke") && HasContentClip(border);
+
+    static bool HasNoBorderLayers(NSView border) =>
+        !HasSublayer(border, "MauiBorderBackground") && !HasSublayer(border, "MauiBorderStroke") && !HasContentClip(border);
+
+    static bool HasSublayer(NSView view, string name) => view.Layer?.Sublayers?.Any(layer => layer.Name == name) == true;
+
+    static bool HasContentClip(NSView border) => border.Subviews.FirstOrDefault()?.Layer?.Mask is not null;
 
     int _measuredTaps;
 
