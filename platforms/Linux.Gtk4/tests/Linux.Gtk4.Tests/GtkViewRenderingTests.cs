@@ -109,23 +109,16 @@ public class GtkViewRenderingTests(ITestOutputHelper output)
 				paintable.Snapshot(snapshot, width, height);
 				var node = snapshot.ToNode();
 				var renderer = root.GetNative()?.GetRenderer();
-				if (node == null || renderer == null)
-					continue;
-
-				using var texture = renderer.RenderTexture(node, bounds);
-				if (texture.GetWidth() != width || texture.GetHeight() != height)
-					continue;
-
-				pixels = new byte[width * height * 4];
-				gdk_texture_download(texture.Handle.DangerousGetHandle(), pixels, (nuint)(width * 4));
-				matches = expected(pixels, width, x, y);
-				if (matches || timer.Elapsed > TimeSpan.FromSeconds(4.5))
+				if (node != null && renderer != null)
 				{
-					var artifacts = Environment.GetEnvironmentVariable("GTK_TEST_ARTIFACTS");
-					if (!string.IsNullOrEmpty(artifacts))
+					using var texture = renderer.RenderTexture(node, bounds);
+					if (texture.GetWidth() == width && texture.GetHeight() == height)
 					{
-						Directory.CreateDirectory(artifacts);
-						Assert.True(texture.SaveToPng(Path.Combine(artifacts, $"boxview-{phase}.png")));
+						pixels = new byte[width * height * 4];
+						gdk_texture_download(texture.Handle.DangerousGetHandle(), pixels, (nuint)(width * 4));
+						matches = expected(pixels, width, x, y);
+						if (matches || timer.Elapsed > TimeSpan.FromSeconds(4.5))
+							SaveArtifact(texture, $"boxview-{phase}.png");
 					}
 				}
 				Thread.Sleep(1);
@@ -177,6 +170,15 @@ public class GtkViewRenderingTests(ITestOutputHelper output)
 		}
 	}
 
+	static void SaveArtifact(Gdk.Texture texture, string fileName)
+	{
+		var artifacts = Environment.GetEnvironmentVariable("GTK_TEST_ARTIFACTS");
+		if (string.IsNullOrEmpty(artifacts))
+			return;
+		Directory.CreateDirectory(artifacts);
+		Assert.True(texture.SaveToPng(Path.Combine(artifacts, fileName)));
+	}
+
 	static string ParsedCss(IElementHandler handler)
 	{
 		FieldInfo? field = null;
@@ -187,13 +189,24 @@ public class GtkViewRenderingTests(ITestOutputHelper output)
 		foreach (var style in providers.Values)
 		{
 			var provider = (Gtk.CssProvider)style!.GetType().GetField("Item2")!.GetValue(style)!;
-			css.Add(Marshal.PtrToStringUTF8(gtk_css_provider_to_string(provider.Handle.DangerousGetHandle())) ?? string.Empty);
+			var serialized = gtk_css_provider_to_string(provider.Handle.DangerousGetHandle());
+			try
+			{
+				css.Add(Marshal.PtrToStringUTF8(serialized) ?? string.Empty);
+			}
+			finally
+			{
+				g_free(serialized);
+			}
 		}
 		return string.Join("\n", css);
 	}
 
 	[DllImport("libgtk-4.so.1")]
 	static extern IntPtr gtk_css_provider_to_string(IntPtr provider);
+
+	[DllImport("libglib-2.0.so.0")]
+	static extern void g_free(IntPtr memory);
 
 	// GDK downloads textures as BGRA on little-endian machines.
 	static bool IsRed(byte[] pixels, int width, int x, int y)
