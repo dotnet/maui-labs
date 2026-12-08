@@ -664,12 +664,12 @@ namespace Microsoft.Maui.Handlers.WPF
 					{
 						var section = (ShellSection)tab.Tag;
 						tab.Header = section.Title ?? section.Route ?? "Tab";
-						UpdateTabIcon(tab, section);
 						tab.IsEnabled = section.IsEnabled;
 						if (!_registeredNativeElements.Contains(tab))
 							RegisterNativeElement(section, tab, "ShellTab");
 					}
 				}
+				UpdateTabIcons();
 				_tabControl.Visibility = hasTabs ? WVisibility.Visible : WVisibility.Collapsed;
 			}
 			finally
@@ -696,7 +696,6 @@ namespace Microsoft.Maui.Handlers.WPF
 					Tag = section,
 					IsEnabled = section.IsEnabled,
 				};
-				UpdateTabIcon(tab, section);
 				_tabControl.Items.Add(tab);
 				RegisterNativeElement(section, tab, "ShellTab");
 			}
@@ -719,8 +718,6 @@ namespace Microsoft.Maui.Handlers.WPF
 			try
 			{
 				tab.IsEnabled = section.IsEnabled;
-				// The disabled colour is a per-tab foreground, so it is reapplied here.
-				UpdateTabBarAppearance(shell);
 			}
 			finally
 			{
