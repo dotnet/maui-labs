@@ -1,0 +1,30 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Condition="'$(_MicrosoftMauiPlatformsWindowsWPFEssentialsTargetsImported)' != 'true'">
+    <_MicrosoftMauiPlatformsWindowsWPFEssentialsTargetsImported>true</_MicrosoftMauiPlatformsWindowsWPFEssentialsTargetsImported>
+    <!-- Stamped at pack time with the Windows SDK projection this package was compiled against. -->
+    <_MauiWpfEssentialsRequiredWindowsSdkPackageVersion>__WINDOWS_SDK_VERSION__</_MauiWpfEssentialsRequiredWindowsSdkPackageVersion>
+  </PropertyGroup>
+
+  <!--
+    Essentials calls WinRT APIs (Geolocation, App Actions, Share), so its assembly references the
+    Microsoft.Windows.SDK.NET projection it was built against. A consumer targeting an older
+    windows10.0.x TFM gets an older projection by default, and the app then fails at start-up with
+    "Could not load file or assembly 'Microsoft.Windows.SDK.NET, Version=...'". Catch it at build time.
+  -->
+  <Target Name="_MauiWpfEssentialsCheckWindowsSdkPackageVersion"
+          AfterTargets="ProcessFrameworkReferences"
+          Condition="'$(MauiWpfSkipWindowsSdkVersionCheck)' != 'true' and '$(_MauiWpfEssentialsRequiredWindowsSdkPackageVersion)' != '' and !$(_MauiWpfEssentialsRequiredWindowsSdkPackageVersion.StartsWith('__'))">
+    <ItemGroup>
+      <_MauiWpfWindowsSdkTargetingPack Include="@(TargetingPack)" Condition="'%(Identity)' == 'Microsoft.Windows.SDK.NET.Ref'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_MauiWpfResolvedWindowsSdkPackageVersion>@(_MauiWpfWindowsSdkTargetingPack->'%(NuGetPackageVersion)')</_MauiWpfResolvedWindowsSdkPackageVersion>
+      <_MauiWpfResolvedWindowsSdkPackageVersion Condition="'$(_MauiWpfResolvedWindowsSdkPackageVersion)' == ''">$(WindowsSdkPackageVersion)</_MauiWpfResolvedWindowsSdkPackageVersion>
+      <_MauiWpfResolvedWindowsSdkVersionCore>$(_MauiWpfResolvedWindowsSdkPackageVersion.Split('-')[0])</_MauiWpfResolvedWindowsSdkVersionCore>
+      <_MauiWpfRequiredWindowsSdkVersionCore>$(_MauiWpfEssentialsRequiredWindowsSdkPackageVersion.Split('-')[0])</_MauiWpfRequiredWindowsSdkVersionCore>
+    </PropertyGroup>
+    <Error Code="MAUIWPF0001"
+           Condition="'$(_MauiWpfResolvedWindowsSdkVersionCore)' != '' and $([MSBuild]::VersionLessThan('$(_MauiWpfResolvedWindowsSdkVersionCore)', '$(_MauiWpfRequiredWindowsSdkVersionCore)'))"
+           Text="Microsoft.Maui.Platforms.Windows.WPF.Essentials requires Windows SDK projection $(_MauiWpfEssentialsRequiredWindowsSdkPackageVersion) or later, but this project resolves $(_MauiWpfResolvedWindowsSdkPackageVersion). The app would fail at start-up with a FileNotFoundException for Microsoft.Windows.SDK.NET. Add &lt;WindowsSdkPackageVersion&gt;$(_MauiWpfEssentialsRequiredWindowsSdkPackageVersion)&lt;/WindowsSdkPackageVersion&gt; to your project, or set MauiWpfSkipWindowsSdkVersionCheck=true to bypass this check." />
+  </Target>
+</Project>
