@@ -87,6 +87,11 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 
 		internal UIElement? Body => _body.Child;
 
+		// The area below the title row, where the window's MAUI content is laid out.
+		internal FrameworkElement BodyHost => _body;
+
+		internal FrameworkElement TitleRow => _titleRow;
+
 		internal Panel CaptionButtons => _captionButtons;
 
 		internal static WindowTitleBarHost Attach(WWindow window)

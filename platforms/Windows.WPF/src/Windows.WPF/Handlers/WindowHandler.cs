@@ -123,6 +123,14 @@ namespace Microsoft.Maui.Handlers.WPF
 			double y = double.IsNaN(platformView.Top) ? 0 : platformView.Top;
 			window.FrameChanged(new Microsoft.Maui.Graphics.Rect(x, y, w, h));
 
+			// Under a Window.TitleBar the content only gets the body below the title row (which
+			// can legitimately be zero high when the title row takes the whole window).
+			if (platformView.Content is WindowTitleBarHost { ActualWidth: > 0, ActualHeight: > 0 } host)
+			{
+				w = host.BodyHost.ActualWidth;
+				h = host.BodyHost.ActualHeight;
+			}
+
 			// MAUI's cross-platform layout isn't driven by WPF's layout pass on the root
 			// Content, so pages (FlyoutPage / ContentPage / Shell) never receive a non-zero
 			// Frame. Manually measure + arrange the root content whenever the window resizes

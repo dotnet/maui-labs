@@ -506,6 +506,22 @@ namespace Microsoft.Maui.Handlers.WPF
 					NormalizeGridSpacing(gridLayout.HorizontalItemSpacing, nameof(gridLayout.HorizontalItemSpacing)));
 				handler._listBox.SetValue(MauiGridItemsPanel.VerticalSpacingProperty,
 					NormalizeGridSpacing(gridLayout.VerticalItemSpacing, nameof(gridLayout.VerticalItemSpacing)));
+				var horizontal = gridLayout.Orientation == Microsoft.Maui.Controls.ItemsLayoutOrientation.Horizontal;
+				handler._listBox.SetValue(MauiGridItemsPanel.OrientationProperty,
+					horizontal ? System.Windows.Controls.Orientation.Horizontal : System.Windows.Controls.Orientation.Vertical);
+				// A horizontal grid scrolls sideways, so the scroll axes swap.
+				ScrollViewer.SetVerticalScrollBarVisibility(handler._listBox,
+					horizontal ? System.Windows.Controls.ScrollBarVisibility.Disabled : System.Windows.Controls.ScrollBarVisibility.Auto);
+				ScrollViewer.SetHorizontalScrollBarVisibility(handler._listBox,
+					horizontal ? System.Windows.Controls.ScrollBarVisibility.Auto : System.Windows.Controls.ScrollBarVisibility.Disabled);
+				handler._listBox.PreviewMouseWheel -= OnHorizontalGridMouseWheel;
+				if (horizontal)
+				{
+					handler._listBox.PreviewMouseWheel += OnHorizontalGridMouseWheel;
+					handler._listBox.SetValue(IsHorizontalGridProperty, true);
+				}
+				else
+					handler._listBox.ClearValue(IsHorizontalGridProperty);
 				if (!handler._usesGridPanel)
 				{
 					var panel = new FrameworkElementFactory(typeof(MauiGridItemsPanel));
@@ -514,6 +530,7 @@ namespace Microsoft.Maui.Handlers.WPF
 						MauiGridItemsPanel.SpanProperty,
 						MauiGridItemsPanel.HorizontalSpacingProperty,
 						MauiGridItemsPanel.VerticalSpacingProperty,
+						MauiGridItemsPanel.OrientationProperty,
 					})
 						panel.SetBinding(property, new System.Windows.Data.Binding
 						{
@@ -530,6 +547,10 @@ namespace Microsoft.Maui.Handlers.WPF
 				handler._listBox.ItemsPanel = new System.Windows.Controls.ItemsPanelTemplate(
 					new System.Windows.FrameworkElementFactory(typeof(System.Windows.Controls.VirtualizingStackPanel)));
 				handler._usesGridPanel = false;
+				handler._listBox.PreviewMouseWheel -= OnHorizontalGridMouseWheel;
+				handler._listBox.ClearValue(IsHorizontalGridProperty);
+				ScrollViewer.SetVerticalScrollBarVisibility(handler._listBox, System.Windows.Controls.ScrollBarVisibility.Auto);
+				ScrollViewer.SetHorizontalScrollBarVisibility(handler._listBox, System.Windows.Controls.ScrollBarVisibility.Disabled);
 			}
 		}
 
@@ -604,6 +625,33 @@ namespace Microsoft.Maui.Handlers.WPF
 			return GetPlatformItem(_listBox, item);
 		}
 
+		static readonly DependencyProperty IsHorizontalGridProperty = DependencyProperty.RegisterAttached(
+			"IsHorizontalGrid", typeof(bool), typeof(CollectionViewHandler), new PropertyMetadata(false));
+
+		// As in WinUI, the mouse wheel scrolls a horizontal grid sideways; WPF's ScrollViewer
+		// only maps the wheel to its vertical axis.
+		static void OnHorizontalGridMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+		{
+			if (e.Handled || sender is not DependencyObject list || FindScrollViewer(list) is not WScrollViewer scroller
+				|| scroller.ScrollableWidth <= 0)
+				return;
+			// A vertically scrollable control inside an item (ScrollView, Editor, nested list) or a
+			// nested horizontal grid keeps the wheel; this handler sees the event first because it tunnels.
+			for (var node = e.OriginalSource as DependencyObject; node != null && node != scroller; node = GetParent(node))
+			{
+				if (node is WScrollViewer { ScrollableHeight: > 0 })
+					return;
+				if (node != list && (bool)node.GetValue(IsHorizontalGridProperty)
+					&& FindScrollViewer(node) is { ScrollableWidth: > 0 })
+					return;
+			}
+			scroller.ScrollToHorizontalOffset(scroller.HorizontalOffset - e.Delta);
+			e.Handled = true;
+		}
+
+		static DependencyObject? GetParent(DependencyObject node) =>
+			node is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node);
+
 		static WScrollViewer? FindScrollViewer(DependencyObject root)
 		{
 			for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
@@ -657,46 +705,73 @@ namespace Microsoft.Maui.Handlers.WPF
 			public double HorizontalSpacing { get => (double)GetValue(HorizontalSpacingProperty); set => SetValue(HorizontalSpacingProperty, value); }
 			public double VerticalSpacing { get => (double)GetValue(VerticalSpacingProperty); set => SetValue(VerticalSpacingProperty, value); }
 
+			public static readonly DependencyProperty OrientationProperty = DependencyProperty.RegisterAttached(
+				nameof(Orientation), typeof(System.Windows.Controls.Orientation), typeof(MauiGridItemsPanel),
+				new FrameworkPropertyMetadata(System.Windows.Controls.Orientation.Vertical, FrameworkPropertyMetadataOptions.AffectsMeasure));
+
+			// Vertical: Span columns, rows flow down. Horizontal: Span rows, columns flow right.
+			public System.Windows.Controls.Orientation Orientation
+			{
+				get => (System.Windows.Controls.Orientation)GetValue(OrientationProperty);
+				set => SetValue(OrientationProperty, value);
+			}
+
+			bool IsHorizontal => Orientation == System.Windows.Controls.Orientation.Horizontal;
+
+			// The layout is written along the "cross" axis (divided by Span) and the "flow"
+			// axis (lines of Span items); these map them onto x/y for the orientation.
+			double CrossSpacing => IsHorizontal ? VerticalSpacing : HorizontalSpacing;
+			double FlowSpacing => IsHorizontal ? HorizontalSpacing : VerticalSpacing;
+			double Cross(System.Windows.Size size) => IsHorizontal ? size.Height : size.Width;
+			double Flow(System.Windows.Size size) => IsHorizontal ? size.Width : size.Height;
+			System.Windows.Size ToSize(double cross, double flow) =>
+				IsHorizontal ? new System.Windows.Size(flow, cross) : new System.Windows.Size(cross, flow);
+
 			protected override System.Windows.Size MeasureOverride(System.Windows.Size availableSize)
 			{
 				var span = Math.Max(1, Span);
-				var width = double.IsInfinity(availableSize.Width)
+				var availableCross = Cross(availableSize);
+				var itemCross = double.IsInfinity(availableCross)
 					? double.PositiveInfinity
-					: Math.Max(0, (availableSize.Width - (span - 1) * HorizontalSpacing) / span);
-				var height = 0.0;
-				var maxWidth = 0.0;
+					: Math.Max(0, (availableCross - (span - 1) * CrossSpacing) / span);
+				var flow = 0.0;
+				var maxCross = 0.0;
 				for (var start = 0; start < InternalChildren.Count; start += span)
 				{
-					var rowHeight = 0.0;
+					var line = 0.0;
 					for (var index = start; index < Math.Min(start + span, InternalChildren.Count); index++)
 					{
 						var child = InternalChildren[index];
-						child.Measure(new System.Windows.Size(width, double.PositiveInfinity));
-						rowHeight = Math.Max(rowHeight, child.DesiredSize.Height);
-						maxWidth = Math.Max(maxWidth, child.DesiredSize.Width);
+						child.Measure(ToSize(itemCross, double.PositiveInfinity));
+						line = Math.Max(line, Flow(child.DesiredSize));
+						maxCross = Math.Max(maxCross, Cross(child.DesiredSize));
 					}
-					height += rowHeight + (start == 0 ? 0 : VerticalSpacing);
+					flow += line + (start == 0 ? 0 : FlowSpacing);
 				}
-				return new System.Windows.Size(
-					double.IsInfinity(availableSize.Width) ? maxWidth * span + (span - 1) * HorizontalSpacing : availableSize.Width,
-					height);
+				return ToSize(
+					double.IsInfinity(availableCross) ? maxCross * span + (span - 1) * CrossSpacing : availableCross,
+					flow);
 			}
 
 			protected override System.Windows.Size ArrangeOverride(System.Windows.Size finalSize)
 			{
 				var span = Math.Max(1, Span);
-				var width = Math.Max(0, (finalSize.Width - (span - 1) * HorizontalSpacing) / span);
-				var y = 0.0;
+				var itemCross = Math.Max(0, (Cross(finalSize) - (span - 1) * CrossSpacing) / span);
+				var position = 0.0;
 				for (var start = 0; start < InternalChildren.Count; start += span)
 				{
 					var end = Math.Min(start + span, InternalChildren.Count);
-					var height = 0.0;
+					var line = 0.0;
 					for (var index = start; index < end; index++)
-						height = Math.Max(height, InternalChildren[index].DesiredSize.Height);
+						line = Math.Max(line, Flow(InternalChildren[index].DesiredSize));
 					for (var index = start; index < end; index++)
-						InternalChildren[index].Arrange(new System.Windows.Rect(
-							(index - start) * (width + HorizontalSpacing), y, width, height));
-					y += height + VerticalSpacing;
+					{
+						var cross = (index - start) * (itemCross + CrossSpacing);
+						InternalChildren[index].Arrange(IsHorizontal
+							? new System.Windows.Rect(position, cross, line, itemCross)
+							: new System.Windows.Rect(cross, position, itemCross, line));
+					}
+					position += line + FlowSpacing;
 				}
 				return finalSize;
 			}

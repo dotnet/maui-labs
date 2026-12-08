@@ -92,6 +92,74 @@ public class WindowTitleBarTests
 		});
 	}
 
+	// #991 review: under a TitleBar the page gets the body below the title row, not the
+	// whole window. Slot-only: the frame is computed from a shown window's ActualWidth/Height.
+	[Fact]
+	public void TitleBar_PageFrameExcludesTitleRow()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			var nativeWindow = new WWindow();
+			try
+			{
+				nativeApp.MainWindow = nativeWindow;
+				var builder = MauiApp.CreateBuilder().UseMauiAppWPF<Application>();
+				builder.Services.AddSingleton(nativeWindow);
+				using var app = builder.Build();
+				var context = new WPFMauiContext(app.Services);
+
+				var page = new ContentPage { Content = new Label { Text = "Body" } };
+				var titleBar = new TitleBar { Title = "Frame", HeightRequest = 48 };
+				var window = new Window(page) { TitleBar = titleBar };
+				window.ToHandler(context);
+				try
+				{
+					nativeWindow.Width = 800;
+					nativeWindow.Height = 400;
+					nativeWindow.Show();
+					DrainDispatcher();
+
+					var host = Assert.IsType<WindowTitleBarHost>(nativeWindow.Content);
+					var titleRow = host.TitleRow;
+					Assert.Equal(48, titleRow.ActualHeight, 1);
+					Assert.Equal(host.BodyHost.ActualWidth, page.Frame.Width, 1);
+					Assert.Equal(host.BodyHost.ActualHeight, page.Frame.Height, 1);
+					Assert.Equal(host.ActualHeight - titleRow.ActualHeight, page.Frame.Height, 1);
+
+					// A taller title row shrinks the page without the window changing size.
+					titleBar.HeightRequest = 64;
+					DrainDispatcher();
+					Assert.Equal(64, titleRow.ActualHeight, 1);
+					Assert.Equal(host.ActualHeight - 64, page.Frame.Height, 1);
+
+					// A title row taller than the window leaves the page nothing, not everything.
+					titleBar.HeightRequest = 1000;
+					DrainDispatcher();
+					Assert.Equal(0, page.Frame.Height, 1);
+					titleBar.HeightRequest = 64;
+					DrainDispatcher();
+					Assert.Equal(host.ActualHeight - 64, page.Frame.Height, 1);
+
+					var withTitleBar = page.Frame.Height;
+					window.TitleBar = null;
+					DrainDispatcher();
+					Assert.True(page.Frame.Height > withTitleBar, $"Page should regain the title row: {withTitleBar} -> {page.Frame.Height}.");
+				}
+				finally
+				{
+					DrainDispatcher();
+					window.Page?.Handler?.DisconnectHandler();
+					window.Handler?.DisconnectHandler();
+				}
+			}
+			finally
+			{
+				nativeWindow.Close();
+			}
+		});
+	}
+
 	// D31 review: glyph contrast is judged on what shows through a translucent bar, and a
 	// geometry update still queued when the bar is removed must not touch the app's chrome.
 	[Fact]

@@ -52,6 +52,169 @@ public class CollectionViewHandlerTests
 		});
 	}
 
+	// #991 review: a horizontal GridItemsLayout has Span rows and scrolls sideways.
+	[Fact]
+	public void GridLayout_Horizontal_FlowsSpanRowsIntoColumns()
+	{
+		Run((collection, handler, list, created) =>
+		{
+			collection.ItemsSource = new[] { "One", "Two", "Three", "Four" };
+			collection.ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Horizontal) { HorizontalItemSpacing = 10, VerticalItemSpacing = 4 };
+			Realize(list);
+			System.Windows.Point At(int index) =>
+				GetContainer(list, index).TransformToAncestor(list).Transform(new System.Windows.Point());
+
+			// Items 0 and 1 fill the first column top to bottom; items 2 and 3 start the next column.
+			Assert.Equal(At(0).X, At(1).X, 1);
+			Assert.True(At(1).Y > At(0).Y, "The second item must sit below the first in the same column.");
+			Assert.Equal(At(0).Y, At(2).Y, 1);
+			Assert.True(At(2).X > At(0).X, "The third item must start a new column to the right.");
+			// VerticalItemSpacing separates the rows, HorizontalItemSpacing the columns.
+			Assert.Equal(At(0).Y + GetContainer(list, 0).ActualHeight + 4, At(1).Y, 1);
+			var column = Math.Max(GetContainer(list, 0).ActualWidth, GetContainer(list, 1).ActualWidth);
+			Assert.Equal(At(0).X + column + 10, At(2).X, 1);
+			Assert.InRange(GetContainer(list, 0).ActualHeight, 138, 148);
+			Assert.Equal(System.Windows.Controls.ScrollBarVisibility.Auto, System.Windows.Controls.ScrollViewer.GetHorizontalScrollBarVisibility(list));
+			Assert.Equal(System.Windows.Controls.ScrollBarVisibility.Disabled, System.Windows.Controls.ScrollViewer.GetVerticalScrollBarVisibility(list));
+
+			// Enough columns to overflow scroll sideways.
+			collection.ItemsSource = Enumerable.Range(0, 200).Select(i => $"Item {i}").ToArray();
+			Realize(list);
+			var scroller = Descendants(list).OfType<System.Windows.Controls.ScrollViewer>().First();
+			Assert.True(scroller.ExtentWidth > scroller.ViewportWidth, $"Horizontal grid should overflow sideways: {scroller.ExtentWidth} vs {scroller.ViewportWidth}.");
+			Assert.Equal(scroller.ViewportHeight, scroller.ExtentHeight, 1);
+			// The mouse wheel scrolls the strip sideways, as in WinUI.
+			var wheel = new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
+			{
+				RoutedEvent = System.Windows.UIElement.PreviewMouseWheelEvent,
+			};
+			list.RaiseEvent(wheel);
+			Realize(list);
+			Assert.True(wheel.Handled);
+			Assert.True(scroller.HorizontalOffset > 0, $"The wheel should scroll a horizontal grid sideways: {scroller.HorizontalOffset}.");
+			collection.ItemsSource = new[] { "One", "Two", "Three", "Four" };
+
+			collection.ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+			Realize(list);
+			Assert.Equal(At(0).Y, At(1).Y, 1);
+			Assert.True(At(2).Y > At(0).Y);
+			Assert.Equal(System.Windows.Controls.ScrollBarVisibility.Disabled, System.Windows.Controls.ScrollViewer.GetHorizontalScrollBarVisibility(list));
+			Assert.Equal(System.Windows.Controls.ScrollBarVisibility.Auto, System.Windows.Controls.ScrollViewer.GetVerticalScrollBarVisibility(list));
+
+			// Leaving the grid restores the linear layout's vertical scrolling.
+			collection.ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Horizontal);
+			Realize(list);
+			collection.ItemsLayout = LinearItemsLayout.Vertical;
+			Realize(list);
+			Assert.True(At(1).Y > At(0).Y);
+			Assert.Equal(System.Windows.Controls.ScrollBarVisibility.Disabled, System.Windows.Controls.ScrollViewer.GetHorizontalScrollBarVisibility(list));
+			Assert.Equal(System.Windows.Controls.ScrollBarVisibility.Auto, System.Windows.Controls.ScrollViewer.GetVerticalScrollBarVisibility(list));
+		});
+	}
+
+	// #991 review: the sideways wheel must not take the wheel from a scrollable control inside an item.
+	[Fact]
+	public void GridLayout_Horizontal_WheelLeftToNestedScroller()
+	{
+		Run((collection, handler, list, created) =>
+		{
+			collection.ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Horizontal);
+			Realize(list);
+			collection.ItemTemplate = new DataTemplate(() => new ScrollView
+			{
+				HeightRequest = 40,
+				WidthRequest = 60,
+				Content = new Label { Text = string.Join("\n", Enumerable.Range(0, 30).Select(i => $"Line {i}")) },
+			});
+			collection.ItemsSource = Enumerable.Range(0, 200).Select(i => $"Item {i}").ToArray();
+			Realize(list);
+			var scroller = Descendants(list).OfType<System.Windows.Controls.ScrollViewer>().First();
+			Assert.True(scroller.ScrollableWidth > 0, $"extent {scroller.ExtentWidth} viewport {scroller.ViewportWidth} items {list.Items.Count} c0 {GetContainer(list, 0).ActualWidth}x{GetContainer(list, 0).ActualHeight}");
+			var inners = Descendants(GetContainer(list, 0)).OfType<System.Windows.Controls.ScrollViewer>().ToList();
+			foreach (var s in inners)
+			{
+				s.ApplyTemplate();
+				s.InvalidateMeasure();
+			}
+			Realize(list);
+			Assert.True(inners.Any(s => s.ScrollableHeight > 0), string.Join("; ", inners.Select(s => $"{s.ExtentHeight}/{s.ViewportHeight}/{s.ActualHeight}/{s.Content?.GetType().Name}")));
+			var inner = inners.First(s => s.ScrollableHeight > 0);
+			var target = Descendants(inner).OfType<System.Windows.FrameworkElement>().Last();
+
+			var wheel = new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
+			{
+				RoutedEvent = System.Windows.UIElement.PreviewMouseWheelEvent,
+			};
+			target.RaiseEvent(wheel);
+			Realize(list);
+			Assert.False(wheel.Handled, "The nested scroller must receive the wheel.");
+			Assert.Equal(0, scroller.HorizontalOffset);
+
+			// Outside the nested scroller the wheel still scrolls the strip sideways.
+			var outside = new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
+			{
+				RoutedEvent = System.Windows.UIElement.PreviewMouseWheelEvent,
+			};
+			GetContainer(list, 0).RaiseEvent(outside);
+			Realize(list);
+			Assert.True(outside.Handled);
+			Assert.True(scroller.HorizontalOffset > 0);
+		});
+	}
+
+	// #991 review: a horizontal grid nested in a horizontal grid's item scrolls itself with the wheel.
+	[Fact]
+	public void GridLayout_Horizontal_WheelLeftToNestedHorizontalGrid()
+	{
+		Run((collection, handler, list, created) =>
+		{
+			collection.ItemsLayout = new GridItemsLayout(1, ItemsLayoutOrientation.Horizontal);
+			Realize(list);
+			collection.ItemTemplate = new DataTemplate(() => new CollectionView
+			{
+				HeightRequest = 40,
+				WidthRequest = 60,
+				ItemsLayout = new GridItemsLayout(1, ItemsLayoutOrientation.Horizontal),
+				ItemsSource = Enumerable.Range(0, 30).Select(i => $"Inner {i}").ToArray(),
+				ItemTemplate = new DataTemplate(() => new Label { Text = "Inner item", WidthRequest = 40 }),
+			});
+			collection.ItemsSource = Enumerable.Range(0, 200).Select(i => $"Item {i}").ToArray();
+			Realize(list);
+			var scroller = Descendants(list).OfType<System.Windows.Controls.ScrollViewer>().First();
+			Assert.True(scroller.ScrollableWidth > 0);
+			var innerList = Descendants(GetContainer(list, 0)).OfType<System.Windows.Controls.ListBox>().First();
+			foreach (var s in Descendants(innerList).OfType<System.Windows.Controls.ScrollViewer>())
+			{
+				s.ApplyTemplate();
+				s.InvalidateMeasure();
+			}
+			Realize(list);
+			var innerScroller = Descendants(innerList).OfType<System.Windows.Controls.ScrollViewer>().First();
+			Assert.True(innerScroller.ScrollableWidth > 0, $"inner extent {innerScroller.ExtentWidth} viewport {innerScroller.ViewportWidth}");
+
+			var wheel = new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
+			{
+				RoutedEvent = System.Windows.UIElement.PreviewMouseWheelEvent,
+			};
+			Descendants(innerList).OfType<System.Windows.Controls.ListBoxItem>().First().RaiseEvent(wheel);
+			Realize(list);
+			Assert.True(wheel.Handled);
+			Assert.True(innerScroller.HorizontalOffset > 0, "The nested grid must scroll.");
+			Assert.Equal(0, scroller.HorizontalOffset);
+		});
+	}
+
+	static IEnumerable<System.Windows.DependencyObject> Descendants(System.Windows.DependencyObject root)
+	{
+		for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+		{
+			var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+			yield return child;
+			foreach (var descendant in Descendants(child))
+				yield return descendant;
+		}
+	}
+
 	[Fact]
 	public void GridLayout_SpanChange_ReflowsWhenLaidOutThroughMauiParent()
 	{
