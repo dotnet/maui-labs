@@ -122,6 +122,21 @@ assertions as `appkit-runtime-shell-sections-default`. See the
   `Multiple` selection and suppresses the default selection tint when the item
   template defines a `Selected` background setter.
 
+## Borders, Frame and shapes
+
+`Border` draws like iOS: its background (solid or gradient) fills the stroke shape, the stroke
+(solid or gradient, dashed in multiples of `StrokeThickness`) lies inside the bounds, and the
+content is clipped inside the stroke by a host view filling the border, independent of the content's own
+`Clip` and transforms. A `Shadow` follows the shape: the border never masks its own layer, and a `Clip`
+on the border casts the shadow outside the clip, as for any other view. The obsolete `Frame` renders as
+on iOS (5-point default `CornerRadius`, 1-point `BorderColor`, `HasShadow`). Shapes draw with
+MAUI's `ShapeDrawable`, including gradient fills and strokes, `FillRule`, a `Background` behind the
+`Fill` (or filling the shape when there is no `Fill`), and `Aspect` and the stroke inset (MAUI 10 and 11
+semantics), which MAUI only applies in its platform builds and the backend applies itself. A custom
+`ShapeViewHandler` that creates its own platform view still draws the shape, under any drawable it set.
+A custom shape that throws while a border resizes is logged instead of terminating the app. The
+`border-rendering` native scenario covers these.
+
 ## Prerequisites
 
 - .NET SDK `11.0.100`
