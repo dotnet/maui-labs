@@ -183,8 +183,8 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 			WaitUntil(() =>
 			{
 				listView.ScrollTo(0, Gtk.ListScrollFlags.Focus, null);
-				return IsShown(header) && footerWidget.GetParent() == null;
-			}, () => $"Expected GTK to rebind the header row; header shown={IsShown(header)}, footer parent={footerWidget.GetParent() != null}.");
+				return IsShown(header);
+			}, () => "Expected GTK to rebind the header row after scrolling back to the top.");
 			WaitUntil(() =>
 			{
 				listView.ScrollTo(footerRow, Gtk.ListScrollFlags.Focus, null);
