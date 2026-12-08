@@ -160,6 +160,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			}
 		}
 
+		ConnectTabBarAppearance();
+
 		if (VirtualView != null)
 		{
 			ObserveShell(VirtualView);
@@ -187,6 +189,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 				Gtk.StyleContext.RemoveProviderForDisplay(display, _displayCssProvider);
 			_displayCssProvider = null;
 		}
+		DisconnectTabBarAppearance();
 		base.DisconnectHandler(platformView);
 	}
 

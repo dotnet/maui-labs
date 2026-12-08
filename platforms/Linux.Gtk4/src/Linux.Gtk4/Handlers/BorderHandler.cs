@@ -33,7 +33,8 @@ public class BorderHandler : GtkViewHandler<IBorderView, Platform.GtkLayoutPanel
 
 	public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
 	{
-		var border = VirtualView;
+		if (VirtualView is not { } border)
+			return Size.Zero;
 		var width = LayoutManager.ResolveConstraints(widthConstraint, border.Width, widthConstraint, border.MinimumWidth, border.MaximumWidth);
 		var height = LayoutManager.ResolveConstraints(heightConstraint, border.Height, heightConstraint, border.MinimumHeight, border.MaximumHeight);
 		var inset = border.Padding + border.StrokeThickness;
