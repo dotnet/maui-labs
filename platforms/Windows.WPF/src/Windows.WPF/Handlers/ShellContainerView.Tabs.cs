@@ -27,6 +27,9 @@ namespace Microsoft.Maui.Handlers.WPF
 		static readonly WControlTemplate FlatTabTemplate = CreateFlatTabTemplate();
 
 		WBorder? _tabBarBackground;
+		WBrush? _tabSelectedBrush;
+		WBrush? _tabUnselectedBrush;
+		WBrush? _tabDisabledBrush;
 
 		void AddTabBarBackground(global::System.Windows.Controls.Grid mainGrid)
 		{
@@ -35,6 +38,15 @@ namespace Microsoft.Maui.Handlers.WPF
 			_tabBarBackground = new WBorder { Visibility = global::System.Windows.Visibility.Collapsed };
 			SetRow(_tabBarBackground, 1);
 			mainGrid.Children.Add(_tabBarBackground);
+		}
+
+		void UpdateTabIcons()
+		{
+			foreach (var tab in _tabControl.Items.OfType<WTabItem>())
+			{
+				if (tab.Tag is ShellSection section)
+					UpdateTabIcon(tab, section);
+			}
 		}
 
 		void UpdateTabIcon(WTabItem tab, ShellSection section)
@@ -100,22 +112,35 @@ namespace Microsoft.Maui.Handlers.WPF
 				_tabBarBackground.Visibility = _tabControl.Visibility;
 			}
 
-			var selectedBrush = ToBrush(title ?? foreground);
-			var unselectedBrush = ToBrush(unselected);
-			var disabledBrush = ToBrush(disabled);
+			_tabSelectedBrush = ToBrush(title ?? foreground);
+			_tabUnselectedBrush = ToBrush(unselected);
+			_tabDisabledBrush = ToBrush(disabled);
 			foreach (var tab in _tabControl.Items.OfType<WTabItem>())
 			{
+				// The disabled colour is a per-tab foreground, so it follows the tab's own state.
+				tab.IsEnabledChanged -= OnTabIsEnabledChanged;
+				tab.IsEnabledChanged += OnTabIsEnabledChanged;
 				// Clear (not null) so uncustomised tabs keep the theme's TabItem template.
 				SetOrClear(tab, global::System.Windows.Controls.Control.TemplateProperty, customized ? FlatTabTemplate : null);
 				// The bar behind the tabs already paints the background; a tab painting it again
 				// would double a translucent colour. Transparent keeps the tab clickable.
 				SetOrClear(tab, global::System.Windows.Controls.Control.BackgroundProperty,
 					customized ? global::System.Windows.Media.Brushes.Transparent : null);
-				SetOrClear(tab, global::System.Windows.Controls.Control.ForegroundProperty,
-					!tab.IsEnabled && disabledBrush != null ? disabledBrush
-					: tab.IsSelected ? selectedBrush : unselectedBrush);
+				UpdateTabForeground(tab);
 			}
 		}
+
+		void OnTabIsEnabledChanged(object sender, DependencyPropertyChangedEventArgs e)
+		{
+			// Tabs removed by a rebuild keep the handler; only live tabs are repainted.
+			if (sender is WTabItem tab && _tabControl.Items.Contains(tab))
+				UpdateTabForeground(tab);
+		}
+
+		void UpdateTabForeground(WTabItem tab) =>
+			SetOrClear(tab, global::System.Windows.Controls.Control.ForegroundProperty,
+				!tab.IsEnabled && _tabDisabledBrush != null ? _tabDisabledBrush
+				: tab.IsSelected ? _tabSelectedBrush : _tabUnselectedBrush);
 
 		static MauiColor? ResolveTabBarColor(Shell shell, BindableProperty property)
 		{
