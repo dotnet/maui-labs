@@ -104,6 +104,8 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     nfloat _lastMeasurementConstraint = -1;
     bool _lastMeasurementWasHorizontal;
     bool _measureContent;
+    bool _measureContentWasHorizontal;
+    nfloat _reportedContentExtent = -1;
     bool _contentMeasureInvalidationPending;
     int _contentMeasureInvalidationGeneration;
 
@@ -139,6 +141,8 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         {
             _disconnectGeneration++;
             _relayoutScheduled = false;
+            _measureContent = false;
+            _reportedContentExtent = -1;
             ClearRealizedAndPooledViews();
             RemoveEmptyView();
             _flatItems.Clear();
@@ -166,6 +170,8 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     {
         _disconnectGeneration++;
         _relayoutScheduled = false;
+        _measureContent = false;
+        _reportedContentExtent = -1;
         UnsubscribeScroll();
         UnsubscribeCollection();
         SubscribeVirtualViewEvents(null);
@@ -298,9 +304,14 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         var explicitSize = isHorizontal ? view.Width : view.Height;
         var measureContent = double.IsPositiveInfinity(isHorizontal ? widthConstraint : heightConstraint)
             && !(double.IsFinite(explicitSize) && explicitSize >= 0);
-        // Sticky: a finite probe must not stop arrange-time row resizes from
-        // re-invalidating a parent that sizes us to content.
-        _measureContent |= measureContent;
+        // Sticky across finite probes so they cannot stop arrange-time row
+        // resizes from re-invalidating a parent that sizes us to content;
+        // ShouldInvalidateContentMeasure re-checks orientation/explicit size.
+        if (measureContent)
+        {
+            _measureContent = true;
+            _measureContentWasHorizontal = isHorizontal;
+        }
         if (!measureContent || _flatItems.Count == 0 || _itemsContainer == null)
             return size;
 
@@ -314,20 +325,16 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                 view.VerticalLayoutAlignment, size.Height)
             : ResolveCrossAxis(widthConstraint, view.Width, view.MaximumWidth, view.Margin.HorizontalThickness,
                 view.HorizontalLayoutAlignment, size.Width);
+        // An unknown (≤0) cross size, e.g. non-Fill or an unbounded cross axis,
+        // keeps the pre-existing native size; see known limitations in #698.
         if (!(cross > 0))
         {
-            // A Fill list probed with an unbounded cross axis (e.g. a two-axis
-            // ScrollView) will still be arranged at a finite size; keep a
-            // provisional extent so it is arranged and its rows get measured.
-            var crossConstraint = isHorizontal ? heightConstraint : widthConstraint;
-            var alignment = isHorizontal ? view.VerticalLayoutAlignment : view.HorizontalLayoutAlignment;
-            var crossExplicit = isHorizontal ? view.Height : view.Width;
-            if (double.IsFinite(crossConstraint) || alignment != Microsoft.Maui.Primitives.LayoutAlignment.Fill ||
-                (double.IsFinite(crossExplicit) && crossExplicit >= 0))
-                return size;
-            cross = 0;
+            _reportedContentExtent = -1;
+            return size;
         }
-        var extent = (double)ComputeContentExtent(cross, isHorizontal);
+        var contentExtent = ComputeContentExtent(cross, isHorizontal);
+        _reportedContentExtent = contentExtent;
+        var extent = (double)contentExtent;
         var minimum = isHorizontal ? view.MinimumWidth : view.MinimumHeight;
         var maximum = isHorizontal ? view.MaximumWidth : view.MaximumHeight;
         extent = Math.Max(extent, double.IsFinite(minimum) && minimum >= 0 ? minimum : 0);
@@ -390,6 +397,16 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                 InvalidateMeasurementsForConstraintChange(rect);
                 CalculatePositions(rect);
                 UpdateVisibleItems(rect);
+                // Arrange may reset rows to estimates after a width change
+                // without any row differing from its estimate; re-measure the
+                // parent whenever the arranged extent differs from the one
+                // last reported, so the slot always matches the document.
+                if (_reportedContentExtent >= 0 && _flatItems.Count > 0 &&
+                    Math.Abs((double)(_flatItems.Max(info => info.Position + info.Size) - _reportedContentExtent)) > 1 &&
+                    ShouldInvalidateContentMeasure())
+                {
+                    InvalidateContentMeasure();
+                }
             }
             finally
             {
@@ -766,9 +783,20 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             }
             // Items shrank — more items may now fit in the viewport; re-run once
             UpdateVisibleItems(viewportOverride);
-            if (_measureContent)
+            if (ShouldInvalidateContentMeasure())
                 InvalidateContentMeasure();
         }
+    }
+
+    bool ShouldInvalidateContentMeasure()
+    {
+        if (!_measureContent || VirtualView is not IView view)
+            return false;
+        var isHorizontal = GetOrientation((VirtualView as StructuredItemsView)?.ItemsLayout) ==
+            ItemsLayoutOrientation.Horizontal;
+        var explicitSize = isHorizontal ? view.Width : view.Height;
+        return isHorizontal == _measureContentWasHorizontal &&
+            !(double.IsFinite(explicitSize) && explicitSize >= 0);
     }
 
     void InvalidateContentMeasure()
