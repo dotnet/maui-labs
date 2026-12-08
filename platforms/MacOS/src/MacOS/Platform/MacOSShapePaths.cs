@@ -17,8 +17,12 @@ internal static class MacOSShapePaths
     public static PathF? PathForBounds(IShape shape, Rect bounds, bool includeStroke = false)
     {
         var path = shape.PathForBounds(bounds);
-        if (path is not null && GetAspectTransform(shape, path, bounds, includeStroke) is { } transform)
-            path.Transform(transform);
+        if (path is null)
+            return null;
+
+        var transform = GetAspectTransform(shape, path, bounds, includeStroke);
+        if (transform is not null)
+            path.Transform(transform.Value);
 
         return path;
     }

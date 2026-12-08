@@ -1,7 +1,7 @@
 {
   "name": "border-rendering",
-  "expectedCases": 18,
-  "expectedAssertions": 50,
+  "expectedCases": 19,
+  "expectedAssertions": 57,
   "evidence": [
     "borders.png",
     "measure.json",
@@ -12,7 +12,8 @@
     "bounds-changed.png",
     "changed.png",
     "bounds.json",
-    "frame-toggle.json"
+    "frame-toggle.json",
+    "throwing-shape.png"
   ],
   "baseline": {
     "overlays": [

@@ -174,9 +174,10 @@ internal sealed class MacOSBorderLayers
             MiterLimit = (nfloat)(appearance.StrokeMiterLimit * thickness / 4),
         };
 
-        if (GetDashPattern(appearance.StrokeDashPattern, thickness) is { } dashes)
+        var dashes = MacOSBorderGeometry.GetDashLengths(appearance.StrokeDashPattern, thickness);
+        if (dashes is not null)
         {
-            line.LineDashPattern = dashes;
+            line.LineDashPattern = dashes.Select(NSNumber.FromDouble).ToArray();
             line.LineDashPhase = (nfloat)(appearance.StrokeDashOffset * thickness);
         }
 
@@ -192,20 +193,6 @@ internal sealed class MacOSBorderLayers
             line.StrokeColor = ToCGColor(((SolidPaint)paint).Color!);
             _stroke.AddSublayer(line);
         }
-    }
-
-    // Dash and gap lengths are multiples of the stroke thickness, and an odd pattern repeats once, as on iOS.
-    static NSNumber[]? GetDashPattern(float[]? pattern, double thickness)
-    {
-        if (pattern is not { Length: > 0 })
-            return null;
-
-        var count = pattern.Length % 2 == 0 ? pattern.Length : 2 * pattern.Length;
-        var dashes = new NSNumber[count];
-        for (var i = 0; i < count; i++)
-            dashes[i] = NSNumber.FromDouble(pattern[i % pattern.Length] * thickness);
-
-        return dashes;
     }
 
     // The clip masks the host, which fills the border view and never moves, so the content's own mask (its Clip) and

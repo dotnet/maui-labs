@@ -21,16 +21,17 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("border-rendering", 18, context => new BorderRenderingScenario().CreateDelegate(context),
-            ExpectedAssertions: 50));
+        ScenarioRegistry.Register(new("border-rendering", 19, context => new BorderRenderingScenario().CreateDelegate(context),
+            ExpectedAssertions: 57));
 }
 
 /// <summary>
 /// Border, Frame and shape rendering, checked on WindowServer captures: a Border inside a .NET MAUI layout keeps its
 /// parent's measure, paints gradient backgrounds and strokes inside its shape, casts a shadow that its shape doesn't
 /// clip while its content stays clipped (whatever the content's own Clip and transforms), follows bounds-only changes,
-/// a Frame draws like iOS and re-insets its content when BorderColor comes and goes, and shapes honour Aspect, their
-/// bounds' origin, MAUI's stroke inset, a gradient Background behind the Fill, and custom platform views.
+/// a Frame draws like iOS and re-insets its content when BorderColor comes and goes, a shape that throws while the
+/// border resizes is logged rather than crashing AppKit, and shapes honour Aspect, their bounds' origin, MAUI's stroke
+/// inset, a Background behind or instead of the Fill, and custom platform views.
 /// </summary>
 sealed class BorderRenderingScenario : MauiRuntimeScenario
 {
@@ -70,6 +71,10 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
     Ellipse _unstroked = null!;
     PlainViewRectangle _plainViewShape = null!;
     GraphicsViewRectangle _graphicsViewShape = null!;
+    DrawableGraphicsViewRectangle _drawableGraphicsViewShape = null!;
+    Ellipse _backgroundOnlyShape = null!;
+    ThrowingShape _throwingShape = null!;
+    Border _throwingBorder = null!;
 
     /// <summary>A 60 x 40 rectangle.</summary>
     abstract class FixedRectangle : Shape
@@ -88,6 +93,37 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
     /// <summary>A shape whose handler creates a graphics view without a drawable.</summary>
     sealed class GraphicsViewRectangle : FixedRectangle;
 
+    /// <summary>A shape whose handler creates a graphics view that already has its own drawable.</summary>
+    sealed class DrawableGraphicsViewRectangle : FixedRectangle;
+
+    /// <summary>Draws a 15-point blue square in the top-left corner.</summary>
+    sealed class CornerMarker : IDrawable
+    {
+        public void Draw(ICanvas canvas, RectF dirtyRect)
+        {
+            canvas.FillColor = Colors.Blue;
+            canvas.FillRectangle(0, 0, 15, 15);
+        }
+    }
+
+    /// <summary>A rectangle whose path throws once <see cref="Throw"/> is set, like a faulty custom shape.</summary>
+    sealed class ThrowingShape : Shape
+    {
+        public ThrowingShape() => Aspect = Stretch.Fill;
+
+        public bool Throw { get; set; }
+
+        public override PathF GetPath()
+        {
+            if (Throw)
+                throw new InvalidOperationException("ThrowingShape: the custom shape failed to build its path.");
+
+            var path = new PathF();
+            path.AppendRectangle(0, 0, 10, 10);
+            return path;
+        }
+    }
+
     sealed class PlainViewShapeHandler : ShapeViewHandler
     {
         protected override NSView CreatePlatformView() => new() { WantsLayer = true };
@@ -98,10 +134,16 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         protected override NSView CreatePlatformView() => new MacOSGraphicsView();
     }
 
+    sealed class DrawableGraphicsViewShapeHandler : ShapeViewHandler
+    {
+        protected override NSView CreatePlatformView() => new MacOSGraphicsView { Drawable = new CornerMarker() };
+    }
+
     public override void Configure(MauiAppBuilder builder) => builder.ConfigureMauiHandlers(handlers =>
     {
         handlers.AddHandler<PlainViewRectangle, PlainViewShapeHandler>();
         handlers.AddHandler<GraphicsViewRectangle, GraphicsViewShapeHandler>();
+        handlers.AddHandler<DrawableGraphicsViewRectangle, DrawableGraphicsViewShapeHandler>();
     });
 
     static NSView Native(IView view) =>
@@ -133,6 +175,10 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         }
 
         context.Assert(!remeasured, "The Border's native layout kept its parent's measure.", "border-rendering.remeasured");
+        // The content host is a plain view, so type checks for BorderNSView only ever match the border itself.
+        var host = Native(_measured).Subviews.FirstOrDefault();
+        context.Assert(host is not null && host is not BorderNSView,
+            $"The Border's content host isn't itself a BorderNSView ({host?.GetType().Name}).", "border-rendering.host-type");
         context.Pass("parent-measure");
 
         // A gradient background, masked to the rounded shape.
@@ -209,6 +255,9 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         var behind = Sample(image, nativeWindow, _backgroundShape, 2, 2);
         context.Assert(IsBlue(Sample(image, nativeWindow, _backgroundShape, 60, 30)), "The Fill shows over a gradient Background.", "border-rendering.background-under-fill");
         context.Assert(behind.R > 200 && behind.B < 80, $"The gradient Background paints the view behind the shape ({behind}).", "border-rendering.background-behind");
+        // Without a Fill, the Background fills the shape (MAUI's ShapeDrawable fills with Fill ?? Background).
+        context.Assert(IsBlue(Sample(image, nativeWindow, _backgroundOnlyShape, 60, 30)), "A Background without a Fill fills the shape.", "border-rendering.background-as-fill");
+        context.Assert(IsWhite(Sample(image, nativeWindow, _backgroundOnlyShape, 2, 2)), "A Background without a Fill stays inside the shape.", "border-rendering.background-as-fill-clip");
         context.Pass("shape-background");
 
         // MAUI 11 only insets a standalone shape for a stroke it draws; MAUI 10 always does.
@@ -223,6 +272,8 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         // Handlers that create their own platform view still draw the shape.
         context.Assert(IsGreen(Sample(image, nativeWindow, _plainViewShape, 30, 20)), "A plain NSView platform view draws the shape.", "border-rendering.custom-nsview");
         context.Assert(IsGreen(Sample(image, nativeWindow, _graphicsViewShape, 30, 20)), "A graphics view without a drawable draws the shape.", "border-rendering.custom-graphics-view");
+        context.Assert(IsGreen(Sample(image, nativeWindow, _drawableGraphicsViewShape, 30, 20)), "A graphics view with its own drawable still draws the shape.", "border-rendering.custom-drawable-shape");
+        context.Assert(IsBlue(Sample(image, nativeWindow, _drawableGraphicsViewShape, 5, 5)), "A graphics view's own drawable draws over the shape.", "border-rendering.custom-drawable-kept");
         context.Pass("custom-platform-views");
 
         // A bounds-only change (the frame stays) redraws the border for its new bounds: the logical size halves, so
@@ -280,6 +331,19 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
         await SendClickAsync(nativeWindow, measuredView.ConvertPointToView(new CGPoint(measuredView.Bounds.Width / 2, measuredView.Bounds.Height / 2), null), 1);
         context.Assert(_measuredTaps == 1, $"A click on the content taps the Border ({_measuredTaps}).", "border-rendering.tap-content");
         context.Pass("border-tap");
+
+        // A custom shape that throws while AppKit resizes the border (-setFrameSize:, -layout) is logged; the exception
+        // must not cross into AppKit and terminate the app.
+        _throwingShape.Throw = true;
+        _throwingBorder.WidthRequest = SampleWidth - 40;
+        var thrown = await CaptureAsync(context, nativeWindow, "throwing-shape.png");
+        var throwingView = Native(_throwingBorder);
+        context.Assert(Math.Abs(throwingView.Frame.Width - (SampleWidth - 40)) < 0.01,
+            $"A border whose shape throws is still resized ({throwingView.Frame}).", "border-rendering.throwing-shape");
+        var past = SampleInParent(thrown, nativeWindow, throwingView, SampleWidth - 20, SampleHeight / 2);
+        context.Assert(IsWhite(past), $"A border whose shape throws doesn't paint at its previous size ({past}).", "border-rendering.throwing-shape-stale");
+        _throwingShape.Throw = false;
+        context.Pass("throwing-shape");
     }
 
     int _measuredTaps;
@@ -541,6 +605,31 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
             Fill = Color.FromRgb(0, 160, 0),
         };
 
+        _drawableGraphicsViewShape = new DrawableGraphicsViewRectangle
+        {
+            WidthRequest = 60,
+            HeightRequest = 40,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions = LayoutOptions.End,
+            Fill = Color.FromRgb(0, 160, 0),
+        };
+
+        _backgroundOnlyShape = new Ellipse
+        {
+            WidthRequest = 120,
+            HeightRequest = 60,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions = LayoutOptions.Start,
+            Background = Colors.Blue,
+        };
+
+        _throwingShape = new ThrowingShape();
+        _throwingBorder = CreateBorder();
+        _throwingBorder.StrokeShape = _throwingShape;
+        _throwingBorder.Stroke = Color.FromRgb(0, 160, 0);
+        _throwingBorder.StrokeThickness = 4;
+        _throwingBorder.Background = Colors.White;
+
         _graphicsViewShape = new GraphicsViewRectangle
         {
             WidthRequest = 60,
@@ -587,8 +676,10 @@ sealed class BorderRenderingScenario : MauiRuntimeScenario
                     {
                         WidthRequest = SampleWidth,
                         HorizontalOptions = LayoutOptions.Start,
-                        Children = { _plainViewShape, _graphicsViewShape },
+                        Children = { _plainViewShape, _graphicsViewShape, _drawableGraphicsViewShape },
                     }, 3, 2),
+                    Cell(_backgroundOnlyShape, 3, 3),
+                    Cell(_throwingBorder, 3, 4),
                 },
             },
         })

@@ -231,6 +231,7 @@ public class MacOSContainerView : NSView
     bool IsMeasuredBySuperView() => Superview is
         MacOSContainerView { CrossPlatformMeasure: not null } or
         BorderNSView { CrossPlatformMeasure: not null } or
+        MacOSBorderContentView { IsMeasured: true } or
         FlippedDocumentView;
 
     public override CGSize IntrinsicContentSize => new CGSize(NSView.NoIntrinsicMetric, NSView.NoIntrinsicMetric);

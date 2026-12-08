@@ -85,9 +85,11 @@ content is clipped inside the stroke by a host view filling the border, independ
 on the border casts the shadow outside the clip, as for any other view. The obsolete `Frame` renders as
 on iOS (5-point default `CornerRadius`, 1-point `BorderColor`, `HasShadow`). Shapes draw with
 MAUI's `ShapeDrawable`, including gradient fills and strokes, `FillRule`, a `Background` behind the
-`Fill`, and `Aspect` and the stroke inset (MAUI 10 and 11 semantics), which MAUI only applies in its
-platform builds and the backend applies itself. The `border-rendering` native
-scenario covers these.
+`Fill` (or filling the shape when there is no `Fill`), and `Aspect` and the stroke inset (MAUI 10 and 11
+semantics), which MAUI only applies in its platform builds and the backend applies itself. A custom
+`ShapeViewHandler` that creates its own platform view still draws the shape, under any drawable it set.
+A custom shape that throws while a border resizes is logged instead of terminating the app. The
+`border-rendering` native scenario covers these.
 
 ## Prerequisites
 

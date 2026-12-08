@@ -66,8 +66,8 @@ public partial class FrameHandler : MacOSViewHandler<IContentView, BorderNSView>
     {
         if ((this as IViewHandler).VirtualView is IView view)
         {
-            widthConstraint = MacOSBorderMeasure.Narrow(widthConstraint, view.Width, view.MaximumWidth);
-            heightConstraint = MacOSBorderMeasure.Narrow(heightConstraint, view.Height, view.MaximumHeight);
+            widthConstraint = MacOSBorderGeometry.NarrowConstraint(widthConstraint, view.Width, view.MaximumWidth);
+            heightConstraint = MacOSBorderGeometry.NarrowConstraint(heightConstraint, view.Height, view.MaximumHeight);
         }
 
         return base.GetDesiredSize(widthConstraint, heightConstraint);
