@@ -1,27 +1,33 @@
 using System.Diagnostics;
+using System.Reflection;
+using System.Reflection.Emit;
 
 namespace Microsoft.Maui.Platforms.Windows.WPF.Essentials.Tests;
 
 public sealed class WindowsSdkProjectionCheckTests
 {
-	const string RequiredVersion = "10.0.26100.87";
+	// Essentials built against projection package 10.0.26100.87 references assembly version 10.0.26100.86;
+	// package 10.0.26100.86 ships the same assembly version, so it must not be rejected.
+	const string RequiredAssemblyVersion = "10.0.26100.86";
+	const string PackageVersion = "10.0.26100.87";
 
 	[Theory]
-	[InlineData("10.0.17763.87", null, true)]
+	[InlineData("10.0.17763.38", null, true)]
 	[InlineData("10.0.26100.38", null, true)]
-	[InlineData("10.0.26100.87", null, false)]
-	[InlineData("10.0.26100.87-preview", null, false)]
+	[InlineData("10.0.26100.86", null, false)]
 	[InlineData("10.0.26100.100", null, false)]
-	[InlineData("10.0.17763.87", "true", false)]
-	public void ProjectionOlderThanEssentialsBuildFailsUnlessOptedOut(string resolvedVersion, string? skipCheck, bool expectError)
+	[InlineData("10.0.17763.38", "true", false)]
+	[InlineData(null, null, false)]
+	public void ProjectionOlderThanEssentialsReferenceFailsUnlessOptedOut(string? resolvedAssemblyVersion, string? skipCheck, bool expectError)
 	{
-		var (exitCode, output) = RunCheck(resolvedVersion, skipCheck);
+		var (exitCode, output) = RunCheck(resolvedAssemblyVersion, skipCheck);
 
 		if (expectError)
 		{
 			Assert.NotEqual(0, exitCode);
 			Assert.Contains("MAUIWPF0001", output);
-			Assert.Contains($"<WindowsSdkPackageVersion>{RequiredVersion}</WindowsSdkPackageVersion>", output);
+			Assert.Contains($"resolves {resolvedAssemblyVersion}", output);
+			Assert.Contains($"<WindowsSdkPackageVersion>{PackageVersion}</WindowsSdkPackageVersion>", output);
 		}
 		else
 		{
@@ -30,22 +36,31 @@ public sealed class WindowsSdkProjectionCheckTests
 		}
 	}
 
-	static (int ExitCode, string Output) RunCheck(string resolvedVersion, string? skipCheck)
+	static (int ExitCode, string Output) RunCheck(string? resolvedAssemblyVersion, string? skipCheck)
 	{
 		var dir = Directory.CreateTempSubdirectory("wpf-essentials-sdk-check-").FullName;
 		try
 		{
 			var source = Path.Combine(AppContext.BaseDirectory, "BuildContracts",
 				"Microsoft.Maui.Platforms.Windows.WPF.Essentials.targets");
-			File.WriteAllText(Path.Combine(dir, "check.targets"),
-				File.ReadAllText(source).Replace("__WINDOWS_SDK_VERSION__", RequiredVersion));
+			File.WriteAllText(Path.Combine(dir, "check.targets"), File.ReadAllText(source)
+				.Replace("__WINDOWS_SDK_ASSEMBLY_VERSION__", RequiredAssemblyVersion)
+				.Replace("__WINDOWS_SDK_VERSION__", PackageVersion));
+
+			var reference = "";
+			if (resolvedAssemblyVersion is not null)
+			{
+				var projection = Path.Combine(dir, "ref", "Microsoft.Windows.SDK.NET.dll");
+				WriteEmptyAssembly(projection, "Microsoft.Windows.SDK.NET", Version.Parse(resolvedAssemblyVersion));
+				reference = $"""<Reference Include="{projection}" />""";
+			}
+
 			File.WriteAllText(Path.Combine(dir, "probe.proj"), $"""
 				<Project>
 				  <ItemGroup>
-				    <TargetingPack Include="Microsoft.NETCore.App" NuGetPackageVersion="11.0.0" />
-				    <TargetingPack Include="Microsoft.Windows.SDK.NET.Ref" NuGetPackageVersion="{resolvedVersion}" />
+				    {reference}
 				  </ItemGroup>
-				  <Target Name="ProcessFrameworkReferences" />
+				  <Target Name="ResolveTargetingPackAssets" />
 				  <Import Project="check.targets" />
 				</Project>
 				""");
@@ -56,7 +71,7 @@ public sealed class WindowsSdkProjectionCheckTests
 				RedirectStandardOutput = true,
 				RedirectStandardError = true,
 			};
-			foreach (var arg in new[] { "msbuild", "probe.proj", "-t:ProcessFrameworkReferences", "-nologo", "-nodeReuse:false" })
+			foreach (var arg in new[] { "msbuild", "probe.proj", "-t:ResolveTargetingPackAssets", "-nologo", "-nodeReuse:false" })
 				psi.ArgumentList.Add(arg);
 			if (skipCheck is not null)
 				psi.ArgumentList.Add($"-p:MauiWpfSkipWindowsSdkVersionCheck={skipCheck}");
@@ -71,5 +86,13 @@ public sealed class WindowsSdkProjectionCheckTests
 		{
 			Directory.Delete(dir, recursive: true);
 		}
+	}
+
+	static void WriteEmptyAssembly(string path, string name, Version version)
+	{
+		Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+		var builder = new PersistedAssemblyBuilder(new AssemblyName(name) { Version = version }, typeof(object).Assembly);
+		builder.DefineDynamicModule(name);
+		builder.Save(path);
 	}
 }

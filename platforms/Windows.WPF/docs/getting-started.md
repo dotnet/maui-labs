@@ -45,9 +45,10 @@ version; it ensures the consumer and Essentials reference the same Windows SDK
 assembly. The template stamps this value from the repository's dependency pin.
 Without it, the app fails at start-up with a `FileNotFoundException` for
 `Microsoft.Windows.SDK.NET`. The Essentials package therefore checks the resolved
-projection at build time and fails with `MAUIWPF0001` when it is older than the one
-Essentials was built against. Set `MauiWpfSkipWindowsSdkVersionCheck` to `true` only
-if you need to bypass that check.
+projection at build time and fails with `MAUIWPF0001` when its `Microsoft.Windows.SDK.NET`
+assembly version is older than the one Essentials references. Projection packages that
+ship the same assembly version (for example `10.0.26100.86` and `10.0.26100.87`) pass.
+Set `MauiWpfSkipWindowsSdkVersionCheck` to `true` only if you need to bypass that check.
 
 Reference `Microsoft.Maui.Controls` explicitly at the version required by the
 backend (currently `11.0.10`), and reference both
