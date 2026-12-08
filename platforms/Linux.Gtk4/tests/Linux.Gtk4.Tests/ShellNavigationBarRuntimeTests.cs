@@ -141,6 +141,23 @@ public class ShellNavigationBarRuntimeTests
 				Assert.False(shellHandler.TryNavigateBack());
 				Assert.Single(rootCommand.Executed);
 
+				// Back on a root page still reaches Shell (which raises a cancelable Pop), and is claimed only when cancelled.
+				var rootNavigating = 0;
+				var cancelRoot = true;
+				void OnRootNavigating(object? s, ShellNavigatingEventArgs e)
+				{
+					rootNavigating++;
+					if (cancelRoot)
+						e.Cancel();
+				}
+				shell.Navigating += OnRootNavigating;
+				Assert.True(shellHandler.TryNavigateBack());
+				cancelRoot = false;
+				Assert.False(shellHandler.TryNavigateBack());
+				shell.Navigating -= OnRootNavigating;
+				Assert.Equal(2, rootNavigating);
+				Assert.Single(section.Stack);
+
 				// Replacing the Shell-level behavior refreshes the bar for pages without their own.
 				await section.Navigation.PushAsync(new ContentPage { Title = "Shell behavior" }, false);
 				Shell.SetBackButtonBehavior(shell, new BackButtonBehavior { TextOverride = "Done" });
@@ -156,6 +173,14 @@ public class ShellNavigationBarRuntimeTests
 				await WaitUntil(() => (shellToolbar.BarBackground as SolidColorBrush)?.Color == Colors.DarkRed, "shell-background");
 				Shell.SetBackgroundColor(shell, null);
 				await WaitUntil(() => shellToolbar.BarBackground is not SolidColorBrush { Color: not null }, "shell-background-cleared");
+
+				// TitleColor colors the title; ForegroundColor colors the back button, like other platforms.
+				Shell.SetTitleColor(shell, Colors.Red);
+				Shell.SetForegroundColor(shell, Colors.Blue);
+				await WaitUntil(() => bar.TitleColor is { Red: > 0.9f, Blue: < 0.1f } && bar.BackColor is { Blue: > 0.9f, Red: < 0.1f },
+					$"shell-colors (title {bar.TitleColor}, back {bar.BackColor})");
+				Shell.SetTitleColor(shell, null);
+				Shell.SetForegroundColor(shell, null);
 				await section.Navigation.PopAsync(false);
 				await WaitUntil(() => !bar.BackVisible, "shell-behavior-pop");
 
@@ -299,6 +324,14 @@ public class ShellNavigationBarRuntimeTests
 		public Gtk.Widget? TitleViewWidget => TitleLabel.GetNextSibling();
 		public bool OverflowVisible => Overflow.GetVisible();
 		public int BarHeight => Bar.GetAllocatedHeight();
+		public (float Red, float Blue) TitleColor => ColorOf(TitleLabel);
+		public (float Red, float Blue) BackColor => ColorOf(BackButton);
+
+		static (float Red, float Blue) ColorOf(Gtk.Widget widget)
+		{
+			widget.GetColor(out var color);
+			return (color.Red, color.Blue);
+		}
 
 		public List<Gtk.Button> PrimaryItems
 		{

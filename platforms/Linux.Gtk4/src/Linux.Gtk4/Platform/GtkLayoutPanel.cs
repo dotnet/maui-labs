@@ -24,7 +24,7 @@ public partial class GtkLayoutPanel
 	static readonly ConditionalWeakTable<Gtk.Widget, StrongBox<double>> s_heldOpacity = new();
 
 	// Frames an unarranged child stays transparent before it is drawn anyway, so a child whose
-	// handler never reports bounds still appears (at its minimum size, as before).
+	// handler never reports bounds still appears with the allocation it had before this hold.
 	const int MaxUnarrangedFrames = 3;
 
 	/// <summary>
@@ -321,7 +321,7 @@ public partial class GtkLayoutPanel
 
 	/// <summary>
 	/// Draws any child that this panel's layout pass did not arrange (for example a view whose
-	/// handler does not report bounds), so it falls back to its minimum size as before.
+	/// handler does not report bounds), so it is drawn with the allocation it had before this hold.
 	/// </summary>
 	internal void RevealUnarrangedChildren()
 	{

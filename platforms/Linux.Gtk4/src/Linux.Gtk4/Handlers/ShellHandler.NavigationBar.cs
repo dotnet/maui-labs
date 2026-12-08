@@ -327,11 +327,19 @@ public partial class ShellHandler
 		var background = (toolbar?.BarBackground as SolidColorBrush)?.Color;
 		UpdateCss(_navBar, background == null ? null : $"background-color: {ToGtkColor(background)};", "NavBarBackground");
 
+		// Like Shell on other platforms: TitleColor (BarTextColor) colors the title,
+		// ForegroundColor (IconColor) colors the back, overflow and toolbar item buttons.
 		var textColor = toolbar?.BarTextColor;
-		var textCss = textColor == null ? null : $"color: {ToGtkColor(textColor)};";
-		UpdateCss(_titleLabel, textCss, "NavBarTextColor");
-		UpdateCss(_backButton, textCss, "NavBarTextColor");
-		UpdateCss(_overflowButton, textCss, "NavBarTextColor");
+		UpdateCss(_titleLabel, textColor == null ? null : $"color: {ToGtkColor(textColor)};", "NavBarTextColor");
+		var iconCss = GetIconColorCss(toolbar);
+		UpdateCss(_backButton, iconCss, "NavBarTextColor");
+		UpdateCss(_overflowButton, iconCss, "NavBarTextColor");
+	}
+
+	static string? GetIconColorCss(Toolbar? toolbar)
+	{
+		var iconColor = toolbar?.IconColor;
+		return iconColor == null ? null : $"color: {ToGtkColor(iconColor)};";
 	}
 
 	void UpdateBackButton(Toolbar? toolbar, Page? page)
@@ -342,7 +350,7 @@ public partial class ShellHandler
 		var behavior = _observedBehavior;
 		var visible = toolbar?.BackButtonVisible == true;
 		_backButton.SetVisible(visible);
-		_backButton.SetSensitive(visible && CanNavigateBack(VirtualView, requireStack: false));
+		_backButton.SetSensitive(visible && CanNavigateBack(VirtualView));
 
 		var key = (behavior?.IconOverride, behavior?.TextOverride);
 		if (_backContentKey != key)
@@ -459,7 +467,7 @@ public partial class ShellHandler
 			return;
 
 		// Rebuilding loses keyboard focus and an open overflow popover, so only rebuild when something shown changed.
-		var signature = new List<object?> { _observedToolbar?.BarTextColor };
+		var signature = new List<object?> { _observedToolbar?.IconColor };
 		foreach (var item in _observedToolbarItems)
 			signature.AddRange([item, item.Text, item.IsEnabled, item.Order, item.IconImageSource, AutomationProperties.GetName(item)]);
 		if (_toolbarItemsSignature != null && signature.SequenceEqual(_toolbarItemsSignature))
@@ -523,9 +531,8 @@ public partial class ShellHandler
 				label.SetXalign(0);
 		}
 
-		var textColor = _observedToolbar?.BarTextColor;
 		if (!secondary)
-			UpdateCss(button, textColor == null ? null : $"color: {ToGtkColor(textColor)};", "NavBarTextColor");
+			UpdateCss(button, GetIconColorCss(_observedToolbar), "NavBarTextColor");
 
 		button.OnClicked += (_, _) =>
 		{
@@ -576,12 +583,14 @@ public partial class ShellHandler
 
 	/// <summary>
 	/// Sends a back request through Shell so BackButtonBehavior.Command, page and Shell
-	/// OnBackButtonPressed overrides, and navigation cancellation all apply.
+	/// OnBackButtonPressed overrides, and navigation cancellation all apply. Also sent on a
+	/// root page, so those overrides see keyboard and mouse back there too; the event is only
+	/// claimed when Shell handled it.
 	/// </summary>
 	internal bool TryNavigateBack()
 	{
 		var shell = VirtualView;
-		if (shell == null || !CanNavigateBack(shell, requireStack: true))
+		if (shell == null || !CanNavigateBack(shell))
 			return false;
 
 		var handled = shell.SendBackButtonPressed();
@@ -589,16 +598,13 @@ public partial class ShellHandler
 		return handled;
 	}
 
-	static bool CanNavigateBack(Shell shell, bool requireStack)
+	static bool CanNavigateBack(Shell shell)
 	{
 		// A modal page sits above Shell: its own window/back handling owns the request.
 		if (shell.Navigation.ModalStack.Count > 0)
 			return false;
 
 		var behavior = GetEffectiveBackButtonBehavior(shell, shell.CurrentPage);
-		// Shell runs BackButtonBehavior.Command before it checks the stack, so a command also works on a root page.
-		if (requireStack && behavior?.Command == null && (shell.CurrentItem?.CurrentItem?.Stack.Count ?? 0) <= 1)
-			return false;
 		if (behavior == null)
 			return true;
 		if (!behavior.IsEnabled)
