@@ -598,7 +598,9 @@ sealed class TextControlsScenario : MauiRuntimeScenario
         var initial = new { disabled = disabled.Height, growing = growing.Height, placeholder = placeholder.Height };
         var disabledInvalidations = 0;
         // IView.InvalidateMeasure reaches the handler as a command, without raising MeasureInvalidated.
-        Microsoft.Maui.Handlers.ViewHandler.ViewCommandMapper.AppendToMapping(nameof(IView.InvalidateMeasure), (_, view, _) =>
+        var commands = Microsoft.Maui.Handlers.ViewHandler.ViewCommandMapper;
+        var invalidateMeasure = commands.GetCommand(nameof(IView.InvalidateMeasure));
+        commands.AppendToMapping(nameof(IView.InvalidateMeasure), (_, view, _) =>
         {
             if (ReferenceEquals(view, disabled))
                 disabledInvalidations++;
@@ -618,6 +620,8 @@ sealed class TextControlsScenario : MauiRuntimeScenario
         growing.MaxLength = 3;
         await LayoutAsync(window);
         var truncated = growing.Height;
+        // Put the shared command back so the counter doesn't outlive this case.
+        commands.Add(nameof(IView.InvalidateMeasure), (handler, view, args) => invalidateMeasure?.Invoke(handler, view, args));
         _states.Add(new { step = "editor-autosize", initial, typed, assigned, wrappedPlaceholder, truncated, disabledInvalidations });
         context.WriteJson("states.json", _states);
         context.Assert(typed.disabledText == lines && typed.disabled == initial.disabled && assigned == initial.disabled,
