@@ -23,7 +23,12 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 
 	static readonly NSString ValueChangedNotificationName = new("AXValueChanged");
 
+	// Applied when Content is a View and no template resolves. A private wrapper around
+	// RadioButton.DefaultTemplate, so it can't be confused with a template the app assigned.
+	static readonly ControlTemplate s_injectedDefaultTemplate = new(() => RadioButton.DefaultTemplate.CreateContent());
+
 	bool _updating;
+	bool _adjustingTemplate;
 	bool _isTemplated;
 	bool _nativeChromeCleared;
 	bool _defaultBordered;
@@ -41,7 +46,15 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 	static void EnsureTemplateApplied(IRadioButton? view)
 	{
 		if (view is RadioButton rb && rb.Content is View && rb.ResolveControlTemplate() == null)
-			rb.ControlTemplate = RadioButton.DefaultTemplate;
+			rb.ControlTemplate = s_injectedDefaultTemplate;
+	}
+
+	// Undo EnsureTemplateApplied once Content is no longer a View, so text content returns to the
+	// native NSButton radio. Explicit or style-provided templates are never cleared.
+	static void ReleaseInjectedTemplate(IRadioButton? view)
+	{
+		if (view is RadioButton rb && rb.Content is not View && ReferenceEquals(rb.ControlTemplate, s_injectedDefaultTemplate))
+			rb.ClearValue(TemplatedView.ControlTemplateProperty);
 	}
 
 	protected override NSButton CreatePlatformView()
@@ -62,6 +75,7 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 		_defaultImagePosition = button.ImagePosition;
 
 		var virtualView = ((IElementHandler)this).VirtualView as IRadioButton;
+		ReleaseInjectedTemplate(virtualView);
 		if (ShouldUseTemplate(virtualView))
 		{
 			EnsureTemplateApplied(virtualView);
@@ -105,10 +119,18 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 	protected override void DisconnectHandler(NSButton platformView)
 	{
 		platformView.Activated -= OnActivated;
+		ReleaseTemplatedContent();
+		base.DisconnectHandler(platformView);
+	}
+
+	void ReleaseTemplatedContent()
+	{
 		_templatedPlatformView?.RemoveFromSuperview();
+		var content = _templatedContentView;
 		_templatedPlatformView = null;
 		_templatedContentView = null;
-		base.DisconnectHandler(platformView);
+		// The discarded template tree gets new handlers if it is shown again, so release all of them.
+		content?.DisconnectHandlers();
 	}
 
 	public override Graphics.Size GetDesiredSize(double widthConstraint, double heightConstraint) =>
@@ -215,15 +237,28 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 
 	void UpdateContent()
 	{
-		if (((IElementHandler)this).PlatformView is not NSButton platformView ||
+		if (_adjustingTemplate ||
+			((IElementHandler)this).PlatformView is not NSButton platformView ||
 			((IElementHandler)this).VirtualView is not IRadioButton virtualView)
 		{
 			return;
 		}
 
-		var shouldBeTemplated = ShouldUseTemplate(virtualView);
-		if (shouldBeTemplated)
-			EnsureTemplateApplied(virtualView);
+		// Changing ControlTemplate here re-enters UpdateContent through MapControlTemplate; skip that nested
+		// pass so this call completes one update (and posts one accessibility notification).
+		bool shouldBeTemplated;
+		_adjustingTemplate = true;
+		try
+		{
+			ReleaseInjectedTemplate(virtualView);
+			shouldBeTemplated = ShouldUseTemplate(virtualView);
+			if (shouldBeTemplated)
+				EnsureTemplateApplied(virtualView);
+		}
+		finally
+		{
+			_adjustingTemplate = false;
+		}
 
 		_isTemplated = shouldBeTemplated;
 
@@ -238,8 +273,8 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 				foreach (var subview in platformView.Subviews)
 					subview.RemoveFromSuperview();
 
-				_templatedContentView = null;
-				_templatedPlatformView = null;
+				// ToMacOSPlatform always creates new handlers, so release the outgoing tree first.
+				ReleaseTemplatedContent();
 
 				if (presented is IView contentView && MauiContext != null)
 				{
@@ -258,12 +293,7 @@ public partial class RadioButtonHandler : MacOSViewHandler<IRadioButton, NSButto
 		}
 
 		// Native untemplated NSButton radio
-		if (_templatedPlatformView != null)
-		{
-			_templatedPlatformView.RemoveFromSuperview();
-			_templatedPlatformView = null;
-			_templatedContentView = null;
-		}
+		ReleaseTemplatedContent();
 
 		if (_nativeChromeCleared)
 			RestoreNativeChrome(platformView);

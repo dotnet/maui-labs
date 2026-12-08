@@ -1,7 +1,7 @@
 {
   "name": "templates-collection",
-  "expectedCases": 4,
-  "expectedAssertions": 30,
+  "expectedCases": 5,
+  "expectedAssertions": 37,
   "evidence": [
     "results.json",
     "assertions.txt"
@@ -13,24 +13,15 @@
     "overlays": [
       {
         "source": "platforms/MacOS/src/MacOS/Handlers/RadioButtonHandler.cs",
-        "replace": {
-          "old": "\tstatic bool ShouldUseTemplate(IRadioButton? view) =>\n\t\tview is RadioButton rb && (rb.ResolveControlTemplate() != null || rb.Content is View);",
-          "new": "\tstatic bool ShouldUseTemplate(IRadioButton? view) => false;"
-        }
+        "commit": "d1b7ac48e85a2cb0125a6b184558b15edce6f084"
       },
       {
         "source": "platforms/MacOS/src/MacOS/Handlers/IndicatorViewHandler.cs",
-        "replace": {
-          "old": "\tILayout? TemplatedLayout => (((IElementHandler)this).VirtualView as ITemplatedIndicatorView)?.IndicatorsLayoutOverride;",
-          "new": "\tILayout? TemplatedLayout => null;"
-        }
+        "commit": "d1b7ac48e85a2cb0125a6b184558b15edce6f084"
       },
       {
         "source": "platforms/MacOS/src/MacOS/Handlers/CollectionViewHandler.cs",
-        "replace": {
-          "old": "    static ItemInfo? CreateHeaderFooterItemInfo(object? content, DataTemplate? template, bool isHeader, nfloat estimatedSize)\n    {\n        if (template != null)\n        {\n            return new ItemInfo\n            {\n                DataItem = content,\n                Template = template,\n                IsHeader = isHeader,\n                IsFooter = !isHeader,\n                InheritCollectionBindingContext = content is null,\n                Size = estimatedSize,\n            };\n        }\n\n        if (content is View view)\n        {\n            return new ItemInfo\n            {\n                DataItem = view,\n                DirectView = view,\n                IsHeader = isHeader,\n                IsFooter = !isHeader,\n                InheritCollectionBindingContext = true,\n                Size = estimatedSize,\n            };\n        }\n\n        if (content is string text)\n        {\n            return new ItemInfo\n            {\n                DataItem = text,\n                Template = new DataTemplate(() => new Label { Text = text, FontAttributes = FontAttributes.Bold, Margin = new Thickness(8) }),\n                IsHeader = isHeader,\n                IsFooter = !isHeader,\n                InheritCollectionBindingContext = true,\n                Size = estimatedSize,\n            };\n        }\n\n        if (content != null)\n        {\n            return new ItemInfo\n            {\n                DataItem = content,\n                Template = new DataTemplate(() => new Label { Text = content.ToString(), Margin = new Thickness(8) }),\n                IsHeader = isHeader,\n                IsFooter = !isHeader,\n                InheritCollectionBindingContext = true,\n                Size = estimatedSize,\n            };\n        }\n\n        return null;\n    }\n\n    void UpdateSelectionVisual(int flatIndex, bool selected)\n    {\n        if (!_visibleViews.TryGetValue(flatIndex, out var entry))\n            return;\n\n        var (mauiView, platformView) = entry;\n        var visualElement = mauiView as VisualElement;\n        var usesVsmBackground = visualElement != null && IsUsingVSMForSelectionColor(visualElement);\n\n        if (visualElement != null)\n        {\n            if (s_setIsItemSelected != null)\n            {\n                s_setIsItemSelected(visualElement, selected);\n            }\n            else\n            {\n                var shown = _shownSelected.GetValue(visualElement, _ => new StrongBox<bool>(false));\n                if (shown.Value != selected)\n                {\n                    shown.Value = selected;\n                    var targetState = selected\n                        ? VisualStateManager.CommonStates.Selected\n                        : (visualElement.IsEnabled ? VisualStateManager.CommonStates.Normal : VisualStateManager.CommonStates.Disabled);\n                    VisualStateManager.GoToState(visualElement, targetState);\n                }\n            }\n        }",
-          "new": "    static ItemInfo? CreateHeaderFooterItemInfo(object? content, DataTemplate? template, bool isHeader, nfloat estimatedSize)\n    {\n        DataTemplate? resolved = template;\n        if (resolved == null && content is View view)\n            resolved = new DataTemplate(() => new ContentView { Content = view });\n        else if (resolved == null && content is string text)\n            resolved = new DataTemplate(() => new Label { Text = text, FontAttributes = FontAttributes.Bold, Margin = new Thickness(8) });\n        else if (resolved == null && content != null)\n            resolved = new DataTemplate(() => new Label { Text = content.ToString(), Margin = new Thickness(8) });\n        if (resolved == null) return null;\n        return new ItemInfo { DataItem = content ?? (isHeader ? \"Header\" : \"Footer\"), Template = resolved, IsHeader = isHeader, IsFooter = !isHeader, Size = estimatedSize };\n    }\n\n    void UpdateSelectionVisual(int flatIndex, bool selected)\n    {\n        if (!_visibleViews.TryGetValue(flatIndex, out var entry))\n            return;\n\n        var (mauiView, platformView) = entry;\n        var usesVsmBackground = false;"
-        }
+        "commit": "d1b7ac48e85a2cb0125a6b184558b15edce6f084"
       }
     ],
     "exitCode": 42,

@@ -14,9 +14,9 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("templates-collection", 4,
+        ScenarioRegistry.Register(new("templates-collection", 5,
             context => new TemplatesCollectionScenario().CreateDelegate(context),
-            ExpectedAssertions: 30));
+            ExpectedAssertions: 37));
 }
 
 sealed class TemplatesCollectionScenario : MauiRuntimeScenario
@@ -39,6 +39,45 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
 #pragma warning restore CS0067
     }
 
+    sealed class EmptyViewSelector : DataTemplateSelector
+    {
+        readonly DataTemplate _template = new(() =>
+        {
+            var label = new Label();
+            label.SetBinding(Label.TextProperty, ".");
+            return label;
+        });
+
+        public int Calls { get; private set; }
+
+        protected override DataTemplate OnSelectTemplate(object item, BindableObject container)
+        {
+            Calls++;
+            return _template;
+        }
+    }
+
+    static readonly System.Reflection.PropertyInfo? s_isItemSelectedProperty = typeof(VisualElement).GetProperty(
+        "IsItemSelected", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+
+    // Null on MAUI releases without VisualElement.IsItemSelected.
+    static bool? ReadIsItemSelected(VisualElement element) => (bool?)s_isItemSelectedProperty?.GetValue(element);
+
+    static async Task ScrollToEdgeAsync(CollectionView collectionView, bool bottom)
+    {
+        // Rows are re-measured as they realize, so repeat until the document height settles.
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            var scrollView = (NSScrollView)collectionView.Handler!.PlatformView!;
+            var documentHeight = scrollView.DocumentView!.Frame.Height;
+            var viewportHeight = scrollView.ContentView.Bounds.Height;
+            var y = bottom ? Math.Max(0, documentHeight - viewportHeight) : 0;
+            scrollView.ContentView.ScrollToPoint(new CGPoint(0, y));
+            scrollView.ReflectScrolledClipView(scrollView.ContentView);
+            await SettleAsync();
+        }
+    }
+
     static readonly Color TemplateCheckedColor = Colors.DodgerBlue;
     static readonly Color TemplateUncheckedColor = Colors.Transparent;
     static readonly Color VsmSelectedColor = Colors.Purple;
@@ -52,6 +91,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
     RadioButton _templatedOtherGroupRb = null!;
     RadioButton _implicitStyledRb = null!;
     RadioButton _viewContentRb = null!;
+    ControlTemplate _cardTemplate = null!;
 
     IndicatorView _indicatorView = null!;
     ObservableCollection<string> _indicatorItems = null!;
@@ -301,10 +341,11 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         await SendClickAsync((NSView)_templatedRb2.Handler!.PlatformView!, nativeWindow);
         await SettleAsync();
         var clickedTemplateOk = _templatedRb2.IsChecked && !_templatedRb1.IsChecked &&
+                                ((NSView)_templatedRb2.Handler!.PlatformView!).Frame.X > 0 &&
                                 rb2Root?.BackgroundColor == TemplateCheckedColor &&
                                 rb1Root?.BackgroundColor == TemplateUncheckedColor;
         evidence.Assert(clickedTemplateOk,
-            "Clicking a templated RadioButton updates IsChecked, GroupName siblings, and Checked/Unchecked visual states.",
+            "Clicking a templated RadioButton at a non-zero frame origin updates IsChecked, GroupName siblings, and Checked/Unchecked visual states.",
             "radio.templated-click-group");
 
         var rb1Ns = (NSButton)_templatedRb1.Handler!.PlatformView!;
@@ -351,6 +392,49 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         evidence.Assert(nativeCrossGroupOk,
             "Untemplated NSButton radios sharing a superview in a different GroupName keep native Checked state on click.",
             "radio.native-cross-group");
+
+        // View -> text releases the handler-injected DefaultTemplate and its presented content; text -> View re-applies it.
+        var viewContentNs = (NSButton)_viewContentRb.Handler!.PlatformView!;
+        var injectedRoot = (_viewContentRb as IContentView).PresentedContent as VisualElement;
+        _viewContentRb.Content = "Plain text";
+        await SettleAsync();
+        evidence.Capture(nativeWindow, "radio-view-to-text.png");
+        var viewToTextOk = injectedRoot?.Handler == null &&
+                           _viewContentRb.ControlTemplate == null &&
+                           viewContentNs is { Transparent: false, Title: "Plain text", State: NSCellStateValue.On };
+        _viewContentRb.Content = new Label { Text = "View again" };
+        await SettleAsync();
+        var textToViewOk = viewContentNs.Transparent &&
+                           _viewContentRb.ControlTemplate != null &&
+                           (_viewContentRb as IContentView).PresentedContent is VisualElement { Handler: not null };
+        // An app-assigned RadioButton.DefaultTemplate is the app's choice and must survive text content.
+        _viewContentRb.ControlTemplate = RadioButton.DefaultTemplate;
+        _viewContentRb.Content = "Explicit default";
+        await SettleAsync();
+        var explicitDefaultKeptOk = viewContentNs.Transparent &&
+                                    ReferenceEquals(_viewContentRb.ControlTemplate, RadioButton.DefaultTemplate);
+        evidence.Assert(viewToTextOk && textToViewOk && explicitDefaultKeptOk,
+            "RadioButton View -> text clears the handler-injected default template and returns to the native NSButton radio; text -> View re-templates; an app-assigned DefaultTemplate is kept.",
+            "radio.view-to-text");
+
+        // An explicit ControlTemplate survives text content; swapping it disconnects the replaced template root.
+        var explicitRoot = (_templatedOtherGroupRb as IContentView).PresentedContent as VisualElement;
+        _templatedOtherGroupRb.Content = "Other text";
+        await SettleAsync();
+        var explicitKeptOk = otherTemplatedNs.Transparent &&
+                             ReferenceEquals(_templatedOtherGroupRb.ControlTemplate, _cardTemplate) &&
+                             ReferenceEquals((_templatedOtherGroupRb as IContentView).PresentedContent, explicitRoot) &&
+                             explicitRoot?.Handler != null;
+        _templatedOtherGroupRb.ControlTemplate = CreateCardRadioTemplate();
+        await SettleAsync();
+        var swappedRoot = (_templatedOtherGroupRb as IContentView).PresentedContent as VisualElement;
+        var swapReleasedOk = explicitRoot?.Handler == null &&
+                             swappedRoot is { Handler: not null } &&
+                             !ReferenceEquals(swappedRoot, explicitRoot) &&
+                             otherTemplatedNs.Subviews.Length == 1;
+        evidence.Assert(explicitKeptOk && swapReleasedOk,
+            "Explicit RadioButton ControlTemplate is kept for text content, and swapping it disconnects the previous template root's handler.",
+            "radio.explicit-template-swap-release");
         evidence.Pass("radio-button-templates");
 
         // === Case 2: IndicatorView IndicatorTemplate A -> B -> null + same-length ItemsSource rebind ===
@@ -464,6 +548,62 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
         evidence.Assert(indCountAfterA && indCountAfterDisconnect,
             "Rebinding IndicatorViewHandler A -> B and disconnecting unsubscribes both publishers cleanly.",
             "indicator.rebind-disconnect");
+
+        // A custom IndicatorLayout (after IndicatorStackLayout was already used above) is hosted as-is, never
+        // populated or reflected on; replacing it with a template again neutralizes only the outgoing layouts.
+        var customItems = new ObservableCollection<string> { "C1", "C2", "C3" };
+        var customIndicator = new IndicatorView
+        {
+            ItemsSource = customItems,
+            IndicatorTemplate = _indicatorTemplateB,
+            HorizontalOptions = LayoutOptions.Start,
+        };
+        indicatorParent.Add(customIndicator);
+        await SettleAsync();
+        var autoStackLayout = (customIndicator as ITemplatedIndicatorView).IndicatorsLayoutOverride as Microsoft.Maui.Controls.Layout;
+        var customLayout = new HorizontalStackLayout { Spacing = 4 };
+        for (var i = 0; i < 2; i++)
+            customLayout.Add(new BoxView { WidthRequest = 10, HeightRequest = 10, Color = Colors.Orange });
+        Exception? customLayoutError = null;
+        var customHostedOk = false;
+        var customUntouchedOk = false;
+        var customReplacedOk = false;
+        try
+        {
+            customIndicator.IndicatorLayout = customLayout;
+            await SettleAsync();
+            var customPlatform = customIndicator.Handler?.PlatformView as NSView;
+            customHostedOk = autoStackLayout is { Handler: null } &&
+                             autoStackLayout.Children.All(child => child.Handler == null) &&
+                             customPlatform?.Subviews.Length == 1 &&
+                             ReferenceEquals(customPlatform.Subviews[0], customLayout.Handler?.PlatformView);
+
+            customItems.Add("C4");
+            customIndicator.Position = 2;
+            customIndicator.ItemsSource = new[] { "D1", "D2", "D3", "D4" };
+            await SettleAsync();
+            customUntouchedOk = customLayout.Children.Count == 2 &&
+                                customLayout.Children.All(child => child is BoxView);
+
+            customIndicator.IndicatorTemplate = new DataTemplate(() => new Border { WidthRequest = 6, HeightRequest = 6 });
+            await SettleAsync();
+            var replacement = (customIndicator as ITemplatedIndicatorView).IndicatorsLayoutOverride as Microsoft.Maui.Controls.Layout;
+            customReplacedOk = customLayout.Handler == null &&
+                               customLayout.Children.All(child => child.Handler == null) &&
+                               replacement != null && !ReferenceEquals(replacement, customLayout) &&
+                               replacement.Children.Count == 4 &&
+                               (customIndicator.Handler?.PlatformView as NSView)?.Subviews.Length == 1;
+        }
+        catch (Exception ex)
+        {
+            customLayoutError = ex;
+        }
+        evidence.Assert(customLayoutError == null && customHostedOk && customUntouchedOk && customReplacedOk,
+            $"Custom IndicatorLayout is hosted untouched across ItemsSource/Position changes and replaced cleanly by a new IndicatorTemplate ({customLayoutError?.GetType().Name ?? "no error"}).",
+            "indicator.custom-layout");
+        indicatorParent.Remove(customIndicator);
+        customIndicator.Handler?.DisconnectHandler();
+        await SettleAsync();
         evidence.Pass("indicator-view-template");
 
         // === Case 3: CollectionView Header & Footer BindingContext + dynamic size relayout ===
@@ -685,6 +825,133 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             "cv.disconnect-cleanup");
         evidence.Pass("collection-view-selection-vsm");
 
+        // === Case 5: Recycled selection, header/footer scroll-out/back, header handler lifecycle, EmptyViewTemplate selector ===
+        var recycleItems = new ObservableCollection<string>(Enumerable.Range(0, 40).Select(i => $"Item {i}"));
+        var recycleRoots = new Dictionary<string, Border>();
+        var createdRows = new List<Border>();
+        var recycleHeader = new Label { HeightRequest = 30 };
+        recycleHeader.SetBinding(Label.TextProperty, nameof(HeaderFooterVm.HeaderText));
+        var footerLabels = new List<Label>();
+        var recycleCv = new CollectionView
+        {
+            HeightRequest = 120,
+            SelectionMode = SelectionMode.Single,
+            BindingContext = new HeaderFooterVm("H1", "F1"),
+            ItemsSource = recycleItems,
+            SelectedItem = "Item 0",
+            Header = recycleHeader,
+            FooterTemplate = new DataTemplate(() =>
+            {
+                var label = new Label { HeightRequest = 30 };
+                label.SetBinding(Label.TextProperty, nameof(HeaderFooterVm.FooterText));
+                footerLabels.Add(label);
+                return label;
+            }),
+            ItemTemplate = CreateVsmItemTemplate(recycleRoots, createdRows),
+        };
+        hostParent.Add(recycleCv);
+        await SettleAsync();
+
+        IReadOnlyList<IVisualTreeElement> RecycleChildren() => ((IVisualTreeElement)recycleCv).GetVisualChildren();
+        bool RealizedRowsMatchSelection(string selected)
+        {
+            var rows = RecycleChildren().OfType<Border>().ToList();
+            return rows.Count > 0 && rows.All(row =>
+            {
+                var isSelected = Equals(row.BindingContext, selected);
+                var itemSelected = ReadIsItemSelected(row);
+                return row.BackgroundColor == (isSelected ? VsmSelectedColor : VsmNormalColor) &&
+                       (itemSelected is null || itemSelected == isSelected);
+            });
+        }
+
+        var headerHandler = recycleHeader.Handler;
+        var selectedTopRow = RecycleChildren().OfType<Border>().FirstOrDefault(row => Equals(row.BindingContext, "Item 0"));
+        var recycleTopOk = recycleHeader.Text == "H1" && headerHandler != null &&
+                           selectedTopRow != null && RealizedRowsMatchSelection("Item 0");
+        await ScrollToEdgeAsync(recycleCv, bottom: true);
+        // The row instance that was Selected for Item 0 must be reused for another item and show Normal.
+        var recycledRowsOk = selectedTopRow != null &&
+                             RecycleChildren().Contains(selectedTopRow) &&
+                             !Equals(selectedTopRow.BindingContext, "Item 0") &&
+                             createdRows.Count < recycleItems.Count &&
+                             RecycleChildren().OfType<Border>().Any(row => Equals(row.BindingContext, "Item 39")) &&
+                             RealizedRowsMatchSelection("Item 0");
+        recycleCv.SelectedItem = "Item 38";
+        await SettleAsync();
+        evidence.Capture(nativeWindow, "recycled-bottom-selected.png");
+        var selectedWhileScrolledOk = RealizedRowsMatchSelection("Item 38") &&
+                                      RecycleChildren().OfType<Border>().Any(row => Equals(row.BindingContext, "Item 38"));
+
+        var headerDetachedOk = !RecycleChildren().Contains(recycleHeader) &&
+                               ReferenceEquals(recycleHeader.Handler, headerHandler);
+        var firstFooterOk = footerLabels.Count >= 1 && footerLabels[^1].Text == "F1";
+        recycleCv.BindingContext = new HeaderFooterVm("H2", "F2");
+        await SettleAsync();
+        var footerUpdatedOk = footerLabels[^1].Text == "F2";
+        var scrolledOutFooter = footerLabels[^1];
+
+        await ScrollToEdgeAsync(recycleCv, bottom: false);
+        var scrolledBackRowsOk = RealizedRowsMatchSelection("Item 38") &&
+                                 RecycleChildren().OfType<Border>().Any(row => Equals(row.BindingContext, "Item 0"));
+        var headerBackOk = RecycleChildren().Contains(recycleHeader) &&
+                           recycleHeader.Text == "H2" &&
+                           ReferenceEquals(recycleHeader.Handler, headerHandler);
+        evidence.Capture(nativeWindow, "recycled-top-header-rebound.png");
+        var footerReleasedOk = scrolledOutFooter.Handler == null && !RecycleChildren().Contains(scrolledOutFooter);
+
+        await ScrollToEdgeAsync(recycleCv, bottom: true);
+        var footerRecreatedOk = footerLabels.Count >= 2 &&
+                                !ReferenceEquals(footerLabels[^1], scrolledOutFooter) &&
+                                footerLabels[^1].Text == "F2" && footerLabels[^1].Handler != null &&
+                                footerLabels.Take(footerLabels.Count - 1).All(label => label.Handler == null);
+        var bottomAgainRowsOk = RealizedRowsMatchSelection("Item 38");
+
+        evidence.Assert(recycleTopOk && recycledRowsOk && selectedWhileScrolledOk && scrolledBackRowsOk && bottomAgainRowsOk,
+            "Recycled CollectionView rows show Selected/Normal VSM (and IsItemSelected) for their current item after scrolling both ways.",
+            "cv.recycled-selection");
+        evidence.Assert(headerDetachedOk && firstFooterOk && footerUpdatedOk && headerBackOk && footerReleasedOk && footerRecreatedOk,
+            "Header/Footer scrolled out and back track a BindingContext change; template footers are disconnected on scroll-out and the Header view keeps its handler.",
+            "cv.header-footer-scroll-rebind");
+
+        await ScrollToEdgeAsync(recycleCv, bottom: false);
+        recycleItems.Add("Item 40");
+        await SettleAsync();
+        var headerKeptAcrossReloadOk = ReferenceEquals(recycleHeader.Handler, headerHandler) &&
+                                       RecycleChildren().Contains(recycleHeader) &&
+                                       (headerHandler?.PlatformView as NSView)?.Superview != null;
+        var replacementHeader = new Label { Text = "Replacement header", HeightRequest = 30 };
+        recycleCv.Header = replacementHeader;
+        await SettleAsync();
+        var headerReplacedOk = recycleHeader.Handler == null &&
+                               replacementHeader.Handler != null &&
+                               RecycleChildren().Contains(replacementHeader);
+        evidence.Assert(headerKeptAcrossReloadOk && headerReplacedOk,
+            "A Header view keeps its handler across collection changes and is disconnected once it is replaced.",
+            "cv.header-handler-lifecycle");
+        hostParent.Remove(recycleCv);
+        recycleCv.Handler?.DisconnectHandler();
+        await SettleAsync();
+
+        var emptySelector = new EmptyViewSelector();
+        var emptyCv = new CollectionView
+        {
+            HeightRequest = 60,
+            ItemsSource = new ObservableCollection<string>(),
+            EmptyView = "nothing-here",
+            EmptyViewTemplate = emptySelector,
+        };
+        hostParent.Add(emptyCv);
+        await SettleAsync();
+        var emptyLabel = ((IVisualTreeElement)emptyCv).GetVisualChildren().OfType<Label>().FirstOrDefault();
+        evidence.Assert(emptySelector.Calls > 0 && emptyLabel is { Text: "nothing-here", Handler: not null },
+            "EmptyViewTemplate DataTemplateSelector resolves a template for the EmptyView object.",
+            "cv.empty-view-template-selector");
+        hostParent.Remove(emptyCv);
+        emptyCv.Handler?.DisconnectHandler();
+        await SettleAsync();
+        evidence.Pass("collection-view-recycling-header-footer");
+
         evidence.WriteJson("results.json", new
         {
             radioNative = nativeOk,
@@ -695,6 +962,8 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             radioViewContent = viewContentOk,
             radioTemplatedCrossGroup = templatedCrossGroupOk,
             radioNativeCrossGroup = nativeCrossGroupOk,
+            radioViewToText = viewToTextOk && textToViewOk && explicitDefaultKeptOk,
+            radioExplicitTemplateSwap = explicitKeptOk && swapReleasedOk,
             indicatorInit = indInitOk,
             indicatorUpdated = indUpdatedOk,
             indicatorReconnectPosition = reconnectPositionOk,
@@ -702,6 +971,7 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             indicatorTemplateAToB = templateBOk,
             indicatorNativeRestored = nativeDotsOk,
             indicatorRebindDisconnect = indCountAfterA && indCountAfterDisconnect,
+            indicatorCustomLayout = customLayoutError == null && customHostedOk && customUntouchedOk && customReplacedOk,
             headerFooterUpdated = updatedHfOk,
             dynamicMeasure = dynamicMeasureOk,
             vsmSingleReclick = reclickOk,
@@ -712,13 +982,18 @@ sealed class TemplatesCollectionScenario : MauiRuntimeScenario
             plainTint = plainSelectedHasTint && plainRestoredColor,
             cvRebindDisconnect = aSelectedBeforeRebind && aLogicalChildrenCleared && bSelectedAfterRebind && bUnchangedAfterDisconnect,
             disconnectCleaned = logicalChildrenAfterDisconnect == 0,
+            recycledRowsCreated = createdRows.Count,
+            recycledSelection = recycleTopOk && recycledRowsOk && selectedWhileScrolledOk && scrolledBackRowsOk && bottomAgainRowsOk,
+            headerFooterScrollRebind = headerDetachedOk && footerUpdatedOk && headerBackOk && footerReleasedOk && footerRecreatedOk,
+            headerHandlerLifecycle = headerKeptAcrossReloadOk && headerReplacedOk,
+            emptyViewTemplateSelector = emptySelector.Calls,
         });
         evidence.Capture(nativeWindow, "final.png");
     }
 
     public override Window CreateWindow(IActivationState? activationState)
     {
-        var cardTemplate = CreateCardRadioTemplate();
+        var cardTemplate = _cardTemplate = CreateCardRadioTemplate();
 
         _nativeRb1 = new RadioButton { Content = "Native A", GroupName = "native", IsChecked = true };
         _nativeRb2 = new RadioButton { Content = "Native B", GroupName = "native" };

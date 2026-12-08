@@ -1,6 +1,6 @@
 using System.Collections;
 using System.Collections.Specialized;
-using System.Reflection;
+using System.Runtime.CompilerServices;
 using CoreGraphics;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -33,8 +33,22 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 			[nameof(IndicatorView.HideSingle)] = MapIndicators,
 		};
 
-	static MethodInfo? s_indicatorStackLayoutRemove;
-	static MethodInfo? s_indicatorStackLayoutResetIndicators;
+	const string IndicatorStackLayoutTypeName = "Microsoft.Maui.Controls.IndicatorStackLayout";
+	const string IndicatorStackLayoutAssemblyQualifiedName = IndicatorStackLayoutTypeName + ", Microsoft.Maui.Controls";
+
+	// IndicatorStackLayout is internal to MAUI. These trim-safe accessors are only invoked when the
+	// layout's runtime type is IndicatorStackLayout; custom IndicatorLayout instances are app-owned.
+	[UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Remove")]
+	static extern void IndicatorStackLayoutRemove(
+		[UnsafeAccessorType(IndicatorStackLayoutAssemblyQualifiedName)] object layout);
+
+	[UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ResetIndicators")]
+	static extern void IndicatorStackLayoutResetIndicators(
+		[UnsafeAccessorType(IndicatorStackLayoutAssemblyQualifiedName)] object layout);
+
+	static bool IsIndicatorStackLayout(ILayout layout) =>
+		layout.GetType() is { FullName: IndicatorStackLayoutTypeName } type &&
+		type.Assembly == typeof(IndicatorView).Assembly;
 
 	MacOSContainerView? _container;
 	readonly List<NSView> _dots = new();
@@ -58,7 +72,7 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 		if (!ReferenceEquals(previousVirtualView, view) && previousVirtualView != null)
 		{
 			_templatedView?.RemoveFromSuperview();
-			_templatedLayout?.Handler?.DisconnectHandler();
+			_templatedLayout?.DisconnectHandlers();
 			_templatedView = null;
 			_templatedLayout = null;
 			_lastTemplatedItemsSource = null;
@@ -85,7 +99,7 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 			dot.RemoveFromSuperview();
 		_dots.Clear();
 		_templatedView?.RemoveFromSuperview();
-		_templatedLayout?.Handler?.DisconnectHandler();
+		_templatedLayout?.DisconnectHandlers();
 		_templatedView = null;
 		_templatedLayout = null;
 		_lastTemplatedItemsSource = null;
@@ -121,14 +135,9 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 		if (layout == null)
 			return;
 
-		var removeMethod = s_indicatorStackLayoutRemove ??= layout.GetType().GetMethod(
-			"Remove",
-			BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-			binder: null,
-			types: Type.EmptyTypes,
-			modifiers: null);
-		removeMethod?.Invoke(layout, null);
-		layout.Handler?.DisconnectHandler();
+		if (IsIndicatorStackLayout(layout))
+			IndicatorStackLayoutRemove(layout);
+		layout.DisconnectHandlers();
 	}
 
 	void RebindTemplatedIndicators(bool force = false)
@@ -145,20 +154,10 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 			return;
 
 		_lastTemplatedItemsSource = itemsSource;
-		var resetMethod = s_indicatorStackLayoutResetIndicators ??= layout.GetType().GetMethod(
-			"ResetIndicators",
-			BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-			binder: null,
-			types: Type.EmptyTypes,
-			modifiers: null);
-		if (resetMethod != null)
-		{
-			resetMethod.Invoke(layout, null);
-		}
-		else if (layout is BindableObject bo)
-		{
-			BindableLayout.SetItemsSource(bo, itemsSource);
-		}
+		// IndicatorStackLayout keeps its children only in step with Count, so a same-length
+		// ItemsSource replacement needs an explicit reset to rebind each indicator.
+		if (IsIndicatorStackLayout(layout))
+			IndicatorStackLayoutResetIndicators(layout);
 	}
 
 	ILayout? TemplatedLayout => (((IElementHandler)this).VirtualView as ITemplatedIndicatorView)?.IndicatorsLayoutOverride;
@@ -200,7 +199,7 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 				dot.RemoveFromSuperview();
 			_dots.Clear();
 			_templatedView?.RemoveFromSuperview();
-			_templatedLayout?.Handler?.DisconnectHandler();
+			_templatedLayout?.DisconnectHandlers();
 			_templatedView = null;
 			_templatedLayout = null;
 			_lastTemplatedItemsSource = null;
@@ -214,7 +213,7 @@ public partial class IndicatorViewHandler : MacOSViewHandler<IndicatorView, NSVi
 			if (_templatedLayout != null && !ReferenceEquals(_templatedLayout, virtualView.IndicatorLayout))
 				NeutralizeLayout(_templatedLayout);
 			else
-				_templatedLayout?.Handler?.DisconnectHandler();
+				_templatedLayout?.DisconnectHandlers();
 
 			_templatedView?.RemoveFromSuperview();
 			_templatedView = null;
