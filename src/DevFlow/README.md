@@ -33,6 +33,10 @@ The separate `ci-devflow.yml` workflow runs host, browser, JavaScript and AOT te
 | **Microsoft.Maui.DevFlow.Driver** | Platform-aware app driver for iOS, tvOS simulators, Android, Mac Catalyst, Windows, and Linux. Builds on `Microsoft.Maui.DevFlow.Client`. |
 | **Microsoft.Maui.DevFlow.Logging** | Buffered rotating JSONL file logger. No MAUI dependency. |
 
+The .NET 11 Agent, Agent.Core, Blazor and Native.Essentials packages declare a MAUI 11.0.0 minimum,
+except Agent and Blazor's AppKit assets, which follow the AppKit backend's newer requirement.
+GTK and WPF backends also have their own minimums.
+
 ## Quick Start
 
 ### WebView failures
