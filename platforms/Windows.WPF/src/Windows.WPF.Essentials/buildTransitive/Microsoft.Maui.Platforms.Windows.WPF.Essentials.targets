@@ -12,11 +12,13 @@
     older windows10.0.x TFM gets an older projection by default, and the app then fails at start-up with
     "Could not load file or assembly 'Microsoft.Windows.SDK.NET, Version=...'". Catch it at build time by
     comparing the assembly version the runtime binds to (several projection packages share one assembly
-    version, so package versions are not compared).
+    version, so package versions are not compared). Only executables are checked: a library's own
+    projection does not decide what the app loads. Design-time builds are skipped so IDE reference
+    resolution keeps working.
   -->
   <Target Name="_MauiWpfEssentialsCheckWindowsSdkProjection"
           AfterTargets="ResolveTargetingPackAssets"
-          Condition="'$(MauiWpfSkipWindowsSdkVersionCheck)' != 'true' and '$(_MauiWpfEssentialsRequiredWindowsSdkAssemblyVersion)' != '' and !$(_MauiWpfEssentialsRequiredWindowsSdkAssemblyVersion.StartsWith('__'))">
+          Condition="'$(MauiWpfSkipWindowsSdkVersionCheck)' != 'true' and '$(DesignTimeBuild)' != 'true' and ('$(OutputType)' == 'WinExe' or '$(OutputType)' == 'Exe') and '$(_MauiWpfEssentialsRequiredWindowsSdkAssemblyVersion)' != '' and !$(_MauiWpfEssentialsRequiredWindowsSdkAssemblyVersion.StartsWith('__'))">
     <ItemGroup>
       <_MauiWpfWindowsSdkProjection Include="@(Reference)" Condition="'%(Filename)%(Extension)' == 'Microsoft.Windows.SDK.NET.dll' and Exists('%(FullPath)')" />
     </ItemGroup>

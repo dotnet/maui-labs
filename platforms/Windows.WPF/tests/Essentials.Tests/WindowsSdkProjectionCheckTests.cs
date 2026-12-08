@@ -16,11 +16,14 @@ public sealed class WindowsSdkProjectionCheckTests
 	[InlineData("10.0.26100.38", null, true)]
 	[InlineData("10.0.26100.86", null, false)]
 	[InlineData("10.0.26100.100", null, false)]
-	[InlineData("10.0.17763.38", "true", false)]
+	[InlineData("10.0.17763.38", "MauiWpfSkipWindowsSdkVersionCheck=true", false)]
+	[InlineData("10.0.17763.38", "DesignTimeBuild=true", false)]
+	[InlineData("10.0.17763.38", "OutputType=Library", false)]
+	[InlineData("10.0.17763.38", "OutputType=Exe", true)]
 	[InlineData(null, null, false)]
-	public void ProjectionOlderThanEssentialsReferenceFailsUnlessOptedOut(string? resolvedAssemblyVersion, string? skipCheck, bool expectError)
+	public void ProjectionOlderThanEssentialsReferenceFailsOnlyForAppBuilds(string? resolvedAssemblyVersion, string? property, bool expectError)
 	{
-		var (exitCode, output) = RunCheck(resolvedAssemblyVersion, skipCheck);
+		var (exitCode, output) = RunCheck(resolvedAssemblyVersion, property);
 
 		if (expectError)
 		{
@@ -36,7 +39,7 @@ public sealed class WindowsSdkProjectionCheckTests
 		}
 	}
 
-	static (int ExitCode, string Output) RunCheck(string? resolvedAssemblyVersion, string? skipCheck)
+	static (int ExitCode, string Output) RunCheck(string? resolvedAssemblyVersion, string? property)
 	{
 		var dir = Directory.CreateTempSubdirectory("wpf-essentials-sdk-check-").FullName;
 		try
@@ -57,6 +60,9 @@ public sealed class WindowsSdkProjectionCheckTests
 
 			File.WriteAllText(Path.Combine(dir, "probe.proj"), $"""
 				<Project>
+				  <PropertyGroup>
+				    <OutputType>WinExe</OutputType>
+				  </PropertyGroup>
 				  <ItemGroup>
 				    {reference}
 				  </ItemGroup>
@@ -73,8 +79,8 @@ public sealed class WindowsSdkProjectionCheckTests
 			};
 			foreach (var arg in new[] { "msbuild", "probe.proj", "-t:ResolveTargetingPackAssets", "-nologo", "-nodeReuse:false" })
 				psi.ArgumentList.Add(arg);
-			if (skipCheck is not null)
-				psi.ArgumentList.Add($"-p:MauiWpfSkipWindowsSdkVersionCheck={skipCheck}");
+			if (property is not null)
+				psi.ArgumentList.Add($"-p:{property}");
 
 			using var process = Process.Start(psi)!;
 			var stdout = process.StandardOutput.ReadToEndAsync();
