@@ -270,7 +270,8 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
         // Rows that differ from the 44pt estimate must not ping-pong measurements.
         _collection.HeightRequest = -1;
         _collection.MinimumHeightRequest = -1;
-        _collection.MaximumHeightRequest = -1;
+        // MAUI's unset maximum is +Infinity; -1 would clamp ComputeFrame to zero height.
+        _collection.MaximumHeightRequest = double.PositiveInfinity;
         _collection.WidthRequest = 300;
         _rowHeight = 58;
         _items.Clear();
