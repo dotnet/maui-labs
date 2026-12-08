@@ -302,9 +302,13 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
         // NSScrollView has no intrinsic content size. In a parent ScrollView,
         // report our document extent instead of its zero native fitting size.
-        var rect = new Rect(0, 0,
-            double.IsFinite(widthConstraint) ? Math.Max(0, widthConstraint) : size.Width,
-            double.IsFinite(heightConstraint) ? Math.Max(0, heightConstraint) : size.Height);
+        // Lay out rows at the cross-axis size the parent will arrange us at
+        // (constraint narrowed by explicit/min/max), so measure and arrange agree
+        // and do not repeatedly invalidate each other's row measurements.
+        var cross = isHorizontal
+            ? ResolveCrossAxis(heightConstraint, view.Height, view.MinimumHeight, view.MaximumHeight, size.Height)
+            : ResolveCrossAxis(widthConstraint, view.Width, view.MinimumWidth, view.MaximumWidth, size.Width);
+        var rect = isHorizontal ? new Rect(0, 0, size.Width, cross) : new Rect(0, 0, cross, size.Height);
         InvalidateMeasurementsForConstraintChange(rect);
         CalculatePositions(rect);
         var extent = (double)_flatItems.Max(info => info.Position + info.Size);
@@ -314,6 +318,18 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         if (double.IsFinite(maximum) && maximum >= 0)
             extent = Math.Min(extent, maximum);
         return isHorizontal ? new Size(extent, size.Height) : new Size(size.Width, extent);
+    }
+
+    static double ResolveCrossAxis(double constraint, double explicitSize, double minimum, double maximum, double fallback)
+    {
+        var value = double.IsFinite(explicitSize) && explicitSize >= 0 ? explicitSize
+            : double.IsFinite(constraint) ? Math.Max(0, constraint)
+            : fallback;
+        if (double.IsFinite(maximum) && maximum >= 0)
+            value = Math.Min(value, maximum);
+        if (double.IsFinite(minimum) && minimum >= 0)
+            value = Math.Max(value, minimum);
+        return value;
     }
 
     public override void PlatformArrange(Rect rect)
@@ -709,24 +725,25 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         if (_contentMeasureInvalidationPending)
             return;
 
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || !_isInLayout)
+        if (!_isInLayout)
         {
             ((IView)VirtualView).InvalidateMeasure();
             return;
         }
 
         _contentMeasureInvalidationPending = true;
-        if (!dispatcher.Dispatch(() =>
+        var generation = _disconnectGeneration;
+        var virtualView = ((IElementHandler)this).VirtualView;
+        CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
         {
             _contentMeasureInvalidationPending = false;
-            if (_itemsContainer != null)
-                ((IView)VirtualView).InvalidateMeasure();
-        }))
-        {
-            _contentMeasureInvalidationPending = false;
-            throw new InvalidOperationException("Could not dispatch CollectionView content measurement invalidation.");
-        }
+            if (generation == _disconnectGeneration &&
+                ((IElementHandler)this).VirtualView is IView current &&
+                ReferenceEquals(current, virtualView))
+            {
+                current.InvalidateMeasure();
+            }
+        });
     }
 
     void OnItemMeasureInvalidated(object? sender, EventArgs e)

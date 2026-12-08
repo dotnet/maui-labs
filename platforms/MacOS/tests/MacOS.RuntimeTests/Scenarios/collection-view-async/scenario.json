@@ -1,8 +1,8 @@
 {
   "name": "collection-view-async",
-  "expectedCases": 5,
+  "expectedCases": 6,
   "evidence": ["empty.png", "rows-0.png", "rows-0.json", "assertions.txt"],
-  "fixedEvidence": ["rows-1.png", "rows-1.json", "rows-2.png", "rows-2.json", "resized.png", "resized.json", "layout-convergence.json", "constrained.png", "constrained-scrolled.png", "constrained.json", "minimum.png", "maximum.png", "explicit.png", "size-limits.json"],
+  "fixedEvidence": ["rows-1.png", "rows-1.json", "rows-2.png", "rows-2.json", "resized.png", "resized.json", "layout-convergence.json", "constrained.png", "constrained-scrolled.png", "constrained.json", "minimum.png", "maximum.png", "explicit.png", "size-limits.json", "narrow.png", "narrow.json"],
   "baseline": {
     "source": "platforms/MacOS/src/MacOS/Handlers/CollectionViewHandler.cs",
     "commit": "1181a24186a5c6fb0e7f17d962728a19b06a29b5",

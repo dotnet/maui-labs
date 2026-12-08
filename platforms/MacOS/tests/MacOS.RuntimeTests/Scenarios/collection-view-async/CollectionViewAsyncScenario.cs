@@ -17,7 +17,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("collection-view-async", 5,
+        ScenarioRegistry.Register(new("collection-view-async", 6,
             context => new CollectionViewAsyncScenario().CreateDelegate(context)));
 }
 
@@ -265,6 +265,53 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
             finalBounds = native.Bounds.ToString(),
         });
         context.Pass("Content sizing honors minimum, maximum and explicit height requests");
+
+        // Measure is offered the parent's full width but arrange uses WidthRequest.
+        // Rows that differ from the 44pt estimate must not ping-pong measurements.
+        _collection.HeightRequest = -1;
+        _collection.MinimumHeightRequest = -1;
+        _collection.MaximumHeightRequest = -1;
+        _collection.WidthRequest = 300;
+        _rowHeight = 58;
+        _items.Clear();
+        _labels.Clear();
+        _rows.Clear();
+        for (var i = 0; i < 4; i++)
+            _items.Add($"Narrow row {i + 1}");
+        var narrowImage = await CaptureAsync(context, nativeWindow, "narrow.png");
+        var narrowSettled = false;
+        previous = (ObservedCollectionViewHandler.Measures, ObservedCollectionViewHandler.Arranges);
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            await Task.Delay(100);
+            await RuntimeTestContext.FlushMainQueueAsync();
+            var current = (ObservedCollectionViewHandler.Measures, ObservedCollectionViewHandler.Arranges);
+            if (current == previous)
+            {
+                narrowSettled = true;
+                break;
+            }
+            previous = current;
+        }
+        var narrowLabels = _labels.Where(label =>
+            label.Handler?.PlatformView is NSView view && view.Window == nativeWindow).ToArray();
+        var narrowGlyphs = narrowLabels.Select(label => CountPixels(narrowImage, nativeWindow, Native(label), cyan: false)).ToArray();
+        context.WriteJson("narrow.json", new
+        {
+            narrowSettled,
+            ObservedCollectionViewHandler.Measures,
+            ObservedCollectionViewHandler.Arranges,
+            bounds = native.Bounds.ToString(),
+            document = native.DocumentView!.Bounds.ToString(),
+            narrowGlyphs,
+        });
+        context.Assert(narrowSettled,
+            "A list narrower than its measure constraint settles without perpetual measure/arrange invalidation.");
+        context.Assert(Math.Abs(native.Bounds.Width - 300) < 1 && Math.Abs(native.Bounds.Height - 4 * _rowHeight) < 1,
+            "A width-constrained content-sized list reports its measured row extent.");
+        context.Assert(narrowGlyphs.Length == 8 && narrowGlyphs.All(count => count > 5),
+            "Every width-constrained row label has visible compositor glyphs.");
+        context.Pass("Content sizing converges when the arranged width differs from the measure constraint");
     }
 
     public sealed class ObservedCollectionViewHandler : CollectionViewHandler
