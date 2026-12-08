@@ -238,6 +238,9 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			NSNotificationCenter.DefaultCenter.RemoveObserver(_sidebarFrameChangedObserver);
 			_sidebarFrameChangedObserver = null;
 		}
+		AttachFlyoutPart(ref _flyoutContent, ref _nativeFlyoutContent, null);
+		AttachFlyoutPart(ref _flyoutHeader, ref _nativeFlyoutHeader, null);
+		AttachFlyoutPart(ref _flyoutFooter, ref _nativeFlyoutFooter, null);
 		base.DisconnectHandler(platformView);
 	}
 
@@ -396,14 +399,20 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		if (!ReferenceEquals(previous, next) || next != null && (native == null || contextChanged))
 		{
 			native?.RemoveFromSuperview();
+			if (previous != null)
+				previous.MeasureInvalidated -= OnFlyoutPartMeasureInvalidated;
 			if (previous != null && (!ReferenceEquals(previous, next) || contextChanged))
 				previous.Handler?.DisconnectHandler();
 			previous = next;
 			native = next?.ToMacOSPlatform(MauiContext!);
+			if (next != null)
+				next.MeasureInvalidated += OnFlyoutPartMeasureInvalidated;
 		}
 		if (native != null && native.Superview != _sidebarView)
 			_sidebarView!.AddSubview(native);
 	}
+
+	void OnFlyoutPartMeasureInvalidated(object? sender, EventArgs e) => LayoutSidebarChrome();
 
 	internal void RefreshSidebarChrome() => LayoutSidebarChrome();
 
@@ -423,12 +432,13 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			titlebarInset = Math.Clamp((double)(
 				bounds.Y + bounds.Height - contentBounds.Y - contentBounds.Height), 0, height);
 		}
-		var top = _flyoutHeader?.Measure(width, height).Height ?? 0;
-		top = Math.Min(height - titlebarInset, Math.Max(0, top));
-		var bottom = LayoutFlyoutPart(_flyoutFooter, _nativeFlyoutFooter, width, 0, height);
+		var budget = Math.Max(0, height - titlebarInset);
+		var top = _flyoutHeader?.Measure(width, budget).Height ?? 0;
+		top = Math.Min(budget, Math.Max(0, top));
+		var bottom = LayoutFlyoutPart(_flyoutFooter, _nativeFlyoutFooter, width, 0, budget - top);
 		if (top > 0)
 			LayoutFlyoutPart(_flyoutHeader, _nativeFlyoutHeader, width, height - titlebarInset - top, top);
-		var available = Math.Max(0, height - titlebarInset - top - bottom);
+		var available = Math.Max(0, budget - top - bottom);
 		if (_flyoutContent != null && _nativeFlyoutContent != null)
 		{
 			_flyoutContent.Measure(width, available);

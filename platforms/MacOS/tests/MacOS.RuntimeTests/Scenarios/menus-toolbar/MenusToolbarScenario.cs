@@ -10,8 +10,8 @@ namespace MacOS.RuntimeTests.Scenarios.MenusToolbar;
 static class Registration
 {
     [ModuleInitializer]
-    public static void Register() => ScenarioRegistry.Register(new("menus-toolbar", 9,
-        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 53));
+    public static void Register() => ScenarioRegistry.Register(new("menus-toolbar", 11,
+        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 67));
 }
 
 sealed class MenusToolbarScenario : MauiRuntimeScenario
@@ -26,7 +26,11 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
     readonly MenuBarItem _pageMenu = new() { Text = "Page" };
     readonly MenuBarItem _shellMenu = new() { Text = "Application" };
     readonly ToolbarItem _primary = new() { Text = "Primary", IconImageSource = new FontImageSource { Glyph = "★" } };
-    readonly ToolbarItem _secondary = new() { Text = "Secondary", Order = ToolbarItemOrder.Secondary };
+    readonly ToolbarItem _secondary = new()
+    {
+        Text = "Secondary", Order = ToolbarItemOrder.Secondary,
+        IconImageSource = new FontImageSource { Glyph = "☆" },
+    };
     int _menuClicks;
     int _contextClicks;
     int _toolbarClicks;
@@ -190,6 +194,82 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
             "Native responder actions and custom Edit actions both remain available.");
         evidence.Pass("menu-bar");
 
+        NSMenu MenuNamed(string title) => main.Items.Single(item => item.Title == title).Submenu!;
+        static IEnumerable<NSMenuItem> AllItems(NSMenu menu) => menu.Items.SelectMany(item =>
+            item.Submenu is { } submenu ? new[] { item }.Concat(AllItems(submenu)) : new[] { item });
+        var runAccelerator = action.KeyboardAccelerators[0];
+        runAccelerator.Key = "T";
+        runAccelerator.Modifiers = KeyboardAcceleratorModifiers.Cmd | KeyboardAcceleratorModifiers.Shift;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var retargeted = MenuNamed("Application").ItemAt(0)!;
+        evidence.Assert(retargeted.KeyEquivalent == "t" && retargeted.KeyEquivalentModifierMask ==
+            (NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ShiftKeyMask),
+            "Changing an existing accelerator's Key and Modifiers updates the native shortcut.");
+
+        var customUndoClicks = 0;
+        var customUndo = new MenuFlyoutItem
+        {
+            Text = "Custom Undo", Command = new Command(() => customUndoClicks++),
+            KeyboardAccelerators = { new KeyboardAccelerator { Key = "z", Modifiers = KeyboardAcceleratorModifiers.Cmd } },
+        };
+        edit.Add(customUndo);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var commandZ = AllItems(main).Where(item => item.KeyEquivalent == "z" &&
+            item.KeyEquivalentModifierMask == NSEventModifierMask.CommandKeyMask).ToList();
+        evidence.WriteJson("edit-merge.json", MenuNamed("Edit").Items.Select(item => new
+            { item.Title, item.KeyEquivalent, mask = (ulong)item.KeyEquivalentModifierMask, item.Enabled }));
+        evidence.Assert(commandZ.Count == 1 && commandZ[0].Title == "Custom Undo" &&
+            MenuNamed("Edit").Items.Any(item => item.Action?.Name == "undo:"),
+            "A custom Edit ⌘Z owns the shortcut while the standard Undo stays in the merged menu.");
+        // The menu bar only dispatches key equivalents for the active app, which a background test host
+        // can't become, so dispatch the sole ⌘Z item the way AppKit does after matching it.
+        NSApplication.SharedApplication.SendAction(commandZ[0].Action!, commandZ[0].Target, commandZ[0]);
+        evidence.Assert(customUndoClicks == 1, $"The ⌘Z item runs the custom Edit command (invocations: {customUndoClicks}).");
+        customUndo.IsEnabled = false;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        MenuNamed("Edit").Update();
+        evidence.Assert(MenuNamed("Edit").Items.Single(item => item.Title == "Custom Undo").Enabled == false,
+            "AppKit menu validation keeps a disabled custom item disabled inside the merged Edit menu.");
+
+        ((IElementHandler)_page.Handler!).UpdateValue(nameof(ContentPage.MenuBarItems));
+        evidence.Assert(main.Items.Any(item => item.Title == "Application") &&
+            main.Items.Count(item => item.Title == "Edit") == 1,
+            "Re-mapping a page's MenuBarItems never drops Shell menus, even before the queued refresh.");
+        await RuntimeTestContext.FlushMainQueueAsync();
+
+        var shellPageMenu = new MenuBarItem { Text = "Page" };
+        shellPageMenu.Add(new MenuFlyoutItem { Text = "Shell page action" });
+        _shell.MenuBarItems.Add(shellPageMenu);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(main.Items.Count(item => item.Title == "Page") == 1 &&
+            MenuNamed("Page").Items.Any(item => item.Title == "Page action") &&
+            MenuNamed("Page").Items.Any(item => item.Title == "Shell page action"),
+            "Shell and page menus with the same title merge into one native menu.");
+        _shell.MenuBarItems.Remove(shellPageMenu);
+
+        var file = new MenuBarItem { Text = "File" };
+        file.Add(new MenuFlyoutItem { Text = "Open" });
+        _page.MenuBarItems.Add(file);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(MenuNamed("File").Items.Count(item => item.Action?.Name == "performClose:") == 1 &&
+            MenuNamed("File").Items.Single(item => item.Action?.Name == "performClose:") is
+            { Title: "Close", KeyEquivalent: "w" },
+            "A custom File menu gains the standard Close ⌘W command.");
+        file.Add(new MenuFlyoutItem
+        {
+            Text = "Close tab",
+            KeyboardAccelerators = { new KeyboardAccelerator { Key = "w", Modifiers = KeyboardAcceleratorModifiers.Cmd } },
+        });
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(MenuNamed("File").Items.All(item => item.Action?.Name != "performClose:") &&
+            AllItems(main).Count(item => item.KeyEquivalent == "w" &&
+                item.KeyEquivalentModifierMask == NSEventModifierMask.CommandKeyMask) == 1,
+            "An app-defined ⌘W suppresses the generated Close command instead of duplicating it.");
+        _page.MenuBarItems.Remove(file);
+        _page.MenuBarItems.Remove(edit);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Pass("menu-merge-rules");
+
         var nativeBorder = (NSView)_border.Handler!.PlatformView!;
         evidence.Assert(nativeBorder.Menu?.Count == 3, "The context menu includes an item, separator and sub-menu.");
         evidence.Assert(nativeBorder.Menu!.ItemAt(2)!.Submenu?.ItemAt(0)?.Title == "Child",
@@ -204,6 +284,12 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         ((MenuFlyoutItem)_contextMenu[0]).Text = "Updated";
         nativeBorder.Menu.Delegate!.NeedsUpdate(nativeBorder.Menu);
         evidence.Assert(nativeBorder.Menu.ItemAt(0)?.Title == "Updated", "Context menu updates before opening.");
+        var uncoloredIcon = nativeBorder.Menu.ItemAt(0)!.Image;
+        ((MenuFlyoutItem)_contextMenu[0]).IconImageSource =
+            new FontImageSource { Glyph = "★", Color = Microsoft.Maui.Graphics.Colors.Red };
+        nativeBorder.Menu.Delegate!.NeedsUpdate(nativeBorder.Menu);
+        evidence.Assert(uncoloredIcon is { Template: true } && nativeBorder.Menu.ItemAt(0)?.Image is { Template: false },
+            "Font icons adapt to the menu appearance unless FontImageSource.Color is set.");
         evidence.Pass("context-flyout");
 
         var toolbar = nativeWindow.Toolbar!;
@@ -218,6 +304,17 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         evidence.Assert(more.Menu?.ItemAt(0)?.Title == "Renamed", "More tracks secondary item changes.");
         _secondary.IsEnabled = false;
         evidence.Assert(more.Menu?.ItemAt(0)?.Enabled == false, "More respects secondary item's enabled state.");
+        evidence.Assert(more.Menu?.ItemAt(0)?.Image != null, "A secondary item's icon is shown in More.");
+        MacOSToolbar.SetContentLayout(_page, [MacOSToolbarLayoutItem.Item(_secondary)]);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var layoutMore = toolbar.Items.OfType<NSMenuToolbarItem>().FirstOrDefault(item => item.Label == "More");
+        evidence.WriteJson("explicit-secondary.json", toolbar.Items.Select(item => new
+            { item.Identifier, item.Label, more = (item as NSMenuToolbarItem)?.Menu?.Items.Select(child => child.Title) }));
+        evidence.Assert(toolbar.Items.Count(item => item.Label == "Renamed") == 1 &&
+            (layoutMore?.Menu?.Items.All(item => item.Title != "Renamed") ?? true),
+            "A secondary item claimed by an explicit layout appears once, not also in More.");
+        _page.ClearValue(MacOSToolbar.ContentLayoutProperty);
+        await RuntimeTestContext.FlushMainQueueAsync();
         evidence.Pass("toolbar-items");
 
         Shell.SetTabBarIsVisible(_first, true);
@@ -373,6 +470,42 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
             sidebarBounds = sidebarSuperview.Bounds.ToString()
         });
         evidence.Pass("sidebar-titlebar-layout");
+
+        footer.HeightRequest = 5000;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        nativeWindow.ContentView!.LayoutSubtreeIfNeeded();
+        var tallFooter = ((NSView)footer.Handler!.PlatformView!).Frame;
+        var budgetHeader = ((NSView)templatedHeader!.Handler!.PlatformView!).Frame;
+        evidence.WriteJson("sidebar-oversized-footer.json", new { footer = tallFooter.ToString(),
+            header = budgetHeader.ToString(), sidebar = sidebarSuperview.Bounds.ToString() });
+        evidence.Assert(tallFooter.Y == 0 && tallFooter.Height > 0 && budgetHeader.Height > 0 &&
+            tallFooter.Y + tallFooter.Height <= budgetHeader.Y + 0.5 &&
+            budgetHeader.Y + budgetHeader.Height <= sidebarSuperview.Bounds.Height + 0.5,
+            "An oversized footer only takes the height left below the header; they never overlap.");
+        footer.HeightRequest = 32;
+        await RuntimeTestContext.FlushMainQueueAsync();
+
+        var oldShellHandler = (IElementHandler)_shell.Handler!;
+        var chrome = new View[] { templatedHeader!, templatedContent, footer };
+        var oldChromeViews = chrome.Select(view => (NSView)view.Handler!.PlatformView!).ToArray();
+        window.Page = new ContentPage { Title = "Placeholder", Content = new Label { Text = "Placeholder" } };
+        await RuntimeTestContext.FlushMainQueueAsync();
+        if (_shell.Handler != null)
+            _shell.Handler.DisconnectHandler();
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.WriteJson("shell-chrome-disconnect.json", chrome.Select((view, index) => new
+            { view = view.GetType().Name, handler = view.Handler?.GetType().Name,
+              superview = oldChromeViews[index].Superview?.GetType().Name }));
+        evidence.Assert(chrome.All(view => view.Handler == null) && oldChromeViews.All(view => view.Superview == null),
+            "Disconnecting Shell disconnects its flyout header, content and footer and detaches their views.");
+        window.Page = _shell;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        nativeWindow.ContentView!.LayoutSubtreeIfNeeded();
+        evidence.Assert(!ReferenceEquals(_shell.Handler, oldShellHandler) && chrome.All(view =>
+            view.Handler?.PlatformView is NSView { Superview: not null } native && native.Frame.Height > 0),
+            "Reconnecting Shell re-creates and lays out its flyout header, content and footer.");
+        evidence.CaptureWindowBitmap(nativeWindow, "sidebar-reconnected.png");
+        evidence.Pass("shell-flyout-reconnect");
 
         static ContentPage MenuPage(string title)
         {

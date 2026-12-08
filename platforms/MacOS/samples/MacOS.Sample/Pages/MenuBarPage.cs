@@ -53,7 +53,7 @@ public class MenuBarPage : ContentPage
 
 		var overrideEditButton = new Button
 		{
-			Text = "Override Edit Menu",
+			Text = "Extend Edit Menu",
 			BackgroundColor = AppColors.AccentOrange,
 			TextColor = Colors.White,
 		};
@@ -121,7 +121,7 @@ public class MenuBarPage : ContentPage
 			{
 				new Label { Text = "How It Works", FontSize = 16, FontAttributes = FontAttributes.Bold }.WithPrimaryText(),
 				new Label { Text = "• Page.MenuBarItems maps to the native NSMenu via MenuBarManager", FontSize = 13 }.WithSecondaryText(),
-				new Label { Text = "• Default Edit & Window menus are preserved unless you override them by title", FontSize = 13 }.WithSecondaryText(),
+				new Label { Text = "• A page Edit or Window menu extends the native one; your shortcuts take precedence", FontSize = 13 }.WithSecondaryText(),
 				new Label { Text = "• MenuFlyoutItem, MenuFlyoutSubItem, and MenuFlyoutSeparator are supported", FontSize = 13 }.WithSecondaryText(),
 				new Label { Text = "• Keyboard accelerators map to native ⌘/⌥/⇧/⌃ shortcuts", FontSize = 13 }.WithSecondaryText(),
 			}
@@ -225,6 +225,8 @@ public class MenuBarPage : ContentPage
 
 	void OnOverrideEdit(object? sender, EventArgs e)
 	{
+		// A page "Edit" menu joins the native Edit menu. Its ⌘Z takes the shortcut from the
+		// standard Undo item, which stays available from the menu.
 		// Remove any existing custom "Edit" menu first
 		var existing = MenuBarItems.FirstOrDefault(m => m.Text == "Edit");
 		if (existing != null)
@@ -263,7 +265,7 @@ public class MenuBarPage : ContentPage
 
 		MenuBarItems.Add(editMenu);
 		UpdateCount();
-		_statusLabel.Text = "Edit menu overridden with custom items (Find, Replace).";
+		_statusLabel.Text = "Edit menu extended with Custom Undo (⌘Z replaces the standard Undo shortcut), Find and Replace.";
 	}
 
 	void UpdateCount()

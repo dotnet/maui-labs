@@ -20,13 +20,7 @@ internal static class ContextFlyoutManager
         {
             _updater = new Updater(flyout);
             Delegate = _updater;
-            Refresh(flyout);
-        }
-
-        void Refresh(MenuFlyout flyout)
-        {
-            RemoveAllItems();
-            MauiMenuBuilder.AddItems(this, flyout);
+            _updater.NeedsUpdate(this);
         }
 
         sealed class Updater(MenuFlyout flyout) : NSMenuDelegate

@@ -1,7 +1,7 @@
 {
   "name": "menus-toolbar",
-  "expectedCases": 9,
-  "expectedAssertions": 53,
+  "expectedCases": 11,
+  "expectedAssertions": 67,
   "evidence": ["initial-menu.json", "window.png"],
   "baseline": {
     "source": "platforms/MacOS/src/MacOS/Handlers/MenuBarManager.cs",

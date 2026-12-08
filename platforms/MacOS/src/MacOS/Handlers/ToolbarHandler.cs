@@ -400,21 +400,20 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
 
         if (toolbarItems != null)
         {
+            // Unclaimed secondary items go to the More menu.
+            _secondaryItems.AddRange(toolbarItems.Where(item => item.Order == ToolbarItemOrder.Secondary
+                && item.AutomationId != "__MacOSToolbar_Sentinel__" && !explicitItems.Contains(item)));
+            foreach (var item in _secondaryItems)
+                item.PropertyChanged += OnToolbarItemPropertyChanged;
+
             foreach (var item in toolbarItems)
             {
                 // Skip sentinel items used to trigger refresh
                 if (item.AutomationId == "__MacOSToolbar_Sentinel__")
                     continue;
 
-                if (item.Order == ToolbarItemOrder.Secondary)
-                {
-                    _secondaryItems.Add(item);
-                    item.PropertyChanged += OnToolbarItemPropertyChanged;
-                    continue;
-                }
-
                 // Items claimed by an explicit layout are handled in the layout walk
-                if (explicitItems.Contains(item))
+                if (explicitItems.Contains(item) || item.Order == ToolbarItemOrder.Secondary)
                     continue;
 
                 if (hasExplicitSidebarLayout)
@@ -1010,11 +1009,12 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     {
         if (itemIdentifier == SecondaryMenuId)
         {
+            var moreTitle = MenuStrings.Get("More");
             var more = new NSMenuToolbarItem(SecondaryMenuId)
             {
-                Label = "More",
-                PaletteLabel = "More",
-                ToolTip = "More",
+                Label = moreTitle,
+                PaletteLabel = moreTitle,
+                ToolTip = moreTitle,
                 Image = NSImage.GetSystemSymbol("ellipsis.circle", null),
                 ShowsIndicator = false,
             };
@@ -1228,15 +1228,8 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                 (nfloat)tintColor.Blue, (nfloat)tintColor.Alpha);
 
         // Check for SF Symbol icon via MacOSToolbarItem or IconImageSource
-        var iconSource = mauiItem.IconImageSource;
-        NSImage? image = null;
-        if (iconSource is FileImageSource fileSource && !string.IsNullOrEmpty(fileSource.File))
-            image = NSImage.GetSystemSymbol(fileSource.File, null)
-                ?? ImageHandler.FindBundleImage(fileSource.File);
-        else if (iconSource is FontImageSource fontSource)
-            image = FontImageSourceHelper.CreateImage(fontSource,
-                mauiItem.Handler?.MauiContext ?? _currentPage?.Handler?.MauiContext,
-                18, template: true);
+        var image = MauiMenuBuilder.CreateImage(mauiItem.IconImageSource, 18,
+            mauiItem.Handler?.MauiContext ?? _currentPage?.Handler?.MauiContext);
 
         if (image != null)
         {
@@ -1610,6 +1603,9 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
             var native = new NSMenuItem(item.Text ?? string.Empty)
             {
                 Enabled = item.IsEnabled,
+                Hidden = !MacOSToolbarItem.GetIsVisible(item),
+                Image = MauiMenuBuilder.CreateImage(item.IconImageSource, 16,
+                    item.Handler?.MauiContext ?? _currentPage?.Handler?.MauiContext),
             };
             native.Activated += (_, _) =>
             {

@@ -7,16 +7,16 @@ namespace Microsoft.Maui.Platforms.MacOS.Platform;
 
 internal static class MauiMenuBuilder
 {
-    internal static NSMenu Create(string? title, IEnumerable<IMenuElement> elements,
-        Action<object>? observe = null)
+    internal static NSMenu Create(string? title, IEnumerable<IMenuElement> elements)
     {
         var menu = new NSMenu(title ?? string.Empty);
-        AddItems(menu, elements, observe);
+        AddItems(menu, elements);
         return menu;
     }
 
-    internal static void AddItems(NSMenu menu, IEnumerable<IMenuElement> elements,
-        Action<object>? observe = null)
+    internal static bool IsMauiItem(NSMenuItem item) => item.RepresentedObject is MenuTarget;
+
+    internal static void AddItems(NSMenu menu, IEnumerable<IMenuElement> elements)
     {
         menu.AutoEnablesItems = false;
         foreach (var element in elements)
@@ -27,17 +27,14 @@ internal static class MauiMenuBuilder
                     menu.AddItem(NSMenuItem.SeparatorItem);
                     break;
                 case MenuFlyoutSubItem subItem:
-                    observe?.Invoke(subItem);
                     menu.AddItem(new NSMenuItem(subItem.Text ?? string.Empty)
                     {
                         Enabled = subItem.IsEnabled,
-                        Image = GetImage(subItem.IconImageSource),
-                        Submenu = Create(subItem.Text, subItem, observe),
+                        Image = CreateImage(subItem.IconImageSource, 16),
+                        Submenu = Create(subItem.Text, subItem),
                     });
                     break;
                 case MenuFlyoutItem item:
-                    observe?.Invoke(item);
-                    observe?.Invoke(item.KeyboardAccelerators);
                     var accelerator = item.KeyboardAccelerators.FirstOrDefault();
                     var target = new MenuTarget(item);
                     var native = new NSMenuItem(item.Text ?? string.Empty,
@@ -47,7 +44,7 @@ internal static class MauiMenuBuilder
                         Target = target,
                         RepresentedObject = target,
                         Enabled = item.IsEnabled,
-                        Image = GetImage(item.IconImageSource),
+                        Image = CreateImage(item.IconImageSource, 16),
                         KeyEquivalentModifierMask = accelerator is null ? 0 : GetModifiers(accelerator.Modifiers),
                     };
                     menu.AddItem(native);
@@ -56,11 +53,12 @@ internal static class MauiMenuBuilder
         }
     }
 
-    static NSImage? GetImage(ImageSource? source)
+    // Uncolored font icons are templates so AppKit tints them for the menu's appearance and highlight.
+    internal static NSImage? CreateImage(ImageSource? source, double fontIconSize, IMauiContext? mauiContext = null)
     {
         if (source is FontImageSource font)
-            return FontImageSourceHelper.CreateImage(font, Application.Current?.Handler?.MauiContext,
-                16, template: true);
+            return FontImageSourceHelper.CreateImage(font, mauiContext ?? Application.Current?.Handler?.MauiContext,
+                fontIconSize, template: font.Color is null);
         if (source is FileImageSource { File: { Length: > 0 } file })
         {
             var image = NSImage.GetSystemSymbol(file, null)
@@ -86,6 +84,10 @@ internal static class MauiMenuBuilder
 
     sealed class MenuTarget(MenuFlyoutItem item) : NSObject
     {
+        // Merged Edit/Window menus auto-enable their items; keep MAUI's enabled state authoritative.
+        [Export("validateMenuItem:")]
+        public bool ValidateMenuItem(NSMenuItem menuItem) => item.IsEnabled;
+
         [Export("menuItemClicked:")]
         public void Clicked(NSObject sender)
         {

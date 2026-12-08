@@ -19,17 +19,7 @@ public static class MenuBarManager
     static readonly List<Action> _unobserve = new();
     static bool _pending;
     static bool _observingWindows;
-    static readonly Lazy<NSBundle> _menuResources = new(() =>
-    {
-        var path = NSBundle.MainBundle.PathForResource("MauiMenuBar", "bundle")
-            ?? throw new InvalidOperationException("The MauiMenuBar.bundle localization resources are missing.");
-        return NSBundle.FromPath(path)
-            ?? throw new InvalidOperationException($"Cannot load menu localization bundle '{path}'.");
-    });
-
-    static string Localize(string key) =>
-        NSBundle.MainBundle.GetLocalizedString(key,
-            _menuResources.Value.GetLocalizedString(key, key, "MenuBar"), "MauiMenuBar");
+    static string Localize(string key) => MenuStrings.Get(key);
 
     static void ClearWindowMenu()
     {
@@ -162,7 +152,11 @@ public static class MenuBarManager
         {
             Observe(element);
             if (element is MenuFlyoutItem item)
+            {
                 Observe(item.KeyboardAccelerators);
+                foreach (var accelerator in item.KeyboardAccelerators)
+                    Observe(accelerator);
+            }
             if (element is MenuFlyoutSubItem subItem)
                 ObserveElements(subItem);
         }
@@ -223,71 +217,88 @@ public static class MenuBarManager
         else
             AddDefaultAppMenu(mainMenu);
 
+        var editTitle = Localize("Edit");
+        var windowTitle = Localize("Window");
+        var fileTitle = Localize("File");
+
+        // AppKit can't show two top-level menus with the same title, so Shell and page menus coalesce.
+        var menus = (menuBarItems ?? [])
+            .GroupBy(item => item.Text ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .Select(group => (Title: group.First().Text, Submenu: CreateSubmenu(group.ToList()),
+                Enabled: group.Any(item => item.IsEnabled)))
+            .ToList();
+
+        // App shortcuts win over the rebuilt standard Edit/Window items. Release them before the
+        // custom items join those menus so AppKit never sees duplicate key equivalents.
+        var claimed = menus.SelectMany(menu => AllItems(menu.Submenu))
+            .Where(item => item.KeyEquivalent.Length > 0)
+            .Select(item => (item.KeyEquivalent, item.KeyEquivalentModifierMask))
+            .ToHashSet();
+        NSMenu AddStandardMenu(bool edit)
+        {
+            if (edit) AddDefaultEditMenu(mainMenu);
+            else AddDefaultWindowMenu(mainMenu);
+            var standard = mainMenu.ItemAt((nint)mainMenu.Count - 1)!.Submenu!;
+            foreach (var item in standard.Items)
+                if (claimed.Contains((item.KeyEquivalent, item.KeyEquivalentModifierMask)))
+                    item.KeyEquivalent = string.Empty;
+            return standard;
+        }
+
         // Add custom menus from the active Shell and page.
         var customTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (menuBarItems != null)
+        foreach (var (title, custom, enabled) in menus)
         {
-            foreach (var menuBarItem in menuBarItems)
+            var submenu = custom;
+            bool isEdit = IsNamed(title, "Edit", editTitle);
+            bool isWindow = IsNamed(title, "Window", windowTitle);
+            if (mergeDefaults && _options.IncludeDefaultMenus &&
+                (isEdit && _options.IncludeDefaultEditMenu || isWindow && _options.IncludeDefaultWindowMenu))
             {
-                var nsMenuItem = new NSMenuItem(menuBarItem.Text ?? string.Empty)
+                var standard = AddStandardMenu(isEdit);
+                mainMenu.RemoveItem(mainMenu.ItemAt((nint)mainMenu.Count - 1)!);
+                if (custom.Count > 0) standard.AddItem(NSMenuItem.SeparatorItem);
+                foreach (var child in custom.Items.ToArray())
                 {
-                    Enabled = menuBarItem.IsEnabled,
-                };
-                var submenu = MauiMenuBuilder.Create(menuBarItem.Text, menuBarItem);
-                bool isEdit = IsNamed(menuBarItem.Text, "Edit", Localize("Edit"));
-                bool isWindow = IsNamed(menuBarItem.Text, "Window", Localize("Window"));
-                if (mergeDefaults && _options.IncludeDefaultMenus &&
-                    (isEdit && _options.IncludeDefaultEditMenu || isWindow && _options.IncludeDefaultWindowMenu))
-                {
-                    if (isEdit) AddDefaultEditMenu(mainMenu);
-                    else AddDefaultWindowMenu(mainMenu);
-                    var standardItem = mainMenu.ItemAt((nint)mainMenu.Count - 1)!;
-                    mainMenu.RemoveItem(standardItem);
-                    var standard = standardItem.Submenu!;
-                    if (submenu.Count > 0) standard.AddItem(NSMenuItem.SeparatorItem);
-                    foreach (var child in submenu.Items.ToArray())
-                    {
-                        submenu.RemoveItem(child);
-                        standard.AddItem(child);
-                    }
-                    submenu = standard;
+                    custom.RemoveItem(child);
+                    standard.AddItem(child);
                 }
-
-                nsMenuItem.Submenu = submenu;
-                mainMenu.AddItem(nsMenuItem);
-                if (isWindow)
-                    NSApplication.SharedApplication.WindowsMenu = submenu;
-                if (menuBarItem.Text != null)
-                    customTitles.Add(menuBarItem.Text);
+                submenu = standard;
             }
 
+            mainMenu.AddItem(new NSMenuItem(title ?? string.Empty) { Enabled = enabled, Submenu = submenu });
+            if (isWindow)
+                NSApplication.SharedApplication.WindowsMenu = submenu;
+            if (title != null)
+                customTitles.Add(title);
         }
 
         // Re-append default Edit/Window menus unless overridden by custom items
         if (_options.IncludeDefaultMenus)
         {
             if (_options.IncludeDefaultEditMenu &&
-                !customTitles.Contains("Edit") && !customTitles.Contains(Localize("Edit")))
-                AddDefaultEditMenu(mainMenu);
+                !customTitles.Contains("Edit") && !customTitles.Contains(editTitle))
+                AddStandardMenu(edit: true);
 
             if (_options.IncludeDefaultWindowMenu &&
-                !customTitles.Contains("Window") && !customTitles.Contains(Localize("Window")))
-                AddDefaultWindowMenu(mainMenu);
+                !customTitles.Contains("Window") && !customTitles.Contains(windowTitle))
+                AddStandardMenu(edit: false);
         }
         if (mergeDefaults && menuBarItems != null)
         {
             var app = mainMenu.ItemAt(0)!;
             var custom = mainMenu.Items.Skip(1).ToList();
-            var fileIndex = custom.FindIndex(item => IsNamed(item.Title, "File"));
+            var fileIndex = custom.FindIndex(item => IsNamed(item.Title, "File", fileTitle));
             if (fileIndex >= 0 && custom[fileIndex].Submenu is { } fileMenu &&
-                !fileMenu.Items.Any(item => item.Action?.Name == "performClose:"))
-                fileMenu.AddItem(new NSMenuItem("Close", new ObjCRuntime.Selector("performClose:"), "w"));
-            var edit = custom.FirstOrDefault(item => IsNamed(item.Title, "Edit", Localize("Edit")));
-            var window = custom.FirstOrDefault(item => IsNamed(item.Title, "Window", Localize("Window")));
+                !fileMenu.Items.Any(item => item.Action?.Name == "performClose:") &&
+                !claimed.Contains(("w", NSEventModifierMask.CommandKeyMask)))
+                fileMenu.AddItem(new NSMenuItem(Localize("Close"), new ObjCRuntime.Selector("performClose:"), "w"));
+            var edit = custom.FirstOrDefault(item => IsNamed(item.Title, "Edit", editTitle));
+            var window = custom.FirstOrDefault(item => IsNamed(item.Title, "Window", windowTitle));
             if (edit != null && fileIndex >= 0)
             {
                 custom.Remove(edit);
-                custom.Insert(custom.FindIndex(item => IsNamed(item.Title, "File")) + 1, edit);
+                custom.Insert(custom.FindIndex(item => IsNamed(item.Title, "File", fileTitle)) + 1, edit);
             }
             if (window != null)
             {
@@ -301,6 +312,26 @@ public static class MenuBarManager
                 mainMenu.AddItem(item);
         }
     }
+
+    static NSMenu CreateSubmenu(IReadOnlyList<MenuBarItem> sources)
+    {
+        var menu = new NSMenu(sources[0].Text ?? string.Empty);
+        foreach (var source in sources)
+        {
+            if (menu.Count > 0 && source.Count > 0)
+                menu.AddItem(NSMenuItem.SeparatorItem);
+            var start = menu.Count;
+            MauiMenuBuilder.AddItems(menu, source);
+            if (!source.IsEnabled)
+                for (var index = start; index < menu.Count; index++)
+                    menu.ItemAt(index)!.Enabled = false;
+        }
+        return menu;
+    }
+
+    static IEnumerable<NSMenuItem> AllItems(NSMenu menu) => menu.Items.SelectMany(item =>
+        item.Submenu is { } submenu ? AllItems(submenu).Prepend(item) : [item]);
+
     static bool IsNamed(string? title, params string[] names)
         => names.Any(name => string.Equals(title, name, StringComparison.OrdinalIgnoreCase));
 

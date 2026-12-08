@@ -38,6 +38,9 @@ live items, accelerators, enabled state and navigation changes. View
 `ContextFlyout` menus update on opening; secondary `ToolbarItems` appear in a
 More menu and font icons render as native toolbar images.
 Keyboard accelerators honor their explicit modifiers (specify `Cmd` for ⌘).
+**Behavior change:** a page's `Edit` or `Window` menu now extends the native menu
+instead of replacing it, and its shortcuts win over the standard commands; see
+[the menu bar guide](docs/guides/menu-bar.md).
 **Behavior change:** the standard window titlebar is now opaque by default
 (`TitlebarTransparent=false`; previously `true`). To restore the old translucent
 look, call `MacOSWindow.SetTitlebarTransparent(window, true)` on your MAUI Window.

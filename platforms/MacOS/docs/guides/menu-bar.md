@@ -59,7 +59,8 @@ To override a default or add another language, include a `BundleResource` named
 
 Supported keys are `AboutApp`, `HideApp`, `HideOthers`, `ShowAll`, `QuitApp`, `Edit`,
 `Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `Delete`, `SelectAll`, `Window`, `Minimize`,
-`Zoom` and `EnterFullScreen`. `{0}` inserts the localized application display name
+`Zoom`, `EnterFullScreen`, `File` (matched to detect a custom File menu), `Close` and `More`
+(the toolbar overflow menu). `{0}` inserts the localized application display name
 (`CFBundleDisplayName`, falling back to `CFBundleName` and the process name).
 Unspecified keys retain the backend's translations. AppKit can update native command
 titles during validation, so an override is not a way to disable system menu behavior.
@@ -114,9 +115,20 @@ public class MyPage : ContentPage
 ```
 
 The active page's menus (including pages inside Shell, FlyoutPage, TabbedPage and
-NavigationPage) join the default menus and update on navigation. A page's `Edit`
-or `Window` menu extends the native responder menu rather than replacing it.
-`MenuBarManager.UpdateMenuBar` explicitly replaces a matching default menu.
+NavigationPage) join the default menus and update on navigation. Menus with the same
+title, for example a Shell `File` and a page `File`, are combined into one native menu.
+
+> **Behavior change:** a page's `Edit` or `Window` menu now **extends** the native
+> responder menu rather than replacing it, matching .NET MAUI on Mac Catalyst. Your items
+> follow the standard commands after a separator. When one of your items uses the same
+> shortcut as a standard command (for example a custom ⌘Z), your item gets the shortcut
+> and the standard command stays in the menu without it. To fully replace the defaults,
+> set `IncludeDefaultEditMenu` or `IncludeDefaultWindowMenu` to `false`.
+
+A custom `File` menu (English or localized title) gains the standard Close (⌘W) command
+unless it already has one or your menus define ⌘W. `MenuBarManager.UpdateMenuBar`
+replaces a matching default menu, but the next navigation or window activation rebuilds
+the menu bar from the pages, so prefer `MenuBarItems`.
 
 Keyboard shortcuts follow MAUI modifier flags exactly: `Shift`, `Alt`, or `Ctrl`
 alone do **not** imply Command. Include `KeyboardAcceleratorModifiers.Cmd` for
