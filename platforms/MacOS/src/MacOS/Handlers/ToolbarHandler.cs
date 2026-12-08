@@ -1018,7 +1018,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                 Image = NSImage.GetSystemSymbol("ellipsis.circle", null),
                 ShowsIndicator = false,
             };
-            more.Menu = CreateSecondaryMenu();
+            UpdateSecondaryMenu(more);
             return more;
         }
         // Tracking separator — divides sidebar area from content area
@@ -1592,18 +1592,26 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     {
         if (_toolbar?.Items.FirstOrDefault(item => item.Identifier == SecondaryMenuId)
             is NSMenuToolbarItem more)
-            more.Menu = CreateSecondaryMenu();
+            UpdateSecondaryMenu(more);
+    }
+
+    void UpdateSecondaryMenu(NSMenuToolbarItem more)
+    {
+        more.Menu = CreateSecondaryMenu();
+        // Keep More in place while its items are hidden, so they can reappear without a rebuild.
+        if (OperatingSystem.IsMacOSVersionAtLeast(15))
+            more.Hidden = more.Menu.Count == 0;
     }
 
     NSMenu CreateSecondaryMenu()
     {
         var menu = new NSMenu { AutoEnablesItems = false };
-        foreach (var item in _secondaryItems)
+        // AppKit resets NSMenuItem.Hidden when the menu is assigned, so omit hidden items instead.
+        foreach (var item in _secondaryItems.Where(MacOSToolbarItem.GetIsVisible))
         {
             var native = new NSMenuItem(item.Text ?? string.Empty)
             {
                 Enabled = item.IsEnabled,
-                Hidden = !MacOSToolbarItem.GetIsVisible(item),
                 Image = MauiMenuBuilder.CreateImage(item.IconImageSource, 16,
                     item.Handler?.MauiContext ?? _currentPage?.Handler?.MauiContext),
             };

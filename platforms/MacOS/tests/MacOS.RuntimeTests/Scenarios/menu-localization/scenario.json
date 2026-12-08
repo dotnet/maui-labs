@@ -1,7 +1,7 @@
 {
   "name": "menu-localization",
   "expectedCases": 5,
-  "expectedAssertions": 26,
+  "expectedAssertions": 27,
   "evidence": ["menus.jsonl", "assertions.txt"],
   "fixedEvidence": ["window.png"],
   "driver": "driver.py",

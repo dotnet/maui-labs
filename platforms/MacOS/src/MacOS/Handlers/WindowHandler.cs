@@ -185,6 +185,12 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         UnsubscribeModalEvents();
         UnsubscribePageChanges();
         _observedContent = null;
+        // MAUI only disconnects the window handler when a window is destroyed. Disconnect the root
+        // page shown in this window too, so handlers such as Shell release native observers and chrome.
+        if (((IElementHandler)this).VirtualView is IWindow { Content.Handler: { } contentHandler } &&
+            contentHandler.PlatformView is NSView { Window: var contentWindow } &&
+            (contentWindow == null || contentWindow == platformView))
+            contentHandler.DisconnectHandler();
         if (_contentContainer != null)
         {
             _contentContainer.ContentView = null;

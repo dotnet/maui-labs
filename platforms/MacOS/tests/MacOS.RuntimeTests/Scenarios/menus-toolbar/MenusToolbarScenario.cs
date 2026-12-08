@@ -11,7 +11,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("menus-toolbar", 11,
-        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 67));
+        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 74));
 }
 
 sealed class MenusToolbarScenario : MauiRuntimeScenario
@@ -230,12 +230,54 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         MenuNamed("Edit").Update();
         evidence.Assert(MenuNamed("Edit").Items.Single(item => item.Title == "Custom Undo").Enabled == false,
             "AppKit menu validation keeps a disabled custom item disabled inside the merged Edit menu.");
+        var shellEdit = new MenuBarItem { Text = "Edit", IsEnabled = false };
+        var shellEditClicks = 0;
+        shellEdit.Add(new MenuFlyoutItem { Text = "Shell edit action", Command = new Command(() => shellEditClicks++) });
+        _shell.MenuBarItems.Add(shellEdit);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        MenuNamed("Edit").Update();
+        var shellEditAction = MenuNamed("Edit").Items.Single(item => item.Title == "Shell edit action");
+        NSApplication.SharedApplication.SendAction(shellEditAction.Action!, shellEditAction.Target, shellEditAction);
+        evidence.Assert(main.Items.Count(item => item.Title == "Edit") == 1 && !shellEditAction.Enabled &&
+            shellEditClicks == 0 && MenuNamed("Edit").Items.Any(item => item.Title == "Custom Edit"),
+            "Items from a disabled Edit source stay disabled and inert after merging with an enabled one.");
+        _shell.MenuBarItems.Remove(shellEdit);
+        edit.IsEnabled = false;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        MenuNamed("Edit").Update();
+        var disabledEditTop = main.Items.Single(item => item.Title == "Edit");
+        evidence.Assert(disabledEditTop.Enabled &&
+            MenuNamed("Edit").Items.Any(item => item.Action?.Name == "copy:") &&
+            !MenuNamed("Edit").Items.Single(item => item.Title == "Custom Edit").Enabled,
+            "A disabled page Edit menu disables its own items without disabling the native Edit commands.");
+        edit.IsEnabled = true;
+        var pageWindow = new MenuBarItem { Text = "Window" };
+        pageWindow.Add(new MenuFlyoutItem { Text = "Custom window action" });
+        _page.MenuBarItems.Add(pageWindow);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var windowMenu = MenuNamed("Window");
+        windowMenu.Update();
+        var windowItems = windowMenu.Items;
+        evidence.WriteJson("window-merge.json", windowItems.Select(item => new { item.Title, item.IsSeparatorItem }));
+        evidence.Assert(NSApplication.SharedApplication.WindowsMenu?.Handle == windowMenu.Handle &&
+            windowItems.Any(item => item.Title == "Custom window action") &&
+            !windowItems.Zip(windowItems.Skip(1)).Any(pair => pair.First.IsSeparatorItem && pair.Second.IsSeparatorItem),
+            "A merged Window menu is registered after its custom items, without orphaned separators.");
+        _page.MenuBarItems.Remove(pageWindow);
 
         ((IElementHandler)_page.Handler!).UpdateValue(nameof(ContentPage.MenuBarItems));
         evidence.Assert(main.Items.Any(item => item.Title == "Application") &&
             main.Items.Count(item => item.Title == "Edit") == 1,
             "Re-mapping a page's MenuBarItems never drops Shell menus, even before the queued refresh.");
+        // The public replace API leaves state no observer reverts, so only the re-map can restore the merge.
+        Handlers.MenuBarManager.UpdateMenuBar([new MenuBarItem { Text = "Replaced" }]);
+        var replaced = main.Items.Any(item => item.Title == "Replaced") && main.Items.All(item => item.Title != "Page");
+        ((IElementHandler)_page.Handler!).UpdateValue(nameof(ContentPage.MenuBarItems));
         await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(replaced && main.Items.All(item => item.Title != "Replaced") &&
+            main.Items.Any(item => item.Title == "Page") &&
+            main.Items.Any(item => item.Title == "Application") && main.Items.Count(item => item.Title == "Edit") == 1,
+            "The page re-map path refreshes the merged menu bar from Shell and page menus.");
 
         var shellPageMenu = new MenuBarItem { Text = "Page" };
         shellPageMenu.Add(new MenuFlyoutItem { Text = "Shell page action" });
@@ -315,6 +357,17 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
             "A secondary item claimed by an explicit layout appears once, not also in More.");
         _page.ClearValue(MacOSToolbar.ContentLayoutProperty);
         await RuntimeTestContext.FlushMainQueueAsync();
+        NSMenu? MoreMenu() => toolbar.Items.OfType<NSMenuToolbarItem>().FirstOrDefault(item => item.Label == "More")?.Menu;
+        MacOSToolbarItem.SetIsVisible(_secondary, false);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var hiddenMore = MoreMenu()?.Items.Any(item => item.Title == "Renamed") ?? false;
+        var moreButtonHidden = toolbar.Items.FirstOrDefault(item => item.Label == "More") is not { } moreButton ||
+            moreButton.Hidden || !OperatingSystem.IsMacOSVersionAtLeast(15);
+        MacOSToolbarItem.SetIsVisible(_secondary, true);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(!hiddenMore && moreButtonHidden && MoreMenu()?.Items.Count(item => item.Title == "Renamed") == 1 &&
+            toolbar.Items.Single(item => item.Label == "More").Hidden == false,
+            "Hiding the only secondary item hides More, and showing it restores the item and button.");
         evidence.Pass("toolbar-items");
 
         Shell.SetTabBarIsVisible(_first, true);
@@ -478,11 +531,16 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         var budgetHeader = ((NSView)templatedHeader!.Handler!.PlatformView!).Frame;
         evidence.WriteJson("sidebar-oversized-footer.json", new { footer = tallFooter.ToString(),
             header = budgetHeader.ToString(), sidebar = sidebarSuperview.Bounds.ToString() });
-        evidence.Assert(tallFooter.Y == 0 && tallFooter.Height > 0 && budgetHeader.Height > 0 &&
+        evidence.Assert(tallFooter.Y == 0 && tallFooter.Height > 32 && budgetHeader.Height > 0 &&
             tallFooter.Y + tallFooter.Height <= budgetHeader.Y + 0.5 &&
             budgetHeader.Y + budgetHeader.Height <= sidebarSuperview.Bounds.Height + 0.5,
             "An oversized footer only takes the height left below the header; they never overlap.");
         footer.HeightRequest = 32;
+        templatedHeader.HeightRequest = 0;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(((NSView)templatedHeader.Handler!.PlatformView!).Frame.Height == 0,
+            "A flyout header that shrinks to zero height releases its old frame.");
+        templatedHeader.HeightRequest = 32;
         await RuntimeTestContext.FlushMainQueueAsync();
 
         var oldShellHandler = (IElementHandler)_shell.Handler!;
@@ -505,6 +563,23 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
             view.Handler?.PlatformView is NSView { Superview: not null } native && native.Frame.Height > 0),
             "Reconnecting Shell re-creates and lays out its flyout header, content and footer.");
         evidence.CaptureWindowBitmap(nativeWindow, "sidebar-reconnected.png");
+
+        var closingHeader = new Label { Text = "Closing header", HeightRequest = 32 };
+        var closingShell = new Shell { FlyoutBehavior = FlyoutBehavior.Locked, FlyoutHeader = closingHeader };
+        MacOSShell.SetUseNativeSidebar(closingShell, true);
+        closingShell.Items.Add(new ShellContent { Content = new ContentPage { Content = new Label { Text = "Closing" } } });
+        var closingWindow = new Window(closingShell) { Width = 480, Height = 320 };
+        _nextWindow = closingWindow;
+        ((Application)window.Parent!).OpenWindow(closingWindow);
+        await WaitForWindowAsync(closingWindow);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var closingHeaderView = closingHeader.Handler?.PlatformView as NSView;
+        var headerWasAttached = closingHeaderView?.Superview != null;
+        ((NSWindow)closingWindow.Handler!.PlatformView!).Close();
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Assert(headerWasAttached && closingShell.Handler == null && closingHeader.Handler == null &&
+            closingHeaderView!.Superview == null,
+            "Closing a Shell window disconnects the Shell and its flyout chrome.");
         evidence.Pass("shell-flyout-reconnect");
 
         static ContentPage MenuPage(string title)

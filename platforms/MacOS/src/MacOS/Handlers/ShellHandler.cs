@@ -416,7 +416,34 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	internal void RefreshSidebarChrome() => LayoutSidebarChrome();
 
+	bool _layingOutSidebarChrome;
+	bool _sidebarChromeLayoutPending;
+
 	void LayoutSidebarChrome()
+	{
+		// Arranging a part can invalidate another part's measure; rerun instead of re-entering.
+		if (_layingOutSidebarChrome)
+		{
+			_sidebarChromeLayoutPending = true;
+			return;
+		}
+		_layingOutSidebarChrome = true;
+		try
+		{
+			var passes = 0;
+			do
+			{
+				_sidebarChromeLayoutPending = false;
+				LayoutSidebarChromeCore();
+			} while (_sidebarChromeLayoutPending && ++passes < 4);
+		}
+		finally
+		{
+			_layingOutSidebarChrome = false;
+		}
+	}
+
+	void LayoutSidebarChromeCore()
 	{
 		if (_sidebarView == null)
 			return;
@@ -436,8 +463,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		var top = _flyoutHeader?.Measure(width, budget).Height ?? 0;
 		top = Math.Min(budget, Math.Max(0, top));
 		var bottom = LayoutFlyoutPart(_flyoutFooter, _nativeFlyoutFooter, width, 0, budget - top);
-		if (top > 0)
-			LayoutFlyoutPart(_flyoutHeader, _nativeFlyoutHeader, width, height - titlebarInset - top, top);
+		LayoutFlyoutPart(_flyoutHeader, _nativeFlyoutHeader, width, height - titlebarInset - top, top);
 		var available = Math.Max(0, budget - top - bottom);
 		if (_flyoutContent != null && _nativeFlyoutContent != null)
 		{

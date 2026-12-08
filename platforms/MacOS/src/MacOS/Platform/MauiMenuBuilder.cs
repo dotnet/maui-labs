@@ -43,7 +43,7 @@ internal static class MauiMenuBuilder
                     {
                         Target = target,
                         RepresentedObject = target,
-                        Enabled = item.IsEnabled,
+                        Enabled = IsEffectivelyEnabled(item),
                         Image = CreateImage(item.IconImageSource, 16),
                         KeyEquivalentModifierMask = accelerator is null ? 0 : GetModifiers(accelerator.Modifiers),
                     };
@@ -68,6 +68,22 @@ internal static class MauiMenuBuilder
         return null;
     }
 
+    // A disabled MenuBarItem or MenuFlyoutSubItem disables its descendants, even when AppKit
+    // validates them individually inside a merged menu.
+    static bool IsEffectivelyEnabled(MenuFlyoutItem item)
+    {
+        if (!item.IsEnabled)
+            return false;
+        for (var parent = item.Parent; parent != null; parent = parent.Parent)
+        {
+            if (parent is MenuFlyoutSubItem { IsEnabled: false } or MenuBarItem { IsEnabled: false })
+                return false;
+            if (parent is not (MenuFlyoutSubItem or MenuBarItem))
+                break;
+        }
+        return true;
+    }
+
     static NSEventModifierMask GetModifiers(KeyboardAcceleratorModifiers modifiers)
     {
         NSEventModifierMask mask = 0;
@@ -86,12 +102,12 @@ internal static class MauiMenuBuilder
     {
         // Merged Edit/Window menus auto-enable their items; keep MAUI's enabled state authoritative.
         [Export("validateMenuItem:")]
-        public bool ValidateMenuItem(NSMenuItem menuItem) => item.IsEnabled;
+        public bool ValidateMenuItem(NSMenuItem menuItem) => IsEffectivelyEnabled(item);
 
         [Export("menuItemClicked:")]
         public void Clicked(NSObject sender)
         {
-            if (item.IsEnabled)
+            if (IsEffectivelyEnabled(item))
                 ((IMenuElement)item).Clicked();
         }
     }

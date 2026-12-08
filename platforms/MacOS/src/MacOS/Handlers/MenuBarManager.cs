@@ -223,7 +223,10 @@ public static class MenuBarManager
 
         // AppKit can't show two top-level menus with the same title, so Shell and page menus coalesce.
         var menus = (menuBarItems ?? [])
-            .GroupBy(item => item.Text ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(item => IsNamed(item.Text, "Edit", editTitle) ? "\0Edit"
+                : IsNamed(item.Text, "Window", windowTitle) ? "\0Window"
+                : IsNamed(item.Text, "File", fileTitle) ? "\0File"
+                : item.Text ?? string.Empty, StringComparer.OrdinalIgnoreCase)
             .Select(group => (Title: group.First().Text, Submenu: CreateSubmenu(group.ToList()),
                 Enabled: group.Any(item => item.IsEnabled)))
             .ToList();
@@ -237,7 +240,7 @@ public static class MenuBarManager
         NSMenu AddStandardMenu(bool edit)
         {
             if (edit) AddDefaultEditMenu(mainMenu);
-            else AddDefaultWindowMenu(mainMenu);
+            else AddDefaultWindowMenu(mainMenu, register: false);
             var standard = mainMenu.ItemAt((nint)mainMenu.Count - 1)!.Submenu!;
             foreach (var item in standard.Items)
                 if (claimed.Contains((item.KeyEquivalent, item.KeyEquivalentModifierMask)))
@@ -266,7 +269,9 @@ public static class MenuBarManager
                 submenu = standard;
             }
 
-            mainMenu.AddItem(new NSMenuItem(title ?? string.Empty) { Enabled = enabled, Submenu = submenu });
+            // A merged standard menu stays usable; disabled MAUI sources disable only their own items.
+            mainMenu.AddItem(new NSMenuItem(title ?? string.Empty)
+                { Enabled = enabled || submenu != custom, Submenu = submenu });
             if (isWindow)
                 NSApplication.SharedApplication.WindowsMenu = submenu;
             if (title != null)
@@ -282,7 +287,7 @@ public static class MenuBarManager
 
             if (_options.IncludeDefaultWindowMenu &&
                 !customTitles.Contains("Window") && !customTitles.Contains(windowTitle))
-                AddStandardMenu(edit: false);
+                NSApplication.SharedApplication.WindowsMenu = AddStandardMenu(edit: false);
         }
         if (mergeDefaults && menuBarItems != null)
         {
@@ -410,7 +415,7 @@ public static class MenuBarManager
         mainMenu.AddItem(editMenuItem);
     }
 
-    static void AddDefaultWindowMenu(NSMenu mainMenu)
+    static void AddDefaultWindowMenu(NSMenu mainMenu, bool register = true)
     {
         var windowMenuItem = new NSMenuItem(Localize("Window"));
         var windowMenu = new NSMenu(Localize("Window"));
@@ -428,7 +433,9 @@ public static class MenuBarManager
         mainMenu.AddItem(windowMenuItem);
 
         // Register the native Window menu so AppKit can manage the window list and update commands.
-        NSApplication.SharedApplication.WindowsMenu = windowMenu;
+        // Callers that still add items register it afterwards, or AppKit's window list lands mid-menu.
+        if (register)
+            NSApplication.SharedApplication.WindowsMenu = windowMenu;
     }
 
 }

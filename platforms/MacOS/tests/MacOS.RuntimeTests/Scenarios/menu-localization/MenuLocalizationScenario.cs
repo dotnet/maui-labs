@@ -15,7 +15,7 @@ static class Registration
     [ModuleInitializer]
     public static void Register() =>
         ScenarioRegistry.Register(new("menu-localization", 5,
-            context => new MenuLocalizationScenario().CreateDelegate(context), ExpectedAssertions: 26));
+            context => new MenuLocalizationScenario().CreateDelegate(context), ExpectedAssertions: 27));
 }
 
 sealed class MenuLocalizationScenario : MauiRuntimeScenario
@@ -131,6 +131,20 @@ sealed class MenuLocalizationScenario : MauiRuntimeScenario
         var more = ((NSWindow)window.Handler!.PlatformView!).Toolbar?.Items.OfType<NSMenuToolbarItem>()
             .SingleOrDefault(item => item.Identifier == "MauiSecondaryMenu");
         evidence.Assert(more?.Label == expected[14], "The toolbar overflow menu uses the localized More label.");
+        var englishWindow = new MenuBarItem { Text = "Window" };
+        englishWindow.Add(new MenuFlyoutItem { Text = "English window action" });
+        var localizedWindow = new MenuBarItem { Text = expected[1] };
+        localizedWindow.Add(new MenuFlyoutItem { Text = "Localized window action" });
+        page.MenuBarItems.Add(englishWindow);
+        page.MenuBarItems.Add(localizedWindow);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var windowMenus = main.Items.Where(item => item.Title == "Window" || item.Title == expected[1]).ToList();
+        evidence.Assert(windowMenus.Count == 1 && app.WindowsMenu?.Handle == windowMenus[0].Submenu!.Handle &&
+            windowMenus[0].Submenu!.Items.Any(item => item.Title == "English window action") &&
+            windowMenus[0].Submenu!.Items.Any(item => item.Title == "Localized window action"),
+            "English and localized Window titles merge into the single registered native Window menu.");
+        page.MenuBarItems.Remove(englishWindow);
+        page.MenuBarItems.Remove(localizedWindow);
         page.MenuBarItems.Remove(file);
         page.ToolbarItems.Clear();
         await RuntimeTestContext.FlushMainQueueAsync();
