@@ -23,9 +23,9 @@
     <MicrosoftMauiControlsVersion>$(MicrosoftMauiControlsNet10Version)</MicrosoftMauiControlsVersion>
   </PropertyGroup>
   <PropertyGroup Label="Dotnet MAUI derived">
-    <!-- Keep DevFlow's compile-time MAUI assets aligned with the repository workload.
-         Mixing MAUI major versions produces conflicting platform resources in consuming apps. -->
+    <!-- Source builds share the central MAUI version; packed net11 agents support the GA workload. -->
     <DevFlowMauiMinVersion>$(MicrosoftMauiControlsVersion)</DevFlowMauiMinVersion>
+    <DevFlowMauiPackageFloor>11.0.0</DevFlowMauiPackageFloor>
     <MicrosoftMauiEssentialsVersion>$(MicrosoftMauiControlsVersion)</MicrosoftMauiEssentialsVersion>
     <MicrosoftAspNetCoreComponentsWebViewVersion>11.0.0</MicrosoftAspNetCoreComponentsWebViewVersion>
     <MicrosoftAspNetCoreComponentsWebViewVersion Condition="$(TargetFramework.StartsWith('net10.0'))">$(MicrosoftAspNetCoreComponentsWebViewNet10Version)</MicrosoftAspNetCoreComponentsWebViewVersion>
