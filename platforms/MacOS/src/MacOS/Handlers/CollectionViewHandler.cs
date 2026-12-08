@@ -410,7 +410,9 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                 if (_reportedContentExtent >= 0 && _flatItems.Count > 0)
                 {
                     var arrangedExtent = _flatItems.Max(info => info.Position + info.Size);
-                    if (Math.Abs((double)(arrangedExtent - _reportedContentExtent)) > 1 &&
+                    if (Math.Abs((double)(arrangedExtent - _reportedContentExtent)) <= 1)
+                        _correctedArrangedExtent = -1;
+                    else if (
                         Math.Abs((double)(arrangedExtent - _correctedArrangedExtent)) > 1 &&
                         ShouldInvalidateContentMeasure())
                     {
