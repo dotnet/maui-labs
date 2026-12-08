@@ -95,6 +95,8 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
 
         var color = (shadow.Paint as SolidPaint)?.Color ?? Colors.Black;
         using var nativeColor = NSColor.FromSrgb(color.Red, color.Green, color.Blue, color.Alpha * shadow.Opacity);
+        // The flip is intentional despite NSShadow's "positive height is up": AppKit applies the offset in the view's
+        // own coordinates, so a flipped view needs a positive height (covered by window-view's shadow-direction case).
         var offset = new CGSize(shadow.Offset.X, _view.IsFlipped ? shadow.Offset.Y : -shadow.Offset.Y);
         if (!_clipsBounds && layer.Mask is CAShapeLayer { Name: BoundsMaskName })
             layer.Mask = null;
