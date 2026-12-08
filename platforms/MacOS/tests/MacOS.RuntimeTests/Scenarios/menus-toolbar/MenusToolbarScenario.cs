@@ -11,7 +11,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("menus-toolbar", 11,
-        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 74));
+        context => new MenusToolbarScenario().CreateDelegate(context), ExpectedAssertions: 75));
 }
 
 sealed class MenusToolbarScenario : MauiRuntimeScenario
@@ -230,6 +230,12 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         MenuNamed("Edit").Update();
         evidence.Assert(MenuNamed("Edit").Items.Single(item => item.Title == "Custom Undo").Enabled == false,
             "AppKit menu validation keeps a disabled custom item disabled inside the merged Edit menu.");
+        evidence.WriteJson("edit-disabled.json", MenuNamed("Edit").Items.Select(item => new
+            { item.Title, item.KeyEquivalent, mask = (ulong)item.KeyEquivalentModifierMask, item.Enabled }));
+        var disabledCommandZ = AllItems(main).Where(item => item.KeyEquivalent == "z" &&
+            item.KeyEquivalentModifierMask == NSEventModifierMask.CommandKeyMask).ToList();
+        evidence.Assert(disabledCommandZ.Count == 1 && disabledCommandZ[0].Action?.Name == "undo:",
+            "A disabled custom ⌘Z gives the shortcut back to the standard Undo.");
         var shellEdit = new MenuBarItem { Text = "Edit", IsEnabled = false };
         var shellEditClicks = 0;
         shellEdit.Add(new MenuFlyoutItem { Text = "Shell edit action", Command = new Command(() => shellEditClicks++) });
@@ -361,13 +367,11 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         MacOSToolbarItem.SetIsVisible(_secondary, false);
         await RuntimeTestContext.FlushMainQueueAsync();
         var hiddenMore = MoreMenu()?.Items.Any(item => item.Title == "Renamed") ?? false;
-        var moreButtonHidden = toolbar.Items.FirstOrDefault(item => item.Label == "More") is not { } moreButton ||
-            moreButton.Hidden || !OperatingSystem.IsMacOSVersionAtLeast(15);
+        var moreButtonRemoved = toolbar.Items.All(item => item.Identifier != "MauiSecondaryMenu");
         MacOSToolbarItem.SetIsVisible(_secondary, true);
         await RuntimeTestContext.FlushMainQueueAsync();
-        evidence.Assert(!hiddenMore && moreButtonHidden && MoreMenu()?.Items.Count(item => item.Title == "Renamed") == 1 &&
-            toolbar.Items.Single(item => item.Label == "More").Hidden == false,
-            "Hiding the only secondary item hides More, and showing it restores the item and button.");
+        evidence.Assert(!hiddenMore && moreButtonRemoved && MoreMenu()?.Items.Count(item => item.Title == "Renamed") == 1,
+            "Hiding the only secondary item removes More on every macOS version, and showing it restores both.");
         evidence.Pass("toolbar-items");
 
         Shell.SetTabBarIsVisible(_first, true);
@@ -546,16 +550,19 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         var oldShellHandler = (IElementHandler)_shell.Handler!;
         var chrome = new View[] { templatedHeader!, templatedContent, footer };
         var oldChromeViews = chrome.Select(view => (NSView)view.Handler!.PlatformView!).ToArray();
+        // MAUI's Window.OnPageChanged disconnects the outgoing page (after Unloaded when it was loaded).
         window.Page = new ContentPage { Title = "Placeholder", Content = new Label { Text = "Placeholder" } };
-        await RuntimeTestContext.FlushMainQueueAsync();
-        if (_shell.Handler != null)
-            _shell.Handler.DisconnectHandler();
-        await RuntimeTestContext.FlushMainQueueAsync();
+        for (var attempt = 0; attempt < 40 && _shell.Handler != null; attempt++)
+        {
+            await RuntimeTestContext.FlushMainQueueAsync();
+            await Task.Delay(25);
+        }
         evidence.WriteJson("shell-chrome-disconnect.json", chrome.Select((view, index) => new
             { view = view.GetType().Name, handler = view.Handler?.GetType().Name,
               superview = oldChromeViews[index].Superview?.GetType().Name }));
-        evidence.Assert(chrome.All(view => view.Handler == null) && oldChromeViews.All(view => view.Superview == null),
-            "Disconnecting Shell disconnects its flyout header, content and footer and detaches their views.");
+        evidence.Assert(_shell.Handler == null && chrome.All(view => view.Handler == null) &&
+            oldChromeViews.All(view => view.Superview == null),
+            "Swapping Window.Page disconnects the old Shell and its flyout header, content and footer.");
         window.Page = _shell;
         await RuntimeTestContext.FlushMainQueueAsync();
         nativeWindow.ContentView!.LayoutSubtreeIfNeeded();

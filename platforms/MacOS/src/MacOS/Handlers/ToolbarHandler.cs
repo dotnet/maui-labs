@@ -406,16 +406,11 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
             foreach (var item in _secondaryItems)
                 item.PropertyChanged += OnToolbarItemPropertyChanged;
 
-            foreach (var item in toolbarItems)
+            // Sentinel items only trigger refreshes; explicit-layout items are placed by the layout walk.
+            var placedItems = toolbarItems.Where(item => item.AutomationId != "__MacOSToolbar_Sentinel__"
+                && item.Order != ToolbarItemOrder.Secondary && !explicitItems.Contains(item));
+            foreach (var item in placedItems)
             {
-                // Skip sentinel items used to trigger refresh
-                if (item.AutomationId == "__MacOSToolbar_Sentinel__")
-                    continue;
-
-                // Items claimed by an explicit layout are handled in the layout walk
-                if (explicitItems.Contains(item) || item.Order == ToolbarItemOrder.Secondary)
-                    continue;
-
                 if (hasExplicitSidebarLayout)
                 {
                     // Explicit sidebar mode: unclaimed items go to content
@@ -447,8 +442,10 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         bool hasSpecialItems = _searchItem != null || HasVisibleShellSearchHandler() || _menuItems.Count > 0
             || _groupItems.Count > 0 || _shareItem != null || _popUpItems.Count > 0
             || _viewItems.Count > 0;
+        // MacOSToolbarItem.IsVisible changes refresh the toolbar, so More is added or removed here.
+        bool hasVisibleSecondaryItems = _secondaryItems.Any(MacOSToolbarItem.GetIsVisible);
         bool hasContentItems = contentItems.Count > 0 || hasExplicitContentLayout || hasSpecialItems
-            || _secondaryItems.Count > 0;
+            || hasVisibleSecondaryItems;
         bool hasSidebarItems = hasExplicitSidebarLayout
             || sidebarLeading.Count > 0 || sidebarCenter.Count > 0 || sidebarTrailing.Count > 0;
         bool hasToolbarItems = hasContentItems || hasSidebarItems;
@@ -724,7 +721,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                     _itemIdentifiers.Add($"{ViewIdPrefix}{vi}");
         }
 
-        if (_secondaryItems.Count > 0)
+        if (hasVisibleSecondaryItems)
             _itemIdentifiers.Add(SecondaryMenuId);
 
         // Attach toolbar if not already attached
@@ -1018,7 +1015,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                 Image = NSImage.GetSystemSymbol("ellipsis.circle", null),
                 ShowsIndicator = false,
             };
-            UpdateSecondaryMenu(more);
+            more.Menu = CreateSecondaryMenu();
             return more;
         }
         // Tracking separator — divides sidebar area from content area
@@ -1592,15 +1589,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     {
         if (_toolbar?.Items.FirstOrDefault(item => item.Identifier == SecondaryMenuId)
             is NSMenuToolbarItem more)
-            UpdateSecondaryMenu(more);
-    }
-
-    void UpdateSecondaryMenu(NSMenuToolbarItem more)
-    {
-        more.Menu = CreateSecondaryMenu();
-        // Keep More in place while its items are hidden, so they can reappear without a rebuild.
-        if (OperatingSystem.IsMacOSVersionAtLeast(15))
-            more.Hidden = more.Menu.Count == 0;
+            more.Menu = CreateSecondaryMenu();
     }
 
     NSMenu CreateSecondaryMenu()

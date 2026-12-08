@@ -38,7 +38,7 @@ sentinel and all 59 fixed assertions remain required.
 | `bundle-resources` | 4 | Linked image missing / processed resources, embedded fonts, view capture, and assets loaded from the app bundle |
 | `media-capture` | 1 | Camera-equipped, pre-authorized runner records and verifies a non-empty native `.mov` before deleting it |
 | `menu-localization` | 5 per launch | English defaults in a German app / native bundle localization, app overrides, localized app names, responder actions, custom-menu replacement, generated File Close and toolbar More labels, and option resets |
-| `menus-toolbar` | 11 | Root/current Shell, FlyoutPage and TabbedPage menus; live child insert/remove and accelerator edits; same-title coalescing; merged Edit shortcut precedence and the page re-map path; generated Close ⌘W; cached Shell flyout templates, footer budget and disconnect/reconnect; titlebar geometry; context flyouts and font-icon tinting; More overflow icons, explicit-layout claims and close/reopen with a reused secondary item (74 assertions) |
+| `menus-toolbar` | 11 | Root/current Shell, FlyoutPage and TabbedPage menus; live child insert/remove and accelerator edits; same-title coalescing; merged Edit shortcut precedence and the page re-map path; generated Close ⌘W; cached Shell flyout templates, footer budget and disconnect/reconnect; titlebar geometry; context flyouts and font-icon tinting; More overflow icons, explicit-layout claims and close/reopen with a reused secondary item (75 assertions) |
 
 The `picker` scenario covers the native state transitions of the AppKit Picker
 handler; `bundle-resources` verifies MAUI resources in the packaged application.

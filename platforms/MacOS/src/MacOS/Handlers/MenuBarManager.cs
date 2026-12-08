@@ -231,10 +231,11 @@ public static class MenuBarManager
                 Enabled: group.Any(item => item.IsEnabled)))
             .ToList();
 
-        // App shortcuts win over the rebuilt standard Edit/Window items. Release them before the
-        // custom items join those menus so AppKit never sees duplicate key equivalents.
+        // Enabled app shortcuts win over the rebuilt standard Edit/Window items. Release them before
+        // the custom items join those menus so AppKit never sees duplicate key equivalents. A disabled
+        // item leaves the shortcut to the standard command; IsEnabled changes rebuild the menu.
         var claimed = menus.SelectMany(menu => AllItems(menu.Submenu))
-            .Where(item => item.KeyEquivalent.Length > 0)
+            .Where(item => item.Enabled && item.KeyEquivalent.Length > 0)
             .Select(item => (item.KeyEquivalent, item.KeyEquivalentModifierMask))
             .ToHashSet();
         NSMenu AddStandardMenu(bool edit)
@@ -294,9 +295,10 @@ public static class MenuBarManager
             var app = mainMenu.ItemAt(0)!;
             var custom = mainMenu.Items.Skip(1).ToList();
             var fileIndex = custom.FindIndex(item => IsNamed(item.Title, "File", fileTitle));
+            var commandW = ("w", NSEventModifierMask.CommandKeyMask);
             if (fileIndex >= 0 && custom[fileIndex].Submenu is { } fileMenu &&
                 !fileMenu.Items.Any(item => item.Action?.Name == "performClose:") &&
-                !claimed.Contains(("w", NSEventModifierMask.CommandKeyMask)))
+                !claimed.Contains(commandW))
                 fileMenu.AddItem(new NSMenuItem(Localize("Close"), new ObjCRuntime.Selector("performClose:"), "w"));
             var edit = custom.FirstOrDefault(item => IsNamed(item.Title, "Edit", editTitle));
             var window = custom.FirstOrDefault(item => IsNamed(item.Title, "Window", windowTitle));
