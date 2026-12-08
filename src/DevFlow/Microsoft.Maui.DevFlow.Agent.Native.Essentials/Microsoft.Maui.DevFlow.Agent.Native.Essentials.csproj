@@ -42,4 +42,5 @@
     <Compile Include="..\Shared.Essentials\**\*.cs" LinkBase="Essentials" />
   </ItemGroup>
 
+  <Import Project="..\DevFlowMauiPack.targets" />
 </Project>
