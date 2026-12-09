@@ -1,6 +1,6 @@
 {
   "sdk": {
-    "version": "11.0.100",
+    "version": "11.0.101",
     "paths": [
       ".dotnet",
       "$host$"
@@ -8,7 +8,7 @@
     "rollForward": "latestPatch"
   },
   "tools": {
-    "dotnet": "11.0.100"
+    "dotnet": "11.0.101"
   },
   "msbuild-sdks": {
     "Microsoft.DotNet.Arcade.Sdk": "11.0.0-beta.26561.113"
