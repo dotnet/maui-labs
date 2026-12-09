@@ -13,7 +13,9 @@ during registration instead of leaving alert, prompt, or action-sheet tasks pend
 AppKit reports the native window frame after creation and on move and resize,
 with positions relative to the primary screen's top left. Layouts and content
 views support linear and radial backgrounds, measure content within size requests,
-and mirror child frames in right-to-left layouts. Frame-managed views support
+and mirror child frames in right-to-left layouts. Layouts, content views and borders
+arrange their children again whenever their parent measures them differently, even
+when it keeps their frame. Frame-managed views support
 anchored 2D rotation. Native shadows remain visible when generic view content is
 clipped, and gradient backgrounds stay behind children at every MAUI Z-index.
 Native scrolling and swipe offsets remain in physical coordinates in RTL layouts.
