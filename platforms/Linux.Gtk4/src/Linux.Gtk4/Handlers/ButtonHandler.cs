@@ -83,7 +83,7 @@ public class ButtonHandler : GtkViewHandler<IButton, Gtk.Button>
 	public static void MapCharacterSpacing(ButtonHandler handler, IButton button)
 	{
 		if (button is ITextStyle textStyle)
-			handler.UpdateCss(handler.PlatformView, $"letter-spacing: {textStyle.CharacterSpacing}px;");
+			handler.UpdateCss(handler.PlatformView, $"letter-spacing: {CssPx(textStyle.CharacterSpacing)};");
 	}
 
 	public static void MapCornerRadius(ButtonHandler handler, IButton button)
@@ -102,7 +102,7 @@ public class ButtonHandler : GtkViewHandler<IButton, Gtk.Button>
 	{
 		handler.UpdateCss(handler.PlatformView,
 			button is IButtonStroke stroke && stroke.StrokeThickness >= 0
-				? $"border-width: {stroke.StrokeThickness}px; border-style: solid;" : null);
+				? $"border-width: {CssPx(stroke.StrokeThickness)}; border-style: solid;" : null);
 	}
 
 	public static void MapImageSource(ButtonHandler handler, IButton button)

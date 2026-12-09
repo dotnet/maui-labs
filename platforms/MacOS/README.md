@@ -68,6 +68,49 @@ The `native-runtime` CI matrix uploads screenshots, navigation state and all 59
 assertions as `appkit-runtime-shell-sections-default`. See the
 [shared runner](tests/MacOS.RuntimeTests/README.md) for local macOS usage.
 
+## Control sizing and resources
+
+- `Switch`, `Stepper` and `CheckBox` keep their native intrinsic width at the leading edge of the space they fill, like
+  their UIKit counterparts, unless a `WidthRequest` or another `HorizontalOptions` says otherwise. In a right-to-left
+  layout the control sits at the right once the backend mirrors frames for `FlowDirection` (#977); until then it sits at
+  the left, like the rest of the unmirrored layout.
+- `SwipeView` measures and arranges its content. `DatePicker` and `TimePicker` measure the native picker's cell, so the
+  control grows when `Format` or the value changes the elements it shows.
+- `WebView` and `BlazorWebView` size by `WidthRequest`/`HeightRequest` and the minimum and maximum requests; without a
+  request they take the space offered (400 points when unconstrained).
+- A relative `WebView.Source` (or a `file:` URL, with its query and fragment) loads from the app package (the bundle's
+  `Resources`, where `MauiAsset` files go) with read access to it; paths are resolved with symbolic links followed and
+  nothing outside the package loads, as pages are only given read access to the package. An
+  `HtmlWebViewSource` without a `BaseUrl` resolves relative links against the package, the macOS counterpart of the bundle
+  root MAUI's iOS WebView uses, so such a page is not isolated: it can load package files (its script cannot read them
+  directly); set `BaseUrl = "about:blank"` for untrusted markup. A relative `BaseUrl` is resolved in the package, or is `about:blank`
+  when it is not there. See [WebView files](docs/guides/controls.md#webview-files).
+- `OrientationSensor` is registered as an unsupported sensor (`IsSupported` is `false`, `Start` throws
+  `FeatureNotSupportedException`) like the other motion sensors.
+- `MauiIcon` honors `Color`, `ForegroundFile` and `ForegroundScale` when it builds `AppIcon.icns` (through MAUI's
+  Resizetizer). Without Resizetizer a plain icon file is scaled as is; `ForegroundFile` or `Color` fails with
+  `MAUIAPPKIT003`, and `TintColor`, `BaseSize` and `ForegroundScale` are ignored with warning `MAUIAPPKIT004`.
+
+## Templates and collection controls
+
+- `RadioButton` keeps native `NSButton` radios for plain text, and renders its
+  `ControlTemplate` (or `RadioButton.DefaultTemplate` for `View` content) with
+  `GroupName` and `Checked`/`Unchecked` visual states when templated. When
+  `Content` changes from a `View` back to text, the injected default template is
+  removed and the native radio returns; an explicit template is kept.
+- `IndicatorView` supports `IndicatorTemplate` (including `Position`/`Count`
+  updates) and restores native dots when `IndicatorTemplate` is cleared to `null`.
+  A custom `IndicatorLayout` is hosted as-is, as on iOS and Android. Native dots
+  honour `MaximumVisible` and `HideSingle`; because `HideSingle` defaults to
+  `true`, a single-page indicator renders nothing and measures 0 high.
+- `CollectionView` `Header`/`Footer` views and `HeaderTemplate`/`FooterTemplate`
+  inherit and track the `CollectionView`'s `BindingContext`, including after
+  scrolling out of view and back. `EmptyViewTemplate` may be a
+  `DataTemplateSelector`.
+- `CollectionView` applies `Selected`/`Normal` visual states for `Single` and
+  `Multiple` selection and suppresses the default selection tint when the item
+  template defines a `Selected` background setter.
+
 ## Prerequisites
 
 - .NET SDK `11.0.100`

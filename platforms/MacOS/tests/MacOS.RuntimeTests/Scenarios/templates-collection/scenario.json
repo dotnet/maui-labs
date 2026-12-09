@@ -1,0 +1,32 @@
+{
+  "name": "templates-collection",
+  "expectedCases": 5,
+  "expectedAssertions": 37,
+  "evidence": [
+    "results.json",
+    "assertions.txt"
+  ],
+  "fixedEvidence": [
+    "final.png"
+  ],
+  "baseline": {
+    "overlays": [
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/RadioButtonHandler.cs",
+        "commit": "d1b7ac48e85a2cb0125a6b184558b15edce6f084"
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/IndicatorViewHandler.cs",
+        "commit": "d1b7ac48e85a2cb0125a6b184558b15edce6f084"
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/CollectionViewHandler.cs",
+        "commit": "d1b7ac48e85a2cb0125a6b184558b15edce6f084"
+      }
+    ],
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "templates-collection.baseline-regression",
+    "message": "BASELINE_TEMPLATES_COLLECTION: templated RadioButton, IndicatorTemplate, Header/Footer BindingContext, or CollectionView VSM selection failed."
+  }
+}

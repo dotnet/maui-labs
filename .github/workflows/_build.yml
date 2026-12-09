@@ -143,13 +143,24 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # global.json's SDK can roll forward, but Arcade's tools.dotnet is exact.
+      # Install both in the same root so Arcade retains the additional runtimes.
+      - name: Read Arcade .NET SDK version
+        id: arcade-dotnet
+        shell: pwsh
+        run: |
+          $globalJson = Get-Content global.json -Raw | ConvertFrom-Json
+          "version=$($globalJson.tools.dotnet)" >> $env:GITHUB_OUTPUT
+
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
         env:
           DOTNET_INSTALL_DIR: ${{ inputs.isolated-dotnet && format('{0}/maui-ci-dotnet', runner.temp) || '' }}
         with:
           global-json-file: global.json
-          dotnet-version: ${{ inputs.additional-dotnet-version }}
+          dotnet-version: |
+            ${{ steps.arcade-dotnet.outputs.version }}
+            ${{ inputs.additional-dotnet-version }}
 
       - name: Install native dependencies
         if: inputs.native-deps != ''
