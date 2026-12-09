@@ -185,6 +185,7 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         if (!_closeCoordinator.ShouldHandleClose(this, closedNsWindow))
             return;
 
+        DetachToolbar();
         StopReportingFrame(closedNsWindow ?? ((IElementHandler)this).PlatformView as NSWindow);
         var macApp = IPlatformApplication.Current as MacOSMauiApplication;
         if (_closeCoordinator.Close(this, window => macApp?.RemoveWindow(window)))
@@ -209,6 +210,7 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
 
     protected override void DisconnectHandler(NSWindow platformView)
     {
+        DetachToolbar();
         StopReportingFrame(platformView);
         _focusTracker?.Dispose();
         _focusTracker = null;
@@ -216,14 +218,30 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         UnsubscribeModalEvents();
         UnsubscribePageChanges();
         _observedContent = null;
+        // MAUI only disconnects the window handler when a window is destroyed. Disconnect the root
+        // page shown in this window too, so handlers such as Shell release native observers and chrome.
+        if (((IElementHandler)this).VirtualView is IWindow { Content.Handler: { } contentHandler } &&
+            contentHandler.PlatformView is NSView { Window: var contentWindow } &&
+            (contentWindow == null || contentWindow == platformView))
+            contentHandler.DisconnectHandler();
         if (_contentContainer != null)
+        {
             _contentContainer.ContentView = null;
+            foreach (var subview in _contentContainer.Subviews)
+                subview.RemoveFromSuperview();
+        }
 
         if (((IElementHandler)this).VirtualView is IWindow window &&
             IPlatformApplication.Current is MacOSMauiApplication macApp)
             macApp.RemoveWindow(window);
 
         base.DisconnectHandler(platformView);
+    }
+
+    void DetachToolbar()
+    {
+        _toolbarManager?.Detach();
+        _toolbarManager = null;
     }
 
     void StopReportingFrame(NSWindow? platformView)

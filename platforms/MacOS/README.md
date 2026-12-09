@@ -64,7 +64,20 @@ Shell displays native segmented tabs for a `TabBar` (including a single tab) and
 `FlyoutItem`s with multiple visible sections. The strip scrolls horizontally when
 the tabs do not fit a narrow window. Section titles, enabled/visible state, collection
 changes and selection update the strip without creating inactive pages.
-`Shell.TabBarIsVisible` on the displayed page hides the strip.
+`Shell.TabBarIsVisible` on the displayed page or its ShellContent, Tab, ShellItem
+or Shell hides the strip; the most specific explicitly set value wins. Shell
+also presents `FlyoutContent`, `FlyoutHeader` and `FlyoutFooter` in the native sidebar.
+Shell and current-page `MenuBarItems` are merged into the native menu bar with
+live items, accelerators, enabled state and navigation changes. View
+`ContextFlyout` menus update on opening; secondary `ToolbarItems` appear in a
+More menu and font icons render as native toolbar images.
+Keyboard accelerators honor their explicit modifiers (specify `Cmd` for ⌘).
+**Behavior change:** a page's `Edit` or `Window` menu now extends the native menu
+instead of replacing it, and its shortcuts win over the standard commands; see
+[the menu bar guide](docs/guides/menu-bar.md).
+**Behavior change:** the standard window titlebar is now opaque by default
+(`TitlebarTransparent=false`; previously `true`). To restore the old translucent
+look, call `MacOSWindow.SetTitlebarTransparent(window, true)` on your MAUI Window.
 
 Portable presentation tests run with
 `dotnet test platforms/MacOS/tests/MacOS.Tests/MacOS.Tests.csproj`.
