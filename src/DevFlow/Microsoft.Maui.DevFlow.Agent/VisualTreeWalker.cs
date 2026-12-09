@@ -1879,8 +1879,23 @@ public partial class PlatformVisualTreeWalker : VisualTreeWalker
         if (marker is NavBarTitleMarker titleMarker)
         {
             var shell = GetShellForPage(titleMarker.Page);
-            if (shell?.Handler?.PlatformView is Microsoft.UI.Xaml.FrameworkElement shellView)
-                return FindWindowsTitleBounds(shellView, titleMarker.Title);
+            if (shell?.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.NavigationView navigationView
+                && (navigationView.Header as Microsoft.Maui.Platform.MauiToolbar
+                    ?? navigationView.PaneFooter as Microsoft.Maui.Platform.MauiToolbar) is { } toolbar
+                && toolbar.FindName("title") is Microsoft.UI.Xaml.Controls.TextBlock title
+                && string.Equals(title.Text, titleMarker.Title, StringComparison.Ordinal)
+                && IsWinUiElementVisible(title))
+            {
+                var point = title.TransformToVisual(null)
+                    .TransformPoint(new global::Windows.Foundation.Point(0, 0));
+                return new BoundsInfo
+                {
+                    X = point.X,
+                    Y = point.Y,
+                    Width = title.ActualWidth,
+                    Height = title.ActualHeight
+                };
+            }
         }
 
         return null;
@@ -1892,43 +1907,7 @@ public partial class PlatformVisualTreeWalker : VisualTreeWalker
         while (ancestor is not null and not Shell)
             ancestor = ancestor.Parent;
 
-        return ancestor as Shell ?? page.Window?.Page as Shell;
-    }
-
-    private static BoundsInfo? FindWindowsTitleBounds(
-        Microsoft.UI.Xaml.FrameworkElement root,
-        string title)
-    {
-        var pending = new Stack<Microsoft.UI.Xaml.DependencyObject>();
-        pending.Push(root);
-        BoundsInfo? best = null;
-
-        while (pending.Count > 0)
-        {
-            var current = pending.Pop();
-            if (current is Microsoft.UI.Xaml.Controls.TextBlock textBlock
-                && string.Equals(textBlock.Text, title, StringComparison.Ordinal)
-                && IsWinUiElementVisible(textBlock))
-            {
-                var point = textBlock.TransformToVisual(null)
-                    .TransformPoint(new global::Windows.Foundation.Point(0, 0));
-                var bounds = new BoundsInfo
-                {
-                    X = point.X,
-                    Y = point.Y,
-                    Width = textBlock.ActualWidth,
-                    Height = textBlock.ActualHeight
-                };
-                if (best is null || bounds.Y < best.Y)
-                    best = bounds;
-            }
-
-            var childCount = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(current);
-            for (var index = childCount - 1; index >= 0; index--)
-                pending.Push(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(current, index));
-        }
-
-        return best;
+        return ancestor as Shell;
     }
 
     private void PopulateNativeInfoWindows(ElementInfo info, object marker)
