@@ -39,7 +39,20 @@ public sealed class WindowsSdkProjectionCheckTests
 		}
 	}
 
-	static (int ExitCode, string Output) RunCheck(string? resolvedAssemblyVersion, string? property)
+	// Only the projection that survives reference resolution decides what the app loads; an older
+	// candidate @(Reference) that lost conflict resolution must not fail the build, and vice versa.
+	[Theory]
+	[InlineData("10.0.17763.38", "10.0.26100.86", false)]
+	[InlineData("10.0.26100.86", "10.0.17763.38", true)]
+	public void CheckUsesResolvedReferencePathNotCandidateReference(string candidateVersion, string resolvedVersion, bool expectError)
+	{
+		var (exitCode, output) = RunCheck(resolvedVersion, property: null, candidateVersion);
+
+		Assert.Equal(expectError, output.Contains("MAUIWPF0001"));
+		Assert.Equal(expectError, exitCode != 0);
+	}
+
+	static (int ExitCode, string Output) RunCheck(string? resolvedAssemblyVersion, string? property, string? candidateAssemblyVersion = null)
 	{
 		var dir = Directory.CreateTempSubdirectory("wpf-essentials-sdk-check-").FullName;
 		try
@@ -50,12 +63,18 @@ public sealed class WindowsSdkProjectionCheckTests
 				.Replace("__WINDOWS_SDK_ASSEMBLY_VERSION__", RequiredAssemblyVersion)
 				.Replace("__WINDOWS_SDK_VERSION__", PackageVersion));
 
-			var reference = "";
+			var items = "";
 			if (resolvedAssemblyVersion is not null)
 			{
-				var projection = Path.Combine(dir, "ref", "Microsoft.Windows.SDK.NET.dll");
+				var projection = Path.Combine(dir, "resolved", "Microsoft.Windows.SDK.NET.dll");
 				WriteEmptyAssembly(projection, "Microsoft.Windows.SDK.NET", Version.Parse(resolvedAssemblyVersion));
-				reference = $"""<Reference Include="{projection}" />""";
+				items += $"""<ReferencePath Include="{projection}" />""";
+			}
+			if (candidateAssemblyVersion is not null)
+			{
+				var candidate = Path.Combine(dir, "candidate", "Microsoft.Windows.SDK.NET.dll");
+				WriteEmptyAssembly(candidate, "Microsoft.Windows.SDK.NET", Version.Parse(candidateAssemblyVersion));
+				items += $"""<Reference Include="{candidate}" />""";
 			}
 
 			File.WriteAllText(Path.Combine(dir, "probe.proj"), $"""
@@ -64,9 +83,9 @@ public sealed class WindowsSdkProjectionCheckTests
 				    <OutputType>WinExe</OutputType>
 				  </PropertyGroup>
 				  <ItemGroup>
-				    {reference}
+				    {items}
 				  </ItemGroup>
-				  <Target Name="ResolveTargetingPackAssets" />
+				  <Target Name="ResolveAssemblyReferences" />
 				  <Import Project="check.targets" />
 				</Project>
 				""");
@@ -77,7 +96,7 @@ public sealed class WindowsSdkProjectionCheckTests
 				RedirectStandardOutput = true,
 				RedirectStandardError = true,
 			};
-			foreach (var arg in new[] { "msbuild", "probe.proj", "-t:ResolveTargetingPackAssets", "-nologo", "-nodeReuse:false" })
+			foreach (var arg in new[] { "msbuild", "probe.proj", "-t:ResolveAssemblyReferences", "-nologo", "-nodeReuse:false" })
 				psi.ArgumentList.Add(arg);
 			if (property is not null)
 				psi.ArgumentList.Add($"-p:{property}");
