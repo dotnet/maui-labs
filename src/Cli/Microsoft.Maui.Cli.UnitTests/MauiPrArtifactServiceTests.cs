@@ -208,9 +208,9 @@ public class MauiPrArtifactServiceTests
 	}
 
 	[Theory]
-	[InlineData("../evil.txt")]
-	[InlineData("nested/../../evil.txt")]
-	[InlineData("../extracted-sibling/evil.txt")]
+	[InlineData("../file.txt")]
+	[InlineData("nested/../../file.txt")]
+	[InlineData("../extracted-sibling/file.txt")]
 	public async Task DownloadPackageArtifactAsync_ZipSlipEntry_ThrowsAndDoesNotCreateHive(string entryName)
 	{
 		using var directory = TemporaryDirectory.Create();
@@ -222,7 +222,7 @@ public class MauiPrArtifactServiceTests
 		var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => service.DownloadPackageArtifactAsync(artifact, directory.Path));
 
 		Assert.Contains("outside the extraction directory", exception.Message, StringComparison.Ordinal);
-		Assert.False(File.Exists(Path.Combine(directory.Path, "dotnet-maui", "evil.txt")));
+		Assert.False(File.Exists(Path.Combine(directory.Path, "dotnet-maui", "file.txt")));
 		Assert.False(Directory.Exists(paths.HivePath));
 	}
 
