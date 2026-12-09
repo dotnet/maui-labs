@@ -135,7 +135,8 @@ public class MacOSContainerView : NSView
         _parentMeasureConstraint = new Graphics.Size(width, height);
         _measureInvalidated = false;
         // A new measure changes the children's desired sizes; arrange them again even if the parent keeps our frame.
-        if (_arrangedMeasureConstraint != _parentMeasureConstraint)
+        // A view whose Layout() measures against its own bounds instead (e.g. a TableView row) needn't.
+        if (_arrangedMeasureConstraint != _parentMeasureConstraint && IsMeasuredBySuperView())
             NeedsLayout = true;
         var result = CrossPlatformMeasure(width, height);
 

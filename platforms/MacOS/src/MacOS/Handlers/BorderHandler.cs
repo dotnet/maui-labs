@@ -45,7 +45,8 @@ public class BorderNSView : NSView
             var result = CrossPlatformMeasure((double)size.Width, (double)size.Height);
             _parentMeasureConstraint = size;
             // A new measure changes the content's desired size; arrange it again even if the parent keeps our frame.
-            if (_arrangedMeasureConstraint != size)
+            // A border whose Layout() measures against its own bounds instead needn't.
+            if (_arrangedMeasureConstraint != size && IsMeasuredBySuperView())
                 NeedsLayout = true;
             return new CGSize(result.Width, result.Height);
         }

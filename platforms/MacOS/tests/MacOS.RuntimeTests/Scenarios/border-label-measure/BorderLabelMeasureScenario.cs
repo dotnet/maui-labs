@@ -12,8 +12,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("border-label-measure", 4, context => new BorderLabelMeasureScenario().CreateDelegate(context),
-            ExpectedAssertions: 36));
+        ScenarioRegistry.Register(new("border-label-measure", 5, context => new BorderLabelMeasureScenario().CreateDelegate(context),
+            ExpectedAssertions: 38));
 }
 
 /// <summary>
@@ -40,6 +40,22 @@ sealed class BorderLabelMeasureScenario : MauiRuntimeScenario
 
     sealed record Badge(ContentView View, Border Pill, Grid Content, Label Icon, Label Text, Span TypeName, Span Framework);
 
+    const int TableArranges = 10;
+
+    /// <summary>Counts the measures its parent makes.</summary>
+    sealed class MeasureCounter : ContentView
+    {
+        public int Count { get; private set; }
+
+        protected override Size MeasureOverride(double widthConstraint, double heightConstraint)
+        {
+            Count++;
+            return base.MeasureOverride(widthConstraint, heightConstraint);
+        }
+    }
+
+    readonly MeasureCounter _tableRowCounter = new() { Content = new Label { Text = "Uneven table row" } };
+    TableView _table = null!;
     readonly List<Badge> _badges = [];
     readonly List<Badge> _freshBadges = [];
     readonly List<VerticalStackLayout> _freshHosts = [];
@@ -79,6 +95,34 @@ sealed class BorderLabelMeasureScenario : MauiRuntimeScenario
         await VerifyAsync(evidence, native, "wide-again");
         await ResizeAsync(native, NarrowWidth);
         await VerifyAsync(evidence, native, "narrow-again");
+
+        await VerifyUnchangedTableRowAsync(evidence);
+    }
+
+    // A TableView measures its uneven rows against an unbounded height on every arrange, and each row then measures
+    // itself against its bounds in Layout(): that row needs no second measure when its frame stays the same.
+    async Task VerifyUnchangedTableRowAsync(RuntimeTestContext evidence)
+    {
+        var handler = (IViewHandler)_table.Handler!;
+        var row = (NSView)((IView)_tableRowCounter.Parent).Handler!.PlatformView!;
+        var frame = row.Frame;
+        var before = _tableRowCounter.Count;
+        for (var i = 0; i < TableArranges; i++)
+        {
+            handler.PlatformArrange(_table.Frame);
+            // Run the layout pass each arrange would get, rather than one coalesced pass.
+            row.Window?.LayoutIfNeeded();
+            await RuntimeTestContext.FlushMainQueueAsync();
+        }
+        var measures = _tableRowCounter.Count - before;
+        evidence.WriteJson("table-row.json", new { arranges = TableArranges, measures, before = frame.ToString(), after = row.Frame.ToString() });
+        evidence.Assert(row.Frame == frame && frame.Height > 0,
+            $"Arranging the TableView again keeps its row's frame; before {frame}, after {row.Frame}.",
+            "border-label-measure.table-row-frame");
+        evidence.Assert(measures == TableArranges,
+            $"Each TableView arrange measures an unchanged uneven row once; {measures} measures for {TableArranges} arranges.",
+            "border-label-measure.table-row-measures");
+        evidence.Pass("unchanged-table-row");
     }
 
     static async Task ResizeAsync(NSWindow window, double width)
@@ -293,6 +337,20 @@ sealed class BorderLabelMeasureScenario : MauiRuntimeScenario
             _freshHosts.Add(host);
             references.Add(host);
         }
+
+        _table = new TableView
+        {
+            HasUnevenRows = true,
+            HeightRequest = 120,
+            Root = new TableRoot
+            {
+                new TableSection("Rows")
+                {
+                    new ViewCell { View = new VerticalStackLayout { Padding = 8, Children = { _tableRowCounter } } },
+                },
+            },
+        };
+        references.Add(_table);
 
         var page = new Grid
         {
