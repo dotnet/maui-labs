@@ -639,6 +639,7 @@ public sealed class MauiPrArtifactService : IMauiPrArtifactService
 			if (!string.IsNullOrWhiteSpace(destinationDirectory))
 				Directory.CreateDirectory(destinationDirectory);
 
+			// CodeQL [SM02729] Canonical destination passed the extraction-root containment check.
 			entry.ExtractToFile(destinationPath, overwrite: true);
 		}
 	}

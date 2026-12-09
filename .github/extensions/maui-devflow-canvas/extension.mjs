@@ -446,6 +446,7 @@ async function startServer(instanceId, input = {}) {
       } catch (e) {
         r = { ok: false, error: String(e?.message || e) };
       }
+      // CodeQL [SM01524] Intentional diagnostics for a nonce-authorized loopback inspector.
       sendJson(res, 200, r ?? { ok: true });
       return;
     }
@@ -472,6 +473,7 @@ async function startServer(instanceId, input = {}) {
       } catch (e) {
         r = { ok: false, error: String(e?.message || e) };
       }
+      // CodeQL [SM01524] Intentional diagnostics for a nonce-authorized loopback recorder.
       sendJson(res, 200, r ?? { ok: true });
       return;
     }
