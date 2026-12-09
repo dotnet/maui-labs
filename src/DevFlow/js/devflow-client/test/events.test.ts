@@ -45,6 +45,7 @@ test("event stream upgrades, subscribes, and delivers tree changes", async () =>
     acceptedSockets.add(socket);
     socket.once("close", () => acceptedSockets.delete(socket));
     const key = String(request.headers["sec-websocket-key"] || "");
+    // CodeQL [SM04514] RFC 6455 handshake requires SHA-1; test server only.
     const accept = createHash("sha1").update(key + webSocketGuid).digest("base64");
     socket.write(
       "HTTP/1.1 101 Switching Protocols\r\n" +

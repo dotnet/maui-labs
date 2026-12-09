@@ -207,11 +207,14 @@ public class MauiPrArtifactServiceTests
 		Assert.Empty(Directory.EnumerateDirectories(Path.GetDirectoryName(paths.HivePath)!, $"{Path.GetFileName(paths.HivePath)}.tmp-*"));
 	}
 
-	[Fact]
-	public async Task DownloadPackageArtifactAsync_ZipSlipEntry_ThrowsAndDoesNotCreateHive()
+	[Theory]
+	[InlineData("../evil.txt")]
+	[InlineData("nested/../../evil.txt")]
+	[InlineData("../extracted-sibling/evil.txt")]
+	public async Task DownloadPackageArtifactAsync_ZipSlipEntry_ThrowsAndDoesNotCreateHive(string entryName)
 	{
 		using var directory = TemporaryDirectory.Create();
-		var artifactZip = CreateArtifactZip(("../evil.txt", [1, 2, 3]));
+		var artifactZip = CreateArtifactZip((entryName, [1, 2, 3]));
 		var service = CreateDownloadService(artifactZip);
 		var artifact = CreateArtifact();
 		var paths = service.GetHivePaths(artifact, directory.Path);
