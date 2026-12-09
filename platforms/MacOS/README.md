@@ -10,6 +10,14 @@ Dialog registration supports both the nested MAUI 10.0.41-10.0.60 subscription
 interface and the top-level interface in 10.0.70+. An unrecognized contract fails
 during registration instead of leaving alert, prompt, or action-sheet tasks pending.
 
+AppKit reports the native window frame after creation and on move and resize,
+with positions relative to the primary screen's top left. Layouts and content
+views support linear and radial backgrounds, measure content within size requests,
+and mirror child frames in right-to-left layouts. Frame-managed views support
+anchored 2D rotation. Native shadows remain visible when generic view content is
+clipped, and gradient backgrounds stay behind children at every MAUI Z-index.
+Native scrolling and swipe offsets remain in physical coordinates in RTL layouts.
+
 > **Inspiration:** Originally based on the
 > [shinyorg/mauiplatforms](https://github.com/shinyorg/mauiplatforms) project. The Xamarin.Forms
 > [`Xamarin.Forms.Platform.MacOS`](https://github.com/xamarin/Xamarin.Forms/tree/5.0.0/Xamarin.Forms.ControlGallery.MacOS)
@@ -23,6 +31,32 @@ during registration instead of leaving alert, prompt, or action-sheet tasks pend
 | `Microsoft.Maui.Platforms.MacOS` | Core handlers, hosting, platform services |
 | `Microsoft.Maui.Platforms.MacOS.Essentials` | MAUI Essentials implementations (clipboard, preferences, sensors, …) |
 | `Microsoft.Maui.Platforms.MacOS.BlazorWebView` | Blazor Hybrid (`BlazorWebView`) support |
+
+## Text controls
+
+Labels measure wrapped text within requested/maximum widths, vertically align padded text,
+and support multiline tail truncation with `MaxLines`. Formatted spans inherit unset font,
+color, paragraph and `TextTransform` properties from their label; all text mappings preserve the complete style.
+Like the base AppKit measure and other MAUI platforms, explicit `WidthRequest`/`HeightRequest` values are
+reported even when larger than the offered constraint, still clamped by minimum/maximum requests.
+Identical render inputs reuse attributed text, and paragraph-only HTML changes reuse the imported
+document. Same-direction recycling does not rebuild text.
+Label and Entry Start/End alignment follows effective parent flow direction, including runtime
+changes, through the `FlowDirection` mapping that Controls raises on affected descendants (no
+ancestor subscriptions). Restyling a focused Entry (for example from a `Focused` visual state)
+restyles the text being edited without ending the edit or moving the caret. Text fields, paragraphs and Entry field editors retain natural writing direction so
+Hebrew/Arabic and Latin text order punctuation correctly regardless of layout flow.
+Zero character spacing leaves built-in pair kerning enabled for labels, spans, HTML and other text controls.
+Editors measure their text (or placeholder) with a six-point vertical inset. With
+`AutoSize="TextChanges"` they re-measure as text, placeholder or `MaxLength` truncation changes;
+with `AutoSize="Disabled"` they keep their size, as in Controls.
+Button attributed titles update on live theme changes. ImageButtons are borderless and honor
+MAUI padding, background and border properties; rounded clipping preserves an external rounded
+shadow through the shared clip-aware shadow helper. That helper now honors `layer.CornerRadius` for
+any clipped view, so the bounds mask and shadow path are rounded exactly as Core Animation's own
+corner clipping would be. Slider `MinimumTrackColor` maps to native track
+fill; maximum-track and thumb colors retain AppKit defaults (no native tint properties).
+The `text-controls` runtime scenario covers these behaviors, including glyph-pixel alignment.
 
 ## Shell navigation
 
@@ -110,6 +144,21 @@ assertions as `appkit-runtime-shell-sections-default`. See the
 - `CollectionView` applies `Selected`/`Normal` visual states for `Single` and
   `Multiple` selection and suppresses the default selection tint when the item
   template defines a `Selected` background setter.
+
+## Borders, Frame and shapes
+
+`Border` draws like iOS: its background (solid or gradient) fills the stroke shape, the stroke
+(solid or gradient, dashed in multiples of `StrokeThickness`) lies inside the bounds, and the
+content is clipped inside the stroke by a host view filling the border, independent of the content's own
+`Clip` and transforms. A `Shadow` follows the shape: the border never masks its own layer, and a `Clip`
+on the border casts the shadow outside the clip, as for any other view. The obsolete `Frame` renders as
+on iOS (5-point default `CornerRadius`, 1-point `BorderColor`, `HasShadow`). Shapes draw with
+MAUI's `ShapeDrawable`, including gradient fills and strokes, `FillRule`, a `Background` behind the
+`Fill` (or filling the shape when there is no `Fill`), and `Aspect` and the stroke inset (MAUI 10 and 11
+semantics), which MAUI only applies in its platform builds and the backend applies itself. A custom
+`ShapeViewHandler` that creates its own platform view still draws the shape, under any drawable it set.
+A custom shape that throws while a border resizes is logged instead of terminating the app. The
+`border-rendering` native scenario covers these.
 
 ## Prerequisites
 

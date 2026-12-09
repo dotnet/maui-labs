@@ -12,7 +12,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Handlers;
 // ViewMapper is shared across all closed generic handler types.
 internal interface IMacOSViewTransformHandler
 {
-    void UpdateGeometry(NSView platformView, IView view);
+    bool UpdateGeometry(NSView platformView, IView view);
 }
 
 /// <summary>
@@ -28,73 +28,29 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 {
     CGRect _untransformedFrame;
     CGRect? _lastTransformedFrame;
+    CGRect _lastTargetFrame;
+    nfloat _lastRotation;
+    CGPoint _lastAnchor;
+    bool _usesLayerTransform;
+    bool _mirrorLayoutFrame;
 
-    void IMacOSViewTransformHandler.UpdateGeometry(NSView platformView, IView view)
+    bool IMacOSViewTransformHandler.UpdateGeometry(NSView platformView, IView view)
         => UpdateGeometry(platformView, view);
 
-    static MacOSViewHandler()
-    {
-        try
-        {
-            if (ViewMapper is PropertyMapper<IView, IViewHandler> mapper)
-            {
-                mapper[nameof(IView.Shadow)] = MapShadow;
-                mapper[nameof(IView.Opacity)] = MapOpacity;
-                mapper[nameof(IView.Visibility)] = MapVisibility;
-                mapper[nameof(IView.IsEnabled)] = MapIsEnabled;
-                mapper[nameof(IView.Background)] = MapBackground;
-                mapper[nameof(IView.FlowDirection)] = MapFlowDirection;
-                mapper[nameof(IView.AutomationId)] = MapAutomationId;
-                mapper[nameof(IView.Clip)] = MapClip;
-                mapper[nameof(IView.TranslationX)] = MapTranslation;
-                mapper[nameof(IView.TranslationY)] = MapTranslation;
-                mapper[nameof(IView.Rotation)] = MapTransform;
-                mapper[nameof(IView.RotationX)] = MapTransform;
-                mapper[nameof(IView.RotationY)] = MapTransform;
-                mapper[nameof(IView.Scale)] = MapTransform;
-                mapper[nameof(IView.ScaleX)] = MapTransform;
-                mapper[nameof(IView.ScaleY)] = MapTransform;
-                mapper[nameof(IView.AnchorX)] = MapTransform;
-                mapper[nameof(IView.AnchorY)] = MapTransform;
-                mapper[nameof(IView.InputTransparent)] = MapInputTransparent;
-                mapper[nameof(IView.ZIndex)] = MapZIndex;
-                mapper["ContextFlyout"] = MapContextFlyout;
-                mapper["ToolTipProperties.Text"] = MapToolTip;
-                mapper[nameof(IView.Semantics)] = MapSemantics;
-            }
-
-            if (ViewCommandMapper is CommandMapper<IView, IViewHandler> cmdMapper)
-            {
-                cmdMapper[nameof(IView.Focus)] = MapFocus;
-                cmdMapper[nameof(IView.Unfocus)] = MapUnfocus;
-                cmdMapper[nameof(IView.InvalidateMeasure)] = (handler, view, args) =>
-                {
-                    if (handler.PlatformView is not NSView platformView)
-                        return;
-
-                    platformView.InvalidateIntrinsicContentSize();
-                    for (var ancestor = platformView; ancestor != null; ancestor = ancestor.Superview)
-                        ancestor.NeedsLayout = true;
-                };
-            }
-        }
-        catch
-        {
-            // Mapping registration failed — non-fatal
-        }
-    }
-
-    protected MacOSViewHandler(IPropertyMapper mapper) : base(mapper)
+    protected MacOSViewHandler(IPropertyMapper mapper) : this(mapper, null)
     {
     }
 
     protected MacOSViewHandler(IPropertyMapper mapper, CommandMapper? commandMapper) : base(mapper, commandMapper)
     {
+        MacOSViewMappings.Initialize();
     }
 
     protected override void ConnectHandler(TPlatformView platformView)
     {
         _lastTransformedFrame = null;
+        _usesLayerTransform = false;
+        _mirrorLayoutFrame = false;
         base.ConnectHandler(platformView);
         MacOSViewGeometry.Register(platformView, this);
 #if !NET11_0_OR_GREATER
@@ -110,6 +66,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
     protected override void DisconnectHandler(TPlatformView platformView)
     {
+        MacOSViewShadow.Clear(platformView);
         MacOSViewGeometry.Unregister(platformView, this);
 #if !NET11_0_OR_GREATER
         if (VirtualView is Microsoft.Maui.Controls.View mauiView)
@@ -137,30 +94,8 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
     public static new void MapShadow(IViewHandler handler, IView view)
     {
-        var platformView = handler.PlatformView as NSView;
-        if (platformView == null)
-            return;
-
-        // Ensure the view is layer-backed before accessing layer properties
-        platformView.WantsLayer = true;
-        if (platformView.Layer == null)
-            return;
-
-        var shadow = view.Shadow;
-        if (shadow == null)
-        {
-            platformView.Layer.ShadowOpacity = 0;
-            return;
-        }
-
-        platformView.Layer.ShadowOpacity = shadow.Opacity;
-        platformView.Layer.ShadowRadius = shadow.Radius;
-        platformView.Layer.ShadowOffset = new CGSize((float)shadow.Offset.X, (float)shadow.Offset.Y);
-
-        if (shadow.Paint is SolidPaint solidPaint && solidPaint.Color is not null)
-            platformView.Layer.ShadowColor = solidPaint.Color.ToPlatformColor().CGColor;
-        else
-            platformView.Layer.ShadowColor = CoreGraphics.CGColor.CreateSrgb(0, 0, 0, 1);
+        if (handler.PlatformView is NSView platformView)
+            MacOSViewShadow.Set(platformView, view.Shadow);
     }
 
     public static new void MapOpacity(IViewHandler handler, IView view)
@@ -243,6 +178,8 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
     }
 
     const string GradientLayerName = "MauiGradientLayer";
+    // Keep the background below the entire integer ZIndex range after compositor conversion.
+    const double BackgroundZPosition = 2d * int.MinValue;
 
     static void RemoveGradientLayer(NSView view)
     {
@@ -265,6 +202,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         var gradient = new CoreAnimation.CAGradientLayer
         {
             Name = GradientLayerName,
+            ZPosition = (nfloat)BackgroundZPosition,
             Frame = view.Layer!.Bounds,
             StartPoint = new CGPoint(paint.StartPoint.X, paint.StartPoint.Y),
             EndPoint = new CGPoint(paint.EndPoint.X, paint.EndPoint.Y),
@@ -280,10 +218,11 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         var gradient = new CoreAnimation.CAGradientLayer
         {
             Name = GradientLayerName,
+            ZPosition = (nfloat)BackgroundZPosition,
             Frame = view.Layer!.Bounds,
-            CornerRadius = 0,
+            LayerType = CAGradientLayerType.Radial,
             StartPoint = new CGPoint(paint.Center.X, paint.Center.Y),
-            EndPoint = new CGPoint(1, 1),
+            EndPoint = new CGPoint(paint.Center.X + paint.Radius, paint.Center.Y + paint.Radius),
         };
         SetGradientStops(gradient, paint.GradientStops);
         gradient.AutoresizingMask = CoreAnimation.CAAutoresizingMask.WidthSizable
@@ -311,9 +250,11 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
     {
         if (handler.PlatformView is NSView platformView)
         {
-            platformView.UserInterfaceLayoutDirection = view.FlowDirection == FlowDirection.RightToLeft
+            platformView.UserInterfaceLayoutDirection = MacOSViewGeometry.IsRightToLeft(view)
                 ? NSUserInterfaceLayoutDirection.RightToLeft
                 : NSUserInterfaceLayoutDirection.LeftToRight;
+            if (view is ILayout or IContentView or IBorderView)
+                MacOSViewMappings.InvalidateNativeLayout(platformView);
         }
     }
 
@@ -357,6 +298,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         if (view.Clip == null)
         {
             platformView.Layer.Mask = null;
+            MacOSViewShadow.UpdateClip(platformView);
             return;
         }
 
@@ -365,6 +307,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         if (pathF == null)
         {
             platformView.Layer.Mask = null;
+            MacOSViewShadow.UpdateClip(platformView);
             return;
         }
 
@@ -372,6 +315,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         maskLayer.Frame = platformView.Bounds;
         maskLayer.Path = PathFToCGPath(pathF);
         platformView.Layer.Mask = maskLayer;
+        MacOSViewShadow.UpdateClip(platformView);
     }
 
     public static void MapTransform(IViewHandler handler, IView view)
@@ -384,20 +328,28 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
             return;
 
         var externalFrame = HasExternalFrame(platformView);
-        if (!externalFrame && handler is IMacOSViewTransformHandler macOSHandler)
-            macOSHandler.UpdateGeometry(platformView, view);
+        if (!externalFrame && handler is IMacOSViewTransformHandler macOSHandler && macOSHandler.UpdateGeometry(platformView, view))
+            return;
+
+        ApplyLayerTransform(platformView, view, externalFrame);
+    }
+
+    static void ApplyLayerTransform(NSView platformView, IView view, bool externalFrame)
+    {
+        if (platformView.Layer is not { } layer)
+            return;
 
         // Adjust position when changing anchorPoint to prevent frame from shifting.
         // AppKit flipped views default anchorPoint to (0,0), not (0.5,0.5) like iOS.
         var newAnchor = new CGPoint(view.AnchorX, view.AnchorY);
-        var oldAnchor = platformView.Layer.AnchorPoint;
+        var oldAnchor = layer.AnchorPoint;
         if (oldAnchor != newAnchor)
         {
-            var bounds = externalFrame ? platformView.Layer.Bounds : platformView.Frame;
-            platformView.Layer.Position = new CGPoint(
-                platformView.Layer.Position.X + (newAnchor.X - oldAnchor.X) * bounds.Width,
-                platformView.Layer.Position.Y + (newAnchor.Y - oldAnchor.Y) * bounds.Height);
-            platformView.Layer.AnchorPoint = newAnchor;
+            var bounds = externalFrame ? layer.Bounds : platformView.Frame;
+            layer.Position = new CGPoint(
+                layer.Position.X + (newAnchor.X - oldAnchor.X) * bounds.Width,
+                layer.Position.Y + (newAnchor.Y - oldAnchor.Y) * bounds.Height);
+            layer.AnchorPoint = newAnchor;
         }
 
         var transform = CATransform3D.Identity;
@@ -419,8 +371,8 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
             if (view.TranslationX != 0 || view.TranslationY != 0)
                 transform = transform.Translate((nfloat)view.TranslationX, (nfloat)view.TranslationY, 0);
         }
-        if (!platformView.Layer.Transform.Equals(transform))
-            platformView.Layer.Transform = transform;
+        if (!layer.Transform.Equals(transform))
+            layer.Transform = transform;
     }
 
     public static void MapTranslation(IViewHandler handler, IView view)
@@ -491,7 +443,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         }
     }
 
-    static new void MapFocus(IViewHandler handler, IView view, object? args)
+    internal static new void MapFocus(IViewHandler handler, IView view, object? args)
     {
         if (args is not FocusRequest request)
             return;
@@ -519,7 +471,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         request.TrySetResult(result);
     }
 
-    static new void MapUnfocus(IViewHandler handler, IView view, object? args)
+    internal static new void MapUnfocus(IViewHandler handler, IView view, object? args)
     {
         // Resign only if this view actually holds focus; the window then becomes first responder and
         // MacOSFocusTracker clears IsFocused.
@@ -533,6 +485,8 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         if (platformView == null)
             return;
 
+        MacOSViewShadow.EnsureAttached(platformView);
+
         // Auto Layout and modal owners must retain their resolved native frames.
         if (HasExternalFrame(platformView))
             return;
@@ -542,9 +496,12 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
     void SetFrame(NSView platformView, IView view, Rect rect)
     {
-        UpdateGeometry(platformView, view, new CGRect(
+        _mirrorLayoutFrame = !MacOSViewGeometry.IsPhysicalFrame(platformView);
+        _untransformedFrame = new CGRect(
             Sanitize(rect.X), Sanitize(rect.Y),
-            Math.Max(0, Sanitize(rect.Width)), Math.Max(0, Sanitize(rect.Height))));
+            Math.Max(0, Sanitize(rect.Width)), Math.Max(0, Sanitize(rect.Height)));
+        // SetFrame has a fresh logical frame even before the first mapped transform.
+        _lastTransformedFrame ??= platformView.Frame;
         MapTransform(this, view);
     }
 
@@ -552,26 +509,34 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         !view.TranslatesAutoresizingMaskIntoConstraints ||
         view is MacOSContainerView { ExternalFrameManagement: true };
 
-    void UpdateGeometry(NSView platformView, IView view, CGRect? arrangedFrame = null)
+    bool UpdateGeometry(NSView platformView, IView view)
     {
-        if (arrangedFrame is { } arranged)
-            _untransformedFrame = arranged;
-        else if (_lastTransformedFrame is null)
+        if (_lastTransformedFrame is null)
             _untransformedFrame = platformView.Frame;
 
-        var frame = _untransformedFrame;
+        var frame = _mirrorLayoutFrame
+            ? platformView.AdjustForFlowDirection(view, _untransformedFrame)
+            : _untransformedFrame;
         var scaleX = view.Scale * view.ScaleX;
         var scaleY = view.Scale * view.ScaleY;
         // Retain layer-only behavior for collapsed/mirrored transforms.
         var nativeScaleX = double.IsFinite(scaleX) && scaleX > 0 ? scaleX : 1;
         var nativeScaleY = double.IsFinite(scaleY) && scaleY > 0 ? scaleY : 1;
+        var useLayerTransform = !double.IsFinite(scaleX) || scaleX <= 0 || !double.IsFinite(scaleY) || scaleY <= 0 ||
+            view.RotationX != 0 || view.RotationY != 0;
+        var flipped = platformView.Superview?.IsFlipped ?? true;
+        var rotation = useLayerTransform || frame.IsEmpty ? 0 :
+            (nfloat)(flipped ? Sanitize(view.Rotation) : -Sanitize(view.Rotation));
+        var anchor = new CGPoint(view.AnchorX, view.AnchorY);
         var transformed = new CGRect(
             Sanitize(frame.X + view.TranslationX + view.AnchorX * frame.Width * (1 - nativeScaleX)),
             Sanitize(frame.Y + view.TranslationY + view.AnchorY * frame.Height * (1 - nativeScaleY)),
             Math.Max(0, Sanitize(frame.Width * nativeScaleX)),
             Math.Max(0, Sanitize(frame.Height * nativeScaleY)));
         var bounds = new CGRect(platformView.Bounds.X, platformView.Bounds.Y, frame.Width, frame.Height);
-        if (platformView.Frame != transformed || platformView.Bounds != bounds)
+        if (platformView.Frame != _lastTransformedFrame || transformed != _lastTargetFrame ||
+            platformView.Bounds != bounds || rotation != _lastRotation || (rotation != 0 && anchor != _lastAnchor) ||
+            (_usesLayerTransform && !useLayerTransform))
         {
             // AppKit must know the scale to make newly visible descendants drawable.
             var autoresizes = platformView.AutoresizesSubviews;
@@ -579,8 +544,10 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
             platformView.AutoresizesSubviews = false;
             try
             {
-                if (platformView.Layer is { } layer)
+                if (_usesLayerTransform && platformView.Layer is { } layer)
                     layer.Transform = CATransform3D.Identity;
+                if (platformView.FrameRotation != 0)
+                    platformView.FrameRotation = 0;
 
                 // Autoresizing stays suspended for the scaled frame so a transform never resizes
                 // native children, but a change in the logical size still has to reach them -
@@ -598,6 +565,25 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
                 platformView.Frame = transformed;
                 platformView.Bounds = bounds;
+
+                if (rotation != 0)
+                {
+                    // Let AppKit account for the scaled bounds and flipped coordinate systems,
+                    // then translate the frame so the requested anchor does not move.
+                    var localAnchor = new CGPoint(
+                        bounds.X + Sanitize(anchor.X * bounds.Width),
+                        bounds.Y + Sanitize((platformView.IsFlipped ? anchor.Y : 1 - anchor.Y) * bounds.Height));
+                    var parent = platformView.Superview;
+                    var before = platformView.ConvertPointToView(localAnchor, parent);
+                    platformView.FrameCenterRotation = rotation;
+                    var after = platformView.ConvertPointToView(localAnchor, parent);
+                    platformView.SetFrameOrigin(new CGPoint(
+                        platformView.Frame.X + before.X - after.X,
+                        platformView.Frame.Y + before.Y - after.Y));
+                }
+
+                if (view.Clip is not null && oldSize != bounds.Size)
+                    UpdateValue(nameof(IView.Clip));
             }
             finally
             {
@@ -605,6 +591,11 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
             }
         }
         _lastTransformedFrame = platformView.Frame;
+        _lastTargetFrame = transformed;
+        _lastRotation = rotation;
+        _lastAnchor = anchor;
+        _usesLayerTransform = useLayerTransform;
+        return !useLayerTransform;
     }
 
     public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
@@ -630,10 +621,19 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         // unconstrained rather than as a huge finite space.
         if (platformView is MacOSContainerView containerView)
         {
-            sizeThatFits = containerView.SizeThatFits(
-                new CGSize(
-                    widthConstrained ? widthConstraint : (nfloat)double.PositiveInfinity,
-                    heightConstrained ? heightConstraint : (nfloat)double.PositiveInfinity));
+            var minWidth = VirtualView.MinimumWidth;
+            var maxWidth = VirtualView.MaximumWidth;
+            var minHeight = VirtualView.MinimumHeight;
+            var maxHeight = VirtualView.MaximumHeight;
+            var hasWidthRequest = IsExplicit(VirtualView.Width);
+            var hasHeightRequest = IsExplicit(VirtualView.Height);
+            var measureWidth = ClampContainerSize(hasWidthRequest ? VirtualView.Width : widthConstraint, minWidth, maxWidth);
+            var measureHeight = ClampContainerSize(hasHeightRequest ? VirtualView.Height : heightConstraint, minHeight, maxHeight);
+            sizeThatFits = containerView.SizeThatFits(new CGSize(measureWidth, measureHeight));
+
+            return new Size(
+                hasWidthRequest ? measureWidth : ClampContainerSize(Math.Min(sizeThatFits.Width, measureWidth), minWidth, maxWidth),
+                hasHeightRequest ? measureHeight : ClampContainerSize(Math.Min(sizeThatFits.Height, measureHeight), minHeight, maxHeight));
         }
         else if (platformView is BorderNSView borderView)
         {
@@ -678,6 +678,13 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
             finalHeight = Math.Min(finalHeight, maximumHeight);
 
         return new Size(finalWidth, finalHeight);
+    }
+
+    static double ClampContainerSize(double size, double minimum, double maximum)
+    {
+        if (IsExplicit(maximum))
+            size = Math.Min(size, maximum);
+        return Math.Max(IsExplicit(minimum) ? minimum : 0, size);
     }
 
     static bool IsExplicit(double value)
