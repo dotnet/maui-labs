@@ -137,6 +137,7 @@ public class CollectionViewHandlerTests
 				s.InvalidateMeasure();
 			}
 			Realize(list);
+			RefreshScrollInfo();
 			Assert.True(inners.Any(s => s.ScrollableHeight > 0), string.Join("; ", inners.Select(s => $"{s.ExtentHeight}/{s.ViewportHeight}/{s.ActualHeight}/{s.Content?.GetType().Name}")));
 			var inner = inners.First(s => s.ScrollableHeight > 0);
 			var target = Descendants(inner).OfType<System.Windows.FrameworkElement>().Last();
@@ -189,6 +190,7 @@ public class CollectionViewHandlerTests
 				s.InvalidateMeasure();
 			}
 			Realize(list);
+			RefreshScrollInfo();
 			var innerScroller = Descendants(innerList).OfType<System.Windows.Controls.ScrollViewer>().First();
 			Assert.True(innerScroller.ScrollableWidth > 0, $"inner extent {innerScroller.ExtentWidth} viewport {innerScroller.ViewportWidth}");
 
@@ -1251,6 +1253,12 @@ public class CollectionViewHandlerTests
 			throw new InvalidOperationException("Test failure after creating native child handlers.");
 		}
 	}
+
+	// ScrollViewer publishes its Extent/Scrollable* properties (and nested lists realize their items) in deferred
+	// dispatcher work that UpdateLayout alone doesn't flush in this never-loaded tree; drain it before the test
+	// raises its synthetic wheel event. Render priority was not enough for the nested-grid case.
+	static void RefreshScrollInfo() =>
+		System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
 	static void Realize(MauiCollectionListBox list)
 	{
