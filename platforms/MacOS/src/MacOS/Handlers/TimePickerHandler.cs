@@ -61,7 +61,12 @@ public class TimePickerHandler : MacOSViewHandler<ITimePicker, NSDatePicker>
         {
             _updating = false;
         }
+
+        DatePickerMeasurement.Invalidate(PlatformView, VirtualView);
     }
+
+    public override Size GetDesiredSize(double widthConstraint, double heightConstraint) =>
+        DatePickerMeasurement.Measure(PlatformView, VirtualView, base.GetDesiredSize(widthConstraint, heightConstraint), widthConstraint, heightConstraint);
 
     public static void MapTime(TimePickerHandler handler, ITimePicker timePicker)
     {
@@ -73,6 +78,8 @@ public class TimePickerHandler : MacOSViewHandler<ITimePicker, NSDatePicker>
             var baseDate = DateTime.Today.Add(time);
             handler.PlatformView.DateValue = (NSDate)baseDate;
         }
+
+        DatePickerMeasurement.Invalidate(handler.PlatformView, timePicker);
     }
 
     public static void MapTextColor(TimePickerHandler handler, ITimePicker timePicker)
@@ -93,5 +100,6 @@ public class TimePickerHandler : MacOSViewHandler<ITimePicker, NSDatePicker>
             elements = NSDatePickerElementFlags.HourMinuteSecond;
 
         handler.PlatformView.DatePickerElements = elements;
+        DatePickerMeasurement.Invalidate(handler.PlatformView, timePicker);
     }
 }

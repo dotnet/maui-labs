@@ -71,6 +71,7 @@ public static class EssentialsExtensions
         builder.Services.TryAddSingleton<ICompass, CompassImplementation>();
         builder.Services.TryAddSingleton<IBarometer, BarometerImplementation>();
         builder.Services.TryAddSingleton<IMagnetometer, MagnetometerImplementation>();
+        builder.Services.TryAddSingleton<IOrientationSensor, OrientationSensorImplementation>();
 
 #if !NET11_0_OR_GREATER
         builder.Services.TryAddEnumerable(
@@ -114,6 +115,7 @@ public static class EssentialsExtensions
             Set<ICompass>(typeof(Compass), services);
             Set<IBarometer>(typeof(Barometer), services);
             Set<IMagnetometer>(typeof(Magnetometer), services);
+            Set<IOrientationSensor>(typeof(OrientationSensor), services);
             VersionTracking.Track();
         }
     }
