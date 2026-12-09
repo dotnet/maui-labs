@@ -35,7 +35,7 @@ public partial class ShellHandler
 	INotifyCollectionChanged? _observedPageToolbarItems;
 	readonly List<ToolbarItem> _observedToolbarItems = new();
 	readonly List<Gtk.Widget> _registeredNavBarElements = new();
-	readonly NavigationBarAppearanceObserver _appearanceObserver = new();
+	NavigationBarAppearanceObserver? _appearanceObserver;
 	readonly List<(ToolbarItem Item, Gtk.Button Button)> _toolbarItemButtons = new();
 	List<object?>? _toolbarItemsSignature;
 	Shell? _appearanceShell;
@@ -276,14 +276,21 @@ public partial class ShellHandler
 	{
 		if (ReferenceEquals(_appearanceShell, shell) && ReferenceEquals(_appearancePivot, pivot))
 			return;
+		_appearanceObserver ??= new NavigationBarAppearanceObserver(this);
 		if (_appearanceShell != null)
 			((IShellController)_appearanceShell).RemoveAppearanceObserver(_appearanceObserver);
 		_appearanceShell = shell;
 		_appearancePivot = pivot;
 		if (shell != null && pivot != null)
+		{
+			// Shell reports the pivot's current appearance as soon as the observer is added.
 			((IShellController)shell).AddAppearanceObserver(_appearanceObserver, pivot);
+		}
 		else
+		{
 			_appearanceShell = null;
+			UpdateTabBarAppearance(null);
+		}
 	}
 
 	void OnObservedShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -298,11 +305,11 @@ public partial class ShellHandler
 		}
 	}
 
-	sealed class NavigationBarAppearanceObserver : IAppearanceObserver
+	sealed class NavigationBarAppearanceObserver(ShellHandler handler) : IAppearanceObserver
 	{
-		public void OnAppearanceChanged(ShellAppearance appearance)
-		{
-		}
+		// The navigation bar reads its colors from the Toolbar that Shell updates for observed
+		// pivots; the tab bar (a Gtk.Notebook) is styled from the appearance directly.
+		public void OnAppearanceChanged(ShellAppearance? appearance) => handler.UpdateTabBarAppearance(appearance);
 	}
 
 	void OnBackCommandCanExecuteChanged(object? sender, EventArgs e) => ScheduleNavigationBarRefresh();

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows.Input;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Hosting;
@@ -181,6 +182,52 @@ public class ShellNavigationBarRuntimeTests
 					$"shell-colors (title {bar.TitleColor}, back {bar.BackColor})");
 				Shell.SetTitleColor(shell, null);
 				Shell.SetForegroundColor(shell, null);
+				// The tab bar (a Gtk.Notebook) follows the effective appearance: Shell colors, then TabBar* overrides.
+				var tabs = new TabBarProbe(shell);
+				await WaitUntil(() => tabs.HeaderBackground() is not null, "tabbar-theme");
+				var themeHeader = tabs.HeaderBackground()!.Value;
+				var themeUnselected = tabs.TextColor(1);
+				var themeSelected = tabs.TextColor(0);
+				// One color alone styles only its own state: the selected tab keeps the theme color and indicator.
+				Shell.SetTabBarUnselectedColor(shell, Color.FromRgb(0x00, 0xC8, 0x00));
+				await WaitUntil(() => tabs.TextIs(1, 0x00, 0xC8, 0x00) && tabs.TextColor(0) == themeSelected, "tabbar-unselected-only", tabs.ToString);
+				// Selected text and indicator fall back to each other (TabBarForegroundColor without TabBarTitleColor).
+				Shell.SetTabBarForegroundColor(shell, Color.FromRgb(0xFF, 0x00, 0xFF));
+				await WaitUntil(() => tabs.TextIs(0, 0xFF, 0x00, 0xFF) && tabs.IndicatorIs(0, 0xFF, 0x00, 0xFF)
+					&& tabs.TextIs(1, 0x00, 0xC8, 0x00), "tabbar-foreground-fallback", tabs.ToString);
+				shell.ClearValue(Shell.TabBarForegroundColorProperty);
+				shell.ClearValue(Shell.TabBarUnselectedColorProperty);
+				// A background alone keeps the theme's selection indicator, even while the selected tab is hovered.
+				Shell.SetTabBarBackgroundColor(shell, Color.FromRgb(0x20, 0x40, 0x80));
+				await WaitUntil(() => tabs.HeaderIs(0x20, 0x40, 0x80) && tabs.TextColor(0) == themeSelected && tabs.TextColor(1) == themeUnselected,
+					"tabbar-background-only", tabs.ToString);
+				var themeIndicator = tabs.IndicatorColor(0)!.Value;
+				tabs.SetHovered(0, true);
+				await Frames(5);
+				await WaitUntil(() => tabs.IndicatorIs(0, themeIndicator.R, themeIndicator.G, themeIndicator.B), "tabbar-hover-keeps-indicator", tabs.ToString);
+				tabs.SetHovered(0, false);
+				shell.ClearValue(Shell.TabBarBackgroundColorProperty);
+				await WaitUntil(() => tabs.HeaderIs(themeHeader.R, themeHeader.G, themeHeader.B), "tabbar-background-cleared", tabs.ToString);
+				Shell.SetBackgroundColor(shell, Color.FromRgb(0x20, 0x40, 0x80));
+				Shell.SetTitleColor(shell, Color.FromRgb(0xFF, 0xE0, 0x00));
+				Shell.SetUnselectedColor(shell, Color.FromRgb(0x00, 0xC8, 0x00));
+				Shell.SetForegroundColor(shell, Color.FromRgb(0xFF, 0x00, 0xFF));
+				await WaitUntil(() => tabs.HeaderIs(0x20, 0x40, 0x80) && tabs.TextIs(0, 0xFF, 0xE0, 0x00)
+					&& tabs.TextIs(1, 0x00, 0xC8, 0x00) && tabs.IndicatorIs(0, 0xFF, 0x00, 0xFF), "tabbar-shell-colors", tabs.ToString);
+				Shell.SetTabBarBackgroundColor(shell, Color.FromRgb(0xC8, 0x32, 0x00));
+				Shell.SetTabBarTitleColor(shell, Color.FromRgb(0xFF, 0xFF, 0xFF));
+				Shell.SetTabBarUnselectedColor(shell, Color.FromRgb(0x00, 0x00, 0x00));
+				Shell.SetTabBarForegroundColor(shell, Color.FromRgb(0x00, 0xFF, 0xFF));
+				await WaitUntil(() => tabs.HeaderIs(0xC8, 0x32, 0x00) && tabs.TextIs(0, 0xFF, 0xFF, 0xFF)
+					&& tabs.TextIs(1, 0x00, 0x00, 0x00) && tabs.IndicatorIs(0, 0x00, 0xFF, 0xFF), "tabbar-overrides", tabs.ToString);
+				foreach (var property in new[] { Shell.BackgroundColorProperty, Shell.TitleColorProperty, Shell.UnselectedColorProperty,
+					Shell.ForegroundColorProperty, Shell.TabBarBackgroundColorProperty, Shell.TabBarTitleColorProperty,
+					Shell.TabBarUnselectedColorProperty, Shell.TabBarForegroundColorProperty })
+				{
+					shell.ClearValue(property);
+				}
+				await WaitUntil(() => tabs.HeaderIs(themeHeader.R, themeHeader.G, themeHeader.B) && tabs.TextColor(1) == themeUnselected,
+					"tabbar-cleared", tabs.ToString);
 				await section.Navigation.PopAsync(false);
 				await WaitUntil(() => !bar.BackVisible, "shell-behavior-pop");
 
@@ -254,7 +301,9 @@ public class ShellNavigationBarRuntimeTests
 				await WaitUntil(() => !bar.BackVisible, "after-modal");
 
 				var handler = shell.Handler!;
+				var notebook = tabs.Notebook;
 				handler.DisconnectHandler();
+				Assert.DoesNotContain(notebook.GetCssClasses() ?? [], c => c.StartsWith("maui-shell-tabs-", StringComparison.Ordinal));
 				Completed = true;
 			}
 			catch (Exception ex)
@@ -269,7 +318,7 @@ public class ShellNavigationBarRuntimeTests
 			}
 		}
 
-		static async Task WaitUntil(Func<bool> condition, string phase)
+		static async Task WaitUntil(Func<bool> condition, string phase, Func<string>? detail = null)
 		{
 			var deadline = DateTime.UtcNow.AddSeconds(5);
 			while (DateTime.UtcNow < deadline)
@@ -281,7 +330,7 @@ public class ShellNavigationBarRuntimeTests
 				}
 				await Frames(1);
 			}
-			Assert.Fail($"Navigation bar did not reach the expected state at {phase}");
+			Assert.Fail($"Navigation bar did not reach the expected state at {phase} {detail?.Invoke()}");
 		}
 
 		static async Task Frames(int count)
@@ -350,6 +399,102 @@ public class ShellNavigationBarRuntimeTests
 			if (BackButton.GetSensitive() && BackButton.GetVisible())
 				BackButton.Activate();
 		}
+	}
+
+	/// <summary>Reads the rendered colors of the Shell tab bar: header background, tab text and selection indicator.</summary>
+	sealed class TabBarProbe(Shell shell)
+	{
+		public Gtk.Notebook Notebook => (Gtk.Notebook)Find((Gtk.Widget)shell.Handler!.PlatformView!, w => w is Gtk.Notebook)!;
+		Gtk.Widget Header => Find(Notebook, w => w.GetCssName() == "header")!;
+		Gtk.Label TabLabel(int index) => (Gtk.Label)Notebook.GetTabLabel(Notebook.GetNthPage(index)!)!;
+
+		public (byte R, byte G, byte B)? HeaderBackground()
+		{
+			// The tabs sit at the start of the header; its far end shows only the background.
+			var header = Header;
+			return Render(header, header.GetAllocatedWidth() - 4, header.GetAllocatedHeight() / 2);
+		}
+
+		public bool HeaderIs(byte r, byte g, byte b) => Near(HeaderBackground(), r, g, b);
+
+		public (byte R, byte G, byte B) TextColor(int index)
+		{
+			gtk_widget_get_color(TabLabel(index).Handle.DangerousGetHandle(), out var rgba);
+			return ((byte)Math.Round(rgba.Red * 255), (byte)Math.Round(rgba.Green * 255), (byte)Math.Round(rgba.Blue * 255));
+		}
+
+		public bool TextIs(int index, byte r, byte g, byte b) => Near(TextColor(index), r, g, b);
+
+		// The checked tab draws a 4px inset underline at its bottom edge.
+		public (byte R, byte G, byte B)? IndicatorColor(int index)
+		{
+			var tab = TabLabel(index).GetParent()!;
+			return Render(tab, tab.GetAllocatedWidth() / 2, tab.GetAllocatedHeight() - 2);
+		}
+
+		public bool IndicatorIs(int index, byte r, byte g, byte b) => Near(IndicatorColor(index), r, g, b);
+
+		public void SetHovered(int index, bool hovered)
+		{
+			var tab = TabLabel(index).GetParent()!;
+			if (hovered)
+				tab.SetStateFlags(Gtk.StateFlags.Prelight, false);
+			else
+				tab.UnsetStateFlags(Gtk.StateFlags.Prelight);
+		}
+
+		public override string ToString() =>
+			$"header {HeaderBackground()}, text {TextColor(0)}/{TextColor(1)}";
+
+		static bool Near((byte R, byte G, byte B)? color, byte r, byte g, byte b) =>
+			color is { } c && Math.Abs(c.R - r) < 12 && Math.Abs(c.G - g) < 12 && Math.Abs(c.B - b) < 12;
+
+		static (byte R, byte G, byte B)? Render(Gtk.Widget widget, int x, int y)
+		{
+			int width = widget.GetAllocatedWidth(), height = widget.GetAllocatedHeight();
+			var renderer = widget.GetNative()?.GetRenderer();
+			if (width <= 0 || height <= 0 || renderer == null || x < 0 || y < 0)
+				return null;
+			using var paintable = Gtk.WidgetPaintable.New(widget);
+			using var snapshot = Gtk.Snapshot.New();
+			paintable.Snapshot(snapshot, width, height);
+			var node = snapshot.ToNode();
+			if (node == null)
+				return null;
+			var bounds = Graphene.Rect.Alloc();
+			bounds.Init(0, 0, width, height);
+			using var texture = renderer.RenderTexture(node, bounds);
+			if (texture.GetWidth() != width || texture.GetHeight() != height)
+				return null;
+			var pixels = new byte[width * height * 4];
+			gdk_texture_download(texture.Handle.DangerousGetHandle(), pixels, (nuint)(width * 4));
+			var offset = (y * width + x) * 4;
+			return pixels[offset + 3] < 240 ? null : (pixels[offset + 2], pixels[offset + 1], pixels[offset]);
+		}
+
+		static Gtk.Widget? Find(Gtk.Widget widget, Func<Gtk.Widget, bool> match)
+		{
+			if (match(widget))
+				return widget;
+			for (var child = widget.GetFirstChild(); child != null; child = child.GetNextSibling())
+			{
+				if (Find(child, match) is { } found)
+					return found;
+			}
+			return null;
+		}
+
+		[StructLayout(LayoutKind.Sequential)]
+		struct GdkRgba
+		{
+			public float Red, Green, Blue, Alpha;
+		}
+
+		[DllImport("libgtk-4.so.1")]
+		static extern void gtk_widget_get_color(IntPtr widget, out GdkRgba color);
+
+		[DllImport("libgtk-4.so.1")]
+		static extern void gdk_texture_download(IntPtr texture, [Out] byte[] data, nuint stride);
 	}
 
 	sealed class GuardedPage : ContentPage
