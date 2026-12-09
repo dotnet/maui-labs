@@ -371,8 +371,22 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
         _secondary.IsEnabled = false;
         evidence.Assert(more.Menu?.ItemAt(0)?.Enabled == false, "More respects secondary item's enabled state.");
         evidence.Assert(more.Menu?.ItemAt(0)?.Image != null, "A secondary item's icon is shown in More.");
+        // MacOSToolbar refreshes through a sentinel ToolbarItem removed on a later dispatch, and skips a
+        // refresh while one is pending, so let each change settle before making the next.
+        async Task ToolbarSettledAsync()
+        {
+            for (var attempt = 0; attempt < 80; attempt++)
+            {
+                await RuntimeTestContext.FlushMainQueueAsync();
+                if (_page.ToolbarItems.All(item => item.AutomationId != "__MacOSToolbar_Sentinel__"))
+                    return;
+                await Task.Delay(25);
+            }
+            throw new TimeoutException("The MacOSToolbar refresh sentinel was never removed.");
+        }
+        await ToolbarSettledAsync();
         MacOSToolbar.SetContentLayout(_page, [MacOSToolbarLayoutItem.Item(_secondary)]);
-        await RuntimeTestContext.FlushMainQueueAsync();
+        await ToolbarSettledAsync();
         var layoutMore = toolbar.Items.OfType<NSMenuToolbarItem>().FirstOrDefault(item => item.Label == "More");
         evidence.WriteJson("explicit-secondary.json", toolbar.Items.Select(item => new
             { item.Identifier, item.Label, more = (item as NSMenuToolbarItem)?.Menu?.Items.Select(child => child.Title) }));
@@ -380,14 +394,14 @@ sealed class MenusToolbarScenario : MauiRuntimeScenario
             (layoutMore?.Menu?.Items.All(item => item.Title != "Renamed") ?? true),
             "A secondary item claimed by an explicit layout appears once, not also in More.");
         _page.ClearValue(MacOSToolbar.ContentLayoutProperty);
-        await RuntimeTestContext.FlushMainQueueAsync();
+        await ToolbarSettledAsync();
         NSMenu? MoreMenu() => toolbar.Items.OfType<NSMenuToolbarItem>().FirstOrDefault(item => item.Label == "More")?.Menu;
         MacOSToolbarItem.SetIsVisible(_secondary, false);
-        await RuntimeTestContext.FlushMainQueueAsync();
+        await ToolbarSettledAsync();
         var hiddenMore = MoreMenu()?.Items.Any(item => item.Title == "Renamed") ?? false;
         var moreButtonRemoved = toolbar.Items.All(item => item.Identifier != "MauiSecondaryMenu");
         MacOSToolbarItem.SetIsVisible(_secondary, true);
-        await RuntimeTestContext.FlushMainQueueAsync();
+        await ToolbarSettledAsync();
         evidence.Assert(!hiddenMore && moreButtonRemoved && MoreMenu()?.Items.Count(item => item.Title == "Renamed") == 1,
             "Hiding the only secondary item removes More on every macOS version, and showing it restores both.");
         evidence.Pass("toolbar-items");
