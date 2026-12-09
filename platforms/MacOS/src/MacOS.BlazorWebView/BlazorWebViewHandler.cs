@@ -317,12 +317,8 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
 #endif
     }
 
-    public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
-    {
-        var width = double.IsPositiveInfinity(widthConstraint) ? 400 : widthConstraint;
-        var height = double.IsPositiveInfinity(heightConstraint) ? 400 : heightConstraint;
-        return new Size(width, height);
-    }
+    public override Size GetDesiredSize(double widthConstraint, double heightConstraint) =>
+        WebViewSizing.Measure(VirtualView, widthConstraint, heightConstraint);
 
     public static void MapContentInsets(
         BlazorWebViewHandler handler,

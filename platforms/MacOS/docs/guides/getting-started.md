@@ -105,7 +105,7 @@ package consumes those generated `MauiAsset` items automatically.
 
 ### App Icon
 
-The `MauiIcon` item is automatically processed into a macOS `.icns` file at build time. The build targets use `sips` and `iconutil` to generate all required icon sizes (16×16 through 512×512 with @2x variants) from a source PNG.
+The `MauiIcon` item is automatically processed into a macOS `.icns` file at build time. Resizetizer composes `Color`, the icon file and any `ForegroundFile` (scaled by `ForegroundScale`) into a master image, and `sips` and `iconutil` generate all required icon sizes (16×16 through 512×512 with @2x variants) from it.
 
 ## Step 3: Create Platform Bootstrap Files
 
