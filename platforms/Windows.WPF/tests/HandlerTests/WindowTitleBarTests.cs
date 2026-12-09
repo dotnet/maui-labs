@@ -361,6 +361,197 @@ public class WindowTitleBarTests
 		});
 	}
 
+	// #991 review: a gradient title bar is judged by all its stops, so a light gradient gets
+	// black glyphs (the old solid-brush-only check treated it as transparent over a dark window).
+	[Fact]
+	public void TitleBar_WindowFree_GradientBackground_PicksContrastingGlyphs()
+	{
+		StaHelper.RunOnSta(() =>
+		{
+			var dark = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x20, 0x20, 0x20));
+			var light = new System.Windows.Media.LinearGradientBrush(
+				System.Windows.Media.Color.FromRgb(0xFF, 0xFF, 0xFF), System.Windows.Media.Color.FromRgb(0xE0, 0xE0, 0xE0), 0);
+			Assert.Equal(System.Windows.Media.Colors.Black, WindowTitleBarHost.CaptionForeground(dark, light));
+
+			var deep = new System.Windows.Media.LinearGradientBrush(
+				System.Windows.Media.Color.FromRgb(0x10, 0x10, 0x40), System.Windows.Media.Color.FromRgb(0x30, 0x00, 0x30), 0);
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(System.Windows.Media.Brushes.White, deep));
+
+			// Solid brushes keep the existing single-surface rule.
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, null));
+			Assert.Equal(System.Windows.Media.Colors.Black, WindowTitleBarHost.CaptionForeground(System.Windows.Media.Brushes.White, null));
+
+			// A full-width white-to-black bar is judged under the caption buttons at its right end.
+			var fade = new System.Windows.Media.LinearGradientBrush(
+				System.Windows.Media.Colors.White, System.Windows.Media.Colors.Black, 0);
+			var bar = new WindowTitleBarHost.BrushArea(new System.Windows.Size(1000, 32), new System.Windows.Rect(862, 0, 138, 32));
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, fade, null, bar));
+			var start = new WindowTitleBarHost.BrushArea(new System.Windows.Size(1000, 32), new System.Windows.Rect(0, 0, 138, 32));
+			Assert.Equal(System.Windows.Media.Colors.Black, WindowTitleBarHost.CaptionForeground(dark, fade, null, start));
+
+			// Interior colours count, not only the stops: red to green passes through a dark brown.
+			var redGreen = new System.Windows.Media.LinearGradientBrush(
+				System.Windows.Media.Color.FromRgb(0xFF, 0x00, 0x00), System.Windows.Media.Color.FromRgb(0x00, 0x96, 0x00), 0);
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, redGreen, null,
+				new WindowTitleBarHost.BrushArea(new System.Windows.Size(1000, 32), new System.Windows.Rect(450, 0, 100, 32))));
+
+			// A transparent brush paints nothing: a white window brush at Opacity 0 leaves the
+			// unpainted (black) client area behind the glyphs.
+			var invisible = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Colors.White) { Opacity = 0 };
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(invisible, null));
+
+			// A narrow white band under the first glyph decides it, even though mid-grey around it
+			// alone would favour white glyphs.
+			var grey = System.Windows.Media.Color.FromRgb(0x70, 0x70, 0x70);
+			var band = new System.Windows.Media.LinearGradientBrush(new System.Windows.Media.GradientStopCollection
+			{
+				new(grey, 0), new(grey, 0.880), new(System.Windows.Media.Colors.White, 0.880),
+				new(System.Windows.Media.Colors.White, 0.890), new(grey, 0.890), new(grey, 1),
+			}, 0);
+			var caption = new WindowTitleBarHost.BrushArea(new System.Windows.Size(1000, 32), new System.Windows.Rect(862, 0, 138, 32));
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, new System.Windows.Media.SolidColorBrush(grey), null, caption));
+			Assert.Equal(System.Windows.Media.Colors.Black, WindowTitleBarHost.CaptionForeground(dark, band, null, caption));
+
+			// MAUI's converter moves Center but leaves GradientOrigin at (0.5, 0.5); WPF then paints
+			// from the origin, so the right end is past the white core and is black, not white.
+			var radial = new System.Windows.Media.RadialGradientBrush(new System.Windows.Media.GradientStopCollection
+			{
+				new(System.Windows.Media.Colors.White, 0), new(System.Windows.Media.Colors.White, 0.3),
+				new(System.Windows.Media.Colors.Black, 0.35), new(System.Windows.Media.Colors.Black, 1),
+			})
+			{ Center = new System.Windows.Point(0.9, 0.5), RadiusX = 0.5, RadiusY = 5 };
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, radial, null, caption));
+
+			// A relative diagonal is projected in DIPs: on a 1000x32 bar a (0,0)-(1,1) gradient runs
+			// almost horizontally, so the caption (x >= 862) is entirely past the 0.8 stop.
+			var hard = new System.Windows.Media.GradientStopCollection
+			{
+				new(System.Windows.Media.Colors.White, 0), new(System.Windows.Media.Colors.White, 0.5),
+				new(System.Windows.Media.Colors.Black, 0.5), new(System.Windows.Media.Colors.Black, 1),
+			};
+			var diagonal = new System.Windows.Media.LinearGradientBrush(new System.Windows.Media.GradientStopCollection
+			{
+				new(System.Windows.Media.Colors.White, 0), new(System.Windows.Media.Colors.White, 0.8),
+				new(System.Windows.Media.Colors.Black, 0.8), new(System.Windows.Media.Colors.Black, 1),
+			}, new System.Windows.Point(0, 0), new System.Windows.Point(1, 1));
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, diagonal, null, caption));
+
+			// Coincident linear endpoints paint the end colour (black), not the start colour.
+			var collapsed = new System.Windows.Media.LinearGradientBrush(hard, new System.Windows.Point(0.5, 0.5), new System.Windows.Point(0.5, 0.5));
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, collapsed, null, caption));
+
+			// A focus outside the ellipse stays put (MIL never moves it): with MAUI's default origin
+			// (0.5, 0.5) and Center (0.9, 0.5), every caption sample is at offset >= 0.6, so black.
+			// Pulling the focus inside the ellipse would put offsets down to ~0.4 (white) there.
+			var outside = new System.Windows.Media.RadialGradientBrush(new System.Windows.Media.GradientStopCollection
+			{
+				new(System.Windows.Media.Colors.White, 0), new(System.Windows.Media.Colors.White, 0.55),
+				new(System.Windows.Media.Colors.Black, 0.55), new(System.Windows.Media.Colors.Black, 1),
+			})
+			{ Center = new System.Windows.Point(0.9, 0.5), RadiusX = 0.2, RadiusY = 0.5 };
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, outside, null, caption));
+
+			// Rays from an outside focus that miss the ellipse, or meet it only behind the focus,
+			// take the Pad end colour (black): the ellipse is left of the origin and the caption is to its right.
+			var behind = new System.Windows.Media.RadialGradientBrush(new System.Windows.Media.GradientStopCollection
+			{
+				new(System.Windows.Media.Colors.White, 0), new(System.Windows.Media.Colors.White, 0.5),
+				new(System.Windows.Media.Colors.Black, 0.5), new(System.Windows.Media.Colors.Black, 1),
+			})
+			{ Center = new System.Windows.Point(0.2, 0.5), RadiusX = 0.2, RadiusY = 0.5 };
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, behind, null, caption));
+
+			// Under Reflect, MIL's last texel is the mirrored start, so those rays take the colour at 0 (black).
+			var reflected = new System.Windows.Media.RadialGradientBrush(new System.Windows.Media.GradientStopCollection
+			{
+				new(System.Windows.Media.Colors.Black, 0), new(System.Windows.Media.Colors.White, 1),
+			})
+			{
+				Center = new System.Windows.Point(0.2, 0.5), RadiusX = 0.2, RadiusY = 0.5,
+				SpreadMethod = System.Windows.Media.GradientSpreadMethod.Reflect,
+			};
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, reflected, null, caption));
+
+			// A flat ellipse far left of the origin: most lines through the caption miss it, and the
+			// rest meet it only behind the focus.
+			var miss = new System.Windows.Media.RadialGradientBrush(new System.Windows.Media.GradientStopCollection
+			{
+				new(System.Windows.Media.Colors.White, 0), new(System.Windows.Media.Colors.White, 0.5),
+				new(System.Windows.Media.Colors.Black, 0.5), new(System.Windows.Media.Colors.Black, 1),
+			})
+			{ Center = new System.Windows.Point(0.1, 0.5), RadiusX = 0.05, RadiusY = 0.05 };
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, miss, null, caption));
+
+			// Pad past the end uses the later of two stops at offset 1 (black), as WPF does.
+			var padded = new System.Windows.Media.LinearGradientBrush(new System.Windows.Media.GradientStopCollection
+			{
+				new(System.Windows.Media.Colors.White, 0), new(System.Windows.Media.Colors.White, 1),
+				new(System.Windows.Media.Colors.Black, 1),
+			}, new System.Windows.Point(0, 0.5), new System.Windows.Point(0.8, 0.5));
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, padded, null, caption));
+
+			// A stop beyond 1 doesn't set the Pad colour: MIL pads with the last stop at 1 (black).
+			var beyond = new System.Windows.Media.LinearGradientBrush(new System.Windows.Media.GradientStopCollection
+			{
+				new(System.Windows.Media.Colors.White, 0), new(System.Windows.Media.Colors.Black, 1),
+				new(System.Windows.Media.Colors.White, 1.5),
+			}, new System.Windows.Point(0, 0.5), new System.Windows.Point(0.8, 0.5));
+			Assert.Equal(System.Windows.Media.Colors.White, WindowTitleBarHost.CaptionForeground(dark, beyond, null, caption));
+		});
+	}
+
+	// #991 review: the area behind the glyphs moves when caption buttons are hidden, not only
+	// when the title row resizes, so the glyph colour is re-judged then too.
+	[Fact]
+	public void TitleBar_WindowFree_GradientGlyphsFollowCaptionButtonWidth()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			var nativeWindow = new WWindow();
+			try
+			{
+				var builder = MauiApp.CreateBuilder().UseMauiAppWPF<Application>();
+				builder.Services.AddSingleton(nativeWindow);
+				using var app = builder.Build();
+				var context = new WPFMauiContext(app.Services);
+
+				var window = new Window(new ContentPage()) { TitleBar = new TitleBar { Title = "Glyphs", HeightRequest = 32 } };
+				window.ToHandler(context);
+				try
+				{
+					var host = Assert.IsType<WindowTitleBarHost>(nativeWindow.Content);
+					// Black, then light grey over the last 7%: three buttons also cover black (white
+					// glyphs); Close alone sits only on the grey (black glyphs).
+					var light = System.Windows.Media.Color.FromRgb(0xC0, 0xC0, 0xC0);
+					host.SetCaptionBackground(new System.Windows.Media.LinearGradientBrush(new System.Windows.Media.GradientStopCollection
+					{
+						new(System.Windows.Media.Colors.Black, 0), new(System.Windows.Media.Colors.Black, 0.93),
+						new(light, 0.93), new(light, 1),
+					}, 0));
+					host.Measure(new System.Windows.Size(1000, 400));
+					host.Arrange(new System.Windows.Rect(0, 0, 1000, 400));
+					host.UpdateLayout();
+					System.Windows.Media.Color Glyphs() => ((System.Windows.Media.SolidColorBrush)((System.Windows.Controls.Control)host.CaptionButtons.Children[^1]).Foreground).Color;
+					Assert.Equal(System.Windows.Media.Colors.White, Glyphs());
+
+					nativeWindow.ResizeMode = System.Windows.ResizeMode.NoResize;
+					host.UpdateLayout();
+					Assert.True(host.CaptionButtons.ActualWidth < 100, $"Caption buttons are {host.CaptionButtons.ActualWidth} wide.");
+					Assert.Equal(System.Windows.Media.Colors.Black, Glyphs());
+				}
+				finally
+				{
+					window.Handler?.DisconnectHandler();
+				}
+			}
+			finally
+			{
+				nativeWindow.Close();
+			}
+		});
+	}
+
 	// D31 review: Snap Layouts need HTMAXBUTTON over Maximize; ResizeMode changes must be
 	// reflected live; the host alone paints the bar background; maximized content must
 	// sit inside the monitor work area.

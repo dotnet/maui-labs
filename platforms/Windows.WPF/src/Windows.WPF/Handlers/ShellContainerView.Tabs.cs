@@ -48,11 +48,49 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		void UpdateTabIcons()
 		{
-			foreach (var tab in _tabControl.Items.OfType<WTabItem>())
+			var tabs = _tabControl.Items.OfType<WTabItem>()
+				.Where(static tab => tab.Tag is ShellSection)
+				.ToArray();
+			// Observe first, so an icon changed while the current one starts loading is seen.
+			ObserveTabIcons(tabs.Select(static tab => (ShellSection)tab.Tag).ToHashSet());
+			foreach (var tab in tabs)
 			{
 				if (tab.Tag is ShellSection section)
 					UpdateTabIcon(tab, section);
 			}
+		}
+
+		// A section's icon can change without the tabs being re-mapped (#991 review).
+		readonly HashSet<ShellSection> _iconSections = new();
+
+		void ObserveTabIcons(HashSet<ShellSection> sections)
+		{
+			foreach (var removed in _iconSections.Except(sections).ToArray())
+				removed.PropertyChanged -= OnSectionIconChanged;
+			foreach (var added in sections.Except(_iconSections).ToArray())
+				added.PropertyChanged += OnSectionIconChanged;
+			_iconSections.Clear();
+			_iconSections.UnionWith(sections);
+		}
+
+		void OnSectionIconChanged(object? sender, global::System.ComponentModel.PropertyChangedEventArgs e)
+		{
+			if (sender is not ShellSection section || e.PropertyName != nameof(ShellSection.Icon))
+				return;
+
+			void Update()
+			{
+				if (!_iconSections.Contains(section))
+					return;
+				var tab = _tabControl.Items.OfType<WTabItem>().FirstOrDefault(tab => ReferenceEquals(tab.Tag, section));
+				if (tab != null)
+					UpdateTabIcon(tab, section);
+			}
+
+			if (Dispatcher.CheckAccess())
+				Update();
+			else
+				Dispatcher.InvokeAsync(Update);
 		}
 
 		void UpdateTabIcon(WTabItem tab, ShellSection section)
@@ -132,6 +170,7 @@ namespace Microsoft.Maui.Handlers.WPF
 		// Pending loads never publish to this container's tabs once the handler is disconnected.
 		internal void CancelTabIconLoads()
 		{
+			ObserveTabIcons(new HashSet<ShellSection>());
 			foreach (var tab in _tabControl.Items.OfType<WTabItem>())
 				SetTabIconRequest(tab, null);
 		}
