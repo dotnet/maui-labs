@@ -273,10 +273,16 @@ public partial class VisualTreeWalker
 
     private static string? GetNavigationTitle(Page page)
     {
-        if (page.Parent is not Shell && FindAncestor<Shell>(page) is null)
+        var shell = FindAncestor<Shell>(page.Parent);
+        if (shell is null)
             return page.Title;
 
-        if (Shell.GetTitleView(page) is not null)
+        // Match MAUI's first explicitly set TitleView, including a null override.
+        Element titleViewOwner = page;
+        while (titleViewOwner != shell && !titleViewOwner.IsSet(Shell.TitleViewProperty))
+            titleViewOwner = titleViewOwner.Parent ?? shell;
+
+        if (Shell.GetTitleView(titleViewOwner) is not null)
             return null;
 
         if (!string.IsNullOrEmpty(page.Title))

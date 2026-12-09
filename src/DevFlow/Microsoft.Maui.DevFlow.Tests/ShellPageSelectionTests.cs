@@ -22,16 +22,17 @@ public class ShellPageSelectionTests
             Assert.Single(elements, element => element.Type == "FlyoutItem").IsVisible);
     }
 
-    [Fact]
-    public void WalkElement_CustomShellTitleView_DoesNotAddSyntheticTitle()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WalkElement_CustomShellTitleView_DoesNotAddSyntheticTitle(bool inherited)
     {
         var (shell, page) = CreateShell();
-        Shell.SetTitleView(page, new Label { Text = "Custom title" });
+        Shell.SetTitleView(inherited ? shell : page, new Label { Text = "Custom title" });
 
-        var elements = VisualTreeWalker.FlattenElementInfos(
-            new[] { new VisualTreeWalker().WalkElement(shell, null, 0, 0)! });
+        var pageInfo = new VisualTreeWalker().WalkElement(page, null, 0, 0)!;
 
-        Assert.DoesNotContain(elements, element => element.Type == "NavBarTitle");
+        Assert.DoesNotContain(pageInfo.Children!, element => element.Type == "NavBarTitle");
     }
 
     [Fact]
