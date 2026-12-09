@@ -21,6 +21,7 @@ public static partial class AppHostBuilderExtensions
         this MauiAppBuilder builder)
         where TApp : class, IApplication
     {
+        MacOSViewMappings.Initialize();
         builder.UseMauiApp<TApp>();
         builder.SetupDefaults();
         return builder;
@@ -63,7 +64,7 @@ public static partial class AppHostBuilderExtensions
         handlersCollection.AddHandler<CollectionView, CollectionViewHandler>();
 		handlersCollection.AddHandler<CarouselView, CarouselViewHandler>();
 #pragma warning disable CS0618 // Keep handlers registered for obsolete controls that MAUI still exposes.
-        handlersCollection.AddHandler<Microsoft.Maui.Controls.Frame, BorderHandler>();
+        handlersCollection.AddHandler<Microsoft.Maui.Controls.Frame, FrameHandler>();
         handlersCollection.AddHandler<ListView, ListViewHandler>();
         handlersCollection.AddHandler<TableView, TableViewHandler>();
 #pragma warning restore CS0618
@@ -80,6 +81,7 @@ public static partial class AppHostBuilderExtensions
 
         // Register concrete Shape types to ensure our handler is used (not MAUI's built-in stub)
         handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Rectangle, Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler>();
+        handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.RoundRectangle, Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler>();
         handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Ellipse, Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler>();
         handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Line, Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler>();
         handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Polyline, Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler>();
