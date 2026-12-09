@@ -429,8 +429,9 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 				Wrap = FlexWrap.Wrap,
 				Children =
 				{
-					new Entry { Text = "First", WidthRequest = 80, HeightRequest = 25 },
-					new Entry { Text = "Second", WidthRequest = 80, HeightRequest = 25 },
+					// Opt out of the 32px text input minimum so rows stay 25px tall.
+					new Entry { Text = "First", WidthRequest = 80, HeightRequest = 25, MinimumHeightRequest = 25 },
+					new Entry { Text = "Second", WidthRequest = 80, HeightRequest = 25, MinimumHeightRequest = 25 },
 				},
 			};
 			var outer = new FlexLayout { Direction = FlexDirection.Column, Children = { nested } };
