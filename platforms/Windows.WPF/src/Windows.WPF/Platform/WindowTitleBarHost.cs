@@ -4,6 +4,9 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Shell;
 using WBrush = System.Windows.Media.Brush;
+using WPoint = System.Windows.Point;
+using WSize = System.Windows.Size;
+using WRect = System.Windows.Rect;
 using WSolidColorBrush = System.Windows.Media.SolidColorBrush;
 using WWindow = System.Windows.Window;
 using WButton = System.Windows.Controls.Button;
@@ -86,7 +89,16 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			Children.Add(_titleRow);
 			_body.Child = content;
 			Children.Add(_body);
-			_titleRow.SizeChanged += (_, _) => UpdateCaptionHeight();
+			_titleRow.SizeChanged += (_, _) =>
+			{
+				UpdateCaptionHeight();
+				// A gradient bar is judged where the buttons are, which moves with the width.
+				UpdateCaptionForeground();
+			};
+			// The window's gradient is mapped over the whole window, so its height matters too,
+			// and hiding caption buttons (ResizeMode) moves the area under the remaining ones.
+			SizeChanged += (_, _) => UpdateCaptionForeground();
+			_captionButtons.SizeChanged += (_, _) => UpdateCaptionForeground();
 		}
 
 		internal ContentControl Bar => _bar;
@@ -387,18 +399,206 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 		// Without a window background the client area under the caption renders black.
 		internal void UpdateCaptionForeground()
 		{
-			var windowColor = (_window.Background as WSolidColorBrush)?.Color;
-			var surface = windowColor is { A: > 0 } ? System.Windows.Media.Colors.White : System.Windows.Media.Colors.Black;
-			surface = Composite(windowColor, surface);
-			surface = Composite((_titleRow.Background as WSolidColorBrush)?.Color, surface);
-			// WCAG contrast: white wins when (1.05) / (L + 0.05) > (L + 0.05) / 0.05.
-			var luminance = RelativeLuminance(surface);
-			var useWhite = 1.05 / (luminance + 0.05) > (luminance + 0.05) / 0.05;
-			var foreground = useWhite ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Black;
+			BrushArea? barArea = null;
+			BrushArea? windowArea = null;
+			if (_captionButtons.ActualWidth > 0 && _titleRow.ActualWidth > 0 && _captionButtons.IsDescendantOf(_titleRow))
+			{
+				var buttons = new WRect(_captionButtons.RenderSize);
+				barArea = new BrushArea(_titleRow.RenderSize, _captionButtons.TransformToAncestor(_titleRow).TransformBounds(buttons));
+				if (_window.ActualWidth > 0 && _captionButtons.IsDescendantOf(_window))
+					windowArea = new BrushArea(new WSize(_window.ActualWidth, _window.ActualHeight), _captionButtons.TransformToAncestor(_window).TransformBounds(buttons));
+			}
+			var foreground = CaptionForeground(_window.Background, _titleRow.Background, windowArea, barArea) == System.Windows.Media.Colors.White
+				? System.Windows.Media.Brushes.White
+				: System.Windows.Media.Brushes.Black;
 			foreach (WButton button in _captionButtons.Children)
 				button.Foreground = foreground;
 		}
 
+		/// <summary>The part of a brush-painted element (of the given size) that sits behind the caption buttons.</summary>
+		internal readonly record struct BrushArea(WSize Element, WRect Region);
+
+		// The brushes are sampled across the area behind the caption buttons (the whole element
+		// before layout), every couple of DIPs so a narrow band under a glyph isn't skipped, and
+		// the glyph colour whose worst sampled contrast there is highest wins.
+		internal static System.Windows.Media.Color CaptionForeground(WBrush? windowBackground, WBrush? barBackground, BrushArea? windowArea = null, BrushArea? barArea = null)
+		{
+			const double Step = 2;
+			var window = new BrushSampler(windowBackground, windowArea);
+			var bar = new BrushSampler(barBackground, barArea);
+			var width = System.Math.Max(windowArea?.Region.Width ?? 0, barArea?.Region.Width ?? 0);
+			var height = System.Math.Max(windowArea?.Region.Height ?? 0, barArea?.Region.Height ?? 0);
+			var uniform = window.IsUniform && bar.IsUniform;
+			var columns = uniform ? 1 : System.Math.Clamp((int)System.Math.Ceiling(width / Step) + 1, 9, 1024);
+			var rows = uniform ? 1 : System.Math.Clamp((int)System.Math.Ceiling(height / Step) + 1, 3, 256);
+			var worstWhite = double.MaxValue;
+			var worstBlack = double.MaxValue;
+			for (var column = 0; column < columns; column++)
+			{
+				for (var row = 0; row < rows; row++)
+				{
+					var u = columns == 1 ? 0.5 : column / (double)(columns - 1);
+					var v = rows == 1 ? 0.5 : row / (double)(rows - 1);
+					var windowColor = window.ColorAt(u, v);
+					var surface = windowColor is { A: > 0 } ? System.Windows.Media.Colors.White : System.Windows.Media.Colors.Black;
+					surface = Composite(windowColor, surface);
+					// WCAG contrast ratios of white and black glyphs over this colour.
+					var luminance = RelativeLuminance(Composite(bar.ColorAt(u, v), surface));
+					worstWhite = System.Math.Min(worstWhite, 1.05 / (luminance + 0.05));
+					worstBlack = System.Math.Min(worstBlack, (luminance + 0.05) / 0.05);
+				}
+			}
+			return worstWhite > worstBlack ? System.Windows.Media.Colors.White : System.Windows.Media.Colors.Black;
+		}
+
+		// Samples one brush over one area; the gradient stops are sorted once per refresh.
+		// Transforms and RelativeTransform aren't applied.
+		sealed class BrushSampler
+		{
+			readonly WBrush? _brush;
+			readonly WSize _element;
+			readonly WRect _region;
+			readonly System.Windows.Media.GradientStop[] _stops = [];
+			readonly double _opacity;
+			readonly System.Windows.Media.Color _endExtend;
+
+			public BrushSampler(WBrush? brush, BrushArea? area)
+			{
+				_element = area?.Element ?? new WSize(1, 1);
+				_region = area?.Region ?? new WRect(_element);
+				_opacity = brush is null ? 0 : System.Math.Clamp(brush.Opacity, 0, 1);
+				if (brush is System.Windows.Media.GradientBrush gradient)
+				{
+					_stops = gradient.GradientStops.OrderBy(static stop => stop.Offset).ToArray();
+					_brush = _stops.Length > 0 ? brush : null;
+					// MIL's Pad colour past the end (gradienttexture.cpp SetLastStop): the last stop
+					// at 1, else the colour interpolated at 1 (stops beyond 1 only shape that), else
+					// the last stop.
+					if (_stops.Length > 0)
+						_endExtend = System.Array.FindLast(_stops, static stop => stop.Offset == 1)?.Color ?? GradientColor(1);
+				}
+				else if (brush is WSolidColorBrush)
+				{
+					_brush = brush;
+				}
+			}
+
+			public bool IsUniform => _brush is not System.Windows.Media.GradientBrush;
+
+			// The brush's colour (with its opacity) at (u, v) of the area; null when nothing is
+			// painted or the brush can't be sampled.
+			public System.Windows.Media.Color? ColorAt(double u, double v)
+			{
+				System.Windows.Media.Color value;
+				switch (_brush)
+				{
+					case WSolidColorBrush solid:
+						value = solid.Color;
+						break;
+					case System.Windows.Media.GradientBrush gradient:
+						var point = new WPoint(_region.X + u * _region.Width, _region.Y + v * _region.Height);
+						// A null offset takes MIL's last texel: the end colour under Pad, the colour at 1
+						// under Repeat, and the colour at 0 under Reflect (its texture ends mirrored).
+						var offset = Offset(gradient, point);
+						value = gradient.SpreadMethod switch
+						{
+							System.Windows.Media.GradientSpreadMethod.Pad =>
+								offset is double inside && inside < 1 ? GradientColor(System.Math.Max(inside, 0)) : _endExtend,
+							System.Windows.Media.GradientSpreadMethod.Reflect when offset is null => GradientColor(0),
+							_ => GradientColor(offset is { } along ? Spread(gradient, along) : 1),
+						};
+						break;
+					default:
+						return null;
+				}
+				value.A = (byte)System.Math.Round(value.A * _opacity);
+				return value;
+			}
+
+			bool IsRelative(System.Windows.Media.GradientBrush brush) =>
+				brush.MappingMode == System.Windows.Media.BrushMappingMode.RelativeToBoundingBox && _element.Width > 0 && _element.Height > 0;
+
+			// The unspread gradient offset at a DIP point; null when the point takes the terminal
+			// colour (a collapsed gradient, or a radial ray that never reaches the ellipse).
+			double? Offset(System.Windows.Media.GradientBrush brush, WPoint point)
+			{
+				switch (brush)
+				{
+					case System.Windows.Media.LinearGradientBrush linear:
+						// Relative start/end points are mapped into DIPs before projecting, as WPF
+						// does, so a diagonal gradient on a wide bar is measured in element space.
+						var scale = IsRelative(brush) ? new WSize(_element.Width, _element.Height) : new WSize(1, 1);
+						var start = new WPoint(linear.StartPoint.X * scale.Width, linear.StartPoint.Y * scale.Height);
+						var end = new WPoint(linear.EndPoint.X * scale.Width, linear.EndPoint.Y * scale.Height);
+						var direction = end - start;
+						var length = direction.LengthSquared;
+						// Coincident endpoints take the end colour. This approximates MIL's single-texel
+						// texture for a degenerate gradient; which stop fills that texel isn't verified.
+						return length == 0 ? null : ((point - start) * direction) / length;
+					case System.Windows.Media.RadialGradientBrush radial:
+						if (IsRelative(brush))
+							point = new WPoint(point.X / _element.Width, point.Y / _element.Height);
+						return RadialOffset(radial, point);
+					default:
+						return 0;
+				}
+			}
+
+			static double Spread(System.Windows.Media.GradientBrush brush, double offset) => brush.SpreadMethod switch
+			{
+				System.Windows.Media.GradientSpreadMethod.Repeat => offset - System.Math.Floor(offset),
+				System.Windows.Media.GradientSpreadMethod.Reflect => 1 - System.Math.Abs(offset - 2 * System.Math.Floor(offset / 2) - 1),
+				_ => System.Math.Clamp(offset, 0, 1),
+			};
+
+			// WPF draws a radial gradient from GradientOrigin (offset 0) out to the ellipse around
+			// Center (offset 1); the offset of a point is how far along that ray it lies, measured to
+			// the farther forward intersection. As in MIL (swlib/brushspan.cpp and the hardware
+			// shader), a ray that misses the ellipse or only meets it behind the focus (possible when
+			// the focus is outside) takes the texture's last texel (null here).
+			static double? RadialOffset(System.Windows.Media.RadialGradientBrush radial, WPoint point)
+			{
+				if (radial.RadiusX == 0 || radial.RadiusY == 0)
+					return null;
+				var qx = (point.X - radial.Center.X) / radial.RadiusX;
+				var qy = (point.Y - radial.Center.Y) / radial.RadiusY;
+				var ox = (radial.GradientOrigin.X - radial.Center.X) / radial.RadiusX;
+				var oy = (radial.GradientOrigin.Y - radial.Center.Y) / radial.RadiusY;
+				var c = ox * ox + oy * oy - 1;
+				var dx = qx - ox;
+				var dy = qy - oy;
+				var a = dx * dx + dy * dy;
+				if (a == 0)
+					return 0;
+				// The ray origin + s * d meets the unit circle at s = 1 / offset.
+				var b = 2 * (ox * dx + oy * dy);
+				var discriminant = b * b - 4 * a * c;
+				if (discriminant < 0)
+					return null;
+				var s = (-b + System.Math.Sqrt(discriminant)) / (2 * a);
+				return s > 0 ? 1 / s : null;
+			}
+
+			System.Windows.Media.Color GradientColor(double offset)
+			{
+				var stops = _stops;
+				if (offset <= stops[0].Offset)
+					return stops[0].Color;
+				for (var i = 1; i < stops.Length; i++)
+				{
+					if (offset <= stops[i].Offset)
+					{
+						var span = stops[i].Offset - stops[i - 1].Offset;
+						var t = span <= 0 ? 1 : (offset - stops[i - 1].Offset) / span;
+						var a = stops[i - 1].Color;
+						var b = stops[i].Color;
+						byte Lerp(byte from, byte to) => (byte)System.Math.Round(from + (to - from) * t);
+						return System.Windows.Media.Color.FromArgb(Lerp(a.A, b.A), Lerp(a.R, b.R), Lerp(a.G, b.G), Lerp(a.B, b.B));
+					}
+				}
+				return stops[^1].Color;
+			}
+		}
 		static double RelativeLuminance(System.Windows.Media.Color color)
 		{
 			static double Channel(byte value)

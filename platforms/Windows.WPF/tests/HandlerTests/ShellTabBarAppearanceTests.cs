@@ -581,6 +581,84 @@ public class ShellTabBarAppearanceTests
 		}, colours: true, icon: index => new FontImageSource { Glyph = index == 0 ? "\u2605" : "\u2665", FontFamily = "Segoe UI Symbol", Size = 16 });
 	}
 
+	// #991 review: changing ShellSection.Icon at runtime must refresh the tab without a re-map.
+	[Fact]
+	public void Tabs_SectionIconChange_UpdatesTab()
+	{
+		RunShell((shell, handler, tabs) =>
+		{
+			var tab = tabs.Items.Cast<WTabItem>().First();
+			var section = (ShellSection)tab.Tag;
+			var before = LoadedIcon(tab);
+
+			section.Icon = new FontImageSource { Glyph = "\u25A0", FontFamily = "Segoe UI Symbol", Color = MauiColors.Black, Size = 32 };
+			PumpDispatcher();
+
+			Assert.NotSame(before, LoadedIcon(tab));
+			Assert.True(LoadedIcon(tab).PixelWidth > before.PixelWidth);
+
+			section.Icon = null;
+			PumpDispatcher();
+			Assert.Null(tab.HeaderTemplate);
+		});
+	}
+
+	// A section added later whose icon changes while its first icon starts loading (the
+	// source's own code runs synchronously on the UI thread) still shows the new icon.
+	[Fact]
+	public void Tabs_SectionIconChange_DuringFirstLoad_UpdatesTab()
+	{
+		var png = CreatePng();
+		RunShell((shell, handler, tabs) =>
+		{
+			PumpDispatcher();
+			var added = Section("Three", "\u2666");
+			added.Icon = new StreamImageSource
+			{
+				Stream = _ =>
+				{
+					added.Icon = new FontImageSource { Glyph = "\u25A0", FontFamily = "Segoe UI Symbol", Color = MauiColors.Black, Size = 32 };
+					return Task.FromResult<Stream>(new MemoryStream(png));
+				},
+			};
+			shell.Items[0].Items.Add(added);
+			PumpDispatcher();
+			var tab = tabs.Items.Cast<WTabItem>().Single(tab => ReferenceEquals(tab.Tag, added));
+			WaitForIcon(tab);
+			Assert.IsType<FontImageSource>(added.Icon);
+			Assert.True(LoadedIcon(tab).PixelWidth > 4);
+		});
+	}
+	// Once the handler disconnects, the section is no longer observed.
+	[Fact]
+	public void Tabs_SectionIconChange_AfterDisconnect_Ignored()
+	{
+		ShellSection? section = null;
+		WTabItem? tab = null;
+		System.Windows.DataTemplate? template = null;
+		RunShell((shell, handler, tabs) =>
+		{
+			tab = tabs.Items.Cast<WTabItem>().First();
+			section = (ShellSection)tab.Tag;
+		}, after: () =>
+		{
+			// The subscription itself is gone (a leak would keep the view alive via the section).
+			// BindableObject's handler storage is private and differs across MAUI versions, so this
+			// check is skipped when neither known shape is present; the behaviour check below stays.
+			const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+			var handlers = typeof(BindableObject).GetField(nameof(BindableObject.PropertyChanged), Flags)?.GetValue(section) is Delegate field
+				? field.GetInvocationList()
+				: typeof(BindableObject).GetMethod("GetPropertyChangedInvocationList", Flags, Type.EmptyTypes)?.Invoke(section, null) as IEnumerable<Delegate>;
+			if (handlers is not null)
+				Assert.DoesNotContain(handlers, static h => h.Method.Name == "OnSectionIconChanged");
+
+			template = tab!.HeaderTemplate;
+			section!.Icon = new FontImageSource { Glyph = "\u25A0", FontFamily = "Segoe UI Symbol", Color = MauiColors.Black, Size = 32 };
+			PumpDispatcher();
+			Assert.Same(template, tab.HeaderTemplate);
+		});
+	}
+
 	static void WaitForIcon(WTabItem tab)
 	{
 		var deadline = DateTime.UtcNow.AddSeconds(5);
@@ -656,7 +734,7 @@ public class ShellTabBarAppearanceTests
 		return stream.ToArray();
 	}
 
-	static void RunShell(Action<Shell, ShellHandler, WTabControl> test, bool colours = false, bool disableSecond = false, Func<int, ImageSource>? icon = null)
+	static void RunShell(Action<Shell, ShellHandler, WTabControl> test, bool colours = false, bool disableSecond = false, Func<int, ImageSource>? icon = null, Action? after = null)
 	{
 		StaHelper.RunOnSta(() =>
 		{
@@ -702,6 +780,7 @@ public class ShellTabBarAppearanceTests
 			{
 				((IElementHandler)handler).DisconnectHandler();
 			}
+			after?.Invoke();
 		});
 	}
 
