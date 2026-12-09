@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/**'
+      - '.github/dependabot.yml'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'
       - 'eng/Versions.props'
       - 'eng/pipelines/devflow-official.yml'
+      - 'eng/pipelines/install-dotnet-sdk.yml'
       - 'eng/workloads/dotnet11-ga.json'
       - 'eng/workloads/dotnet11-ga-ios-net10.json'
       - 'global.json'
@@ -23,10 +25,12 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/**'
+      - '.github/dependabot.yml'
       - 'Directory.Build.props'
       - 'Directory.Packages.props'
       - 'eng/Versions.props'
       - 'eng/pipelines/devflow-official.yml'
+      - 'eng/pipelines/install-dotnet-sdk.yml'
       - 'eng/workloads/dotnet11-ga.json'
       - 'eng/workloads/dotnet11-ga-ios-net10.json'
       - 'global.json'
