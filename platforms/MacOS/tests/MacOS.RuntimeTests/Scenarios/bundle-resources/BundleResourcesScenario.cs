@@ -33,7 +33,7 @@ sealed class BundleResourcesScenario : MauiRuntimeScenario
     public static void Register() => ScenarioRegistry.Register(new(
         "bundle-resources", ExpectedCases: 4,
         CreateDelegate: context => new BundleResourcesScenario().CreateDelegate(context),
-        ExpectedAssertions: 37));
+        ExpectedAssertions: 40));
 
     public override void Configure(MauiAppBuilder builder) =>
         builder.ConfigureFonts(fonts => fonts.AddFont("OpenSans-Regular.ttf", "BundleProbeFont"));
@@ -77,11 +77,14 @@ sealed class BundleResourcesScenario : MauiRuntimeScenario
                 "AppIcon",
                 StringComparison.Ordinal),
             "The application manifest must select the generated AppIcon.icns.");
-        context.Assert(!File.Exists(Path.Combine(root, "AppIcon", "applicationicon.png")),
-            "The source MauiIcon must not be copied as an ordinary bundle resource.");
+        context.Assert(!File.Exists(Path.Combine(root, "AppIcon", "applicationicon.png")) &&
+                !File.Exists(Path.Combine(root, "AppIcon", "appiconbackground.png")),
+            "The source MauiIcon files must not be copied as ordinary bundle resources.");
         context.Assert(!inventory.Any(name =>
-                name.StartsWith("Images/applicationicon-", StringComparison.Ordinal)),
+                name.StartsWith("Images/applicationicon-", StringComparison.Ordinal) ||
+                name.StartsWith("Images/appiconbackground-", StringComparison.Ordinal)),
             "Generic Resizetizer icon PNGs must not be bundled as ordinary images.");
+        AssertComposedIcon(context, Path.Combine(root, "AppIcon.icns"));
         context.Assert(DeviceInfo.Platform == DevicePlatform.macOS,
             "AppKit must identify itself as macOS rather than Mac Catalyst.");
         var platformValue = new OnPlatform<string>
@@ -156,5 +159,40 @@ sealed class BundleResourcesScenario : MauiRuntimeScenario
             assets = Assets,
         });
         context.Pass("raw asset contents");
+    }
+
+    // The MauiIcon is composed by Resizetizer: Color fills behind the transparent background file, and ForegroundFile is
+    // drawn at ForegroundScale 0.5 in the middle. Without composition the icon would be the transparent background alone.
+    static void AssertComposedIcon(RuntimeTestContext context, string path)
+    {
+        using var icon = new NSImage(path);
+        var largest = icon.Representations().OfType<NSBitmapImageRep>().MaxBy(rep => rep.PixelsWide);
+        context.Assert(largest?.PixelsWide == 1024 && largest.PixelsHigh == 1024,
+            $"AppIcon.icns must hold the 1024x1024 composed master; largest {largest?.PixelsWide}x{largest?.PixelsHigh}.");
+        if (largest == null)
+            return;
+
+        (double R, double G, double B, double A) Sample(double x, double y)
+        {
+            // The rep's own components are the stored values; converting the icns rep's color space would shift them.
+            var color = largest.ColorAt((nint)(x * 1024), (nint)(y * 1024));
+            return color == null ? (0, 0, 0, 0) : (color.RedComponent * 255, color.GreenComponent * 255, color.BlueComponent * 255, color.AlphaComponent);
+        }
+
+        static bool Near((double R, double G, double B, double A) actual, double r, double g, double b) =>
+            actual.A > 0.95 && Math.Abs(actual.R - r) < 12 && Math.Abs(actual.G - g) < 12 && Math.Abs(actual.B - b) < 12;
+
+        var samples = new { corner = Sample(0.05, 0.05), outsideForeground = Sample(0.2, 0.5), foreground = Sample(0.3, 0.3) };
+        context.WriteJson("icon.json", new
+        {
+            width = (double)largest.PixelsWide,
+            corner = new[] { samples.corner.R, samples.corner.G, samples.corner.B, samples.corner.A },
+            outsideForeground = new[] { samples.outsideForeground.R, samples.outsideForeground.G, samples.outsideForeground.B, samples.outsideForeground.A },
+            foreground = new[] { samples.foreground.R, samples.foreground.G, samples.foreground.B, samples.foreground.A },
+        });
+        context.Assert(Near(samples.corner, 0x20, 0x50, 0xC0) && Near(samples.outsideForeground, 0x20, 0x50, 0xC0),
+            $"The MauiIcon Color fills the icon around the foreground; corner {samples.corner}, beside it {samples.outsideForeground}.");
+        context.Assert(Near(samples.foreground, 81, 43, 212),
+            $"The ForegroundFile is drawn at ForegroundScale in the middle; {samples.foreground}.");
     }
 }
