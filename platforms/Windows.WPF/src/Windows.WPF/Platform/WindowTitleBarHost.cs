@@ -31,9 +31,10 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 	/// <summary>
 	/// Hosts <see cref="ITitleBar"/> in the window's caption, as WinUI does with
 	/// ExtendsContentIntoTitleBar: the bar replaces the system title row and is a drag
-	/// area except for its passthrough elements. The caption buttons are drawn here, in a
-	/// reserved column to the right of the bar, so neither the bar's background nor its
-	/// trailing content can cover them.
+	/// area except for its passthrough elements. The caption buttons are drawn here, over
+	/// the trailing end of the bar, which spans the full width; their ZIndex keeps them on top
+	/// for input (child order alone is not relied on), and the bar's template keeps its
+	/// content clear of them.
 	/// </summary>
 	internal sealed class WindowTitleBarHost : DockPanel
 	{
@@ -64,8 +65,13 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 
 			_titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new WGridLength(1, WGridUnitType.Star) });
 			_titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = WGridLength.Auto });
+			// Like WinUI's ExtendsContentIntoTitleBar, the bar spans the full width and the caption
+			// buttons sit on top of it; the TitleBar template's trailing margin keeps its content
+			// clear of them, so a separate caption column would reserve that space twice.
 			WGrid.SetColumn(_bar, 0);
+			WGrid.SetColumnSpan(_bar, 2);
 			WGrid.SetColumn(_captionButtons, 1);
+			Panel.SetZIndex(_captionButtons, 1);
 			_titleRow.Children.Add(_bar);
 			_titleRow.Children.Add(_captionButtons);
 

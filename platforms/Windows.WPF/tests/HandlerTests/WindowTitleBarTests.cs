@@ -208,6 +208,92 @@ public class WindowTitleBarTests
 		});
 	}
 
+	// D31: as with WinUI's ExtendsContentIntoTitleBar, the bar spans the full window width
+	// under the caption buttons; the default template's own trailing margin keeps its content
+	// clear of them. Reserving a caption column as well squeezed Content at narrow widths.
+	[Theory]
+	[InlineData(FlowDirection.LeftToRight)]
+	[InlineData(FlowDirection.RightToLeft)]
+	public void TitleBar_SpansUnderCaptionButtons_WindowFree(FlowDirection flowDirection)
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			var nativeWindow = new WWindow();
+			try
+			{
+				var builder = MauiApp.CreateBuilder().UseMauiAppWPF<Application>();
+				builder.Services.AddSingleton(nativeWindow);
+				using var app = builder.Build();
+				var context = new WPFMauiContext(app.Services);
+
+				var page = new ContentPage { Content = new Label { Text = "Body" } };
+				var avatar = new Button { Text = "Me" };
+				var search = new Button { Text = "Search" };
+				var titleBar = new TitleBar { Title = "Span", Content = search, TrailingContent = avatar, HeightRequest = 48, FlowDirection = flowDirection };
+				var window = new Window(page) { TitleBar = titleBar };
+				window.ToHandler(context);
+				try
+				{
+					var host = Assert.IsType<WindowTitleBarHost>(nativeWindow.Content);
+					host.Measure(new System.Windows.Size(900, 400));
+					host.Arrange(new System.Windows.Rect(0, 0, 900, 400));
+					DrainDispatcher();
+					host.UpdateLayout();
+
+					var bar = (System.Windows.FrameworkElement)titleBar.Handler!.PlatformView!;
+					Assert.Equal(900, host.Bar.ActualWidth, 1);
+					Assert.Equal(900, bar.ActualWidth + bar.Margin.Left + bar.Margin.Right, 1);
+
+					// Caption buttons stay on the physical right, whatever the bar's direction.
+					var buttons = host.CaptionButtons.TransformToAncestor(host)
+						.TransformBounds(new System.Windows.Rect(0, 0, host.CaptionButtons.ActualWidth, host.CaptionButtons.ActualHeight));
+					Assert.Equal(900, buttons.Right, 1);
+					foreach (var view in new IView[] { search, avatar })
+					{
+						var element = (System.Windows.FrameworkElement)view.Handler!.PlatformView!;
+						var bounds = element.TransformToAncestor(host)
+							.TransformBounds(new System.Windows.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+						Assert.True(bounds.Width > 0 && bounds.Right <= buttons.Left + 0.5,
+							$"{flowDirection}: {((Button)view).Text} at {bounds} overlaps caption buttons at {buttons}.");
+					}
+
+					if (flowDirection == FlowDirection.LeftToRight)
+					{
+						// The reported symptom: trailing content sat a whole caption column further from the
+						// buttons (about 300 DIPs). The template's 150 DIP inset is applied twice until #963 is
+						// fixed (#969), which leaves about 162 here; afterwards it is 12, as on WinUI.
+						var avatarView = (System.Windows.FrameworkElement)avatar.Handler!.PlatformView!;
+						var avatarRight = avatarView.TranslatePoint(new System.Windows.Point(avatarView.ActualWidth, 0), host).X;
+						Assert.True(buttons.Left - avatarRight < 200, $"Trailing content ends at {avatarRight}, {buttons.Left - avatarRight} DIPs before the caption buttons.");
+					}
+
+					// The bar now lies under the buttons, so they must stay on top for input even when
+					// the bar paints (and so hit-tests) its full width.
+					var paint = new System.Windows.FrameworkElementFactory(typeof(System.Windows.Controls.Border));
+					paint.SetValue(System.Windows.Controls.Border.BackgroundProperty, System.Windows.Media.Brushes.Red);
+					host.Bar.Template = new System.Windows.Controls.ControlTemplate(typeof(System.Windows.Controls.ContentControl)) { VisualTree = paint };
+					host.UpdateLayout();
+					var close = (System.Windows.FrameworkElement)host.CaptionButtons.Children[host.CaptionButtons.Children.Count - 1];
+					var closeCentre = close.TranslatePoint(new System.Windows.Point(close.ActualWidth / 2, close.ActualHeight / 2), host);
+					System.Windows.DependencyObject? hit = System.Windows.Media.VisualTreeHelper.HitTest(host, closeCentre)?.VisualHit;
+					while (hit is not null && !ReferenceEquals(hit, close))
+						hit = System.Windows.Media.VisualTreeHelper.GetParent(hit);
+					Assert.Same(close, hit);
+				}
+				finally
+				{
+					window.Page?.Handler?.DisconnectHandler();
+					window.Handler?.DisconnectHandler();
+				}
+			}
+			finally
+			{
+				nativeWindow.Close();
+			}
+		});
+	}
+
 	// D31 review: glyph contrast is judged on what shows through a translucent bar, and a
 	// geometry update still queued when the bar is removed must not touch the app's chrome.
 	[Fact]
@@ -318,6 +404,9 @@ public class WindowTitleBarTests
 					var hwnd = new System.Windows.Interop.WindowInteropHelper(nativeWindow).Handle;
 					Assert.Equal(WindowTitleBarHost.HTMAXBUTTON, HitTest(hwnd, maximize));
 					Assert.NotEqual(WindowTitleBarHost.HTMAXBUTTON, HitTest(hwnd, buttons[2]));
+					// The bar spans under the buttons, so they must stay client (clickable), not caption (drag).
+					Assert.Equal(1, HitTest(hwnd, buttons[0]));
+					Assert.Equal(1, HitTest(hwnd, buttons[2]));
 
 					var row = (System.Windows.FrameworkElement)host.CaptionButtons.Parent;
 					AssertCaptionEndsAtRow(hwnd, row);
