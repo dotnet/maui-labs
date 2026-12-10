@@ -9,6 +9,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Platform;
 public class MacOSContainerView : NSView
 {
     Graphics.Size? _parentMeasureConstraint;
+    Graphics.Size? _arrangedMeasureConstraint;
     bool _measureInvalidated;
 
     public Func<double, double, Graphics.Size>? CrossPlatformMeasure { get; set; }
@@ -133,6 +134,10 @@ public class MacOSContainerView : NSView
 
         _parentMeasureConstraint = new Graphics.Size(width, height);
         _measureInvalidated = false;
+        // A new measure changes the children's desired sizes; arrange them again even if the parent keeps our frame.
+        // A view whose Layout() measures against its own bounds instead (e.g. a TableView row) needn't.
+        if (_arrangedMeasureConstraint != _parentMeasureConstraint && IsMeasuredBySuperView())
+            NeedsLayout = true;
         var result = CrossPlatformMeasure(width, height);
 
         if (ShouldApplySafeArea())
@@ -183,6 +188,7 @@ public class MacOSContainerView : NSView
                 else
                     CrossPlatformMeasure?.Invoke(measureWidth, measureHeight);
             }
+            _arrangedMeasureConstraint = parentConstraint ?? new Graphics.Size(measureWidth, measureHeight);
 
             if (applySafeArea)
             {

@@ -10,7 +10,8 @@ namespace Microsoft.Maui.Platforms.MacOS.Handlers;
 public class BorderNSView : NSView
 {
     readonly MacOSBorderContentView _contentHost;
-    bool _measuredByParent;
+    CGSize? _parentMeasureConstraint;
+    CGSize? _arrangedMeasureConstraint;
     bool _appearanceValid;
     CGRect _appearanceBounds;
 
@@ -42,7 +43,11 @@ public class BorderNSView : NSView
         if (CrossPlatformMeasure is not null)
         {
             var result = CrossPlatformMeasure((double)size.Width, (double)size.Height);
-            _measuredByParent = true;
+            _parentMeasureConstraint = size;
+            // A new measure changes the content's desired size; arrange it again even if the parent keeps our frame.
+            // A border whose Layout() measures against its own bounds instead needn't.
+            if (_arrangedMeasureConstraint != size && IsMeasuredBySuperView())
+                NeedsLayout = true;
             return new CGSize(result.Width, result.Height);
         }
         return new CGSize(size.Width, size.Height);
@@ -64,8 +69,10 @@ public class BorderNSView : NSView
             // parent made before arranging it: measuring again against the arranged size can shrink the content,
             // e.g. a FlexLayout takes its children's margins off twice. A root or natively hosted border measures
             // itself.
-            if (!_measuredByParent || !IsMeasuredBySuperView())
+            var parentConstraint = IsMeasuredBySuperView() ? _parentMeasureConstraint : null;
+            if (parentConstraint is null)
                 CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);
+            _arrangedMeasureConstraint = parentConstraint ?? bounds.Size;
             CrossPlatformArrange?.Invoke(new Rect(0, 0, (double)bounds.Width, (double)bounds.Height));
         }
         catch (Exception ex)

@@ -20,7 +20,7 @@
       {
         "source": "platforms/MacOS/src/MacOS/Handlers/BorderHandler.cs",
         "replace": {
-          "old": "            if (!_measuredByParent || !IsMeasuredBySuperView())\n                CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);\n",
+          "old": "            if (parentConstraint is null)\n                CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);\n",
           "new": "            CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);\n"
         }
       },
