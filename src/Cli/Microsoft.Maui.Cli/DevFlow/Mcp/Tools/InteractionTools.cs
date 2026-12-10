@@ -254,7 +254,7 @@ public sealed class InteractionTools
 			: "Scrolled successfully.";
 		return McpActionResult.RequireSuccess(
 			result,
-			successMessage,
+			ScrollOutcome.Describe(result, successMessage),
 			$"Failed to scroll element '{elementId}'. Element may not be a ScrollView.");
 	}
 }

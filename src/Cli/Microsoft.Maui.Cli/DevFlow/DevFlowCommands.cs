@@ -3488,20 +3488,23 @@ public partial class DevFlowCommands
     {
         try
         {
-            var success = await SendNativeUiCommandAsync(host, port,
+            var result = await SendNativeUiCommandAsync(host, port,
                 operations => operations.ScrollAsync(elementId, dx, dy, animated, window, itemIndex, groupIndex, scrollToPosition));
+            var success = result.Success;
             if (json)
             {
-                Output.WriteActionResult(success, "Scrolled", elementId, json);
+                Output.WriteJsonLine(ScrollOutcome.ToJson(result, elementId));
             }
             else
             {
                 if (itemIndex.HasValue)
                     Console.WriteLine(success ? $"Scrolled to item index {itemIndex.Value}" : $"Failed to scroll to item index {itemIndex.Value}");
-                else if (elementId != null)
+                else if (elementId != null && dx == 0 && dy == 0)
                     Console.WriteLine(success ? $"Scrolled to element: {elementId}" : $"Failed to scroll to element: {elementId}");
                 else
-                    Console.WriteLine(success ? $"Scrolled by dx={dx}, dy={dy}" : "Failed to scroll");
+                    Console.WriteLine(success
+                        ? ScrollOutcome.Describe(result, elementId != null ? $"Scrolled {elementId} by dx={dx}, dy={dy}." : $"Scrolled by dx={dx}, dy={dy}.")
+                        : $"Failed to scroll{(elementId != null ? $": {elementId}" : "")}. {result.Error}".TrimEnd());
             }
             if (!success) _errorOccurred = true;
         }

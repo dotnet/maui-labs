@@ -53,10 +53,11 @@ internal sealed class NativeUiOperations(AgentClient client)
     internal Task<bool> ResizeAsync(int width, int height, int? window) =>
         client.ResizeAsync(width, height, window);
 
-    internal Task<bool> ScrollAsync(
+    internal Task<ActionResult> ScrollAsync(
         string? id, double dx, double dy, bool animated, int? window,
         int? itemIndex, int? groupIndex, string? position) =>
-        client.ScrollAsync(id, dx, dy, animated, window, itemIndex, groupIndex, position);
+        client.ScrollResultAsync(id, dx, dy, animated, window, itemIndex, groupIndex, position,
+            captureEpoch: null, registryGeneration: null);
 
     internal Task<bool> TapAsync(ElementInfo element)
     {

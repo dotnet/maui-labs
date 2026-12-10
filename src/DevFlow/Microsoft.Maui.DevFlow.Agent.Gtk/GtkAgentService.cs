@@ -131,10 +131,20 @@ public class GtkAgentService : MauiDevFlowAgentService
                         {
                             var hAdj = scrolledWindow.GetHadjustment();
                             var vAdj = scrolledWindow.GetVadjustment();
+                            double movedX = 0, movedY = 0;
                             if (hAdj != null && deltaX != 0)
-                                hAdj.SetValue(Math.Max(hAdj.GetLower(), Math.Min(hAdj.GetValue() + deltaX, hAdj.GetUpper() - hAdj.GetPageSize())));
+                            {
+                                var before = hAdj.GetValue();
+                                hAdj.SetValue(ScrollMovement.ClampOffset(before, deltaX, hAdj.GetLower(), hAdj.GetUpper() - hAdj.GetPageSize()));
+                                movedX = hAdj.GetValue() - before;
+                            }
                             if (vAdj != null && deltaY != 0)
-                                vAdj.SetValue(Math.Max(vAdj.GetLower(), Math.Min(vAdj.GetValue() - deltaY, vAdj.GetUpper() - vAdj.GetPageSize())));
+                            {
+                                var before = vAdj.GetValue();
+                                vAdj.SetValue(ScrollMovement.ClampOffset(before, -deltaY, vAdj.GetLower(), vAdj.GetUpper() - vAdj.GetPageSize()));
+                                movedY = before - vAdj.GetValue();
+                            }
+                            ReportScrollMovement(new ScrollMovement(movedX, movedY));
                             return Task.FromResult(true);
                         }
                         current = current.GetParent() as global::Gtk.Widget;

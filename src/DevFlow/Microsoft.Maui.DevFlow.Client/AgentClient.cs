@@ -2746,6 +2746,10 @@ public class AgentClient : IDisposable
             var responseBody = await response.Content.ReadAsStringAsync();
             string? reason = null;
             string? error = null;
+            string? message = null;
+            bool? scrolled = null;
+            double? actualDeltaX = null;
+            double? actualDeltaY = null;
             var actionSucceeded = response.IsSuccessStatusCode;
             var explicitlyRetryable = false;
             try
@@ -2764,6 +2768,26 @@ public class AgentClient : IDisposable
                         && errorProperty.ValueKind == JsonValueKind.String)
                     {
                         error = errorProperty.GetString();
+                    }
+                    if (result.TryGetProperty("message", out var messageProperty)
+                        && messageProperty.ValueKind == JsonValueKind.String)
+                    {
+                        message = messageProperty.GetString();
+                    }
+                    if (result.TryGetProperty("scrolled", out var scrolledProperty)
+                        && scrolledProperty.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        scrolled = scrolledProperty.GetBoolean();
+                    }
+                    if (result.TryGetProperty("actualDeltaX", out var actualDeltaXProperty)
+                        && actualDeltaXProperty.ValueKind == JsonValueKind.Number)
+                    {
+                        actualDeltaX = actualDeltaXProperty.GetDouble();
+                    }
+                    if (result.TryGetProperty("actualDeltaY", out var actualDeltaYProperty)
+                        && actualDeltaYProperty.ValueKind == JsonValueKind.Number)
+                    {
+                        actualDeltaY = actualDeltaYProperty.GetDouble();
                     }
                     if (result.TryGetProperty("details", out var details)
                         && details.ValueKind == JsonValueKind.Object
@@ -2787,7 +2811,11 @@ public class AgentClient : IDisposable
                     || reason is "stale-capture-epoch" or "ui-mutation-busy",
                 TransportFailure: false)
             {
-                Error = error
+                Error = error,
+                Message = message,
+                Scrolled = scrolled,
+                ActualDeltaX = actualDeltaX,
+                ActualDeltaY = actualDeltaY
             };
         }
         // The shared retry path turns a uniform 501 not_supported envelope into this typed
@@ -3623,6 +3651,21 @@ public readonly record struct ActionResult(
 {
     /// <summary>Human-readable server error message (e.g. from the response's "error" field), when available.</summary>
     public string? Error { get; init; }
+
+    /// <summary>The server's message on success (e.g. from the response's "message" field), when available.</summary>
+    public string? Message { get; init; }
+
+    /// <summary>
+    /// For a delta scroll the agent could measure: false when the view did not move because it was
+    /// already at the end of its range in the requested direction. Null when the agent did not measure it.
+    /// </summary>
+    public bool? Scrolled { get; init; }
+
+    /// <summary>How far a measured delta scroll really moved horizontally, in the units and sign of the request.</summary>
+    public double? ActualDeltaX { get; init; }
+
+    /// <summary>How far a measured delta scroll really moved vertically, in the units and sign of the request.</summary>
+    public double? ActualDeltaY { get; init; }
 }
 
 /// <summary>
