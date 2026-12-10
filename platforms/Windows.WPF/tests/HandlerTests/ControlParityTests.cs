@@ -447,6 +447,22 @@ public class ControlParityTests
 	}
 
 	[Fact]
+	public void SearchBar_ReservesWinUIHeight()
+	{
+		// WinUI's search box is 32 high (TextControlThemeMinHeight); the bare WPF TextBox was 22.
+		var search = new SearchBar { Placeholder = "Search", WidthRequest = 400 };
+		Run(search, native =>
+		{
+			native.Measure(new System.Windows.Size(400, double.PositiveInfinity));
+			Assert.Equal(32, native.DesiredSize.Height);
+			native.Arrange(new System.Windows.Rect(native.DesiredSize));
+			var textBox = Assert.Single(Descendants(native).OfType<WTextBox>());
+			Assert.Equal(32, textBox.RenderSize.Height);
+			Assert.Equal(System.Windows.VerticalAlignment.Center, textBox.VerticalContentAlignment);
+		});
+	}
+
+	[Fact]
 	public void Controls_InsideMauiContentView_ArrangeAtWinUIFootprints()
 	{
 		// Goes through ContentPanel and the MAUI layout pass (#968 changed how ContentPanel
