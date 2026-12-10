@@ -82,8 +82,16 @@ public sealed class XamlSourceMapRegistry : IXamlSourceMapProvider
 
     internal void InvalidateCache()
     {
+        IXamlSourceMapProvider[] providers;
         lock (_gate)
-            Volatile.Write(ref _cache, new CacheState(_cache.Generation + 1));
+            providers = _providers.ToArray();
+        foreach (var provider in providers)
+            provider.InvalidateCache();
+        lock (_gate)
+        {
+            var cache = Volatile.Read(ref _cache);
+            Volatile.Write(ref _cache, new CacheState(cache.Generation + 1));
+        }
     }
 
     internal long Generation => Volatile.Read(ref _cache).Generation;

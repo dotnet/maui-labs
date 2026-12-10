@@ -1,5 +1,3 @@
-using System.Linq;
-using CoreAnimation;
 using CoreGraphics;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Handlers;
@@ -11,21 +9,45 @@ namespace Microsoft.Maui.Platforms.MacOS.Handlers;
 
 public class BorderNSView : NSView
 {
+    readonly MacOSBorderContentView _contentHost;
+    CGSize? _parentMeasureConstraint;
+    CGSize? _arrangedMeasureConstraint;
+    bool _appearanceValid;
+    CGRect _appearanceBounds;
+
     public BorderNSView()
     {
         WantsLayer = true;
+        // The content lives in a host view filling the border, so the border's clip is stationary and separate
+        // from the content's own mask and transforms, while the border's own layer stays unmasked for its shadow.
+        _contentHost = new MacOSBorderContentView { Frame = Bounds };
+        AddSubview(_contentHost);
     }
 
     public override bool IsFlipped => true;
 
     public Func<double, double, Size>? CrossPlatformMeasure { get; set; }
+
     public Func<Rect, Size>? CrossPlatformArrange { get; set; }
+
+    /// <summary>The view the content is added to: a host filling the border, clipped to the border's shape.</summary>
+    internal NSView ContentHost => _contentHost;
+
+    /// <summary>Supplies what the view draws for its current bounds.</summary>
+    internal Func<MacOSBorderAppearance?>? AppearanceProvider { get; set; }
+
+    internal MacOSBorderLayers BorderLayers { get; } = new();
 
     public CGSize SizeThatFits(CGSize size)
     {
         if (CrossPlatformMeasure is not null)
         {
             var result = CrossPlatformMeasure((double)size.Width, (double)size.Height);
+            _parentMeasureConstraint = size;
+            // A new measure changes the content's desired size; arrange it again even if the parent keeps our frame.
+            // A border whose Layout() measures against its own bounds instead needn't.
+            if (_arrangedMeasureConstraint != size && IsMeasuredBySuperView())
+                NeedsLayout = true;
             return new CGSize(result.Width, result.Height);
         }
         return new CGSize(size.Width, size.Height);
@@ -36,12 +58,21 @@ public class BorderNSView : NSView
         base.Layout();
 
         var bounds = Bounds;
+        if (_contentHost.Frame != bounds)
+            _contentHost.Frame = bounds;
         if (bounds.Width <= 0 || bounds.Height <= 0)
             return;
 
         try
         {
-            CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);
+            // Like iOS (IsFinalMeasureHandledBySuperView), a view inside a .NET MAUI layout keeps the measure its
+            // parent made before arranging it: measuring again against the arranged size can shrink the content,
+            // e.g. a FlexLayout takes its children's margins off twice. A root or natively hosted border measures
+            // itself.
+            var parentConstraint = IsMeasuredBySuperView() ? _parentMeasureConstraint : null;
+            if (parentConstraint is null)
+                CrossPlatformMeasure?.Invoke((double)bounds.Width, (double)bounds.Height);
+            _arrangedMeasureConstraint = parentConstraint ?? bounds.Size;
             CrossPlatformArrange?.Invoke(new Rect(0, 0, (double)bounds.Width, (double)bounds.Height));
         }
         catch (Exception ex)
@@ -49,19 +80,121 @@ public class BorderNSView : NSView
             // AppKit retries Layout() infinitely when exceptions propagate
             Console.Error.WriteLine($"[BorderNSView.Layout] {ex}");
         }
+
+        UpdateAppearanceFromAppKit(force: false);
+    }
+
+    // A bounds change with an unchanged frame (a scaled view's logical size) doesn't always lay the view out again.
+    public override void SetFrameSize(CGSize newSize)
+    {
+        base.SetFrameSize(newSize);
+        OnBoundsChanged();
+    }
+
+    public override void SetBoundsSize(CGSize newSize)
+    {
+        base.SetBoundsSize(newSize);
+        OnBoundsChanged();
+    }
+
+    // Only the setter is overridden: AppKit reads -bounds constantly, and the getter needn't go through managed code.
+    public override CGRect Bounds
+    {
+        set
+        {
+            base.Bounds = value;
+            OnBoundsChanged();
+        }
+    }
+
+    void OnBoundsChanged()
+    {
+        var bounds = Bounds;
+        if (bounds == _appearanceBounds)
+            return;
+
+        _contentHost.Frame = bounds;
+        NeedsLayout = true;
+        UpdateAppearanceFromAppKit(force: false);
+    }
+
+    public override void ViewDidChangeEffectiveAppearance()
+    {
+        base.ViewDidChangeEffectiveAppearance();
+        UpdateAppearanceFromAppKit(force: true);
+    }
+
+    /// <summary>Redraws the background, stroke and content clip when they changed or the view was resized.</summary>
+    /// <remarks>
+    /// When the update fails (e.g. a custom shape's PathForBounds throws), the border draws nothing rather than layers
+    /// sized for its previous bounds, the next layout pass tries again, and the exception propagates to the caller.
+    /// </remarks>
+    internal void UpdateAppearance(bool force)
+    {
+        var bounds = Bounds;
+        if (!force && _appearanceValid && bounds == _appearanceBounds)
+            return;
+
+        _appearanceValid = false;
+        _appearanceBounds = bounds;
+        try
+        {
+            BorderLayers.Update(this, _contentHost, AppearanceProvider?.Invoke());
+        }
+        catch
+        {
+            BorderLayers.Clear(_contentHost);
+            throw;
+        }
+
+        _appearanceValid = bounds.Width > 0 && bounds.Height > 0;
+    }
+
+    // AppKit callbacks (-layout, -setFrameSize:, -setBoundsSize:, -setBounds:, appearance changes) log a failure rather
+    // than let the exception cross the Objective-C boundary and terminate the app.
+    void UpdateAppearanceFromAppKit(bool force)
+    {
+        try
+        {
+            UpdateAppearance(force);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[BorderNSView.UpdateAppearance] {ex}");
+        }
+    }
+
+    bool IsMeasuredBySuperView() => MacOSContainerView.IsMeasuringParent(Superview);
+}
+
+/// <summary>
+/// Hosts a border's content, filling the border, clipped to its shape. It neither measures nor draws, and leaves
+/// clicks outside the content to the border.
+/// </summary>
+internal sealed class MacOSBorderContentView : NSView
+{
+    public MacOSBorderContentView()
+    {
+        WantsLayer = true;
+    }
+
+    public override bool IsFlipped => true;
+
+    public override NSView? HitTest(CGPoint point)
+    {
+        var hit = base.HitTest(point);
+        return hit == this ? null : hit;
     }
 }
 
 public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
 {
-    CAShapeLayer? _borderLayer;
-    Size _lastSize;
-
     public static readonly IPropertyMapper<IBorderView, BorderHandler> Mapper =
         new PropertyMapper<IBorderView, BorderHandler>(ViewMapper)
         {
             [nameof(IBorderView.Content)] = MapContent,
             [nameof(IBorderView.Background)] = MapBackground,
+            [nameof(IView.Shadow)] = MapShadow,
             [nameof(IBorderView.Shape)] = MapStrokeShape,
             [nameof(IBorderView.Stroke)] = MapStroke,
             [nameof(IBorderView.StrokeThickness)] = MapStrokeThickness,
@@ -89,112 +222,68 @@ public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
         base.ConnectHandler(platformView);
         platformView.CrossPlatformMeasure = VirtualViewMeasure;
         platformView.CrossPlatformArrange = VirtualViewArrange;
+        platformView.AppearanceProvider = GetAppearance;
     }
 
     protected override void DisconnectHandler(BorderNSView platformView)
     {
         platformView.CrossPlatformMeasure = null;
         platformView.CrossPlatformArrange = null;
-        _borderLayer?.RemoveFromSuperLayer();
-        _borderLayer = null;
+        platformView.AppearanceProvider = null;
+        platformView.BorderLayers.Clear(platformView.ContentHost);
         base.DisconnectHandler(platformView);
     }
 
     Size VirtualViewMeasure(double w, double h) =>
-        VirtualView?.CrossPlatformMeasure(w, h) ?? Size.Zero;
+        (this as IViewHandler).VirtualView is IBorderView view ? view.CrossPlatformMeasure(w, h) : Size.Zero;
 
     Size VirtualViewArrange(Rect bounds) =>
-        VirtualView?.CrossPlatformArrange(bounds) ?? Size.Zero;
+        (this as IViewHandler).VirtualView is IBorderView view ? view.CrossPlatformArrange(bounds) : Size.Zero;
 
-    public override void PlatformArrange(Rect rect)
+    public override void PlatformArrange(Rect rect) => base.PlatformArrange(rect);
+
+    public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
     {
-        base.PlatformArrange(rect);
-        if (_lastSize != rect.Size)
+        // Like iOS, the content is measured within the border's own size requests, so text wraps inside a
+        // WidthRequest or MaximumWidthRequest rather than being measured wider and then cut off.
+        if ((this as IViewHandler).VirtualView is IView view)
         {
-            _lastSize = rect.Size;
-            UpdateBorder();
+            widthConstraint = MacOSBorderGeometry.NarrowConstraint(widthConstraint, view.Width, view.MaximumWidth);
+            heightConstraint = MacOSBorderGeometry.NarrowConstraint(heightConstraint, view.Height, view.MaximumHeight);
         }
+
+        return base.GetDesiredSize(widthConstraint, heightConstraint);
+    }
+
+    MacOSBorderAppearance? GetAppearance()
+    {
+        if ((this as IViewHandler).VirtualView is not IBorderView border || (this as IViewHandler).PlatformView is not BorderNSView platformView)
+            return null;
+
+        var bounds = platformView.Bounds;
+        var rect = new Rect(0, 0, (double)bounds.Width, (double)bounds.Height);
+        var shape = border.Shape;
+        var thickness = Math.Max(0, border.StrokeThickness);
+
+        return new MacOSBorderAppearance
+        {
+            Outline = shape is null ? null : MacOSShapePaths.PathForBounds(shape, rect, includeStroke: true),
+            ContentClip = shape is null ? null : MacOSBorderGeometry.GetContentClip(shape, rect, thickness),
+            Background = border.Background,
+            Stroke = border.Stroke,
+            StrokeThickness = thickness,
+            StrokeLineCap = border.StrokeLineCap,
+            StrokeLineJoin = border.StrokeLineJoin,
+            StrokeDashPattern = border.StrokeDashPattern,
+            StrokeDashOffset = border.StrokeDashOffset,
+            StrokeMiterLimit = border.StrokeMiterLimit,
+        };
     }
 
     void UpdateBorder()
     {
-        if (VirtualView is null || PlatformView is null)
-            return;
-
-        var bounds = PlatformView.Bounds;
-        if (bounds.Width <= 0 || bounds.Height <= 0)
-            return;
-
-        var shape = VirtualView.Shape;
-        if (shape is null)
-        {
-            _borderLayer?.RemoveFromSuperLayer();
-            _borderLayer = null;
-            PlatformView.Layer!.Mask = null;
-            return;
-        }
-
-        var pathBounds = new Rect(0, 0, (double)bounds.Width, (double)bounds.Height);
-        var pathF = shape.PathForBounds(pathBounds);
-        if (pathF is null)
-            return;
-
-        var cgPath = PathFToCGPath(pathF);
-
-        // Clip content to shape
-        var maskLayer = new CAShapeLayer { Path = cgPath, Frame = bounds };
-        PlatformView.Layer!.Mask = maskLayer;
-
-        // Draw border stroke
-        if (_borderLayer is null)
-        {
-            _borderLayer = new CAShapeLayer();
-            PlatformView.Layer.AddSublayer(_borderLayer);
-        }
-
-        _borderLayer.Frame = bounds;
-        _borderLayer.Path = cgPath;
-        _borderLayer.FillColor = null;
-
-        // Stroke color
-        if (VirtualView.Stroke is SolidPaint solidStroke && solidStroke.Color is not null)
-            _borderLayer.StrokeColor = solidStroke.Color.ToPlatformColor().CGColor;
-        else
-            _borderLayer.StrokeColor = NSColor.Clear.CGColor;
-
-        // Stroke thickness
-        _borderLayer.LineWidth = (nfloat)VirtualView.StrokeThickness;
-
-        // Line cap
-        _borderLayer.LineCap = VirtualView.StrokeLineCap switch
-        {
-            LineCap.Round => CAShapeLayer.CapRound,
-            LineCap.Square => CAShapeLayer.CapSquare,
-            _ => CAShapeLayer.CapButt,
-        };
-
-        // Line join
-        _borderLayer.LineJoin = VirtualView.StrokeLineJoin switch
-        {
-            LineJoin.Round => CAShapeLayer.JoinRound,
-            LineJoin.Bevel => CAShapeLayer.JoinBevel,
-            _ => CAShapeLayer.JoinMiter,
-        };
-
-        // Miter limit
-        _borderLayer.MiterLimit = (nfloat)VirtualView.StrokeMiterLimit;
-
-        // Dash pattern
-        if (VirtualView.StrokeDashPattern is { Length: > 0 } pattern)
-        {
-            _borderLayer.LineDashPattern = pattern.Select(v => new Foundation.NSNumber(v)).ToArray();
-            _borderLayer.LineDashPhase = (nfloat)VirtualView.StrokeDashOffset;
-        }
-        else
-        {
-            _borderLayer.LineDashPattern = null;
-            _borderLayer.LineDashPhase = 0;
-        }
+        if ((this as IViewHandler).PlatformView is BorderNSView platformView)
+            platformView.UpdateAppearance(force: true);
     }
 
     public static void MapContent(BorderHandler handler, IBorderView border)
@@ -202,28 +291,27 @@ public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
         if (handler.PlatformView is null || handler.MauiContext is null)
             return;
 
-        foreach (var subview in handler.PlatformView.Subviews)
+        var host = handler.PlatformView.ContentHost;
+        foreach (var subview in host.Subviews)
             subview.RemoveFromSuperview();
 
         if (border.PresentedContent is IView content)
         {
             var platformView = content.ToMacOSPlatform(handler.MauiContext);
-            handler.PlatformView.AddSubview(platformView);
+            host.AddSubview(platformView);
         }
 
         handler.PlatformView.InvalidateIntrinsicContentSize();
         handler.PlatformView.NeedsLayout = true;
+        handler.UpdateBorder();
     }
 
-    public static void MapBackground(BorderHandler handler, IBorderView border)
-    {
-        if (handler.PlatformView?.Layer is null)
-            return;
+    public static void MapBackground(BorderHandler handler, IBorderView border) => handler.UpdateBorder();
 
-        if (border.Background is SolidPaint solidPaint && solidPaint.Color is not null)
-            handler.PlatformView.Layer.BackgroundColor = solidPaint.Color.ToPlatformColor().CGColor;
-        else
-            handler.PlatformView.Layer.BackgroundColor = NSColor.Clear.CGColor;
+    public static void MapShadow(BorderHandler handler, IBorderView border)
+    {
+        if (handler.PlatformView is { } platformView)
+            MacOSViewShadow.Set(platformView, border.Shadow);
     }
 
     public static void MapStrokeShape(BorderHandler handler, IBorderView border) => handler.UpdateBorder();
@@ -234,37 +322,4 @@ public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
     public static void MapStrokeDashPattern(BorderHandler handler, IBorderView border) => handler.UpdateBorder();
     public static void MapStrokeDashOffset(BorderHandler handler, IBorderView border) => handler.UpdateBorder();
     public static void MapStrokeMiterLimit(BorderHandler handler, IBorderView border) => handler.UpdateBorder();
-
-    static CGPath PathFToCGPath(PathF pathF)
-    {
-        var cgPath = new CGPath();
-        var points = pathF.Points?.ToArray();
-        var segments = pathF.SegmentTypes?.ToArray();
-        if (points is null || segments is null)
-            return cgPath;
-
-        int index = 0;
-        foreach (var op in segments)
-        {
-            switch (op)
-            {
-                case PathOperation.Move:
-                    if (index < points.Length) { cgPath.MoveToPoint(points[index].X, points[index].Y); index++; }
-                    break;
-                case PathOperation.Line:
-                    if (index < points.Length) { cgPath.AddLineToPoint(points[index].X, points[index].Y); index++; }
-                    break;
-                case PathOperation.Quad:
-                    if (index + 1 < points.Length) { cgPath.AddQuadCurveToPoint(points[index].X, points[index].Y, points[index + 1].X, points[index + 1].Y); index += 2; }
-                    break;
-                case PathOperation.Cubic:
-                    if (index + 2 < points.Length) { cgPath.AddCurveToPoint(points[index].X, points[index].Y, points[index + 1].X, points[index + 1].Y, points[index + 2].X, points[index + 2].Y); index += 3; }
-                    break;
-                case PathOperation.Close:
-                    cgPath.CloseSubpath();
-                    break;
-            }
-        }
-        return cgPath;
-    }
 }

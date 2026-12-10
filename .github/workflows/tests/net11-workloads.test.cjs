@@ -10,7 +10,8 @@ const sdk = sdkConfig.sdk;
 
 test("root and Testing select the same GA SDK feature band", () => {
   const testingSdk = JSON.parse(read("src/Testing/global.json")).sdk;
-  assert.equal(sdk.version, "11.0.100");
+  // Any 11.0.1xx patch: Dependabot bumps the patch, the workload manifests pin the band.
+  assert.match(sdk.version, /^11\.0\.1\d\d$/);
   assert.equal(testingSdk.version, sdk.version);
   assert.equal(sdk.rollForward, "latestPatch");
   assert.equal(testingSdk.rollForward, "latestPatch");
@@ -20,7 +21,13 @@ test("root and Testing select the same GA SDK feature band", () => {
   const testing = read(".github/workflows/ci-testing.yml");
   assert.match(testing, /global-json-file: global\.json/);
   assert.doesNotMatch(testing, /dotnet-version:|dotnet-quality:/);
-  assert.match(read("eng/pipelines/devflow-official.yml"), new RegExp(`version: ${sdk.version.replaceAll(".", "\\.")}\\s`));
+  const official = read("eng/pipelines/devflow-official.yml");
+  assert.doesNotMatch(official, /version: 11\.0\.\d+/);
+  const installSdk = read("eng/pipelines/install-dotnet-sdk.yml");
+  assert.match(installSdk, /ConvertFrom-Json\)\.sdk\.version/);
+  assert.match(installSdk, /version: \$\(DotNetSdkVersion\)/);
+  const dependabot = read(".github/dependabot.yml");
+  assert.match(dependabot, /package-ecosystem: "dotnet-sdk"\n\s+directories:\n\s+- "\/"\n\s+- "\/src\/Testing"/);
 });
 
 test("shared build and device workflows default to the mirrored GA manifests", () => {
@@ -115,7 +122,7 @@ test("iOS integration uses GA net11 while retaining the net10 compatibility mani
   assert.match(text, /ios:\n[\s\S]*?runs-on: xcode-27/);
   assert.match(text, /DEVFLOW_TEST_IOS_VERSION: \$\{\{ inputs\.ios-runtime \|\| '27\.2' \}\}/);
   assert.match(text, /for candidate in \/Applications\/Xcode_27\.2\.app \/Applications\/Xcode_27\.2\.0\.app/);
-  assert.match(text, /dotnet workload install maui ios macos maccatalyst android wasm-tools --from-rollback-file \$\{\{ env\.DOTNET_WORKLOAD_ROLLBACK_FILE \}\}/);
+  assert.match(text, /dotnet workload install maui ios macos maccatalyst tvos android wasm-tools --from-rollback-file \$\{\{ env\.DOTNET_WORKLOAD_ROLLBACK_FILE \}\}/);
   assert.doesNotMatch(text, /dotnet11-ga-ios-net10\.json/);
   assert.match(text, /name: Verify SDK-matching iOS simulator runtime\n\s+if: matrix\.framework == 'maui'/);
   assert.match(text, /runtime\["version"\]\.startswith\("27\.2"\) and runtime\["isAvailable"\]/);

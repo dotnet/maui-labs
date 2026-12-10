@@ -112,6 +112,17 @@ public class XamlSourceMapRegistryTests : System.IDisposable
     }
 
     [Fact]
+    public void MetadataUpdate_InvalidatesProviderCaches()
+    {
+        var provider = new FakeProvider { ["App.Page"] = MapFor("page.xaml") };
+        XamlSourceMapRegistry.Register(provider);
+
+        XamlSourceMapHotReloadHandler.ClearCache(null);
+
+        Assert.Equal(1, provider.InvalidateCount);
+    }
+
+    [Fact]
     public void GetMap_DoesNotNegativeCache_LateRegistrationDiscovered()
     {
         // Query a type before any provider maps it → null (must NOT be cached as null).
@@ -149,6 +160,10 @@ public class XamlSourceMapRegistryTests : System.IDisposable
             CallCount++;
             return _maps.TryGetValue(fullTypeName, out var map) ? map : null;
         }
+
+        public int InvalidateCount { get; private set; }
+
+        public void InvalidateCache() => InvalidateCount++;
     }
 
     private sealed class BlockingProvider(XamlSourceMap map) : IXamlSourceMapProvider, IDisposable

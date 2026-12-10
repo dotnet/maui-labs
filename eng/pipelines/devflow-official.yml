@@ -113,7 +113,7 @@ extends:
             - script: eng\common\dotnet.cmd --info
               displayName: Provision .NET SDK via Arcade
             # DevFlow packages are built on Windows, including Apple library TFMs.
-            - script: eng\common\dotnet.cmd workload install maui maui-android ios maccatalyst macos maui-tizen --from-rollback-file eng\workloads\dotnet11-ga.json
+            - script: eng\common\dotnet.cmd workload install maui maui-android ios maccatalyst macos tvos maui-tizen --from-rollback-file eng\workloads\dotnet11-ga.json
               displayName: Install MAUI and Apple workloads
             - pwsh: |
                 $arguments = @(
@@ -489,10 +489,8 @@ extends:
                     /p:TeamName=$(_TeamName)
                     /p:OfficialBuildId=$(BUILD.BUILDNUMBER)
             steps:
-            - task: UseDotNet@2
-              displayName: Install .NET 11 SDK
-              inputs:
-                version: 11.0.100
+            - template: /eng/pipelines/install-dotnet-sdk.yml@self
+              parameters:
                 installationPath: $(Build.SourcesDirectory)\.dotnet
             - powershell: |
                 dotnet workload install maui --from-rollback-file "$(Build.SourcesDirectory)\eng\workloads\dotnet11-ga.json"

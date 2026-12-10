@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 
 namespace Microsoft.Maui.DevFlow.Driver;
 
@@ -130,14 +131,7 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
 
         var captureFormat = LinuxDisplayServer.GetFfmpegCaptureFormat();
         var captureInput = LinuxDisplayServer.GetDefaultCaptureDisplay();
-        var psi = new ProcessStartInfo("ffmpeg",
-            $"-f {captureFormat} -framerate 30 -t {timeoutSeconds} -i {captureInput} -y \"{fullPath}\"")
-        {
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
-        };
+        var psi = CreateRecordingProcessStartInfo(captureFormat, captureInput, fullPath, timeoutSeconds);
 
         var process = Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start ffmpeg");
@@ -156,6 +150,18 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
             TimeoutSeconds = timeoutSeconds
         });
     }
+
+    internal static ProcessStartInfo CreateRecordingProcessStartInfo(
+        string captureFormat, string captureInput, string fullPath, int timeoutSeconds)
+        => new("ffmpeg",
+            ["-f", captureFormat, "-framerate", "30", "-t", timeoutSeconds.ToString(CultureInfo.InvariantCulture),
+             "-i", captureInput, "-y", fullPath])
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
 
     public override async Task<string> StopRecordingAsync()
     {
@@ -326,12 +332,7 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
 
         if (!string.IsNullOrEmpty(AppName))
         {
-            var psi = new ProcessStartInfo("pgrep", $"-f {AppName}")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            };
+            var psi = CreateProcessLookupStartInfo(AppName);
             using var proc = Process.Start(psi);
             if (proc is not null)
             {
@@ -348,6 +349,14 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
 
         throw new InvalidOperationException("ProcessId or AppName must be set for Linux operations.");
     }
+
+    internal static ProcessStartInfo CreateProcessLookupStartInfo(string appName)
+        => new("pgrep", ["-f", "--", appName])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
 
     /// <summary>
     /// Searches the MAUI visual tree for dialog/alert patterns.

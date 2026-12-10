@@ -62,7 +62,9 @@ public class BlazorWebViewDebugService : BlazorWebViewDebugServiceBase
                         script => RunOnMainThreadAsync(async () =>
                         {
                             var result = await wkWebView.EvaluateJavaScriptAsync(script);
-                            return result?.ToString();
+                            // WebKit returns NSNull for a JS null, and NSNull.ToString() is "<null>":
+                            // treat it as no result so the CDP response poll keeps waiting.
+                            return result is null or Foundation.NSNull ? null : result.ToString();
                         }),
                         () => wkWebView.Reload(),
                         (url) =>
@@ -241,7 +243,9 @@ public class BlazorWebViewDebugService : BlazorWebViewDebugServiceBase
                         script => RunOnMainThreadAsync(async () =>
                         {
                             var result = await wkWebView.EvaluateJavaScriptAsync(script);
-                            return result?.ToString();
+                            // WebKit returns NSNull for a JS null, and NSNull.ToString() is "<null>":
+                            // treat it as no result so the CDP response poll keeps waiting.
+                            return result is null or Foundation.NSNull ? null : result.ToString();
                         }),
                         () => wkWebView.Reload(),
                         (url) =>

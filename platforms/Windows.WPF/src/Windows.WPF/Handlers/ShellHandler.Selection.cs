@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows.Threading;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Internals;
 
 namespace Microsoft.Maui.Handlers.WPF;
 
@@ -40,7 +41,7 @@ public partial class ShellHandler
 		if (_selectedItem != null)
 			_selectedItem.PropertyChanged -= OnSelectedItemPropertyChanged;
 		if (_selectedSection != null)
-			_selectedSection.PropertyChanged -= OnSelectedSectionPropertyChanged;
+			DetachSelectedSection(_selectedSection);
 		_selectionShell = null;
 		_selectedItem = null;
 		_selectedSection = null;
@@ -62,11 +63,30 @@ public partial class ShellHandler
 		if (!ReferenceEquals(_selectedSection, section))
 		{
 			if (_selectedSection != null)
-				_selectedSection.PropertyChanged -= OnSelectedSectionPropertyChanged;
+				DetachSelectedSection(_selectedSection);
 			_selectedSection = section;
 			if (_selectedSection != null)
+			{
 				_selectedSection.PropertyChanged += OnSelectedSectionPropertyChanged;
+				((IShellSectionController)_selectedSection).NavigationRequested += OnSelectedSectionNavigationRequested;
+			}
 		}
+	}
+
+	void DetachSelectedSection(ShellSection section)
+	{
+		section.PropertyChanged -= OnSelectedSectionPropertyChanged;
+		((IShellSectionController)section).NavigationRequested -= OnSelectedSectionNavigationRequested;
+	}
+
+	void OnSelectedSectionNavigationRequested(object? sender, NavigationRequestedEventArgs e)
+	{
+		// Popping back to a templated root changes no selection, and Shell defers
+		// Navigated until that root exists, so materialize it once the pop settles.
+		// ShellSection raises this on the UI thread and commits the stack change
+		// synchronously afterwards, so the Background-priority update sees the final stack.
+		if (e.RequestType is NavigationRequestType.Pop or NavigationRequestType.PopToRoot or NavigationRequestType.Remove)
+			QueueSelectionUpdate();
 	}
 
 	void OnSelectionShellPropertyChanged(object? sender, PropertyChangedEventArgs e)

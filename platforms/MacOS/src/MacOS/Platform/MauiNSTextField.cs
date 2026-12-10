@@ -14,7 +14,19 @@ namespace Microsoft.Maui.Platforms.MacOS.Platform;
 /// </summary>
 public class MauiNSTextField : NSTextField
 {
-    public NSEdgeInsets TextInsets { get; set; }
+    NSEdgeInsets _textInsets;
+    internal TextAlignment VerticalTextAlignment { get; set; }
+
+    public NSEdgeInsets TextInsets
+    {
+        get => _textInsets;
+        set
+        {
+            _textInsets = value;
+            SyncInsets();
+            NeedsDisplay = true;
+        }
+    }
 
     public MauiNSTextField()
     {
@@ -34,25 +46,63 @@ public class MauiNSTextField : NSTextField
 
     public override void DrawRect(CGRect dirtyRect)
     {
-        SyncInsets();
-        base.DrawRect(dirtyRect);
+        try
+        {
+            SyncInsets();
+            var width = Bounds.Width - TextInsets.Left - TextInsets.Right;
+            var offset = (nfloat)0;
+            if (VerticalTextAlignment != TextAlignment.Start && width > 0 && Cell is { } cell)
+            {
+                var height = cell.CellSizeForBounds(new CGRect(0, 0, width, 100_000)).Height;
+                var free = Bounds.Height - height - TextInsets.Top - TextInsets.Bottom;
+                if (free > 0)
+                    offset = VerticalTextAlignment == TextAlignment.End ? free : (nfloat)Math.Floor((double)free / 2);
+            }
+
+            if (offset <= 0 || NSGraphicsContext.CurrentContext?.CGContext is not { } context)
+            {
+                base.DrawRect(dirtyRect);
+                return;
+            }
+
+            context.SaveState();
+            try
+            {
+                context.TranslateCTM(0, offset);
+                base.DrawRect(new CGRect(dirtyRect.X, dirtyRect.Y - offset, dirtyRect.Width, dirtyRect.Height));
+            }
+            finally
+            {
+                context.RestoreState();
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
     }
 
     public override CGSize IntrinsicContentSize
     {
         get
         {
-            SyncInsets();
-            var size = base.IntrinsicContentSize;
-            // Guard against NaN — AppKit throws NSInvalidArgumentException
-            if (nfloat.IsNaN(size.Width) || nfloat.IsNaN(size.Height))
+            try
+            {
+                SyncInsets();
+                var size = base.IntrinsicContentSize;
+                if (nfloat.IsNaN(size.Width) || nfloat.IsNaN(size.Height))
+                    return new CGSize(NoIntrinsicMetric, NoIntrinsicMetric);
+                if (size.Width >= 0)
+                    size.Width += (nfloat)TextInsets.Left + (nfloat)TextInsets.Right;
+                if (size.Height >= 0)
+                    size.Height += (nfloat)TextInsets.Top + (nfloat)TextInsets.Bottom;
                 return size;
-            // Add insets to intrinsic size (width may be -1 for wrapping labels)
-            if (size.Width >= 0)
-                size.Width += (nfloat)TextInsets.Left + (nfloat)TextInsets.Right;
-            if (size.Height >= 0)
-                size.Height += (nfloat)TextInsets.Top + (nfloat)TextInsets.Bottom;
-            return size;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(ex);
+                return new CGSize(NoIntrinsicMetric, NoIntrinsicMetric);
+            }
         }
     }
 }

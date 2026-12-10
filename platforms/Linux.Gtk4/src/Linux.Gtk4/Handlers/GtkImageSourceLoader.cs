@@ -9,6 +9,20 @@ internal static class GtkImageSourceLoader
 	static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(30) };
 
 	[System.Runtime.InteropServices.DllImport("libcairo.so.2")]
+	static extern nint cairo_font_options_create();
+
+	[System.Runtime.InteropServices.DllImport("libcairo.so.2")]
+	static extern void cairo_font_options_set_antialias(nint options, int antialias);
+
+	[System.Runtime.InteropServices.DllImport("libcairo.so.2")]
+	static extern void cairo_font_options_destroy(nint options);
+
+	[System.Runtime.InteropServices.DllImport("libcairo.so.2")]
+	static extern void cairo_set_font_options(nint cr, nint options);
+
+	const int CairoAntialiasGray = 2;
+
+	[System.Runtime.InteropServices.DllImport("libcairo.so.2")]
 	static extern int cairo_surface_write_to_png(nint surface,
 		[System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string filename);
 
@@ -46,6 +60,13 @@ internal static class GtkImageSourceLoader
 			Cairo.Internal.Context.SetSourceRgba(cr.Handle, color.Red, color.Green, color.Blue, color.Alpha);
 		else
 			Cairo.Internal.Context.SetSourceRgba(cr.Handle, 0, 0, 0, 1);
+
+		// Glyphs are drawn into a transparent texture, so subpixel (RGB) antialiasing from the
+		// system font settings would leave colored fringes; force grayscale antialiasing.
+		var fontOptions = cairo_font_options_create();
+		cairo_font_options_set_antialias(fontOptions, CairoAntialiasGray);
+		cairo_set_font_options(cr.Handle.DangerousGetHandle(), fontOptions);
+		cairo_font_options_destroy(fontOptions);
 
 		var layout = PangoCairo.Functions.CreateLayout(cr);
 		var fontDesc = Pango.FontDescription.New();
