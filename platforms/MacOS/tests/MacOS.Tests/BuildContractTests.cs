@@ -100,6 +100,96 @@ public sealed class BuildContractTests
 	}
 
 	[Fact]
+	public void AppIcon_CompositesBackgroundColorAndForegroundThroughResizetizer()
+	{
+		var targets = XDocument.Load(Path.Combine(GetBuildContractsDirectory(),
+			"Microsoft.Maui.Platforms.MacOS.targets"));
+		var icon = targets.Descendants().Single(element =>
+			element.Attribute("Name")?.Value == "_MacOSGenerateAppIcon");
+
+		// Resizetizer composites Color, the background file and ForegroundFile (with ForegroundScale) the way it does
+		// for the other platforms; the icon items are handed to it unchanged, marked as the app icon.
+		var image = icon.Descendants().Single(element =>
+			element.Name.LocalName == "_MacOSAppIconImage");
+		Assert.Equal("@(MauiIcon)", image.Attribute("Include")?.Value);
+		Assert.Equal("true", image.Attribute("IsAppIcon")?.Value);
+		var resizetize = icon.Descendants().Single(element =>
+			element.Name.LocalName == "ResizetizeImages");
+		Assert.Equal("ios", resizetize.Attribute("PlatformType")?.Value);
+		Assert.Equal("@(_MacOSAppIconImage)", resizetize.Attribute("Images")?.Value);
+		Assert.Contains(icon.Descendants(), element =>
+			element.Name.LocalName == "_MacOSAppIconMaster" &&
+			element.Attribute("Condition")?.Value.Contains("ItunesArtwork") == true);
+		Assert.Contains(icon.Descendants(), element =>
+			element.Name.LocalName == "Error" &&
+			element.Attribute("Code")?.Value == "MAUIAPPKIT002");
+
+		// The icon is regenerated when a foreground file or an item's Color, ForegroundFile or ForegroundScale changes.
+		var prepare = targets.Descendants().Single(element =>
+			element.Attribute("Name")?.Value == "_MacOSPrepareAppIconInputs");
+		Assert.Equal("_MacOSPrepareAppIconInputs", icon.Attribute("DependsOnTargets")?.Value);
+		Assert.Contains("@(_MacOSAppIconSource)", icon.Attribute("Inputs")?.Value);
+		Assert.Contains("$(_MacOSIconInputsPath)", icon.Attribute("Inputs")?.Value);
+		Assert.Contains(prepare.Descendants(), element =>
+			element.Name.LocalName == "_MacOSAppIconSource" &&
+			element.Attribute("Include")?.Value == "%(MauiIcon.ForegroundFile)");
+		var inputs = prepare.Descendants().Single(element =>
+			element.Name.LocalName == "WriteLinesToFile").Attribute("Lines")?.Value;
+		// Every item metadata Resizetizer renders from is part of the stamp.
+		foreach (var metadata in new[]
+		{
+			"FullPath", "Link", "BaseSize", "Resize", "TintColor", "Color", "ForegroundScale", "ForegroundFile",
+			"MonochromeFile", "ResizeQuality"
+		})
+			Assert.Contains($"%({metadata})", inputs);
+		// So is the renderer: switching between Resizetizer and the plain fallback regenerates the icon.
+		Assert.Contains("$(UsingMicrosoftMauiResizetizerSdk)", inputs);
+	}
+
+	[Fact]
+	public void AppIcon_WithoutResizetizerScalesPlainIconsRejectsLayersAndWarnsOnIgnoredMetadata()
+	{
+		var targets = XDocument.Load(Path.Combine(GetBuildContractsDirectory(),
+			"Microsoft.Maui.Platforms.MacOS.targets"));
+		var icon = targets.Descendants().Single(element =>
+			element.Attribute("Name")?.Value == "_MacOSGenerateAppIcon");
+
+		var resizetize = icon.Descendants().Single(element => element.Name.LocalName == "ResizetizeImages");
+		Assert.Equal("'$(_MacOSIconHasResizetizer)' == 'true'", resizetize.Attribute("Condition")?.Value);
+		Assert.Contains(icon.Descendants(), element =>
+			element.Name.LocalName == "_MacOSIconHasResizetizer" &&
+			element.Attribute("Condition")?.Value == "'$(UsingMicrosoftMauiResizetizerSdk)' == 'true'");
+
+		// Without it, an icon that would lose a layer (ForegroundFile, Color) is a targeted error, metadata that was
+		// ignored before composition (TintColor, BaseSize, ForegroundScale) is a warning, and the file is scaled as before.
+		var error = icon.Descendants().Single(element =>
+			element.Name.LocalName == "Error" && element.Attribute("Code")?.Value == "MAUIAPPKIT003");
+		Assert.Contains("'$(_MacOSIconHasResizetizer)' != 'true'", error.Attribute("Condition")?.Value);
+		var composed = icon.Descendants().Single(element => element.Name.LocalName == "_MacOSComposedIcon")
+			.Attribute("Condition")?.Value;
+		Assert.Contains("%(MauiIcon.ForegroundFile)", composed);
+		Assert.Contains("%(MauiIcon.Color)", composed);
+		var ignored = icon.Descendants().Single(element => element.Name.LocalName == "_MacOSIgnoredIconMetadata")
+			.Attribute("Condition")?.Value;
+		foreach (var metadata in new[] { "TintColor", "BaseSize", "ForegroundScale" })
+		{
+			Assert.DoesNotContain($"%(MauiIcon.{metadata})", composed);
+			Assert.Contains($"%(MauiIcon.{metadata})", ignored);
+		}
+		var warning = icon.Descendants().Single(element =>
+			element.Name.LocalName == "Warning" && element.Attribute("Code")?.Value == "MAUIAPPKIT004");
+		Assert.Contains("'$(_MacOSIconHasResizetizer)' != 'true'", warning.Attribute("Condition")?.Value);
+		Assert.Contains("'@(_MacOSIgnoredIconMetadata)' != ''", warning.Attribute("Condition")?.Value);
+		Assert.Contains(icon.Descendants(), element =>
+			element.Name.LocalName == "_MacOSIconSource" &&
+			element.Attribute("Condition")?.Value == "'$(_MacOSIconHasResizetizer)' != 'true'" &&
+			element.Value == "%(MauiIcon.FullPath)");
+		Assert.Contains(icon.Descendants(), element =>
+			element.Name.LocalName == "Exec" &&
+			element.Attribute("Command")?.Value.StartsWith("sips ") == true);
+	}
+
+	[Fact]
 	public void BundleResources_RegisterNativeOutputsBeforeIncrementalClean()
 	{
 		var targets = XDocument.Load(Path.Combine(GetBuildContractsDirectory(),

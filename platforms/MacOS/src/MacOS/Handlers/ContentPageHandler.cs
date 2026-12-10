@@ -83,8 +83,10 @@ public partial class ContentPageHandler : MacOSViewHandler<IContentView, MacOSCo
 
     public static void MapMenuBarItems(ContentPageHandler handler, IContentView page)
     {
-        if (page is ContentPage contentPage)
-            MenuBarManager.UpdateMenuBar(contentPage.MenuBarItems);
+        // The menu bar merges the window's Shell/container and displayed-page menus; a single
+        // page must not replace it, so request a full refresh instead.
+        if (page is ContentPage)
+            MenuBarRefresh.Request();
     }
 
     public static void MapTitle(ContentPageHandler handler, IContentView page)

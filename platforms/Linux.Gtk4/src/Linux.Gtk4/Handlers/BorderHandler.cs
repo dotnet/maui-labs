@@ -1,5 +1,6 @@
 using Microsoft.Maui;
 using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Layouts;
 using Microsoft.Maui.Platform;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
@@ -32,10 +33,22 @@ public class BorderHandler : GtkViewHandler<IBorderView, Platform.GtkLayoutPanel
 
 	public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
 	{
-		if (VirtualView is ICrossPlatformLayout crossPlatform)
-			return crossPlatform.CrossPlatformMeasure(widthConstraint, heightConstraint);
-
-		return base.GetDesiredSize(widthConstraint, heightConstraint);
+		if (VirtualView is not { } border)
+			return Size.Zero;
+		var width = LayoutManager.ResolveConstraints(widthConstraint, border.Width, widthConstraint, border.MinimumWidth, border.MaximumWidth);
+		var height = LayoutManager.ResolveConstraints(heightConstraint, border.Height, heightConstraint, border.MinimumHeight, border.MaximumHeight);
+		var inset = border.Padding + border.StrokeThickness;
+		var contentSize = Size.Zero;
+		// Border.CrossPlatformMeasure replaces the resolved constraints with the original
+		// Width/Height requests, so measure content here to preserve parent/max constraints.
+		if (border.PresentedContent is { Visibility: not Visibility.Collapsed } content)
+		{
+			contentSize = content.Measure(Math.Max(0, width - inset.HorizontalThickness),
+				Math.Max(0, height - inset.VerticalThickness));
+		}
+		return new Size(
+			LayoutManager.ResolveConstraints(widthConstraint, border.Width, contentSize.Width + inset.HorizontalThickness, border.MinimumWidth, border.MaximumWidth),
+			LayoutManager.ResolveConstraints(heightConstraint, border.Height, contentSize.Height + inset.VerticalThickness, border.MinimumHeight, border.MaximumHeight));
 	}
 
 	public override void PlatformArrange(Rect rect)
@@ -81,12 +94,15 @@ public class BorderHandler : GtkViewHandler<IBorderView, Platform.GtkLayoutPanel
 		var css = string.Empty;
 
 		if (border.Background is SolidPaint solidPaint && solidPaint.Color != null)
-			css += $"background-color: {ToGtkColor(solidPaint.Color)}; ";
+			css += $"background-color: {ToGtkColor(solidPaint.Color)}; background-image: none; ";
+		else if (border.Background is LinearGradientPaint linearPaint)
+			css += BuildLinearGradientCss(linearPaint) + " ";
+		else if (border.Background is RadialGradientPaint radialPaint)
+			css += BuildRadialGradientCss(radialPaint) + " ";
 
-		if (border.Stroke is SolidPaint strokePaint && strokePaint.Color != null)
+		if (border.StrokeThickness > 0 && border.Stroke is SolidPaint strokePaint && strokePaint.Color != null)
 		{
-			var thickness = Math.Max(1, (int)border.StrokeThickness);
-			css += $"border: {thickness}px solid {ToGtkColor(strokePaint.Color)}; ";
+			css += FormattableString.Invariant($"border: {border.StrokeThickness}px solid {ToGtkColor(strokePaint.Color)}; ");
 		}
 		else if (border.StrokeThickness <= 0)
 		{
@@ -98,6 +114,10 @@ public class BorderHandler : GtkViewHandler<IBorderView, Platform.GtkLayoutPanel
 		{
 			var cr = rr.CornerRadius;
 			css += $"border-radius: {(int)cr.TopLeft}px {(int)cr.TopRight}px {(int)cr.BottomRight}px {(int)cr.BottomLeft}px; ";
+		}
+		else if (border.Shape is Microsoft.Maui.Controls.Shapes.Ellipse)
+		{
+			css += "border-radius: 50%; ";
 		}
 
 		handler.PlatformView.SetOverflow(!string.IsNullOrEmpty(css) || border.Clip != null

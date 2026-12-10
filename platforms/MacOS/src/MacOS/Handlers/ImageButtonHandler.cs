@@ -24,12 +24,14 @@ public partial class ImageButtonHandler : MacOSViewHandler<IImageButton, NSButto
 
     protected override NSButton CreatePlatformView()
     {
-        return new NSButton
+        return new MauiNSButton
         {
             BezelStyle = NSBezelStyle.Rounded,
             Title = string.Empty,
             ImagePosition = NSCellImagePosition.ImageOnly,
-            Bordered = true,
+            Bordered = false,
+            ImageScaling = NSImageScale.ProportionallyDown,
+            UsesDefaultPadding = false,
         };
     }
 
@@ -64,6 +66,8 @@ public partial class ImageButtonHandler : MacOSViewHandler<IImageButton, NSButto
         {
             handler.PlatformView.Image = FontImageSourceHelper.CreateImage(fontSource, handler.MauiContext);
         }
+        else
+            handler.PlatformView.Image = null;
         handler.PlatformView.InvalidateIntrinsicContentSize();
     }
 
@@ -85,11 +89,20 @@ public partial class ImageButtonHandler : MacOSViewHandler<IImageButton, NSButto
 
     public static void MapPadding(ImageButtonHandler handler, IImageButton imageButton)
     {
-        // NSButton doesn't expose direct padding
+        if (handler.PlatformView is MauiNSButton button)
+            button.MauiPadding = imageButton.Padding;
     }
 
     public static void MapBackground(ImageButtonHandler handler, IImageButton imageButton)
     {
+        var button = handler.PlatformView;
+        button.Bordered = false;
+        button.WantsLayer = true;
+        if (button is MauiNSButton mauiButton)
+        {
+            mauiButton._linearGradient = imageButton.Background as Graphics.LinearGradientPaint;
+            mauiButton._radialGradient = imageButton.Background as Graphics.RadialGradientPaint;
+        }
         if (imageButton.Background is Graphics.SolidPaint solidPaint && solidPaint.Color != null)
         {
             handler.PlatformView.WantsLayer = true;
@@ -98,27 +111,31 @@ public partial class ImageButtonHandler : MacOSViewHandler<IImageButton, NSButto
         }
         else
         {
-            handler.PlatformView.Bordered = true;
             if (handler.PlatformView.Layer is { } layer)
                 layer.BackgroundColor = null;
         }
+        button.NeedsDisplay = true;
     }
 
     public static void MapCornerRadius(ImageButtonHandler handler, IImageButton imageButton)
     {
-        if (imageButton is IButtonStroke stroke && stroke.CornerRadius >= 0)
+        if (imageButton is IButtonStroke stroke)
         {
+            var radius = Math.Max(0, stroke.CornerRadius);
             handler.PlatformView.WantsLayer = true;
-            handler.PlatformView.Layer!.CornerRadius = (nfloat)stroke.CornerRadius;
+            handler.PlatformView.Layer!.CornerRadius = (nfloat)radius;
+            MacOSViewShadow.SetBoundsClip(handler.PlatformView, radius > 0);
+            if (handler.PlatformView is MauiNSButton button)
+                button._cornerRadius = radius;
         }
     }
 
     public static void MapStrokeColor(ImageButtonHandler handler, IImageButton imageButton)
     {
-        if (imageButton is IButtonStroke stroke && stroke.StrokeColor != null)
+        if (imageButton is IButtonStroke stroke)
         {
             handler.PlatformView.WantsLayer = true;
-            handler.PlatformView.Layer!.BorderColor = stroke.StrokeColor.ToPlatformColor().CGColor;
+            handler.PlatformView.Layer!.BorderColor = stroke.StrokeColor?.ToPlatformColor().CGColor;
         }
     }
 

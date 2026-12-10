@@ -151,6 +151,13 @@ evidence when `GTK_TEST_ARTIFACTS` is set. `ContentViewRootLayoutTests` covers
 ContentView/Border nesting and all ScrollView orientations; `GtkRootLayoutDriverTests`
 checks root ownership, reparenting, callback disposal, and logged layout failures.
 
+`Border` honors explicit and minimum/maximum sizes, including contentless color
+swatches, and measures wrapping content within the resolved constraints. Ellipse
+stroke shapes use a CSS ellipse for both the background and outline; a zero-width
+stroke leaves no outline. `BorderHandlerTests` checks native swatch allocations,
+constrained content measurement, and rendered shape/stroke transitions. It also
+writes PNG evidence when `GTK_TEST_ARTIFACTS` is set.
+
 GTK CSS font sizes use logical pixels (`px`), matching MAUI's device-independent
 font sizes. Handler CSS is composed per widget, selector, and mapper, so font,
 color, spacing, background, and border updates preserve one another. Custom
