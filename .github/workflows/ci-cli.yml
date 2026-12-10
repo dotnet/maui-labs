@@ -56,14 +56,15 @@ jobs:
           - sdk: '11.0.x'
             framework: net11.0
             runtime: 11
-    env:
-      DOTNET_INSTALL_DIR: ${{ runner.temp }}\cli-runtime-dotnet
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v8
         with:
           name: packages-cli-windows-latest
           path: packages
+      - name: Select private SDK installation directory
+        shell: pwsh
+        run: '"DOTNET_INSTALL_DIR=$env:RUNNER_TEMP\cli-runtime-dotnet" >> $env:GITHUB_ENV'
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: ${{ matrix.sdk }}
