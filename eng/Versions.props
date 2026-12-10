@@ -62,10 +62,10 @@
     <MicrosoftExtensionsLoggingDebugVersion>11.0.0</MicrosoftExtensionsLoggingDebugVersion>
     <MicrosoftExtensionsConfigurationJsonVersion>11.0.0</MicrosoftExtensionsConfigurationJsonVersion>
     <MicrosoftExtensionsConfigurationUserSecretsVersion>11.0.0</MicrosoftExtensionsConfigurationUserSecretsVersion>
-    <SystemTextJsonVersion>11.0.0</SystemTextJsonVersion>
+    <SystemTextJsonVersion>11.0.1</SystemTextJsonVersion>
     <!-- The CLI and portable DevFlow client retain older TFMs and need a compatible BCL graph. -->
     <MicrosoftExtensionsCompatibilityVersion>10.0.5</MicrosoftExtensionsCompatibilityVersion>
-    <SystemTextJsonCompatibilityVersion>10.0.5</SystemTextJsonCompatibilityVersion>
+    <SystemTextJsonCompatibilityVersion>10.0.16</SystemTextJsonCompatibilityVersion>
   </PropertyGroup>
   <PropertyGroup Label="AI">
     <MicrosoftExtensionsAIVersion>10.4.1</MicrosoftExtensionsAIVersion>
