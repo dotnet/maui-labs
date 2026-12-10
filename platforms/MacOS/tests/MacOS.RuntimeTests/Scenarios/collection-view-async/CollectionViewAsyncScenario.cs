@@ -343,13 +343,19 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
         // flipping it to vertical must remeasure before async rows arrive.
         await WaitForLayoutQuiescenceAsync();
         var nativeFlipped = (NSScrollView)_flipped.Handler!.PlatformView!;
+        var flippedHandler = (ObservedCollectionViewHandler)_flipped.Handler!;
         var heightBeforeFlip = nativeFlipped.Bounds.Height;
+        context.Assert(heightBeforeFlip < FlippedRowHeight,
+            "An empty horizontal list in a vertical stack is not content-sized before the flip.");
+        var unboundedMeasuresBeforeFlip = flippedHandler.UnboundedHeightMeasures;
         _flipped.ItemsLayout = LinearItemsLayout.Vertical;
-        await RuntimeTestContext.FlushMainQueueAsync();
-        await Task.Delay(50);
+        var flipSettled = await WaitForLayoutQuiescenceAsync();
+        var unboundedMeasuresAfterFlip = flippedHandler.UnboundedHeightMeasures;
+        context.Assert(unboundedMeasuresAfterFlip > unboundedMeasuresBeforeFlip,
+            "Changing the items layout alone re-measures the list along its new vertical main axis.");
         for (var i = 0; i < 3; i++)
             _flippedItems.Add($"Flipped row {i + 1}");
-        await WaitForLayoutQuiescenceAsync();
+        var flippedSettled = await WaitForLayoutQuiescenceAsync();
         var flippedImage = await CaptureAsync(context, nativeWindow, "flipped.png");
         var flippedLabels = _flippedLabels.Where(label =>
             label.Handler?.PlatformView is NSView view && view.Window == nativeWindow).ToArray();
@@ -357,13 +363,22 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
         context.WriteJson("flipped.json", new
         {
             heightBeforeFlip,
+            unboundedMeasuresBeforeFlip,
+            unboundedMeasuresAfterFlip,
+            flipSettled,
+            flippedSettled,
             bounds = nativeFlipped.Bounds.ToString(),
+            visible = nativeFlipped.VisibleRect().ToString(),
             clip = nativeFlipped.ContentView.Bounds.ToString(),
             document = nativeFlipped.DocumentView!.Bounds.ToString(),
             flippedGlyphs,
         });
+        context.Assert(flipSettled && flippedSettled,
+            "The flipped list settles without perpetual measure/arrange invalidation.");
         context.Assert(Math.Abs(nativeFlipped.Bounds.Height - 3 * FlippedRowHeight) < 1,
             "A list flipped from horizontal to vertical is content-sized for its async rows.");
+        context.Assert(nativeFlipped.VisibleRect().Height >= 3 * FlippedRowHeight - 1,
+            "The flipped list is fully inside the window's visible area.");
         context.Assert(flippedGlyphs.Length == 3 && flippedGlyphs.All(count => count > 5),
             "Every async row of the flipped list has visible compositor glyphs.");
         context.Pass("Orientation change re-measures an initially horizontal list before async rows arrive");
@@ -391,10 +406,13 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
     {
         public static int Measures { get; private set; }
         public static int Arranges { get; private set; }
+        public int UnboundedHeightMeasures { get; private set; }
 
         public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
         {
             Measures++;
+            if (double.IsPositiveInfinity(heightConstraint))
+                UnboundedHeightMeasures++;
             return base.GetDesiredSize(widthConstraint, heightConstraint);
         }
 
