@@ -1474,7 +1474,10 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         try
         {
             ReloadItemsCore();
-            ((IView)VirtualView).InvalidateMeasure();
+            // Only content-sized lists change their desired size with their items;
+            // skip page-wide relayout for lists sized by their parent.
+            if (_measureContent)
+                InvalidateContentMeasure();
         }
         finally
         {
