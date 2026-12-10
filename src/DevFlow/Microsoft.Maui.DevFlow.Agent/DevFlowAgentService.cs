@@ -142,7 +142,7 @@ public partial class PlatformAgentService : MauiDevFlowAgentService
     }
 #endif
 
-    protected override Task<bool> TryNativeScroll(VisualElement element, double deltaX, double deltaY)
+    protected override async Task<bool> TryNativeScroll(VisualElement element, double deltaX, double deltaY)
     {
         try
         {
@@ -151,139 +151,149 @@ public partial class PlatformAgentService : MauiDevFlowAgentService
             while (target != null)
             {
                 var platformView = target.Handler?.PlatformView;
-                if (platformView != null)
+                if (platformView != null && ScrollNativeView(platformView, deltaX, deltaY) is { } scroll)
                 {
-#if IOS || MACCATALYST || TVOS
-                    // Check: view itself → subviews → ancestors
-                    var uiView = platformView as UIKit.UIView;
-                    UIKit.UIScrollView? uiScrollView = uiView as UIKit.UIScrollView;
-                    if (uiScrollView == null)
-                        uiScrollView = FindNativeDescendant<UIKit.UIScrollView>(uiView);
-                    if (uiScrollView == null)
-                        uiScrollView = FindNativeAncestor<UIKit.UIScrollView>(uiView);
-                    if (uiScrollView != null)
-                    {
-                        var offset = uiScrollView.ContentOffset;
-                        var newX = Math.Max(0, Math.Min(offset.X + deltaX, uiScrollView.ContentSize.Width - uiScrollView.Bounds.Width));
-                        var newY = Math.Max(0, Math.Min(offset.Y - deltaY, uiScrollView.ContentSize.Height - uiScrollView.Bounds.Height));
-                        uiScrollView.SetContentOffset(new CoreGraphics.CGPoint(newX, newY), animated: true);
-                        return Task.FromResult(true);
-                    }
-#elif ANDROID
-                    // Check: view itself → descendants → ancestors
-                    var androidView = platformView as global::Android.Views.View;
-                    var recyclerView = androidView as global::AndroidX.RecyclerView.Widget.RecyclerView;
-                    if (recyclerView == null)
-                        recyclerView = FindNativeDescendantAndroid<global::AndroidX.RecyclerView.Widget.RecyclerView>(androidView);
-                    if (recyclerView == null)
-                        recyclerView = FindNativeAncestorAndroid<global::AndroidX.RecyclerView.Widget.RecyclerView>(androidView);
-                    if (recyclerView != null)
-                    {
-                        recyclerView.ScrollBy((int)deltaX, (int)-deltaY);
-                        return Task.FromResult(true);
-                    }
-                    var androidScrollView = androidView as global::Android.Widget.ScrollView;
-                    if (androidScrollView == null)
-                        androidScrollView = FindNativeDescendantAndroid<global::Android.Widget.ScrollView>(androidView);
-                    if (androidScrollView == null)
-                        androidScrollView = FindNativeAncestorAndroid<global::Android.Widget.ScrollView>(androidView);
-                    if (androidScrollView != null)
-                    {
-                        androidScrollView.ScrollBy((int)deltaX, (int)-deltaY);
-                        return Task.FromResult(true);
-                    }
-#elif WINDOWS
-                    // Check: view itself → descendants → ancestors
-                    var winView = platformView as Microsoft.UI.Xaml.DependencyObject;
-                    var scrollViewer = winView as Microsoft.UI.Xaml.Controls.ScrollViewer;
-                    if (scrollViewer == null)
-                        scrollViewer = FindWinUIDescendant<Microsoft.UI.Xaml.Controls.ScrollViewer>(winView);
-                    if (scrollViewer == null)
-                        scrollViewer = FindWinUIScrollViewer(winView);
-                    if (scrollViewer != null)
-                    {
-                        scrollViewer.ChangeView(
-                            scrollViewer.HorizontalOffset + deltaX,
-                            scrollViewer.VerticalOffset - deltaY,
-                            null);
-                        return Task.FromResult(true);
-                    }
-#elif MACOS
-                    if (TryScrollMacOSView(platformView as NSView, deltaX, deltaY))
-                        return Task.FromResult(true);
-#endif
+                    ReportScrollMovement(await scroll.MeasureAsync());
+                    return true;
                 }
                 target = target.Parent as VisualElement;
             }
         }
         catch { }
-        return Task.FromResult(false);
+        return false;
     }
 
     protected override bool TryNativeScrollOnPlatformView(object platformView, double deltaX, double deltaY)
     {
         try
         {
-#if IOS || MACCATALYST || TVOS
-            var uiView = platformView as UIKit.UIView;
-            UIKit.UIScrollView? uiScrollView = uiView as UIKit.UIScrollView;
-            if (uiScrollView == null)
-                uiScrollView = FindNativeDescendant<UIKit.UIScrollView>(uiView);
-            if (uiScrollView == null)
-                uiScrollView = FindNativeAncestor<UIKit.UIScrollView>(uiView);
-            if (uiScrollView != null)
-            {
-                var offset = uiScrollView.ContentOffset;
-                var newX = Math.Max(0, Math.Min(offset.X + deltaX, uiScrollView.ContentSize.Width - uiScrollView.Bounds.Width));
-                var newY = Math.Max(0, Math.Min(offset.Y - deltaY, uiScrollView.ContentSize.Height - uiScrollView.Bounds.Height));
-                uiScrollView.SetContentOffset(new CoreGraphics.CGPoint(newX, newY), animated: true);
-                return true;
-            }
-#elif ANDROID
-            var androidView = platformView as global::Android.Views.View;
-            var recyclerView = androidView as global::AndroidX.RecyclerView.Widget.RecyclerView;
-            if (recyclerView == null)
-                recyclerView = FindNativeDescendantAndroid<global::AndroidX.RecyclerView.Widget.RecyclerView>(androidView);
-            if (recyclerView == null)
-                recyclerView = FindNativeAncestorAndroid<global::AndroidX.RecyclerView.Widget.RecyclerView>(androidView);
-            if (recyclerView != null)
-            {
-                recyclerView.ScrollBy((int)deltaX, (int)-deltaY);
-                return true;
-            }
-            var androidScrollView = androidView as global::Android.Widget.ScrollView;
-            if (androidScrollView == null)
-                androidScrollView = FindNativeDescendantAndroid<global::Android.Widget.ScrollView>(androidView);
-            if (androidScrollView == null)
-                androidScrollView = FindNativeAncestorAndroid<global::Android.Widget.ScrollView>(androidView);
-            if (androidScrollView != null)
-            {
-                androidScrollView.ScrollBy((int)deltaX, (int)-deltaY);
-                return true;
-            }
-#elif WINDOWS
-            var winView = platformView as Microsoft.UI.Xaml.DependencyObject;
-            var scrollViewer = winView as Microsoft.UI.Xaml.Controls.ScrollViewer;
-            if (scrollViewer == null)
-                scrollViewer = FindWinUIDescendant<Microsoft.UI.Xaml.Controls.ScrollViewer>(winView);
-            if (scrollViewer == null)
-                scrollViewer = FindWinUIScrollViewer(winView);
-            if (scrollViewer != null)
-            {
-                scrollViewer.ChangeView(
-                    scrollViewer.HorizontalOffset + deltaX,
-                    scrollViewer.VerticalOffset - deltaY,
-                    null);
-                return true;
-            }
-#elif MACOS
-            if (TryScrollMacOSView(platformView as NSView, deltaX, deltaY))
-                return true;
-#endif
+            return ScrollNativeView(platformView, deltaX, deltaY) is not null;
         }
         catch { }
         return false;
     }
+
+    /// <summary>
+    /// A native scroll that has been started. <see cref="MeasureAsync"/> reports how far the view
+    /// really moved — after an animated scroll has settled, so an interrupted animation reports
+    /// the distance it completed rather than the target it was given.
+    /// </summary>
+    private sealed class NativeScroll(Func<Task<ScrollMovement>> measureAsync)
+    {
+        public static NativeScroll Done(ScrollMovement movement) => new(() => Task.FromResult(movement));
+
+        public Task<ScrollMovement> MeasureAsync() => measureAsync();
+    }
+
+    /// <summary>
+    /// Starts scrolling the native scrollable view at, below or above <paramref name="platformView"/>
+    /// by a delta. Returns null when there is no native scrollable view to scroll.
+    /// </summary>
+    private static NativeScroll? ScrollNativeView(object platformView, double deltaX, double deltaY)
+    {
+#if IOS || MACCATALYST || TVOS
+        // Check: view itself → subviews → ancestors
+        var uiView = platformView as UIKit.UIView;
+        UIKit.UIScrollView? uiScrollView = uiView as UIKit.UIScrollView;
+        if (uiScrollView == null)
+            uiScrollView = FindNativeDescendant<UIKit.UIScrollView>(uiView);
+        if (uiScrollView == null)
+            uiScrollView = FindNativeAncestor<UIKit.UIScrollView>(uiView);
+        if (uiScrollView != null)
+        {
+            var scrollView = uiScrollView;
+            var start = scrollView.ContentOffset;
+            var newX = ScrollMovement.ClampOffset(start.X, deltaX, 0, scrollView.ContentSize.Width - scrollView.Bounds.Width);
+            var newY = ScrollMovement.ClampOffset(start.Y, -deltaY, 0, scrollView.ContentSize.Height - scrollView.Bounds.Height);
+            scrollView.SetContentOffset(new CoreGraphics.CGPoint(newX, newY), animated: true);
+            return new NativeScroll(async () =>
+            {
+                var end = await ScrollMovement.WaitForSettledOffsetAsync(
+                    () => ((double)scrollView.ContentOffset.X, (double)scrollView.ContentOffset.Y), newX, newY);
+                return new ScrollMovement(end.X - (double)start.X, (double)start.Y - end.Y);
+            });
+        }
+#elif ANDROID
+        // Check: view itself → descendants → ancestors
+        var androidView = platformView as global::Android.Views.View;
+        var recyclerView = androidView as global::AndroidX.RecyclerView.Widget.RecyclerView;
+        if (recyclerView == null)
+            recyclerView = FindNativeDescendantAndroid<global::AndroidX.RecyclerView.Widget.RecyclerView>(androidView);
+        if (recyclerView == null)
+            recyclerView = FindNativeAncestorAndroid<global::AndroidX.RecyclerView.Widget.RecyclerView>(androidView);
+        if (recyclerView != null)
+        {
+            // ScrollBy scrolls synchronously, stops at the ends of the list and reports every pixel it
+            // consumed to the scroll listeners. Compute*ScrollOffset would only be a scrollbar estimate.
+            var consumed = new ConsumedScrollListener();
+            recyclerView.AddOnScrollListener(consumed);
+            try
+            {
+                recyclerView.ScrollBy((int)deltaX, (int)-deltaY);
+            }
+            finally
+            {
+                recyclerView.RemoveOnScrollListener(consumed);
+            }
+            return NativeScroll.Done(new ScrollMovement(consumed.X, -consumed.Y));
+        }
+        var androidScrollView = androidView as global::Android.Widget.ScrollView;
+        if (androidScrollView == null)
+            androidScrollView = FindNativeDescendantAndroid<global::Android.Widget.ScrollView>(androidView);
+        if (androidScrollView == null)
+            androidScrollView = FindNativeAncestorAndroid<global::Android.Widget.ScrollView>(androidView);
+        if (androidScrollView != null)
+        {
+            var beforeX = androidScrollView.ScrollX;
+            var beforeY = androidScrollView.ScrollY;
+            androidScrollView.ScrollBy((int)deltaX, (int)-deltaY);
+            return NativeScroll.Done(new ScrollMovement(androidScrollView.ScrollX - beforeX, beforeY - androidScrollView.ScrollY));
+        }
+#elif WINDOWS
+        // Check: view itself → descendants → ancestors
+        var winView = platformView as Microsoft.UI.Xaml.DependencyObject;
+        var scrollViewer = winView as Microsoft.UI.Xaml.Controls.ScrollViewer;
+        if (scrollViewer == null)
+            scrollViewer = FindWinUIDescendant<Microsoft.UI.Xaml.Controls.ScrollViewer>(winView);
+        if (scrollViewer == null)
+            scrollViewer = FindWinUIScrollViewer(winView);
+        if (scrollViewer != null)
+        {
+            var viewer = scrollViewer;
+            var beforeX = viewer.HorizontalOffset;
+            var beforeY = viewer.VerticalOffset;
+            var newX = ScrollMovement.ClampOffset(beforeX, deltaX, 0, viewer.ScrollableWidth);
+            var newY = ScrollMovement.ClampOffset(beforeY, -deltaY, 0, viewer.ScrollableHeight);
+            // ChangeView settles asynchronously (animated), so wait for the offsets it really reaches.
+            viewer.ChangeView(newX, newY, null);
+            return new NativeScroll(async () =>
+            {
+                var end = await ScrollMovement.WaitForSettledOffsetAsync(
+                    () => (viewer.HorizontalOffset, viewer.VerticalOffset), newX, newY);
+                return new ScrollMovement(end.X - beforeX, beforeY - end.Y);
+            });
+        }
+#elif MACOS
+        if (TryScrollMacOSView(platformView as NSView, deltaX, deltaY) is { } macMovement)
+            return NativeScroll.Done(macMovement);
+#endif
+        return null;
+    }
+
+#if ANDROID
+    /// <summary>Adds up the pixels a RecyclerView reports as scrolled while it is attached.</summary>
+    private sealed class ConsumedScrollListener : global::AndroidX.RecyclerView.Widget.RecyclerView.OnScrollListener
+    {
+        public int X { get; private set; }
+        public int Y { get; private set; }
+
+        public override void OnScrolled(global::AndroidX.RecyclerView.Widget.RecyclerView recyclerView, int dx, int dy)
+        {
+            X += dx;
+            Y += dy;
+        }
+    }
+#endif
 
 #if IOS || MACCATALYST || TVOS
     private static T? FindNativeAncestor<T>(UIKit.UIView? view) where T : UIKit.UIView
@@ -454,14 +464,14 @@ public partial class PlatformAgentService : MauiDevFlowAgentService
 #endif
 
 #if MACOS
-    private static bool TryScrollMacOSView(NSView? view, double deltaX, double deltaY)
+    private static ScrollMovement? TryScrollMacOSView(NSView? view, double deltaX, double deltaY)
     {
         var scrollView = view as NSScrollView
             ?? FindMacOSDescendant<NSScrollView>(view)
             ?? FindMacOSAncestor<NSScrollView>(view);
         var documentView = scrollView?.DocumentView;
         if (scrollView is null || documentView is null)
-            return false;
+            return null;
 
         var clipView = scrollView.ContentView;
         var current = clipView.Bounds.Location;
@@ -473,7 +483,10 @@ public partial class PlatformAgentService : MauiDevFlowAgentService
 
         clipView.ScrollToPoint(new CoreGraphics.CGPoint(newX, newY));
         scrollView.ReflectScrolledClipView(clipView);
-        return true;
+        // ScrollToPoint moves the clip view synchronously: measure where it really is now.
+        var reached = clipView.Bounds.Location;
+        var movedY = (double)reached.Y - (double)current.Y;
+        return new ScrollMovement((double)reached.X - (double)current.X, documentView.IsFlipped ? -movedY : movedY);
     }
 
     private static T? FindMacOSAncestor<T>(NSView? view) where T : NSView
