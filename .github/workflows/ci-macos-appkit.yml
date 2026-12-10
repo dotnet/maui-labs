@@ -124,7 +124,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [layout, contentview-clipping, scrollview-measure, shell-sections, shell-tabs, dialog-registration, dialogs, window-page-reset, picker, background-reset, tap-buttons, focus-state, window-reopen, menu-localization, menus-toolbar, collection-view-grid, bundle-resources, control-leading-edge, swipe-view-measure, date-time-picker-measure, web-view-sizing, web-view-app-package, web-view-file-access, swipe-view-offset, orientation-sensor, templates-collection, window-view, text-controls, border-rendering]
+        scenario: [layout, contentview-clipping, scrollview-measure, shell-sections, shell-tabs, dialog-registration, dialogs, window-page-reset, picker, background-reset, tap-buttons, focus-state, window-reopen, menu-localization, menus-toolbar, collection-view-grid, bundle-resources, control-leading-edge, swipe-view-measure, date-time-picker-measure, web-view-sizing, web-view-app-package, web-view-file-access, swipe-view-offset, orientation-sensor, templates-collection, window-view, text-controls, border-rendering, dispatcher-timer]
         maui-version: ['', '10.0.110']
         include:
           - scenario: menu-localization
