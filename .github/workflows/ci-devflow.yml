@@ -42,6 +42,9 @@ on:
       - 'global.json'
       - 'NuGet.config'
 
+permissions:
+  contents: read
+
 jobs:
   analyzer-packaging:
     name: DevFlow analyzer package regression
