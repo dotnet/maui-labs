@@ -1179,6 +1179,10 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             handler.CalculatePositions(rect);
             handler.UpdateVisibleItems(rect);
         }
+
+        // The layout (notably orientation) changes which axis is content-sized, so the
+        // parent must remeasure even when this list was not content-sized before.
+        handler.InvalidateContentMeasure();
     }
 
     public static void MapSelectionMode(CollectionViewHandler handler, CollectionView view)

@@ -17,7 +17,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("collection-view-async", 6,
+        ScenarioRegistry.Register(new("collection-view-async", 7,
             context => new CollectionViewAsyncScenario().CreateDelegate(context)));
 }
 
@@ -30,6 +30,10 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
     Label _control = null!;
     Label _empty = null!;
     double _rowHeight = 44;
+    const double FlippedRowHeight = 40;
+    readonly ObservableCollection<string> _flippedItems = new();
+    readonly List<Label> _flippedLabels = new();
+    CollectionView _flipped = null!;
 
     public override void Configure(MauiAppBuilder builder) =>
         builder.ConfigureMauiHandlers(handlers =>
@@ -66,6 +70,19 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
                 return grid;
             }),
         };
+        _flipped = new CollectionView
+        {
+            ItemsSource = _flippedItems,
+            ItemsLayout = LinearItemsLayout.Horizontal,
+            SelectionMode = SelectionMode.None,
+            ItemTemplate = new DataTemplate(() =>
+            {
+                var label = new Label { TextColor = Colors.Magenta, HeightRequest = FlippedRowHeight };
+                label.SetBinding(Label.TextProperty, ".");
+                _flippedLabels.Add(label);
+                return label;
+            }),
+        };
         _empty = new Label { Text = "No rows yet" };
         var page = new ContentPage
         {
@@ -75,7 +92,7 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
                 Content = new VerticalStackLayout
                 {
                     Padding = 24,
-                    Children = { _control, _empty, _collection, new Button { Text = "Below rows" } },
+                    Children = { _control, _empty, _collection, new Button { Text = "Below rows" }, _flipped },
                 },
             },
         };
@@ -321,6 +338,35 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
             cappedGlyphs.Length == 8 && cappedGlyphs.All(count => count > 5),
             "Every width-constrained row label has visible compositor glyphs.");
         context.Pass("Content sizing converges when the arranged width differs from the measure constraint");
+
+        // A list first measured horizontally (bounded main axis) is never content-sized;
+        // flipping it to vertical must remeasure before async rows arrive.
+        await WaitForLayoutQuiescenceAsync();
+        var nativeFlipped = (NSScrollView)_flipped.Handler!.PlatformView!;
+        var heightBeforeFlip = nativeFlipped.Bounds.Height;
+        _flipped.ItemsLayout = LinearItemsLayout.Vertical;
+        await RuntimeTestContext.FlushMainQueueAsync();
+        await Task.Delay(50);
+        for (var i = 0; i < 3; i++)
+            _flippedItems.Add($"Flipped row {i + 1}");
+        await WaitForLayoutQuiescenceAsync();
+        var flippedImage = await CaptureAsync(context, nativeWindow, "flipped.png");
+        var flippedLabels = _flippedLabels.Where(label =>
+            label.Handler?.PlatformView is NSView view && view.Window == nativeWindow).ToArray();
+        var flippedGlyphs = flippedLabels.Select(label => CountPixels(flippedImage, nativeWindow, Native(label), cyan: false)).ToArray();
+        context.WriteJson("flipped.json", new
+        {
+            heightBeforeFlip,
+            bounds = nativeFlipped.Bounds.ToString(),
+            clip = nativeFlipped.ContentView.Bounds.ToString(),
+            document = nativeFlipped.DocumentView!.Bounds.ToString(),
+            flippedGlyphs,
+        });
+        context.Assert(Math.Abs(nativeFlipped.Bounds.Height - 3 * FlippedRowHeight) < 1,
+            "A list flipped from horizontal to vertical is content-sized for its async rows.");
+        context.Assert(flippedGlyphs.Length == 3 && flippedGlyphs.All(count => count > 5),
+            "Every async row of the flipped list has visible compositor glyphs.");
+        context.Pass("Orientation change re-measures an initially horizontal list before async rows arrive");
     }
 
     // Requires several consecutive main-queue turns without a measure or arrange.
