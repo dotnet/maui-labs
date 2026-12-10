@@ -1,0 +1,38 @@
+{
+  "name": "control-leading-edge",
+  "expectedCases": 6,
+  "expectedAssertions": 22,
+  "evidence": [
+    "frames.json",
+    "assertions.txt"
+  ],
+  "baseline": {
+    "overlays": [
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/SwitchHandler.cs",
+        "replace": {
+          "old": "    public override void PlatformArrange(Rect rect) =>\n        base.PlatformArrange(IntrinsicSizeArrangement.KeepIntrinsicWidth(VirtualView, PlatformView, rect));\n\n",
+          "new": ""
+        }
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/StepperHandler.cs",
+        "replace": {
+          "old": "\tpublic override void PlatformArrange(Rect rect) =>\n\t\tbase.PlatformArrange(IntrinsicSizeArrangement.KeepIntrinsicWidth(VirtualView, PlatformView, rect));\n\n",
+          "new": ""
+        }
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/CheckBoxHandler.cs",
+        "replace": {
+          "old": "    public override void PlatformArrange(Rect rect) =>\n        base.PlatformArrange(IntrinsicSizeArrangement.KeepIntrinsicWidth(VirtualView, PlatformView, rect));\n\n",
+          "new": ""
+        }
+      }
+    ],
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "control-leading-edge.switch-stretched",
+    "message": "BASELINE_LEADING: a Fill NSSwitch spans its whole slot instead of keeping its own width."
+  }
+}

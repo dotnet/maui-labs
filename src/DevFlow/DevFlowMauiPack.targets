@@ -1,0 +1,78 @@
+<Project>
+  <UsingTask TaskName="PrepareDevFlowMauiPackAssets" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <InputFile ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+      <MinimumVersion ParameterType="System.String" Required="true" />
+      <PackageId ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Reference Include="$(MSBuildSDKsPath)/Microsoft.NET.Sdk/tools/net472/Newtonsoft.Json.dll" />
+      <Reference Include="$(MSBuildSDKsPath)/Microsoft.NET.Sdk/tools/net472/NuGet.Versioning.dll" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="Newtonsoft.Json.Linq" />
+      <Using Namespace="NuGet.Versioning" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var root = JObject.Parse(File.ReadAllText(InputFile));
+        var frameworks = root.SelectToken("project.frameworks") as JObject
+            ?? throw new InvalidDataException("NuGet assets do not contain project frameworks.");
+        var minimum = NuGetVersion.Parse(MinimumVersion);
+        foreach (var framework in frameworks)
+        {
+            if (!framework.Key.StartsWith("net11.0", StringComparison.OrdinalIgnoreCase))
+                continue;
+            // These AppKit assets depend on a backend with its own higher MAUI floor.
+            if (framework.Key.StartsWith("net11.0-macos", StringComparison.OrdinalIgnoreCase)
+                && (PackageId == "Microsoft.Maui.DevFlow.Agent" || PackageId == "Microsoft.Maui.DevFlow.Blazor"))
+                continue;
+            var dependencies = framework.Value["dependencies"] as JObject;
+            foreach (var name in new[] { "Microsoft.Maui.Controls", "Microsoft.Maui.Core", "Microsoft.Maui.Essentials" })
+            {
+                var dependency = dependencies?.GetValue(name, StringComparison.OrdinalIgnoreCase);
+                if (dependency?["version"] == null)
+                    continue;
+                var range = VersionRange.Parse(dependency["version"].ToString());
+                if (range.MinVersion == null || range.MinVersion.Major != minimum.Major)
+                    continue;
+                if (range.IsFloating)
+                {
+                    Log.LogError("Cannot set the DevFlow MAUI package floor for floating dependency {0}.", name);
+                    continue;
+                }
+                if (range.MinVersion < minimum || (range.MinVersion == minimum && range.IsMinInclusive))
+                    continue;
+                var lowerRange = new VersionRange(minimum, true, range.MaxVersion, range.IsMaxInclusive);
+                dependency["version"] = lowerRange.ToNormalizedString();
+                if (dependency["versionOverride"] != null)
+                    dependency["versionOverride"] = lowerRange.ToNormalizedString();
+            }
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(OutputFile));
+        var content = root.ToString(Newtonsoft.Json.Formatting.None);
+        if (!File.Exists(OutputFile) || File.ReadAllText(OutputFile) != content)
+            File.WriteAllText(OutputFile, content);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- NuGet pack reads dependency ranges from restore assets, even without a build. -->
+  <Target Name="_PrepareDevFlowMauiPackAssets" BeforeTargets="GenerateNuspec"
+          Condition="'$(IsPackable)' == 'true' and '$(PackageReferenceCompatibleProjectStyle)' == 'true' and '$(NuspecFile)' == ''">
+    <PropertyGroup>
+      <_DevFlowPackAssetsDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectExtensionsPath)', 'devflow-maui-pack', '$(Configuration)'))</_DevFlowPackAssetsDirectory>
+    </PropertyGroup>
+    <PrepareDevFlowMauiPackAssets InputFile="$([System.IO.Path]::Combine('$(RestoreOutputAbsolutePath)', 'project.assets.json'))"
+                                  OutputFile="$(_DevFlowPackAssetsDirectory)project.assets.json"
+                                  MinimumVersion="$(DevFlowMauiPackageFloor)"
+                                  PackageId="$(PackageId)" />
+    <PropertyGroup>
+      <RestoreOutputAbsolutePath>$(_DevFlowPackAssetsDirectory)</RestoreOutputAbsolutePath>
+    </PropertyGroup>
+    <Error Condition="'$(RestoreOutputAbsolutePath)' != '$(_DevFlowPackAssetsDirectory)'"
+           Text="Cannot use the DevFlow pack assets because RestoreOutputAbsolutePath is a global property." />
+    <ItemGroup>
+      <NuGetPackInput Include="$(_DevFlowPackAssetsDirectory)project.assets.json" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -41,3 +41,48 @@ jobs:
       pack: true
       install-workloads: false
       os: '["macos-latest", "windows-latest", "ubuntu-24.04"]'
+
+  runtime-smoke:
+    needs: build
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - sdk: '9.0.x'
+            framework: net9.0
+            runtime: 9
+          - sdk: '10.0.x'
+            framework: net9.0
+            runtime: 10
+          - sdk: '11.0.x'
+            framework: net11.0
+            runtime: 11
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-cli-windows-latest
+          path: packages
+      - name: Select private SDK installation directory
+        shell: pwsh
+        run: '"DOTNET_INSTALL_DIR=$env:RUNNER_TEMP\cli-runtime-dotnet" >> $env:GITHUB_ENV'
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ matrix.sdk }}
+      - name: Run packaged CLI on an isolated runtime
+        shell: pwsh
+        run: |
+          $packages = @(Get-ChildItem packages -Recurse -Filter 'Microsoft.Maui.Cli.*.nupkg' |
+            Where-Object Name -NotLike '*.symbols.nupkg')
+          if ($packages.Count -ne 1) { throw "Expected one CLI package; found $($packages.Count)." }
+          $runtimes = & "$env:DOTNET_INSTALL_DIR\dotnet.exe" --list-runtimes
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime discovery failed.' }
+          if ($env:EXPECTED_RUNTIME -ne '9' -and $runtimes -match 'Microsoft.NETCore.App 9\.') {
+            throw 'Smoke test requires no .NET 9 runtime.'
+          }
+          ./eng/smoke-tests/cli-runtime-smoke-test.ps1 -Package $packages[0].FullName `
+            -DotNetRoot $env:DOTNET_INSTALL_DIR -ExpectedFramework $env:EXPECTED_FRAMEWORK `
+            -ExpectedRuntimeMajor $env:EXPECTED_RUNTIME
+        env:
+          EXPECTED_FRAMEWORK: ${{ matrix.framework }}
+          EXPECTED_RUNTIME: ${{ matrix.runtime }}

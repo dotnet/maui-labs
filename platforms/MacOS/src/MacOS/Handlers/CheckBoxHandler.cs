@@ -58,6 +58,9 @@ public partial class CheckBoxHandler : MacOSViewHandler<ICheckBox, NSButton>
         }
     }
 
+    public override void PlatformArrange(Rect rect) =>
+        base.PlatformArrange(IntrinsicSizeArrangement.KeepIntrinsicWidth(VirtualView, PlatformView, rect));
+
     public static void MapIsChecked(CheckBoxHandler handler, ICheckBox view)
     {
         if (handler._updating)

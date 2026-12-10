@@ -1,0 +1,20 @@
+{
+  "name": "swipe-view-measure",
+  "expectedCases": 3,
+  "expectedAssertions": 9,
+  "evidence": [
+    "sizes.json",
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/SwipeViewHandler.cs",
+    "replace": {
+      "old": "\tprotected override void ConnectHandler(NSView platformView)\n\t{\n\t\tbase.ConnectHandler(platformView);\n\t\tif (_container != null)\n\t\t\t_container.CrossPlatformMeasure = VirtualViewCrossPlatformMeasure;\n\t}\n",
+      "new": "\tprotected override void ConnectHandler(NSView platformView)\n\t{\n\t\tbase.ConnectHandler(platformView);\n\t}\n"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "swipe-view-measure.collapsed",
+    "message": "BASELINE_SWIPE: a SwipeView without a HeightRequest measured 0 tall."
+  }
+}

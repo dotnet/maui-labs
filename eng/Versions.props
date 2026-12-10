@@ -7,7 +7,7 @@
     <PatchVersion>0</PatchVersion>
     <VersionPrefix>$(MajorVersion).$(MinorVersion).$(PatchVersion)</VersionPrefix>
     <PreReleaseVersionLabel>preview</PreReleaseVersionLabel>
-    <PreReleaseVersionIteration>15</PreReleaseVersionIteration>
+    <PreReleaseVersionIteration>16</PreReleaseVersionIteration>
     <StabilizePackageVersion>false</StabilizePackageVersion>
     <!-- Arcade features -->
     <UsingToolXliff>false</UsingToolXliff>
@@ -23,9 +23,9 @@
     <MicrosoftMauiControlsVersion>$(MicrosoftMauiControlsNet10Version)</MicrosoftMauiControlsVersion>
   </PropertyGroup>
   <PropertyGroup Label="Dotnet MAUI derived">
-    <!-- Keep DevFlow's compile-time MAUI assets aligned with the repository workload.
-         Mixing MAUI major versions produces conflicting platform resources in consuming apps. -->
+    <!-- Source builds share the central MAUI version; packed net11 agents support the GA workload. -->
     <DevFlowMauiMinVersion>$(MicrosoftMauiControlsVersion)</DevFlowMauiMinVersion>
+    <DevFlowMauiPackageFloor>11.0.0</DevFlowMauiPackageFloor>
     <MicrosoftMauiEssentialsVersion>$(MicrosoftMauiControlsVersion)</MicrosoftMauiEssentialsVersion>
     <MicrosoftAspNetCoreComponentsWebViewVersion>11.0.0</MicrosoftAspNetCoreComponentsWebViewVersion>
     <MicrosoftAspNetCoreComponentsWebViewVersion Condition="$(TargetFramework.StartsWith('net10.0'))">$(MicrosoftAspNetCoreComponentsWebViewNet10Version)</MicrosoftAspNetCoreComponentsWebViewVersion>
@@ -62,10 +62,10 @@
     <MicrosoftExtensionsLoggingDebugVersion>11.0.0</MicrosoftExtensionsLoggingDebugVersion>
     <MicrosoftExtensionsConfigurationJsonVersion>11.0.0</MicrosoftExtensionsConfigurationJsonVersion>
     <MicrosoftExtensionsConfigurationUserSecretsVersion>11.0.0</MicrosoftExtensionsConfigurationUserSecretsVersion>
-    <SystemTextJsonVersion>11.0.0</SystemTextJsonVersion>
+    <SystemTextJsonVersion>11.0.1</SystemTextJsonVersion>
     <!-- The CLI and portable DevFlow client retain older TFMs and need a compatible BCL graph. -->
     <MicrosoftExtensionsCompatibilityVersion>10.0.5</MicrosoftExtensionsCompatibilityVersion>
-    <SystemTextJsonCompatibilityVersion>10.0.5</SystemTextJsonCompatibilityVersion>
+    <SystemTextJsonCompatibilityVersion>10.0.16</SystemTextJsonCompatibilityVersion>
   </PropertyGroup>
   <PropertyGroup Label="AI">
     <MicrosoftExtensionsAIVersion>10.4.1</MicrosoftExtensionsAIVersion>
@@ -117,7 +117,7 @@
     <EssentialsAIMinorVersion>0</EssentialsAIMinorVersion>
     <EssentialsAIPatchVersion>0</EssentialsAIPatchVersion>
     <EssentialsAIPreReleaseVersionLabel>preview</EssentialsAIPreReleaseVersionLabel>
-    <EssentialsAIPreviewVersionIteration>10</EssentialsAIPreviewVersionIteration>
+    <EssentialsAIPreviewVersionIteration>11</EssentialsAIPreviewVersionIteration>
     <!-- Microsoft Extensions AI -->
     <MicrosoftExtensionsAIAbstractionsVersion>10.4.1</MicrosoftExtensionsAIAbstractionsVersion>
     <!-- Microsoft Agents AI (sample only) -->

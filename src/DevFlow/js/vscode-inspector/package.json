@@ -108,7 +108,7 @@
   },
   "devDependencies": {
     "@maui-devflow/client": "0.1.0-preview.12",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/vscode": "~1.134.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",

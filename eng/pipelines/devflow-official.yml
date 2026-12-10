@@ -619,10 +619,8 @@ extends:
                     /p:TeamName=$(_TeamName)
                     /p:OfficialBuildId=$(BUILD.BUILDNUMBER)
             steps:
-            - task: UseDotNet@2
-              displayName: Install .NET 11 SDK
-              inputs:
-                version: 11.0.100
+            - template: /eng/pipelines/install-dotnet-sdk.yml@self
+              parameters:
                 installationPath: $(Build.SourcesDirectory)\.dotnet
             - powershell: |
                 dotnet workload install maui --from-rollback-file "$(Build.SourcesDirectory)\eng\workloads\dotnet11-ga.json"

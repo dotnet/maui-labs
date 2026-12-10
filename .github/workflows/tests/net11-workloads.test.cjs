@@ -10,7 +10,8 @@ const sdk = sdkConfig.sdk;
 
 test("root and Testing select the same GA SDK feature band", () => {
   const testingSdk = JSON.parse(read("src/Testing/global.json")).sdk;
-  assert.equal(sdk.version, "11.0.100");
+  // Any 11.0.1xx patch: Dependabot bumps the patch, the workload manifests pin the band.
+  assert.match(sdk.version, /^11\.0\.1\d\d$/);
   assert.equal(testingSdk.version, sdk.version);
   assert.equal(sdk.rollForward, "latestPatch");
   assert.equal(testingSdk.rollForward, "latestPatch");
@@ -20,7 +21,13 @@ test("root and Testing select the same GA SDK feature band", () => {
   const testing = read(".github/workflows/ci-testing.yml");
   assert.match(testing, /global-json-file: global\.json/);
   assert.doesNotMatch(testing, /dotnet-version:|dotnet-quality:/);
-  assert.match(read("eng/pipelines/devflow-official.yml"), new RegExp(`version: ${sdk.version.replaceAll(".", "\\.")}\\s`));
+  const official = read("eng/pipelines/devflow-official.yml");
+  assert.doesNotMatch(official, /version: 11\.0\.\d+/);
+  const installSdk = read("eng/pipelines/install-dotnet-sdk.yml");
+  assert.match(installSdk, /ConvertFrom-Json\)\.sdk\.version/);
+  assert.match(installSdk, /version: \$\(DotNetSdkVersion\)/);
+  const dependabot = read(".github/dependabot.yml");
+  assert.match(dependabot, /package-ecosystem: "dotnet-sdk"\n\s+directories:\n\s+- "\/"\n\s+- "\/src\/Testing"/);
 });
 
 test("shared build and device workflows default to the mirrored GA manifests", () => {

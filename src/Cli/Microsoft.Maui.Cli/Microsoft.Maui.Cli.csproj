@@ -8,6 +8,8 @@
     <!-- A NativeAOT RID package must contain only the AOT build: with a net9.0 build beside it, `dotnet tool install`
          prefers the TFM-specific net9.0 assets over the TFM-agnostic AOT ones, and users would get no NativeAOT. -->
     <TargetFrameworks Condition="'$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != 'any'">net11.0</TargetFrameworks>
+    <!-- The SDK can select net9.0 on .NET 10; allow it to run without a .NET 9 runtime. -->
+    <RollForward>Major</RollForward>
     <!-- Preserve the .NET 9 tool asset by allowing the compatible package graph selected below,
          rather than promoting transitive dependencies to the repository-wide .NET 11 versions. -->
     <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
@@ -42,11 +44,6 @@
     <!-- SDK 11's optimized AOT publish skips copying the XML documentation
          that this tool includes in its publish output. Keep the full build path. -->
     <UseOptimizedPublish Condition="'$(PublishAot)' == 'true'">false</UseOptimizedPublish>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
-    <!-- Let the latest packaged tool TFM run on newer major runtimes. -->
-    <RollForward>Major</RollForward>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,0 +1,20 @@
+{
+  "name": "swipe-view-offset",
+  "expectedCases": 5,
+  "expectedAssertions": 14,
+  "evidence": [
+    "frames.json",
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/SwipeViewHandler.cs",
+    "replace": {
+      "old": "\t\tif (_contentHost != null && _container != null)\n\t\t\t_contentHost.Frame = new CGRect(offset, 0, _container.Bounds.Width, _container.Bounds.Height);\n",
+      "new": "\t\tif (_contentView != null && _container != null)\n\t\t\t_contentView.SetLayoutFrame(new CGRect(offset, 0, _container.Bounds.Width, _container.Bounds.Height));\n"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "swipe-view-offset.content-frame-overwritten",
+    "message": "BASELINE_SWIPE: swiping replaced the content's own frame."
+  }
+}
