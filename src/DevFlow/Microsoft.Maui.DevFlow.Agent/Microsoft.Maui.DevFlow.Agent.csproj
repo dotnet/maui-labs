@@ -23,6 +23,17 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
   </ItemGroup>
 
+  <!--
+    The CsWinRT generator emits code into this assembly that references the WinRT.Runtime version of the
+    Windows SDK projection it compiles against. The repo's .NET 11 SDK picks a newer projection for net10
+    (WinRT.Runtime 2.3.1.0) than .NET 10 SDK apps get by default (10.0.19041.57, WinRT.Runtime 2.2.0.0), so
+    those apps crashed at start-up (0xc000027b, issue #1002). Compile against the .NET 10.0.100 SDK default,
+    which is the floor for every .NET 10 consumer; do not raise it.
+  -->
+  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows' and $([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)')) == '10.0' and $([MSBuild]::GetTargetPlatformVersion('$(TargetFramework)', 3)) == '10.0.19041'">
+    <WindowsSdkPackageVersion>10.0.19041.57</WindowsSdkPackageVersion>
+  </PropertyGroup>
+
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'tvos'">
     <SupportedOSPlatformVersion>16.0</SupportedOSPlatformVersion>
   </PropertyGroup>
