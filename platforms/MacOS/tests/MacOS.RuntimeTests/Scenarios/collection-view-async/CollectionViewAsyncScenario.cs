@@ -341,16 +341,17 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
 
         // A list first measured horizontally (bounded main axis) is never content-sized;
         // flipping it to vertical must remeasure before async rows arrive.
-        await WaitForLayoutQuiescenceAsync();
+        var preFlipSettled = await WaitForLayoutQuiescenceAsync();
+        context.Assert(preFlipSettled, "Layout is quiescent before the items layout changes.");
         var nativeFlipped = (NSScrollView)_flipped.Handler!.PlatformView!;
         var flippedHandler = (ObservedCollectionViewHandler)_flipped.Handler!;
         var heightBeforeFlip = nativeFlipped.Bounds.Height;
         context.Assert(heightBeforeFlip < FlippedRowHeight,
             "An empty horizontal list in a vertical stack is not content-sized before the flip.");
-        var unboundedMeasuresBeforeFlip = flippedHandler.UnboundedHeightMeasures;
+        var unboundedMeasuresBeforeFlip = flippedHandler.VerticalUnboundedHeightMeasures;
         _flipped.ItemsLayout = LinearItemsLayout.Vertical;
         var flipSettled = await WaitForLayoutQuiescenceAsync();
-        var unboundedMeasuresAfterFlip = flippedHandler.UnboundedHeightMeasures;
+        var unboundedMeasuresAfterFlip = flippedHandler.VerticalUnboundedHeightMeasures;
         context.Assert(unboundedMeasuresAfterFlip > unboundedMeasuresBeforeFlip,
             "Changing the items layout alone re-measures the list along its new vertical main axis.");
         for (var i = 0; i < 3; i++)
@@ -406,13 +407,14 @@ sealed class CollectionViewAsyncScenario : MauiRuntimeScenario
     {
         public static int Measures { get; private set; }
         public static int Arranges { get; private set; }
-        public int UnboundedHeightMeasures { get; private set; }
+        public int VerticalUnboundedHeightMeasures { get; private set; }
 
         public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
         {
             Measures++;
-            if (double.IsPositiveInfinity(heightConstraint))
-                UnboundedHeightMeasures++;
+            if (double.IsPositiveInfinity(heightConstraint) &&
+                VirtualView.ItemsLayout is LinearItemsLayout { Orientation: ItemsLayoutOrientation.Vertical })
+                VerticalUnboundedHeightMeasures++;
             return base.GetDesiredSize(widthConstraint, heightConstraint);
         }
 
