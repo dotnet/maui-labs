@@ -29,7 +29,8 @@ jobs:
     with:
       project-path: platforms/Browser/Browser.slnx
       project-name: browser
-      os: '["ubuntu-latest", "windows-latest"]'
+      # Playwright 1.52 cannot install Chromium on Ubuntu 26.04.
+      os: '["ubuntu-24.04", "windows-latest"]'
       install-workloads: false
       run-tests: true
       pack: true
