@@ -477,6 +477,54 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 		}
 
 		/// <summary>
+		/// Take down the overlay of a push that threw after presenting it. App callbacks raised while the page
+		/// underneath is revealed and refocused may throw too; the overlay is removed and the remaining layers
+		/// updated regardless, and the first such exception is rethrown.
+		/// </summary>
+		internal static void DiscardFailedPush(WWindow window, IView page)
+		{
+			var ctx = GetContext(window);
+			var index = ctx?.Stack.FindLastIndex(entry => ReferenceEquals(entry.Page, page)) ?? -1;
+			if (ctx == null || index < 0) return;
+
+			var (_, overlay, previousFocus, _) = ctx.Stack[index];
+			var wasTop = index == ctx.Stack.Count - 1;
+			ctx.Stack.RemoveAt(index);
+			System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+			// A visibility callback that throws interrupts the pass after its layer has already changed, so it
+			// isn't raised again; every retry gets at least one layer further.
+			for (var attempt = 0; attempt <= ctx.Stack.Count + 1; attempt++)
+			{
+				try
+				{
+					UpdateInteractivity(ctx);
+					break;
+				}
+				catch (Exception ex)
+				{
+					failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+				}
+			}
+			try
+			{
+				if (wasTop)
+					LeaveRemovedModals(ctx, window, new[] { overlay }, topRemoved: true, RestoreFocus(ctx, window, previousFocus));
+			}
+			catch (Exception ex) when (failure == null)
+			{
+				failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+			}
+			catch
+			{
+			}
+			finally
+			{
+				RemoveOverlay(ctx, overlay);
+			}
+			failure?.Throw();
+		}
+
+		/// <summary>
 		/// Remove every modal overlay from a window.
 		/// </summary>
 		public static void ClearModals(WWindow? window)

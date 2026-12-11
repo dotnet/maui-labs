@@ -53,6 +53,16 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			}
 			catch
 			{
+				// Controls treats a push that throws here as never presented (it drops the page from its platform
+				// stack), so take the overlay back down if an app callback the push raised (such as a covered view's
+				// Unfocused) threw after it was added. The push's own exception is the one the app sees.
+				try
+				{
+					ModalNavigationManager.DiscardFailedPush(window, modal);
+				}
+				catch
+				{
+				}
 				// Controls won't commit a push that failed here; don't hold back a pop waiting on it.
 				if (_pushCommitted is not null && _pendingCommits.TryGetValue(_pushCommitted, out var gate))
 					gate.Release(true);

@@ -324,6 +324,134 @@ public class ModalNavigationParityTests
 		});
 	}
 
+#if !NET10_0
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void PushModal_WhenTheCoveredEntrysUnfocusedThrows_TakesTheOverlayDown(bool revealThrowsToo)
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				nativeWindow.Activate();
+				Assert.True(underEntry.Focus());
+				PumpUntil(() => underEntry.IsFocused);
+				Pump(100);
+				var thrown = false;
+				underEntry.Unfocused += (_, _) =>
+				{
+					if (thrown)
+						return;
+					thrown = true;
+					throw new InvalidOperationException("Unfocused failed");
+				};
+				var revealed = 0;
+				if (revealThrowsToo)
+				{
+					// The rollback reveals the page underneath, and an app callback on that can throw as well.
+					underNative.IsVisibleChanged += (_, e) =>
+					{
+						if ((bool)e.NewValue && revealed++ == 0)
+							throw new NotSupportedException("reveal failed");
+					};
+				}
+
+				var modal = new ContentPage { Content = new Entry() };
+				Assert.Throws<InvalidOperationException>(() => Wait(window.Navigation.PushModalAsync(modal, false)));
+				Pump(100);
+
+				Assert.Equal(revealThrowsToo ? 1 : 0, revealed);
+				Assert.False(ModalNavigationManager.HasModalsOn(nativeWindow));
+				var host = (System.Windows.Controls.Grid)nativeWindow.Content;
+				// Only the base layer is left; the overlay is gone from the window.
+				Assert.Single(host.Children);
+				Assert.True(host.Children[0].IsHitTestVisible);
+				Assert.True(underNative.IsVisible);
+				Assert.True(underNative.IsKeyboardFocusWithin);
+				// MAUI's IsFocused itself can't be checked: Controls leaves the Entry's IsFocused setter marked as
+				// being set when its Unfocused throws, so every later IsFocused write to it is queued forever.
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+	[Fact]
+	public void PushModal_WhenItsRollbackRevealsSeveralThrowingLayers_LeavesTheModalBelowInteractive()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				nativeWindow.Activate();
+				var modalEntry = new Entry();
+				var transparent = new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.Transparent, Content = modalEntry };
+				Wait(window.Navigation.PushModalAsync(transparent, false));
+				var modalNative = (WFrameworkElement)modalEntry.Handler!.PlatformView!;
+				PumpUntil(() => modalNative.IsLoaded);
+				Assert.True(modalEntry.Focus());
+				PumpUntil(() => modalEntry.IsFocused);
+				Pump(100);
+				var thrown = false;
+				modalEntry.Unfocused += (_, _) =>
+				{
+					if (thrown)
+						return;
+					thrown = true;
+					throw new InvalidOperationException("Unfocused failed");
+				};
+				// Both layers the rollback reveals have a callback that throws the first time.
+				var revealed = 0;
+				foreach (var layer in new[] { underNative, modalNative })
+				{
+					var raised = false;
+					layer.IsVisibleChanged += (_, e) =>
+					{
+						if (!(bool)e.NewValue || raised)
+							return;
+						raised = true;
+						revealed++;
+						throw new NotSupportedException("reveal failed");
+					};
+				}
+
+				Assert.Throws<InvalidOperationException>(() => Wait(window.Navigation.PushModalAsync(new ContentPage { Content = new Entry() }, false)));
+				Pump(100);
+
+				Assert.Equal(2, revealed);
+				var host = (System.Windows.Controls.Grid)nativeWindow.Content;
+				Assert.Equal(2, host.Children.Count);
+				var baseLayer = host.Children[0];
+				var modalLayer = host.Children[1];
+				Assert.True(underNative.IsVisible);
+				Assert.True(modalNative.IsVisible);
+				Assert.False(baseLayer.IsHitTestVisible);
+				Assert.True(modalLayer.IsHitTestVisible);
+				Assert.Equal(System.Windows.Input.KeyboardNavigationMode.Continue, System.Windows.Input.KeyboardNavigation.GetTabNavigation(modalLayer));
+				Assert.True(modalNative.IsKeyboardFocusWithin);
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+#endif
+
 	[Fact]
 	public void PushModal_WithAnExplicitBackground_KeepsThePageUnderneathVisibleButNotInteractive()
 	{
