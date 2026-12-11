@@ -6,6 +6,12 @@ using PropertyCondition = System.Windows.Automation.PropertyCondition;
 
 namespace HandlerTests;
 
+// The dialog is located with desktop-wide UI Automation queries, which wait on every top-level
+// window in this process; transient windows from parallel tests can stall them until UIA_E_TIMEOUT.
+[CollectionDefinition("Alert dialogs", DisableParallelization = true)]
+public sealed class AlertDialogsCollection;
+
+[Collection("Alert dialogs")]
 public class AlertManagerTests
 {
 	[Theory]

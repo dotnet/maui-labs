@@ -1,0 +1,24 @@
+{
+  "name": "web-view-read-access",
+  "expectedCases": 5,
+  "expectedAssertions": 25,
+  "evidence": [
+    "pages.json",
+    "assertions.txt"
+  ],
+  "fixedEvidence": [
+    "page.png",
+    "rejected.json"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/WebViewHandler.cs",
+    "replace": {
+      "old": "            : uri != null ? Options?.FindReadAccessDirectory(file) : null;",
+      "new": "            : null;"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "web-view-read-access.allowed-file",
+    "message": "BASELINE_READ_ACCESS: a file URL in a read access directory did not load."
+  }
+}

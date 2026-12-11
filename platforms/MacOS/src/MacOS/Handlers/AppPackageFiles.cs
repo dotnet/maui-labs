@@ -17,8 +17,34 @@ static class AppPackageFiles
 
     internal static string? Root => Canonical(NSBundle.MainBundle.ResourcePath);
 
-    /// <summary>The path with symbolic links resolved, or null when it does not exist.</summary>
+    // The writable APFS Data volume, which /Users, /Library, /private and other firmlinks lead into. realpath keeps a path
+    // spelled through it, so the same folder has two canonical names.
+    const string DataVolume = "/System/Volumes/Data";
+
+    /// <summary>
+    /// The path with symbolic links resolved, or null when it does not exist. A path on the Data volume that a firmlink
+    /// leads to is spelled through the firmlink, as /Users/... rather than /System/Volumes/Data/Users/..., so containment
+    /// checks see one name. Only the same file system object is renamed: some folders exist on both volumes.
+    /// </summary>
     internal static string? Canonical(string? path)
+    {
+        var resolved = RealPathOrNull(path);
+        if (resolved == null || !resolved.StartsWith(DataVolume + "/", StringComparison.Ordinal))
+            return resolved;
+
+        var firmlinked = resolved[DataVolume.Length..];
+        return RealPathOrNull(firmlinked) == firmlinked && SameItem(resolved, firmlinked) ? firmlinked : resolved;
+    }
+
+    static bool SameItem(string first, string second)
+    {
+        var a = NSFileManager.DefaultManager.GetAttributes(first, out _);
+        var b = NSFileManager.DefaultManager.GetAttributes(second, out _);
+        return a?.SystemNumber is { } device && a.SystemFileNumber is { } item &&
+            device == b?.SystemNumber && item == b.SystemFileNumber;
+    }
+
+    static string? RealPathOrNull(string? path)
     {
         if (string.IsNullOrEmpty(path) || path.Contains('\0'))
             return null;
