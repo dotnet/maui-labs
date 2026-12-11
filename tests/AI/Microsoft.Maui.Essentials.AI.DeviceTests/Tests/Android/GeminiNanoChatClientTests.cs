@@ -27,9 +27,7 @@ public class GeminiNanoChatClientCancellationTests : ChatClientCancellationTests
 [Collection(nameof(GeminiNanoCollection))]
 public class GeminiNanoNativeFunctionCallingTests : ChatClientFunctionCallingTestsBase<GeminiNanoChatClient>
 {
-	internal const string ToolModelId = "gemini-nano-preview-fast";
-
-	// Native tool support is profile-dependent; V3 cannot register tools.
+	// Native tool support is profile-dependent (V3 cannot register tools), so the profile is picked by capability.
 	protected override bool? SupportsRequiredToolMode => false;
 	protected override bool PreservesToolActivityContext => true;
 	// AICore emits no function calls under a schema; the bridge lets the model call tools first.
@@ -41,7 +39,7 @@ public class GeminiNanoNativeFunctionCallingTests : ChatClientFunctionCallingTes
 	protected override IChatClient EnableFunctionCalling(GeminiNanoChatClient client, Action<ChatOptions>? configureOptions = null) =>
 		client.AsBuilder().UseFunctionInvocation().ConfigureOptions(options =>
 		{
-			options.ModelId = ToolModelId;
+			options.ModelId = GeminiNanoTestProfiles.ToolModelId;
 			options.Temperature = 0;
 			configureOptions?.Invoke(options);
 		}).Build();
@@ -55,7 +53,7 @@ public class GeminiNanoNativeFunctionCallingTests : ChatClientFunctionCallingTes
 }
 
 [Collection(nameof(GeminiNanoCollection))]
-public class GeminiNanoChatClientMessagesTests : ChatClientMessagesTestsBase<GeminiNanoChatClient>
+public class GeminiNanoChatClientMessagesTests(ITestOutputHelper output) : ChatClientMessagesTestsBase<GeminiNanoChatClient>(output)
 {
 	// ML Kit needs conversation content and cannot consume the other standard MEAI content kinds.
 	protected override bool RequiresPrompt => true;
@@ -67,13 +65,17 @@ public class GeminiNanoChatClientMessagesTests : ChatClientMessagesTestsBase<Gem
 		kind != "reasoning" || role != ChatRole.Assistant;
 	protected override bool RejectsMisplacedFunctionContent(ChatRole role, bool isCall) => true;
 	protected override bool SupportsTrailingSystemInstruction => true;
+	protected override string? GetNativeSystemInstruction(IReadOnlyList<ChatMessage> messages) =>
+		GeminiNanoChatClientInteropTests.NativeSystemInstruction(messages, null);
 }
 
 [Collection(nameof(GeminiNanoCollection))]
-public class GeminiNanoChatClientOptionsTests : ChatClientOptionsTestsBase<GeminiNanoChatClient>
+public class GeminiNanoChatClientOptionsTests(ITestOutputHelper output) : ChatClientOptionsTestsBase<GeminiNanoChatClient>(output)
 {
 	protected override bool RejectsStatefulConversationOptions => true;
 	protected override bool SupportsReasoningEffortNone => true;
+	protected override string? GetNativeSystemInstruction(IReadOnlyList<ChatMessage> messages, ChatOptions options) =>
+		GeminiNanoChatClientInteropTests.NativeSystemInstruction(messages, options);
 
 	// Native structured output needs an explicit schema; schema-free JSON remains unsupported.
 	[Fact]
@@ -123,10 +125,11 @@ public class GeminiNanoChatClientJsonSchemaTests : ChatClientJsonSchemaTestsBase
 	protected override bool SupportsBaselineSamplingOptions => true;
 	// The default model (Nano V3) stops after about 40 tokens when MaxOutputTokens is unset.
 	protected override int? BaselineMaxOutputTokens => 512;
-	// Schema-shape scenarios cover both native profiles; only the preview profile supports thinking.
-	protected override IReadOnlyList<string?> StructuredOutputModelIds => ["gemini-nano-full", GeminiNanoNativeFunctionCallingTests.ToolModelId];
+	// Schema-shape scenarios cover each distinct native model that advertises structured output.
+	protected override IReadOnlyList<string?> StructuredOutputModelIds => GeminiNanoTestProfiles.StructuredOutputModelIds;
 	protected override bool SupportsReasoningOutput => true;
-	protected override string? ReasoningModelId => GeminiNanoNativeFunctionCallingTests.ToolModelId;
+	protected override string? ReasoningModelId =>
+		GeminiNanoTestProfiles.Select(ChatModelCapability.Reasoning, ChatModelCapability.StructuredOutput);
 	// Thinking spends output tokens before the answer, so it needs more than the baseline.
 	protected override int? ReasoningMaxOutputTokens => 2048;
 	// AICore constrained decoding accepts 20 nested object levels.
@@ -156,6 +159,16 @@ public class GeminiNanoChatClientJsonSchemaTests : ChatClientJsonSchemaTestsBase
 
 public class GeminiNanoChatClientInteropTests
 {
+	// ML Kit has a single SystemInstruction slot: the bridge joins the System messages it receives (options
+	// instructions first) with blank lines, which NativeChatRequestTest covers on the JVM side.
+	internal static string NativeSystemInstruction(IEnumerable<ChatMessage> messages, ChatOptions? options)
+	{
+		using var request = GeminiNanoChatClient.ToNative(messages, options);
+		return string.Join("\n\n", request.GetMessages()
+			.Where(message => message.Role == "system")
+			.Select(message => string.Concat(message.GetParts().Select(part => part.Text))));
+	}
+
 	private const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
 
 	[Fact]
@@ -607,8 +620,10 @@ public class GeminiNanoChatClientInteropTests
 			Assert.Contains(ChatModelCapability.Streaming, status.Capabilities!);
 			Assert.Contains(ChatModelCapability.ImageInput, status.Capabilities!);
 			Assert.Contains(ChatModelCapability.TokenUsage, status.Capabilities!);
-			Assert.DoesNotContain(ChatModelCapability.ToolCalling, status.Capabilities!);
 		}
+		// Optional capabilities depend on the model AICore serves (Nano V4 adds tools); both reads must agree.
+		Assert.Equal(first.Availability, second.Availability);
+		Assert.Equal(first.Capabilities, second.Capabilities);
 	}
 
 	// Preserve ML Kit's code, unmodified message, and retry delay across the Java/managed boundary.

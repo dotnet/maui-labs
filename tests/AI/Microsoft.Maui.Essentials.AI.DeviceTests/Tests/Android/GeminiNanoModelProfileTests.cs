@@ -54,20 +54,8 @@ public sealed class GeminiNanoModelProfileTests(ITestOutputHelper output)
 	public async Task CheckAndRunProfile_ReportsActualNativeModel(string modelId)
 	{
 		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
-		ChatModelStatus status;
-		try
-		{
-			status = await GeminiNanoChatClient.GetModelStatusAsync(modelId, timeout.Token);
-		}
-		catch (InvalidOperationException exception) when (exception.Data["MLKitErrorCode"] is 606)
-		{
-			output.WriteLine("PROFILE_UNAVAILABLE " + JsonSerializer.Serialize(new
-			{
-				RequestedModelId = modelId,
-				Error = exception.Message,
-			}));
-			return;
-		}
+		// A profile AICore doesn't offer on this device (its error 606) reports Unavailable rather than failing.
+		var status = await GeminiNanoChatClient.GetModelStatusAsync(modelId, timeout.Token);
 		output.WriteLine("PROFILE_STATUS " + JsonSerializer.Serialize(new
 		{
 			RequestedModelId = modelId,
@@ -92,6 +80,20 @@ public sealed class GeminiNanoModelProfileTests(ITestOutputHelper output)
 			ElapsedMilliseconds = elapsed.ElapsedMilliseconds,
 		}));
 		Assert.False(string.IsNullOrWhiteSpace(response.ModelId));
+	}
+
+	// The live reasoning and structured-output suites pick their profiles by these capabilities; when no profile
+	// offers one, they fail as "not ready" and this test says why. ToolProfile_AdvertisesNativeToolCalling covers tools.
+	[Theory]
+	[InlineData(ChatModelCapability.Reasoning)]
+	[InlineData(ChatModelCapability.StructuredOutput)]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public void CapabilityProfile_IsAdvertisedByADownloadedProfile(ChatModelCapability capability)
+	{
+		foreach (var profile in GeminiNanoTestProfiles.Profiles)
+			output.WriteLine($"PROFILE {profile}");
+		Assert.True(GeminiNanoTestProfiles.Find(capability) is not null,
+			$"No Gemini Nano profile on this device is downloaded and advertises {capability}: {GeminiNanoTestProfiles.Describe()}");
 	}
 }
 #endif
