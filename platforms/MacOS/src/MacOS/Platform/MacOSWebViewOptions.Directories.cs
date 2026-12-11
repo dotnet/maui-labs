@@ -11,9 +11,9 @@ public sealed partial class MacOSWebViewOptions
     // Application Support folders are the user's own, which FileSystem.AppDataDirectory and CacheDirectory return.
     private static partial IEnumerable<string> DefaultProtectedDirectories()
     {
-        yield return "/";
-        // Reached as / through firmlinks; protected so a folder above it, such as /System, is refused too.
-        yield return "/System/Volumes/Data";
+        // /System/Volumes/Data is reached as / through firmlinks; protected so a folder above it, such as /System, is refused.
+        foreach (var path in SharedDirectories)
+            yield return path;
         if (NSFileManager.HomeDirectory is { Length: > 0 } home)
             yield return home;
         yield return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -31,6 +31,5 @@ public sealed partial class MacOSWebViewOptions
         yield return Path.GetTempPath();
         if (NSFileManager.TemporaryDirectory is { Length: > 0 } temporary)
             yield return temporary;
-        yield return "/tmp";
     }
 }

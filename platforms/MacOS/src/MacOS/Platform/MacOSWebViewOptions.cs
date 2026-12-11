@@ -40,9 +40,10 @@ public sealed partial class MacOSWebViewOptions
     /// <param name="directory">An absolute path to a directory the app owns.</param>
     /// <returns>These options, for chaining.</returns>
     /// <exception cref="ArgumentException">
-    /// The path is not absolute, or the directory is the file system root, the home folder, the Library, Caches or
-    /// Application Support folder, the temporary folder, or a folder that contains one of them. Those folders hold other
-    /// apps' or the user's files; use a folder of your own inside them instead.
+    /// The path is not absolute, or the directory is the file system root, <c>/Applications</c>, <c>/Library</c>,
+    /// <c>/Users/Shared</c>, <c>/Volumes</c>, the home folder, the user's Library, Caches or Application Support folder, a
+    /// temporary folder, or a folder that contains one of them. Those folders hold other apps' or the user's files; use a
+    /// folder of your own inside them instead.
     /// </exception>
     /// <exception cref="InvalidOperationException">The app has already been built.</exception>
     public MacOSWebViewOptions AddReadAccessDirectory(string directory)
@@ -66,6 +67,10 @@ public sealed partial class MacOSWebViewOptions
     }
 
     internal void Freeze() => _frozen = true;
+
+    /// <summary>Folders on every Mac that hold other apps' or users' files, besides the current user's own folders.</summary>
+    internal static readonly string[] SharedDirectories =
+        ["/", "/Applications", "/Library", "/Users/Shared", "/Volumes", "/System/Volumes/Data", "/tmp"];
 
     /// <summary>
     /// The directory a canonical file path may be loaded with, resolving each directory again, so a symbolic link that

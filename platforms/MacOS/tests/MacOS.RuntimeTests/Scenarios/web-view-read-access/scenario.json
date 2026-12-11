@@ -1,7 +1,7 @@
 {
   "name": "web-view-read-access",
-  "expectedCases": 4,
-  "expectedAssertions": 15,
+  "expectedCases": 5,
+  "expectedAssertions": 25,
   "evidence": [
     "pages.json",
     "assertions.txt"

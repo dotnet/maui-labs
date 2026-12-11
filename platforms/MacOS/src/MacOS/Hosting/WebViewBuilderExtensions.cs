@@ -15,14 +15,21 @@ public static class WebViewBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(configure);
 
-        MacOSWebViewOptions? options = null;
+        ServiceDescriptor? registration = null;
         var freezes = false;
         foreach (var service in builder.Services)
         {
-            if (service.ServiceType == typeof(MacOSWebViewOptions) && service.ImplementationInstance is MacOSWebViewOptions existing)
-                options = existing;
+            if (service.ServiceType == typeof(MacOSWebViewOptions))
+                registration = service;
             freezes |= service.ImplementationInstance is FreezeOptions;
         }
+
+        // The app resolves the last registration; it must be the instance configured here, not one made later.
+        var options = registration?.ImplementationInstance as MacOSWebViewOptions;
+        if (registration != null && options == null)
+            throw new InvalidOperationException(
+                "MacOSWebViewOptions is registered by type or factory, so the options configured by ConfigureMacOSWebView " +
+                "would not be the ones the WebView uses. Register an instance, or only use ConfigureMacOSWebView.");
 
         if (options == null)
         {

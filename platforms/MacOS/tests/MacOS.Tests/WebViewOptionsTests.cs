@@ -11,7 +11,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Platform
         private static partial string? DefaultCanonicalize(string path) =>
             Directory.Exists(path) || File.Exists(path) ? Path.GetFullPath(path) : null;
 
-        private static partial IEnumerable<string> DefaultProtectedDirectories() => ["/"];
+        private static partial IEnumerable<string> DefaultProtectedDirectories() => SharedDirectories;
     }
 }
 
@@ -68,6 +68,26 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
             var exception = Assert.Throws<ArgumentException>(() => Create().AddReadAccessDirectory(directory));
             Assert.Contains("MyApp", exception.Message);
         }
+
+        [Theory]
+        [InlineData("/Applications")]
+        [InlineData("/Library")]
+        [InlineData("/Users/Shared")]
+        [InlineData("/Users")]
+        [InlineData("/Volumes")]
+        [InlineData("/System")]
+        [InlineData("/System/Volumes/Data")]
+        [InlineData("/tmp")]
+        public void AddReadAccessDirectory_SharedFolderOrParent_Throws(string directory) =>
+            Assert.Throws<ArgumentException>(() => new MacOSWebViewOptions().AddReadAccessDirectory(directory));
+
+        [Theory]
+        [InlineData("/Applications/MyApp.app/Contents/web")]
+        [InlineData("/Library/Application Support/MyApp/web")]
+        [InlineData("/Users/Shared/MyApp/web")]
+        [InlineData("/Volumes/Backup/MyApp/web")]
+        public void AddReadAccessDirectory_AppFolderInsideSharedFolder_IsKept(string directory) =>
+            Assert.Equal([directory], new MacOSWebViewOptions().AddReadAccessDirectory(directory).ReadAccessDirectories);
 
         [Theory]
         [InlineData("")]
@@ -149,6 +169,23 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
             Assert.Equal(["/Applications/MyApp/web", "/Applications/MyApp/help"], options.ReadAccessDirectories);
             Assert.Throws<InvalidOperationException>(() => options.AddReadAccessDirectory("/Applications/MyApp/more"));
             Assert.Throws<NotSupportedException>(() => ((IList<string>)options.ReadAccessDirectories).Add("/Applications/MyApp/more"));
+        }
+
+        [Fact]
+        public void ConfigureMacOSWebView_OptionsRegisteredByType_Throws()
+        {
+            var builder = MauiApp.CreateBuilder(useDefaults: false);
+            builder.Services.AddSingleton<MacOSWebViewOptions>();
+            Assert.Throws<InvalidOperationException>(() => builder.ConfigureMacOSWebView(o => { }));
+        }
+
+        [Fact]
+        public void ConfigureMacOSWebView_OptionsRegisteredByFactory_Throws()
+        {
+            var builder = MauiApp.CreateBuilder(useDefaults: false);
+            builder.ConfigureMacOSWebView(o => o.AddReadAccessDirectory("/Applications/MyApp/web"));
+            builder.Services.AddSingleton(_ => new MacOSWebViewOptions());
+            Assert.Throws<InvalidOperationException>(() => builder.ConfigureMacOSWebView(o => { }));
         }
 
         [Fact]

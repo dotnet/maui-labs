@@ -131,7 +131,8 @@ assertions as `appkit-runtime-shell-sections-default`. See the
   `Resources`, where `MauiAsset` files go) with read access to it; paths are resolved with symbolic links followed and
   nothing else loads unless the app adds a directory of its own with
   `builder.ConfigureMacOSWebView(o => o.AddReadAccessDirectory(path))`. A `file:` URL inside it then loads with read
-  access to that whole directory; folders shared with other apps, such as `~/Library/Caches` itself, are refused. An
+  access to that whole directory; folders shared with other apps or users, such as `~/Library/Caches` itself or
+  `/Users/Shared`, are refused, and markup shown after a page from the directory cannot read it. An
   `HtmlWebViewSource` without a `BaseUrl` resolves relative links against the package, the macOS counterpart of the bundle
   root MAUI's iOS WebView uses, so such a page is not isolated: it can load package files (its script cannot read them
   directly); set `BaseUrl = "about:blank"` for untrusted markup. A relative `BaseUrl` is resolved in the package, or is
