@@ -43,6 +43,9 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
 
     internal static void Set(NSView view, IShadow? shadow, IViewHandler owner)
     {
+        if (IsTakenOver(view, owner))
+            return;
+
         if (shadow is null)
         {
             if (States.TryGetValue(view, out var existing))
@@ -67,13 +70,21 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
 
     internal static void Clear(NSView view, IViewHandler owner)
     {
-        if (States.TryGetValue(view, out var state) &&
-            (state._owner is null || !state._owner.TryGetTarget(out var current) || current == owner))
+        if (States.TryGetValue(view, out var state) && !IsOwnedByOther(state, owner))
         {
             States.Remove(view);
             state.Dispose();
         }
     }
+
+    // A handler whose native view another AppKit view handler has connected to since must not change its shadow.
+    // A plain ViewHandler using the shared mapper doesn't register on connect, so its writes are always accepted.
+    static bool IsTakenOver(NSView view, IViewHandler handler) =>
+        handler is IMacOSViewTransformHandler && MacOSViewGeometry.TryGetHandler(view, out var connected) && connected != handler;
+
+    // Only the handler that last mapped the shadow clears it on disconnect.
+    static bool IsOwnedByOther(MacOSViewShadow state, IViewHandler handler) =>
+        state._owner is { } owner && owner.TryGetTarget(out var current) && current != handler;
 
     internal static void UpdateClip(NSView view)
     {
