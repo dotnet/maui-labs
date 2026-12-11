@@ -1,6 +1,7 @@
 using Foundation;
 using Microsoft.Maui.Handlers;
 using AppKit;
+using CoreGraphics;
 
 using Microsoft.Maui.Platforms.MacOS.Platform;
 
@@ -25,9 +26,11 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
             [nameof(IEntry.CursorPosition)] = MapCursorPosition,
             [nameof(IEntry.SelectionLength)] = MapSelectionLength,
             [nameof(IEntry.IsTextPredictionEnabled)] = MapIsTextPredictionEnabled,
+            [nameof(IView.FlowDirection)] = MapFlowDirection,
         };
 
     bool _updating;
+    bool _rightToLeft;
 
     public EntryHandler() : base(Mapper)
     {
@@ -48,14 +51,25 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         base.ConnectHandler(platformView);
         platformView.Changed += OnTextChanged;
         platformView.EditingEnded += OnEditingEnded;
+        platformView.EditingBegan += OnEditingBegan;
     }
 
     protected override void DisconnectHandler(NSTextField platformView)
     {
         platformView.Changed -= OnTextChanged;
         platformView.EditingEnded -= OnEditingEnded;
+        platformView.EditingBegan -= OnEditingBegan;
         base.DisconnectHandler(platformView);
     }
+
+    public override void PlatformArrange(Rect rect)
+    {
+        base.PlatformArrange(rect);
+        if (_rightToLeft != TextFlowDirection.IsRightToLeft(VirtualView))
+            UpdateTextStyle(this, VirtualView);
+    }
+
+    void OnEditingBegan(object? sender, EventArgs e) => UpdateTextStyle(this, VirtualView);
 
     internal void SetPlatformView(NSTextField newView)
     {
@@ -86,7 +100,20 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
 
     internal void OnEditingEnded(object? sender, EventArgs e)
     {
-        VirtualView?.Completed();
+        if (VirtualView is not { } entry)
+            return;
+        // Committing the field editor copies plain text back; restore styles applied during the edit
+        // once the field editor has detached. Return can start a new edit in the same turn, which
+        // UpdateTextStyle restyles in place.
+        if (PlatformView.CurrentEditor is null)
+            UpdateTextStyle(this, entry);
+        else
+            NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+            {
+                if (((IElementHandler)this).VirtualView is IEntry current && ((IElementHandler)this).PlatformView is not null)
+                    UpdateTextStyle(this, current);
+            });
+        entry.Completed();
     }
 
     public static void MapText(EntryHandler handler, IEntry entry)
@@ -94,23 +121,19 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         if (handler._updating)
             return;
 
-        if (entry is ITextInput textInput)
-            handler.PlatformView.StringValue = textInput.Text ?? string.Empty;
+        // Setting even an identical value ends an active edit and moves the caret.
+        var text = entry.Text ?? string.Empty;
+        if (handler.PlatformView.StringValue != text)
+            handler.PlatformView.StringValue = text;
+        UpdateTextStyle(handler, entry);
     }
 
-    public static void MapTextColor(EntryHandler handler, IEntry entry)
-    {
-        if (entry is ITextStyle textStyle && textStyle.TextColor != null)
-            handler.PlatformView.TextColor = textStyle.TextColor.ToPlatformColor();
-    }
+    public static void MapTextColor(EntryHandler handler, IEntry entry) => UpdateTextStyle(handler, entry);
 
     public static void MapFont(EntryHandler handler, IEntry entry)
     {
-        if (entry is ITextStyle textStyle)
-        {
-            handler.PlatformView.Font = textStyle.Font.ToNSFont();
-            handler.PlatformView.InvalidateIntrinsicContentSize();
-        }
+        UpdateTextStyle(handler, entry);
+        handler.PlatformView.InvalidateIntrinsicContentSize();
     }
 
     public static void MapPlaceholder(EntryHandler handler, IEntry entry)
@@ -150,6 +173,7 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         // Disconnect old view
         currentView.Changed -= handler.OnTextChanged;
         currentView.EditingEnded -= handler.OnEditingEnded;
+        currentView.EditingBegan -= handler.OnEditingBegan;
 
         NSTextField newView;
         if (entry.IsPassword)
@@ -191,12 +215,14 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         // Connect new view
         newView.Changed += handler.OnTextChanged;
         newView.EditingEnded += handler.OnEditingEnded;
+        newView.EditingBegan += handler.OnEditingBegan;
 
         // Update handler's platform view reference
         handler.SetPlatformView(newView);
         MacOSViewGeometry.Unregister(currentView, handler);
         MacOSViewGeometry.Register(newView, handler);
         handler.UpdateValue(nameof(IView.Scale));
+        UpdateTextStyle(handler, entry);
     }
 
     public static void MapIsReadOnly(EntryHandler handler, IEntry entry)
@@ -205,17 +231,13 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
             handler.PlatformView.Editable = !textInput.IsReadOnly;
     }
 
-    public static void MapHorizontalTextAlignment(EntryHandler handler, IEntry entry)
+    public static void MapHorizontalTextAlignment(EntryHandler handler, IEntry entry) => UpdateTextStyle(handler, entry);
+
+    // Controls raises FlowDirection on descendants whose effective direction changes, so Start/End follow ancestors.
+    public static void MapFlowDirection(EntryHandler handler, IEntry entry)
     {
-        if (entry is ITextAlignment textAlignment)
-        {
-            handler.PlatformView.Alignment = textAlignment.HorizontalTextAlignment switch
-            {
-                TextAlignment.Center => NSTextAlignment.Center,
-                TextAlignment.End => NSTextAlignment.Right,
-                _ => NSTextAlignment.Left,
-            };
-        }
+        ViewMapper.UpdateProperty(handler, entry, nameof(IView.FlowDirection));
+        UpdateTextStyle(handler, entry);
     }
 
     public static void MapMaxLength(EntryHandler handler, IEntry entry)
@@ -228,16 +250,54 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         }
     }
 
-    public static void MapCharacterSpacing(EntryHandler handler, IEntry entry)
+    public static void MapCharacterSpacing(EntryHandler handler, IEntry entry) => UpdateTextStyle(handler, entry);
+
+    // Every style mapping reads the complete virtual style.
+    static void UpdateTextStyle(EntryHandler handler, IEntry entry)
     {
-        if (entry is ITextStyle textStyle && textStyle.CharacterSpacing != 0)
+        handler._rightToLeft = TextFlowDirection.IsRightToLeft(entry);
+        var field = handler.PlatformView;
+        var font = entry.Font.ToNSFont();
+        var color = entry.TextColor?.ToPlatformColor() ?? NSColor.ControlText;
+        var alignment = TextFlowDirection.Alignment(entry, entry.HorizontalTextAlignment);
+        var attributes = new NSStringAttributes
         {
-            var text = handler.PlatformView.StringValue ?? string.Empty;
-            var attrStr = new NSMutableAttributedString(text);
-            attrStr.AddAttribute(NSStringAttributeKey.KerningAdjustment,
-                NSNumber.FromDouble(textStyle.CharacterSpacing), new NSRange(0, text.Length));
-            handler.PlatformView.AttributedStringValue = attrStr;
+            Font = font,
+            ForegroundColor = color,
+            // Layout direction controls alignment; the text's first strong character controls bidi ordering.
+            ParagraphStyle = new NSMutableParagraphStyle { Alignment = alignment, BaseWritingDirection = NSWritingDirection.Natural },
+        };
+        if (entry.CharacterSpacing != 0)
+            attributes.KerningAdjustment = (float)entry.CharacterSpacing;
+
+        // Setting the field's value or alignment while its field editor is active ends the edit and
+        // loses the caret and selection. Restyle the text being edited in place; OnEditingEnded applies
+        // the rest of the style to the field. The field's font is safe to set and keeps its measure current.
+        if (field.CurrentEditor is NSTextView editor)
+        {
+            if (!font.IsEqual(field.Font))
+                field.Font = font;
+            if (editor.TextStorage is { Length: > 0 } storage)
+            {
+                storage.BeginEditing();
+                storage.SetAttributes(attributes.Dictionary, new NSRange(0, storage.Length));
+                // Keep the input method's composition styling on marked text.
+                if (editor.HasMarkedText && editor.MarkedTextAttributes is { } marked)
+                    storage.AddAttributes(marked, editor.MarkedRange);
+                storage.EndEditing();
+            }
+            editor.TypingAttributes = attributes.Dictionary;
+            editor.Alignment = alignment;
+            editor.BaseWritingDirection = NSWritingDirection.Natural;
+            return;
         }
+
+        field.Font = font;
+        field.TextColor = color;
+        field.BaseWritingDirection = NSWritingDirection.Natural;
+        field.Alignment = alignment;
+        field.AttributedStringValue = new NSAttributedString(field.StringValue ?? string.Empty, attributes);
+        field.NeedsDisplay = true;
     }
 
     public static void MapReturnType(EntryHandler handler, IEntry entry)

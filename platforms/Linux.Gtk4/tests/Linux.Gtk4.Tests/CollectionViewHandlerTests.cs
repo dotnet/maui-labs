@@ -15,6 +15,309 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class CollectionViewHandlerTests(ITestOutputHelper output)
 {
 	[GtkRuntimeFact]
+	public void ScrollTo_GroupIndexTargetsItemInRequestedGroup()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var collection = new CollectionView
+		{
+			IsGrouped = true,
+			ItemsSource = new[]
+			{
+				Enumerable.Range(0, 20).Select(index => $"First group item {index}").ToArray(),
+				Enumerable.Range(0, 20).Select(index => $"Second group item {index}").ToArray(),
+			},
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(400, 160);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			WaitUntil(() => handler.PlatformView.GetAllocatedHeight() > 0);
+
+			collection.ScrollTo(0, 1, ScrollToPosition.Start, animate: false);
+			WaitUntil(() => handler.PlatformView.GetVadjustment().GetValue() > 0);
+			Assert.True(handler.PlatformView.GetVadjustment().GetValue() > 0);
+		}
+		finally
+		{
+			window.SetChild(null);
+			if (collection.Handler != null)
+				((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void EmptyViewHeight_AccountsForStringHeaderAndUnrealizedFooter()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var collection = new CollectionView
+		{
+			Header = "Header",
+			Footer = "Footer",
+			EmptyView = new Label { Text = "No items", VerticalOptions = LayoutOptions.Center },
+			ItemsSource = Array.Empty<string>(),
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(400, 300);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			Gtk.Widget? emptyRow = null;
+			WaitUntil(() =>
+			{
+				emptyRow = FindWidgetWithCssClass(handler.PlatformView, "maui-collectionview-empty-row");
+				return emptyRow?.GetAllocatedHeight() > 0;
+			});
+
+			emptyRow!.GetSizeRequest(out _, out var requestedHeight);
+			Assert.True(requestedHeight < handler.PlatformView.GetAllocatedHeight(),
+				$"Expected header/footer height to be excluded from empty row; request={requestedHeight}, viewport={handler.PlatformView.GetAllocatedHeight()}.");
+		}
+		finally
+		{
+			window.SetChild(null);
+			if (collection.Handler != null)
+				((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void EmptyViewHeight_AccountsForHeaderAndFooterViews()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var header = new Label { Text = "Header view", HeightRequest = 60 };
+		var footer = new Label { Text = "Footer view", HeightRequest = 80 };
+		var collection = new CollectionView
+		{
+			Header = header,
+			Footer = footer,
+			EmptyView = "No items",
+			ItemsSource = Array.Empty<string>(),
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(400, 300);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+
+			var requestedHeight = -1;
+			var headerHeight = 0;
+			var footerHeight = 0;
+			WaitUntil(() =>
+			{
+				FindWidgetWithCssClass(handler.PlatformView, "maui-collectionview-empty-row")?.GetSizeRequest(out _, out requestedHeight);
+				headerHeight = (header.Handler?.PlatformView as Gtk.Widget)?.GetAllocatedHeight() ?? 0;
+				footerHeight = (footer.Handler?.PlatformView as Gtk.Widget)?.GetAllocatedHeight() ?? 0;
+				return headerHeight >= 60 && footerHeight >= 80 &&
+					requestedHeight == handler.PlatformView.GetAllocatedHeight() - headerHeight - footerHeight;
+			}, () => $"Expected the empty row to fill the viewport between the header and footer views; request={requestedHeight}, header={headerHeight}, footer={footerHeight}, viewport={handler.PlatformView.GetAllocatedHeight()}.");
+		}
+		finally
+		{
+			window.SetChild(null);
+			if (collection.Handler != null)
+				((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void HeaderAndFooterViews_ReusedWhenGtkRebindsRows()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var header = new Label { Text = "Header view" };
+		var footer = new Label { Text = "Footer view" };
+		var collection = new CollectionView
+		{
+			Header = header,
+			Footer = footer,
+			// More rows than GTK keeps bound around the anchor (about 200), so the ends get unbound.
+			ItemsSource = Enumerable.Range(0, 1000).Select(index => $"Item {index}").ToArray(),
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(400, 160);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			WaitUntil(() => IsShown(header));
+			var headerHandler = header.Handler!;
+			var headerWidget = (Gtk.Widget)headerHandler.PlatformView!;
+			// GTK keeps the focused row bound, so move focus along with the scroll position.
+			var listView = (Gtk.ListView)handler.PlatformView.GetChild()!;
+			const uint footerRow = 1001;
+
+			WaitUntil(() =>
+			{
+				listView.ScrollTo(footerRow, Gtk.ListScrollFlags.Focus, null);
+				return IsShown(footer) && headerWidget.GetParent() == null;
+			}, () => $"Expected GTK to unbind the header row at the end of the list; header parent={headerWidget.GetParent() != null}, footer shown={IsShown(footer)}.");
+			var footerHandler = footer.Handler!;
+			var footerWidget = (Gtk.Widget)footerHandler.PlatformView!;
+
+			WaitUntil(() =>
+			{
+				listView.ScrollTo(0, Gtk.ListScrollFlags.Focus, null);
+				return IsShown(header);
+			}, () => "Expected GTK to rebind the header row after scrolling back to the top.");
+			WaitUntil(() =>
+			{
+				listView.ScrollTo(footerRow, Gtk.ListScrollFlags.Focus, null);
+				return IsShown(footer);
+			});
+
+			Assert.Same(headerHandler, header.Handler);
+			Assert.Same(headerWidget, header.Handler!.PlatformView);
+			Assert.Same(footerHandler, footer.Handler);
+			Assert.Same(footerWidget, footer.Handler!.PlatformView);
+			Assert.Same(collection, header.Parent);
+			Assert.Same(collection, footer.Parent);
+			var children = ((IVisualTreeElement)collection).GetVisualChildren();
+			Assert.Single(children, child => ReferenceEquals(child, header));
+			Assert.Single(children, child => ReferenceEquals(child, footer));
+		}
+		finally
+		{
+			window.SetChild(null);
+			if (collection.Handler != null)
+				((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		static bool IsShown(View view) =>
+			view.Handler?.PlatformView is Gtk.Widget widget && widget.GetParent() != null && widget.GetAllocatedHeight() > 0;
+	}
+
+	[GtkRuntimeFact]
+	public void SingleSelection_DoesNotSelectARowImplicitly()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var collection = new CollectionView
+		{
+			SelectionMode = SelectionMode.Single,
+			Header = "Header",
+			ItemsSource = new[] { "One", "Two", "Three" },
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			WaitUntil(() => NativeLabelTexts(handler.PlatformView).Contains("Three"));
+			AssertSelectedRows(rowCount: 4);
+
+			collection.ItemsSource = new[] { "Four", "Five" };
+			WaitUntil(() => NativeLabelTexts(handler.PlatformView).Contains("Five"));
+			AssertSelectedRows(rowCount: 3);
+
+			collection.SelectedItem = "Five";
+			AssertSelectedRows(rowCount: 3, 2);
+		}
+		finally
+		{
+			window.SetChild(null);
+			if (collection.Handler != null)
+				((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		// Rows are the Header row followed by the items.
+		void AssertSelectedRows(int rowCount, params uint[] expected)
+		{
+			var model = ((Gtk.ListView)handler.PlatformView.GetChild()!).GetModel()!;
+			var selected = Enumerable.Range(0, rowCount).Select(index => (uint)index).Where(model.IsSelected).ToArray();
+			Assert.Equal(expected, selected);
+			if (expected.Length == 0)
+			{
+				Assert.Null(collection.SelectedItem);
+				Assert.Empty(collection.SelectedItems);
+			}
+		}
+	}
+
+	static Gtk.Widget? FindWidgetWithCssClass(Gtk.Widget widget, string cssClass)
+	{
+		if (widget.HasCssClass(cssClass))
+			return widget;
+		for (var child = widget.GetFirstChild(); child != null; child = child.GetNextSibling())
+			if (FindWidgetWithCssClass(child, cssClass) is { } match)
+				return match;
+		return null;
+	}
+
+	[GtkRuntimeFact]
+	public void Accessibility_ExclusionWinsOverHeading_AndRestoresCurrentRole()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var collection = new CollectionView { ItemsSource = new[] { "Item" } };
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		handler.SetVirtualView(collection);
+		try
+		{
+			var widgets = new[] { (Gtk.Widget)handler.PlatformView, handler.PlatformView.GetChild()! };
+			void AssertRoles(Gtk.AccessibleRole expected)
+			{
+				CollectionViewHandler.MapAccessibility(handler, collection);
+				handler.UpdateValue(nameof(IView.Semantics));
+				Assert.All(widgets, widget => Assert.Equal(expected, widget.AccessibleRole));
+			}
+
+			SemanticProperties.SetHeadingLevel(collection, SemanticHeadingLevel.Level1);
+			AssertRoles(Gtk.AccessibleRole.Heading);
+			AutomationProperties.SetExcludedWithChildren(collection, true);
+			AssertRoles(Gtk.AccessibleRole.None);
+			SemanticProperties.SetHeadingLevel(collection, SemanticHeadingLevel.None);
+			AssertRoles(Gtk.AccessibleRole.None);
+			AutomationProperties.SetExcludedWithChildren(collection, false);
+			AssertRoles(Gtk.AccessibleRole.List);
+			AutomationProperties.SetIsInAccessibleTree(collection, false);
+			SemanticProperties.SetHeadingLevel(collection, SemanticHeadingLevel.Level2);
+			AssertRoles(Gtk.AccessibleRole.None);
+			AutomationProperties.SetIsInAccessibleTree(collection, true);
+			AssertRoles(Gtk.AccessibleRole.Heading);
+			SemanticProperties.SetHeadingLevel(collection, SemanticHeadingLevel.None);
+			AssertRoles(Gtk.AccessibleRole.List);
+		}
+		finally
+		{
+			((IElementHandler)handler).DisconnectHandler();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void NativeFactory_ParentsRealizedItems_AndCleansUpOnReloadRebuildAndDisconnect()
 	{
 		Gtk.Module.Initialize();

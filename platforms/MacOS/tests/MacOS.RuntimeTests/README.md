@@ -1,30 +1,59 @@
 # Shared AppKit runtime tests
 
 This is the renamed/generalized `LayoutRegressionTests` application, not a second
-test app. Portable `MacOS.Tests` remains a separate `net10.0` xUnit project.
+test app. Portable `MacOS.Tests` multi-targets `net10.0` and `net11.0`.
 Native scenarios share one executable, project, process bootstrap and CI runner.
 Every launch selects exactly one registered scenario in a fresh process.
 
 The dialog scenarios replace the standalone `AlertRegistrationProbe` app:
-`dialog-registration` checks the actual MAUI-consumed subscription, AppKit proxy
-and singleton registration across MAUI 10.0.41, 10.0.60, 10.0.70 and 10.0.110.
-`dialogs` runs at 10.0.70, first restoring only the legacy registration logic to
+`dialog-registration` checks the public typed subscription on MAUI 11 plus the
+isolated AppKit compatibility proxy and singleton registration on MAUI 10.
+`dialogs` runs on the newest MAUI 10 and 11 releases, first restoring only the legacy registration logic to
 prove the missing service in a real window, then verifying fixed native action
 sheets, prompts and alerts with visible-sheet captures and typed task results.
 A timeout is a failure, not accepted baseline evidence.
 
+The `shell-sections` baseline keeps `ShellHandler` and `ShellItemHandler` pinned
+to `23ea45e98b84bfbf9dd00f4859fd4cf30d44120d`. Its `ShellSectionHandler` overlay
+restores that revision's no-op `MapCurrentItem` with an exact replacement while
+retaining the equivalent explicit parent traversal needed by MAUI 11, where the
+old `FindParentOfType` extension is unavailable. The same concrete regression
+sentinel and all 59 fixed assertions remain required.
+
 | Scenario | Cases | Before/fixed behavior |
 |---|---|---|
 | `layout` | 6 | Exact missing native child failure / add, insert, replace, remove, clear, re-add |
-| `contentview-clipping` | 19 | Missing bounds clip and transform redraw / clipping toggles, pan/zoom, translated fresh text, nested controls, Entry replacement, redraw cost, scale-only visibility and extent, native owner relayout, scaled collections, composite scroll cost and layout changes, Auto Layout toolbar geometry, autoresizing, scale/anchor resets, nonuniform scale, combined rotation/mirroring with translation, and zero/collapsed transitions (198 assertions) |
+| `contentview-clipping` | 19 | Missing bounds clip and transform redraw / clipping toggles, pan/zoom, translated fresh text, nested controls, Entry replacement, redraw cost, scale-only visibility and extent, native owner relayout, scaled collections, composite scroll cost and layout changes, Auto Layout toolbar geometry, autoresizing, scale/anchor resets, logical resizes of autoresizing children, nonuniform scale, combined rotation/mirroring with translation, and zero/collapsed transitions (200 assertions) |
+| `scrollview-measure` | 7 | Horizontal ScrollView in an Auto row measured 0 tall / content-height horizontal scroller, MaximumHeightRequest clamp, star-row fill, wrapping content within WidthRequest, WidthRequest clamped by a smaller MaximumWidthRequest or larger MinimumWidthRequest, padding (17 assertions) |
 | `collection-view-grid` | 4 | Incorrect composed-card measurements and grid rows / tall cards, live Span changes, resize remeasurement, and spanning headers (8 assertions) |
+| `collection-view-async` | 7 | Zero-height content-sized list in Shell and an outer ScrollView / async row measurements and compositor glyphs, post-measure row resizing, layout convergence, constrained virtualization/internal scrolling, and min/max/explicit sizing, and measure/arrange convergence when an explicit width or a margined MaximumWidthRequest is narrower than the constraint, and remeasurement after an empty horizontal list is flipped to vertical before async rows arrive |
+| `templates-collection` | 5 | Templated RadioButton, IndicatorTemplate, CollectionView Header/Footer BindingContext, and VSM Selected/Normal selection broken (baseline restores the pre-fix handlers from the pinned commit) / templated NSButton RadioButtons with accessibility, View -> text returning to the native radio and template-swap cleanup; IndicatorTemplate A->B->null, same-length rebind and a custom IndicatorLayout; Header/Footer BindingContext + dynamic measure; VSM/equal-item/fixed-array selection + disconnect cleanup; recycled-row selection, Header/Footer scrolled out and back, Header handler lifecycle, and an EmptyViewTemplate selector (37 assertions) |
 | `shell-sections` | 1 | Lazy route target missing / section and content switching, dynamic insertion and handler lifecycle (59 assertions) |
-| `dialog-registration` | 1 | Fixed subscription, proxy and singleton registration across four MAUI versions |
+| `dialog-registration` | 1 | Typed MAUI 11 subscription or isolated MAUI 10 proxy, with singleton registration |
 | `dialogs` | 3 | Missing consumed subscription / native action sheets, prompts and alerts |
+| `window-page-reset` | 1 | Native button opens nested modal sheets, then resets Window.Page and verifies both sheets and MAUI modal state are cleared through the GA modal platform contract |
 | `picker` | 19 | Unselected null-title Picker displays January / selection, title, items and native activation transitions |
+| `background-reset` | 4 | Cleared Grid background keeps its colour / direct clears, DataTrigger exit, ContentView, Picker and ImageButton (10 assertions) |
+| `border-rendering` | 19 | Re-measured Border, half-clipped stroke and ignored Path `Aspect` (one combined baseline) / parent-kept measure through a plain content host, gradient background masked to the shape, stroke inset, gradient stroke, unclipped Shadow with clipped content, Frame border/corners/background/HasShadow and BorderColor re-inset, Ellipse clip origin, Path `Aspect`, content clip independent of the child's own Clip and TranslationX, bounds-only changes, gradient shape Background behind the Fill and a Background without a Fill, MAUI 10/11 standalone stroke inset, custom shape platform views (including one with its own drawable), a click through the content host, Border/Frame shadows with their own Clip, a layer tint kept across resizes, a custom shape that throws during a resize and recovers (60 assertions) |
+| `border-label-measure` | 5 | Rows re-measured at their final width keep the badge arrangement of an interim, narrower measure (a pill narrower than its padding, a badge cut to "NS…") when a responsive hero swaps its layout in `SizeChanged` / pill Border + `Auto,*` Grid + single-line truncated FormattedText badges in a `*,Auto` Grid and a stack match the same badges laid out from scratch and MAUI's offered width, across wide → narrow → wide → narrow window resizes, and an unchanged uneven TableView row measured once per arrange (38 assertions) |
 | `tap-buttons` | 3 | Left click routed to secondary recognizer / primary, secondary and dynamic `Buttons` changes |
-| `bundle-resources` | 4 | Linked image missing / assets included and loaded from the built app bundle |
-| `menu-localization` | 5 per launch | English defaults in a German app / native bundle localization, app overrides, localized app names, responder actions, custom-menu replacement and option resets |
+| `focus-state` | 5 | Entry is first responder but `IsFocused` stays false / Entry, focus moves, Editor, `Unfocus()` with ordered Focused/Unfocused events, focus redirected from an `Unfocused` handler (13 assertions) |
+| `window-reopen` | 7 | `Application.ActivateWindow` leaves a minimized window in the Dock / activation restores a minimized or inactive window; Dock reopen preserves visible-window defaults, reuses minimized or hidden windows, creates a fresh window after the last close, and cannot reopen during termination (20 assertions) |
+| `window-view` | 12 | Native resize leaves the MAUI frame stale / frame round-trip, mapper customizations, container constraints and dynamic nested children, physical RTL scroll and swipe placement, anchored rotation, and compositor pixels for repeated clipped shadow attachment, unclipped shadow direction on flipped and unflipped views, and negative-Z children over gradients (40 assertions) |
+| `control-leading-edge` | 6 | Fill NSSwitch spans its whole slot / Switch, Stepper and CheckBox keep their intrinsic width at the leading edge, End/Center options and WidthRequest are honored, right-to-left stacks (22 assertions) |
+| `swipe-view-measure` | 3 | SwipeView without a HeightRequest measured 0 tall / content-height measure, content arrange, HeightRequest and padding (9 assertions) |
+| `swipe-view-offset` | 5 | Swiping replaces the content's own frame / padded content keeps its frame inside a host that carries the pan offset, relayout while open, close, padding change, content moved into the new container when a handler is reconnected (14 assertions) |
+| `date-time-picker-measure` | 3 | TimePicker stays narrower than its text / remeasured after Format and value changes, DatePicker with a time, WidthRequest (9 assertions) |
+| `web-view-sizing` | 3 | WebView ignores HeightRequest / Width/HeightRequest, minimum and maximum clamps, 400 point default (8 assertions) |
+| `web-view-app-package` | 4 | Relative Source never loads / page and style sheet from the app package, relative links, query and fragment (also unencoded), HtmlWebViewSource default, relative and package-root base URL, script in a page without a base URL cannot read package files, `about:blank` base has no package access (10 assertions) |
+| `web-view-file-access` | 3 | A file URL outside the app package loads and exposes its folder / only package files load, symlink and .. escapes, query/fragment on file URLs, unresolved or outside base URLs (8 assertions) |
+| `dispatcher-timer` | 4 | A non-repeating timer restarted from its own Tick never ticks again / one-shot ticks once and stops, Stop and Start inside Tick, Start alone inside Tick, repeating timer stopped from Tick (11 assertions) |
+| `orientation-sensor` | 1 | OrientationSensor.Default has no implementation / unsupported sensor that throws FeatureNotSupportedException on Start (6 assertions) |
+| `bundle-resources` | 4 | Linked image missing / processed resources, embedded fonts, view capture, assets loaded from the app bundle, and an `AppIcon.icns` composed by Resizetizer from `Color`, a background and a scaled `ForegroundFile` (40 assertions) |
+| `text-controls` | 19 | Label measured at the parent's width before clamping WidthRequest / constrained wrapping, explicit requests larger than the constraint, vertical glyph pixels, multiline tail truncation, inherited span styles and span TextTransform, mapping order, one-build attachment/HTML import caching and same-direction recycling, Label/Entry rebinding, built-in pair kerning at zero spacing, parent and grandparent RTL alignment with natural bidi and no ancestor subscriptions, typing into and restyling a focused Entry, Editor measurement and AutoSize (Disabled, TextChanges, placeholder, MaxLength), live Button themes, rounded ImageButton external-shadow pixels and Slider track fill (102 assertions) |
+| `media-capture` | 1 | Camera-equipped, pre-authorized runner records and verifies a non-empty native `.mov` before deleting it |
+| `menu-localization` | 5 per launch | English defaults in a German app / native bundle localization, app overrides, localized app names, responder actions, custom-menu replacement, generated File Close and toolbar More labels, and option resets |
+| `menus-toolbar` | 11 | Root/current Shell, FlyoutPage and TabbedPage menus; live child insert/remove and accelerator edits; same-title coalescing; merged Edit shortcut precedence and the page re-map path; generated Close ⌘W; cached Shell flyout templates, footer budget and disconnect/reconnect; titlebar geometry; context flyouts and font-icon tinting; More overflow icons, explicit-layout claims and close/reopen with a reused secondary item (76 assertions) |
 
 The `picker` scenario covers the native state transitions of the AppKit Picker
 handler; `bundle-resources` verifies MAUI resources in the packaged application.
@@ -32,19 +61,48 @@ handler; `bundle-resources` verifies MAUI resources in the packaged application.
 processes with `-AppleLanguages` for German, French, Dutch, English and an unsupported
 language, then verifies an English-only host under German preferences and a partial
 host strings override, followed by default menus again to check resource isolation.
+Custom English and localized Window menus must take over AppKit's native Window
+role, not merely suppress the default menu's visible title; both replacements are
+checked by native menu identity.
 Set `RUNTIME_TEST_PACKAGES` to a directory containing the
 backend and Essentials `.nupkg` files (default: `artifacts/runtime-packages`).
 
+`media-capture` is not part of the hosted matrix because hosted macOS runners
+have no camera. The conditional `camera-runtime` job requires a self-hosted
+runner labeled `macOS` and `camera`, Xcode 27 selected, a connected camera, and
+camera access already granted to `com.microsoft.maui.appkit.runtimetests`.
+Enable it with the repository variable `MAUI_APPKIT_CAMERA_TESTS=1`. The
+scenario clicks the native Stop button, verifies a non-empty movie, records
+evidence, and deletes the captured file.
+
 ## Run on macOS
 
-Use the repository SDK, macOS workload 10.0.203 and Xcode 26.3:
+Use the repository .NET 11 SDK, its pinned macOS workload, and Xcode 27.2:
 
 ```sh
 export NUGET_PACKAGES="$PWD/.packages"
-./eng/common/dotnet.sh workload install macos --version 10.0.203
+./eng/common/dotnet.sh workload install macos --from-rollback-file eng/workloads/dotnet11-ga.json
 python3 -B platforms/MacOS/tests/MacOS.RuntimeTests/run.py \
   --scenario layout --evidence "$PWD/artifacts/layout-run"
 ```
+
+The default run targets `net11.0-macos`. Passing a MAUI 10 version with
+`--maui-version` selects `net10.0-macos`, keeping the release compatibility lane
+without enabling any MAUI 10 private workaround in the .NET 11 build.
+Hosted CI uses `xcode-27` with Xcode 27.2 for both MAUI 10 and MAUI 11.
+Before a MAUI 10 run, install
+`dotnet workload install macos maui --from-rollback-file eng/workloads/dotnet11-ga-macos-net10.json`
+to select the servicing macOS pack `27.2.10000`. Restore
+`eng/workloads/dotnet11-ga.json` before running MAUI 11. The runner explicitly
+enables Xcode validation, which matches the workload's required major/minor
+version; a different major/minor is not accepted as a native pass.
+
+The bundle-resource driver also checks real raw-asset processing separately
+from synthetic processed-item metadata: explicit logical names win over source
+links, default names remain filenames, and linked image paths are normalized
+before resizing. These targets can be exercised without native linking, but
+only the full driver verifies the packaged app, runtime fonts, screenshots,
+incremental bundles and publish output.
 
 Use a new evidence directory for each run. CI uses the `native-runtime` matrix in
 `ci-macos-appkit.yml`. Python contract tests need no native SDK:
@@ -112,6 +170,9 @@ predicate through `Assert`. A timeout is never a baseline success. The first
 terminal result wins atomically; `result.json` and process exit must agree.
 `WriteJson`, `AppendJson`, `EvidencePath` and `Capture` provide isolated evidence.
 Native captures are composited onto white, not claimed as full-screen screenshots.
+WindowServer captures are converted from the display profile to sRGB before
+saving and checking pixel colors, keeping exact marker assertions independent
+of a developer's display color profile.
 Call `Capture` and access native UI state only on AppKit's main thread, including
 after asynchronous work. JSON file writers have no additional AppKit affinity.
 `FlushMainQueueAsync()` drains two native dispatch turns, not a timed sleep.
@@ -169,7 +230,7 @@ in a 60x30-point region calculated independently from MAUI's untransformed
 arranged rectangle. Transform updates occur after attachment/layout settles;
 the unique yellow corner isolates zero-scale checks from the earlier lime marker.
 
-The scenario requires all 198 assertions and 19 cases. Native scroll notifications
+The scenario requires all 200 assertions and 19 cases. Native scroll notifications
 must not re-arrange unchanged composite item roots, while an ItemsLayout change
 must reposition those same roots. Auto Layout-owned toolbar
 content must retain its resolved Frame/Bounds while transformed and resized;

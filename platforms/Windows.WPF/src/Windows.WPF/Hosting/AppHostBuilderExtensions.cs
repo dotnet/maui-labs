@@ -9,6 +9,7 @@ using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Controls.Hosting;
 using Microsoft.Maui.Handlers.WPF;
+using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Platforms.Windows.WPF;
 using Microsoft.Maui.Controls.Platform.WPF;
 using Microsoft.Extensions.Logging;
@@ -66,8 +67,6 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 			handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Path, ShapeViewHandler>();
 			handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Polygon, ShapeViewHandler>();
 			handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Polyline, ShapeViewHandler>();
-			handlersCollection.AddHandler<AspNetCore.Components.WebView.Maui.BlazorWebView, AspNetCore.Components.WebView.Maui.WPF.BlazorWebViewHandler>();
-
 			// Navigation handlers
 			handlersCollection.AddHandler<NavigationPage, NavigationViewHandler>();
 			handlersCollection.AddHandler<TabbedPage, TabbedViewHandler>();
@@ -106,34 +105,47 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 			//DependencyService.Register<FontNamedSizeService>();
 
 
-			builder.Services.AddSingleton<IDispatcherProvider>(svc =>
+			builder.Services.Replace(ServiceDescriptor.Singleton<IDispatcherProvider>(svc =>
 				// the DispatcherProvider might have already been initialized, so ensure that we are grabbing the
 				// Current and putting it in the DI container.
-				new WPFDispatcherProvider());
+				new WPFDispatcherProvider()));
 
-			builder.Services.AddScoped(svc =>
+			builder.Services.Replace(ServiceDescriptor.Scoped<IDispatcher>(svc =>
 			{
 				var provider = svc.GetRequiredService<IDispatcherProvider>();
 				if (DispatcherProvider.SetCurrent(provider))
 					svc.GetService<ILogger<Dispatcher>>()?.LogWarning("Replaced an existing DispatcherProvider with one from the service provider.");
 
 				return Dispatcher.GetForCurrentThread()!;
-			});
+			}));
 
 			// Register WPF-specific animation ticker (runs on dispatcher thread)
 			builder.Services.AddSingleton<Microsoft.Maui.Animations.Ticker>(new Microsoft.Maui.Platforms.Windows.WPF.WPFTicker());
 
-			// Register alert/prompt/action sheet handler
+#if NET10_0
+			builder.ConfigureMauiHandlers(handlers =>
+				handlers.AddHandler<AspNetCore.Components.WebView.Maui.BlazorWebView, AspNetCore.Components.WebView.Maui.WPF.BlazorWebViewHandler>());
 			Microsoft.Maui.Platforms.Windows.WPF.WPFAlertManagerSubscription.Register(builder.Services);
+#else
+			Microsoft.Maui.Platforms.Windows.WPF.WPFDialogService.Register(builder.Services);
+			builder.Services.TryAddSingleton<Microsoft.Maui.Controls.Platform.IGesturePlatformManagerFactory,
+				Microsoft.Maui.Platforms.Windows.WPF.WPFGesturePlatformManagerFactory>();
+			builder.Services.TryAddSingleton<Microsoft.Maui.Controls.Platform.IModalNavigationPlatformFactory,
+				Microsoft.Maui.Platforms.Windows.WPF.WPFModalNavigationPlatformFactory>();
+#endif
+
+			// The WPF BlazorWebViewHandler hosts Wpf.BlazorWebView, which requires the WPF Blazor
+			// services. Register them here so AddMauiBlazorWebView() alone is enough for apps.
+			builder.Services.AddWpfBlazorWebView();
 
 			// Initialize theme detection
 			Microsoft.Maui.Platforms.Windows.WPF.ThemeManager.Initialize();
 
 			// Register font services
-			builder.Services.AddSingleton<IFontRegistrar, Microsoft.Maui.Platforms.Windows.WPF.WPFFontRegistrar>();
-			builder.Services.AddSingleton<IEmbeddedFontLoader>(_ => new WPFEmbeddedFontLoader());
+			builder.Services.Replace(ServiceDescriptor.Singleton<IFontRegistrar, Microsoft.Maui.Platforms.Windows.WPF.WPFFontRegistrar>());
+			builder.Services.Replace(ServiceDescriptor.Singleton<IEmbeddedFontLoader>(_ => new WPFEmbeddedFontLoader()));
 			builder.Services.AddSingleton<WPFFontManager>();
-			builder.Services.AddSingleton<IFontManager>(services => services.GetRequiredService<WPFFontManager>());
+			builder.Services.Replace(ServiceDescriptor.Singleton<IFontManager>(services => services.GetRequiredService<WPFFontManager>()));
 
 			// Register FontNamedSizeService
 			DependencyService.Register<Microsoft.Maui.Platforms.Windows.WPF.WPFFontNamedSizeService>();
@@ -145,11 +157,7 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 					handlers.AddMauiControlsHandlers();
 				});
 
-			// Register EffectsFactory (internal type required for page effects)
-			var effectsFactoryType = typeof(Microsoft.Maui.Controls.Effect).Assembly
-				.GetType("Microsoft.Maui.Controls.Hosting.EffectsFactory");
-			if (effectsFactoryType != null)
-				builder.Services.TryAddSingleton(effectsFactoryType);
+			builder.ConfigureEffects(_ => { });
 
 			builder.RemapForControls();
 
@@ -175,6 +183,86 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 			//});
 
 			return builder;
+		}
+
+		// The native Margin depends on the parent's handler, so re-map it when the view is reparented or
+		// when its current parent's handler connects or is replaced. Only the current parent is subscribed,
+		// and its delegate holds the child weakly, so a detached view is never kept alive by an old parent.
+		sealed class MarginParentTracking
+		{
+			readonly WeakReference<Element> _child;
+			readonly EventHandler _onParentHandlerChanged;
+			WeakReference<Element>? _parent;
+
+			public MarginParentTracking(Element child)
+			{
+				_child = new WeakReference<Element>(child);
+				_onParentHandlerChanged = (sender, _) =>
+				{
+					if (_child.TryGetTarget(out var c) && ReferenceEquals(c.Parent, sender))
+						(c as IView)?.Handler?.UpdateValue(nameof(IView.Margin));
+				};
+			}
+
+			// Reads the child's parent under the lock: a caller's earlier snapshot could be stale and would
+			// re-subscribe an old parent after a concurrent reparent already tracked the new one.
+			public void Track()
+			{
+				lock (this)
+				{
+					if (!_child.TryGetTarget(out var child))
+						return;
+					var parent = child.Parent;
+					Element? current = null;
+					_parent?.TryGetTarget(out current);
+					if (ReferenceEquals(current, parent))
+						return;
+					if (current is not null)
+						current.HandlerChanged -= _onParentHandlerChanged;
+					_parent = parent is null ? null : new WeakReference<Element>(parent);
+					if (parent is not null)
+						parent.HandlerChanged += _onParentHandlerChanged;
+				}
+			}
+		}
+
+		static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Element, MarginParentTracking> s_marginParentTracking = new();
+
+		static void TrackParentForMargin(IView view)
+		{
+			if (view is not Element element)
+				return;
+
+			var tracking = s_marginParentTracking.GetValue(element, static e =>
+			{
+				e.ParentChanged += static (sender, _) =>
+				{
+					if (sender is not Element child)
+						return;
+					if (s_marginParentTracking.TryGetValue(child, out var t))
+						t.Track();
+					(child as IView)?.Handler?.UpdateValue(nameof(IView.Margin));
+				};
+				return new MarginParentTracking(e);
+			});
+
+			tracking.Track();
+		}
+
+		// True when the view's parent is hosted by a panel that arranges it at its cross-platform frame
+		// (LayoutPanel/ContentPanel/MauiBorderView), which already applies the view's Margin.
+		static bool IsFramedByCrossPlatformLayout(IView view)
+		{
+			if (view is not Element { Parent: IView parent })
+				return false;
+
+			return parent.Handler switch
+			{
+				LayoutHandler or ContentViewHandler or BorderHandler => true,
+				null => parent is Microsoft.Maui.ILayout or Microsoft.Maui.IBorderView or ContentPage
+					|| (parent is ContentView && parent is not (RefreshView or SwipeView)),
+				_ => false,
+			};
 		}
 
 		/// <summary>
@@ -207,6 +295,40 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 			{
 				RunOnUIElement(handler, ue => ue.InvalidateMeasure());
 			});
+
+			// Focus lifecycle: track which view owns WPF focus so IsFocused/Focused/Unfocused work for
+			// every control, and implement Focus()/Unfocus() for handlers that don't map them. The
+			// mappers are process-wide, so wrap them only once however many apps are built.
+			Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.EnsureClassHandlers();
+			lock (s_focusMappingsLock)
+			{
+				if (!s_focusMappingsInstalled)
+				{
+					Microsoft.Maui.Handlers.ViewHandler.ViewMapper.AppendToMapping("WPFFocusTracking", (handler, view) =>
+					{
+						Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Register(handler);
+						Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Synchronize(handler);
+					});
+
+					Microsoft.Maui.Handlers.ViewHandler.ViewCommandMapper.ModifyMapping(nameof(IView.Focus), (handler, view, args, next) =>
+					{
+						// Depending on registration order, Controls' Focus mapping may wrap this one or be
+						// wrapped by it; let it run first so its "already focused" shortcut still applies.
+						next?.Invoke(handler, view, args);
+						if (args is FocusRequest request && !HasResult(request))
+							request.TrySetResult(Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Focus(view, handler.PlatformView as System.Windows.DependencyObject));
+					});
+
+					Microsoft.Maui.Handlers.ViewHandler.ViewCommandMapper.ModifyMapping(nameof(IView.Unfocus), (handler, view, args, next) =>
+					{
+						next?.Invoke(handler, view, args);
+						Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Unfocus(view, handler.PlatformView as System.Windows.DependencyObject);
+					});
+
+					// Published only after every mapping above exists, so a concurrent build can't skip them.
+					s_focusMappingsInstalled = true;
+				}
+			}
 
 			// Override base ViewMapper entries that target WinUI types
 			// so they work with WPF FrameworkElement instead
@@ -306,9 +428,21 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 
 			Microsoft.Maui.Handlers.ViewHandler.ViewMapper.ModifyMapping(nameof(IView.Margin), (handler, view, _) =>
 			{
-				var m = view.Margin;
-				var thickness = new System.Windows.Thickness(m.Left, m.Top, m.Right, m.Bottom);
-				RunOnUI(handler, fe => fe.Margin = thickness);
+				// Inside a cross-platform layout only the non-negative parts go to the native element:
+				// WPF clamps margin-inclusive sizes at zero, so a negative native margin larger than the
+				// view loses its size, and the cross-platform frame already applies negative margins (#963).
+				// Native hosts (ListBoxItem, ScrollViewer, ...) apply no MAUI frame, so they keep the signed margin.
+				TrackParentForMargin(view);
+				// Computed on the UI thread so a queued write can't undo a newer reparent's mapping.
+				RunOnUI(handler, fe =>
+				{
+					if (!ReferenceEquals(view.Handler, handler))
+						return;
+					var m = view.Margin;
+					fe.Margin = IsFramedByCrossPlatformLayout(view)
+						? new System.Windows.Thickness(Math.Max(0, m.Left), Math.Max(0, m.Top), Math.Max(0, m.Right), Math.Max(0, m.Bottom))
+						: new System.Windows.Thickness(m.Left, m.Top, m.Right, m.Bottom);
+				});
 			});
 
 			// Transforms — TranslationX/Y, Rotation, Scale, Anchor
@@ -510,13 +644,31 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 			{
 				if (handler.PlatformView is System.Windows.FrameworkElement fe)
 				{
+#if NET10_0
 					Microsoft.Maui.Platforms.Windows.WPF.GestureManager.SetupGestures(fe, view);
+#endif
 					// Hook VisualStateManager for hover/pressed/focused states
 					Microsoft.Maui.Platforms.Windows.WPF.VisualStateManagerHooks.AttachVisualStateHooks(fe, view);
 				}
 			});
 
 			return builder;
+		}
+
+		static readonly object s_focusMappingsLock = new();
+		static bool s_focusMappingsInstalled;
+
+		static bool HasResult(FocusRequest request)
+		{
+			try
+			{
+				_ = request.Result;
+				return true;
+			}
+			catch (InvalidOperationException)
+			{
+				return false;
+			}
 		}
 
 		static void UpdateTransformGroup(System.Windows.FrameworkElement fe, IView view)

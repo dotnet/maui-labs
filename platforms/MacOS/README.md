@@ -10,6 +10,16 @@ Dialog registration supports both the nested MAUI 10.0.41-10.0.60 subscription
 interface and the top-level interface in 10.0.70+. An unrecognized contract fails
 during registration instead of leaving alert, prompt, or action-sheet tasks pending.
 
+AppKit reports the native window frame after creation and on move and resize,
+with positions relative to the primary screen's top left. Layouts and content
+views support linear and radial backgrounds, measure content within size requests,
+and mirror child frames in right-to-left layouts. Layouts, content views and borders
+arrange their children again whenever their parent measures them differently, even
+when it keeps their frame. Frame-managed views support
+anchored 2D rotation. Native shadows remain visible when generic view content is
+clipped, and gradient backgrounds stay behind children at every MAUI Z-index.
+Native scrolling and swipe offsets remain in physical coordinates in RTL layouts.
+
 > **Inspiration:** Originally based on the
 > [shinyorg/mauiplatforms](https://github.com/shinyorg/mauiplatforms) project. The Xamarin.Forms
 > [`Xamarin.Forms.Platform.MacOS`](https://github.com/xamarin/Xamarin.Forms/tree/5.0.0/Xamarin.Forms.ControlGallery.MacOS)
@@ -24,13 +34,52 @@ during registration instead of leaving alert, prompt, or action-sheet tasks pend
 | `Microsoft.Maui.Platforms.MacOS.Essentials` | MAUI Essentials implementations (clipboard, preferences, sensors, …) |
 | `Microsoft.Maui.Platforms.MacOS.BlazorWebView` | Blazor Hybrid (`BlazorWebView`) support |
 
+## Text controls
+
+Labels measure wrapped text within requested/maximum widths, vertically align padded text,
+and support multiline tail truncation with `MaxLines`. Formatted spans inherit unset font,
+color, paragraph and `TextTransform` properties from their label; all text mappings preserve the complete style.
+Like the base AppKit measure and other MAUI platforms, explicit `WidthRequest`/`HeightRequest` values are
+reported even when larger than the offered constraint, still clamped by minimum/maximum requests.
+Identical render inputs reuse attributed text, and paragraph-only HTML changes reuse the imported
+document. Same-direction recycling does not rebuild text.
+Label and Entry Start/End alignment follows effective parent flow direction, including runtime
+changes, through the `FlowDirection` mapping that Controls raises on affected descendants (no
+ancestor subscriptions). Restyling a focused Entry (for example from a `Focused` visual state)
+restyles the text being edited without ending the edit or moving the caret. Text fields, paragraphs and Entry field editors retain natural writing direction so
+Hebrew/Arabic and Latin text order punctuation correctly regardless of layout flow.
+Zero character spacing leaves built-in pair kerning enabled for labels, spans, HTML and other text controls.
+Editors measure their text (or placeholder) with a six-point vertical inset. With
+`AutoSize="TextChanges"` they re-measure as text, placeholder or `MaxLength` truncation changes;
+with `AutoSize="Disabled"` they keep their size, as in Controls.
+Button attributed titles update on live theme changes. ImageButtons are borderless and honor
+MAUI padding, background and border properties; rounded clipping preserves an external rounded
+shadow through the shared clip-aware shadow helper. That helper now honors `layer.CornerRadius` for
+any clipped view, so the bounds mask and shadow path are rounded exactly as Core Animation's own
+corner clipping would be. Slider `MinimumTrackColor` maps to native track
+fill; maximum-track and thumb colors retain AppKit defaults (no native tint properties).
+The `text-controls` runtime scenario covers these behaviors, including glyph-pixel alignment.
+
 ## Shell navigation
 
 Shell displays native segmented tabs for a `TabBar` (including a single tab) and for
 `FlyoutItem`s with multiple visible sections. The strip scrolls horizontally when
 the tabs do not fit a narrow window. Section titles, enabled/visible state, collection
 changes and selection update the strip without creating inactive pages.
-`Shell.TabBarIsVisible` on the displayed page hides the strip.
+`Shell.TabBarIsVisible` on the displayed page or its ShellContent, Tab, ShellItem
+or Shell hides the strip; the most specific explicitly set value wins. Shell
+also presents `FlyoutContent`, `FlyoutHeader` and `FlyoutFooter` in the native sidebar.
+Shell and current-page `MenuBarItems` are merged into the native menu bar with
+live items, accelerators, enabled state and navigation changes. View
+`ContextFlyout` menus update on opening; secondary `ToolbarItems` appear in a
+More menu and font icons render as native toolbar images.
+Keyboard accelerators honor their explicit modifiers (specify `Cmd` for ⌘).
+**Behavior change:** a page's `Edit` or `Window` menu now extends the native menu
+instead of replacing it, and its shortcuts win over the standard commands; see
+[the menu bar guide](docs/guides/menu-bar.md).
+**Behavior change:** the standard window titlebar is now opaque by default
+(`TitlebarTransparent=false`; previously `true`). To restore the old translucent
+look, call `MacOSWindow.SetTitlebarTransparent(window, true)` on your MAUI Window.
 
 Portable presentation tests run with
 `dotnet test platforms/MacOS/tests/MacOS.Tests/MacOS.Tests.csproj`.
@@ -68,11 +117,125 @@ The `native-runtime` CI matrix uploads screenshots, navigation state and all 59
 assertions as `appkit-runtime-shell-sections-default`. See the
 [shared runner](tests/MacOS.RuntimeTests/README.md) for local macOS usage.
 
+## Control sizing and resources
+
+- `Switch`, `Stepper` and `CheckBox` keep their native intrinsic width at the leading edge of the space they fill, like
+  their UIKit counterparts, unless a `WidthRequest` or another `HorizontalOptions` says otherwise. In a right-to-left
+  layout the control sits at the right once the backend mirrors frames for `FlowDirection` (#977); until then it sits at
+  the left, like the rest of the unmirrored layout.
+- `SwipeView` measures and arranges its content. `DatePicker` and `TimePicker` measure the native picker's cell, so the
+  control grows when `Format` or the value changes the elements it shows.
+- `WebView` and `BlazorWebView` size by `WidthRequest`/`HeightRequest` and the minimum and maximum requests; without a
+  request they take the space offered (400 points when unconstrained).
+- A relative `WebView.Source` (or a `file:` URL, with its query and fragment) loads from the app package (the bundle's
+  `Resources`, where `MauiAsset` files go) with read access to it; paths are resolved with symbolic links followed and
+  nothing outside the package loads, as pages are only given read access to the package. An
+  `HtmlWebViewSource` without a `BaseUrl` resolves relative links against the package, the macOS counterpart of the bundle
+  root MAUI's iOS WebView uses, so such a page is not isolated: it can load package files (its script cannot read them
+  directly); set `BaseUrl = "about:blank"` for untrusted markup. A relative `BaseUrl` is resolved in the package, or is `about:blank`
+  when it is not there. See [WebView files](docs/guides/controls.md#webview-files).
+- `OrientationSensor` is registered as an unsupported sensor (`IsSupported` is `false`, `Start` throws
+  `FeatureNotSupportedException`) like the other motion sensors.
+- `MauiIcon` honors `Color`, `ForegroundFile` and `ForegroundScale` when it builds `AppIcon.icns` (through MAUI's
+  Resizetizer). Without Resizetizer a plain icon file is scaled as is; `ForegroundFile` or `Color` fails with
+  `MAUIAPPKIT003`, and `TintColor`, `BaseSize` and `ForegroundScale` are ignored with warning `MAUIAPPKIT004`.
+
+## Templates and collection controls
+
+- `RadioButton` keeps native `NSButton` radios for plain text, and renders its
+  `ControlTemplate` (or `RadioButton.DefaultTemplate` for `View` content) with
+  `GroupName` and `Checked`/`Unchecked` visual states when templated. When
+  `Content` changes from a `View` back to text, the injected default template is
+  removed and the native radio returns; an explicit template is kept.
+- `IndicatorView` supports `IndicatorTemplate` (including `Position`/`Count`
+  updates) and restores native dots when `IndicatorTemplate` is cleared to `null`.
+  A custom `IndicatorLayout` is hosted as-is, as on iOS and Android. Native dots
+  honour `MaximumVisible` and `HideSingle`; because `HideSingle` defaults to
+  `true`, a single-page indicator renders nothing and measures 0 high.
+- `CollectionView` `Header`/`Footer` views and `HeaderTemplate`/`FooterTemplate`
+  inherit and track the `CollectionView`'s `BindingContext`, including after
+  scrolling out of view and back. `EmptyViewTemplate` may be a
+  `DataTemplateSelector`.
+- `CollectionView` applies `Selected`/`Normal` visual states for `Single` and
+  `Multiple` selection and suppresses the default selection tint when the item
+  template defines a `Selected` background setter.
+
+## Borders, Frame and shapes
+
+`Border` draws like iOS: its background (solid or gradient) fills the stroke shape, the stroke
+(solid or gradient, dashed in multiples of `StrokeThickness`) lies inside the bounds, and the
+content is clipped inside the stroke by a host view filling the border, independent of the content's own
+`Clip` and transforms. A `Shadow` follows the shape: the border never masks its own layer, and a `Clip`
+on the border casts the shadow outside the clip, as for any other view. The obsolete `Frame` renders as
+on iOS (5-point default `CornerRadius`, 1-point `BorderColor`, `HasShadow`). Shapes draw with
+MAUI's `ShapeDrawable`, including gradient fills and strokes, `FillRule`, a `Background` behind the
+`Fill` (or filling the shape when there is no `Fill`), and `Aspect` and the stroke inset (MAUI 10 and 11
+semantics), which MAUI only applies in its platform builds and the backend applies itself. A custom
+`ShapeViewHandler` that creates its own platform view still draws the shape, under any drawable it set.
+A custom shape that throws while a border resizes is logged instead of terminating the app. The
+`border-rendering` native scenario covers these.
+
 ## Prerequisites
 
-- .NET 10 SDK
+- .NET SDK `11.0.100`
+- GA rollback manifest `eng/workloads/dotnet11-ga.json` with the `macos`
+  workload (`27.2.11039`)
 - macOS 14 (Sonoma) or later
-- Xcode command line tools (for `sips` / `iconutil` — used by the icon build target)
+- Xcode 27.2 for native build and runtime validation
+- Xcode command line tools (`sips` / `iconutil` are used by the icon build target)
+
+The packages include both `net10.0-macos` (MAUI 10.0.110 by default) and
+`net11.0-macos` (MAUI 11.0.10). Native application validation requires the Xcode
+version pinned by each Apple pack: Xcode 27.2 for both the net10 servicing pack
+(`27.2.10000`) and the net11 pack (`27.2.11039`). Install the net10 lane with
+`dotnet workload install macos maui --from-rollback-file eng/workloads/dotnet11-ga-macos-net10.json`.
+Switch back to `eng/workloads/dotnet11-ga.json` for net11 builds. The root SDK stays
+at .NET 11; the compatibility manifest selects the released .NET 10 Apple pack.
+A successful
+library build is not a native application or resource-bundle pass.
+
+Source-based net10 AppKit heads must align their direct MAUI references with
+`$(MacOSMaui10Version)` rather than the repository-wide 10.0.41 baseline. The
+AppKit samples import `platforms/MacOS/MacOS.Versions.props`, which keeps that
+override scoped to AppKit consumers.
+
+On .NET 11, AppKit uses public platform contracts for dialogs, gesture lifecycle,
+assembly-aware font registration, view screenshots, and standard `BlazorWebView`
+hosting. Essentials static facades use the application's DI provider; .NET 10
+retains its reflection compatibility path. The existing AppKit screenshot
+overload, raw asset logical names and filename defaults, and native `.icns`
+packaging remain available. .NET 11 images and fonts use their processed
+outputs; .NET 10 retains source image packaging and its static web asset bridge.
+Both generations track native resource outputs for stale-file removal, normalize
+Unicode logical paths, and reject resource-name collisions. Referenced-library
+resources retain Apple's library-resource packaging.
+Embedded fonts resolve an exact manifest path before a unique basename fallback;
+ambiguous matches fail explicitly instead of depending on manifest ordering.
+
+Blazor root-component replacements and clears are serialized through the same
+managed reconciler used by GTK. The shared regression tests hold asynchronous
+adds/removals open and verify selector reuse, no duplicate operations, and recovery
+after a renderer failure. They do not prove native WebKit behavior.
+`builder.AddMacOSBlazorWebView()` registers the required Blazor services on both
+frameworks; native JavaScript messages are dispatched on the AppKit main thread.
+
+The AppKit workflow accepts pull requests targeting `main` or the GTK stack branch,
+`redth-maui-net11-gtk`. Portable contracts run independently of native build jobs;
+native and package-consumer jobs retain Xcode validation. .NET 11 jobs use the
+hosted [`xcode-27` image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
+with Xcode 27.2 explicitly selected. .NET 10 uses the same image and Xcode with
+the AppKit-specific servicing rollback manifest. The sample, every non-camera
+native scenario, DevFlow integration, and package-only resource acceptance run
+for both framework generations.
+Camera validation is opt-in on a camera-equipped self-hosted runner
+(`MAUI_APPKIT_CAMERA_TESTS=1`).
+
+Run package-only resource acceptance with
+`pwsh eng/smoke-tests/community-resource-acceptance.ps1 -Backend appkit -AppKitTargetFramework net10.0-macos -KeepArtifacts`
+(or `net11.0-macos`) after selecting the corresponding workload manifest.
+Build the platform demo with
+`dotnet build platforms/MacOS/samples/MacOS.Sample/MacOS.Sample.csproj -f net10.0-macos`
+or `-f net11.0-macos`.
 
 ## Quick start
 
@@ -95,7 +258,7 @@ dotnet run
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-macos</TargetFramework>
+    <TargetFramework>net11.0-macos</TargetFramework>
     <OutputType>Exe</OutputType>
     <UseMaui>true</UseMaui>
     <SingleProject>true</SingleProject>
@@ -103,6 +266,7 @@ dotnet run
 
     <ApplicationTitle>My macOS App</ApplicationTitle>
     <ApplicationId>com.example.myapp</ApplicationId>
+    <ApplicationManifest>Info.plist</ApplicationManifest>
   </PropertyGroup>
 
   <ItemGroup>
@@ -116,9 +280,19 @@ dotnet run
     <MauiImage Include="Resources\Images\*" />
     <MauiFont Include="Resources\Fonts\*" />
     <MauiAsset Include="Resources\Raw\**\*" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+    <MauiSplashScreen Include="Resources\Splash\splash.png" />
   </ItemGroup>
 </Project>
 ```
+
+Photo capture uses the native ImageKit picture taker. Apps that call
+`MediaPicker.CapturePhotoAsync` or `CaptureVideoAsync` must include an
+`NSCameraUsageDescription` entry in `Info.plist`; the template includes a
+default explanation that applications should customize. Video capture uses an
+AVFoundation camera session and movie-file output, with native Stop and Cancel
+actions. It records camera-only `.mov` files, so it does not request microphone
+permission. Cancelled, failed, empty, or timed-out recordings delete their
+partial cache files. Camera permission denial is reported explicitly.
 
 #### 2. `Main.cs`
 
@@ -222,16 +396,19 @@ See [the shared host contract](tests/MacOS.RuntimeTests/README.md) to add a scen
 version matrix entry or scoped fixture assets without another application/project.
 Portable `MacOS.Tests` remains independent of native AppKit execution.
 
-The same host also registers `dialog-registration` (consumed MAUI interface,
-AppKit proxy and singleton contract) and `dialogs` (real Page action sheet, prompt
-and alert completion with native-sheet screenshots). The existing AppKit workflow
-tests registration on MAUI 10.0.41, 10.0.60, 10.0.70 and 10.0.110; native dialogs
-run at 10.0.70 with an exact missing-subscription baseline and bounded fixed run.
+The same host also registers `dialog-registration` (the public typed MAUI 11
+contract, the isolated MAUI 10 compatibility proxy, and singleton semantics) and
+`dialogs` (real Page action sheet, prompt
+and alert completion with native-sheet screenshots). The AppKit workflow
+runs every native scenario on the newest MAUI 10 (`$(MacOSMaui10Version)`) and
+MAUI 11 (`$(MacOSMaui11Version)`) releases; native dialogs use an exact
+missing-subscription baseline and bounded fixed run.
 
 ## Unit tests
 
 The platform-neutral tests exercise the backend's managed lifecycle code using real MAUI
-windows and handlers. They target `net10.0` and do not require AppKit, Xcode, or MAUI workloads:
+windows and handlers. They target `net10.0` and `net11.0` and do not require AppKit,
+Xcode, or MAUI workloads:
 
 ```bash
 dotnet test platforms/MacOS/tests/MacOS.Tests/MacOS.Tests.csproj
@@ -242,8 +419,9 @@ Native window notifications and rendering still require testing in a running mac
 
 ### Bundled resources
 
-The package's build targets translate `MauiImage`, `MauiFont`, and `MauiAsset` into
-Apple SDK `BundleResource` items, including files linked from outside the head project.
+On .NET 11, the package consumes Resizetizer's `MauiProcessedImage`,
+`MauiProcessedFont`, and `MauiProcessedAsset` outputs as Apple SDK
+`BundleResource` items, including files linked from outside the head project.
 Images are bundled as `Contents/Resources/Images/<filename>` and fonts as
 `Contents/Resources/Fonts/<filename>`. Raw assets use `LogicalName` relative to
 `Contents/Resources` (or the filename when no logical name is supplied), matching
@@ -253,9 +431,38 @@ unrelated `BundleResource` items are unchanged.
 For apps that intentionally manage all these paths using custom `BundleResource` items,
 set `EnableMacOSMauiResourceMapping` to `false` to retain that mapping instead.
 
-This bundles image sources as-is; it does not add Resizetizer resizing or SVG conversion.
-Image names and font names must be unique within their respective bundle directories.
+Images are processed by Resizetizer, including resizing and SVG conversion, before
+Apple collects bundle resources. Native resource outputs, including unpacked library
+resources, participate in MSBuild's incremental clean so renamed or removed assets
+do not survive in the next app bundle. A missing Apple SDK per-library resource
+cache invalidates its matching native stamp so unchanged publish builds retain
+referenced resources rather than treating an incomplete cache as up to date. The
+MAUI 10 compatibility target retains the prior raw-item mapping and is isolated
+from the .NET 11 path. Image names and font names must be unique within their respective bundle directories.
 Use `LogicalName` to preserve nested raw-asset paths.
+
+`MauiSplashScreen` uses the same standard item syntax and is promoted through the
+image pipeline so its processed image is available in `Contents/Resources/Images`.
+Native macOS does not define an operating-system launch-screen contract, so AppKit
+does not automatically display that image before the first window.
+
+On .NET 11, Razor static web assets are converted by the standard MAUI Blazor targets
+and flow through `MauiProcessedAsset`. .NET 10 uses the compatibility static web
+asset bridge; neither framework requires a manual `BundleResource` glob for `wwwroot`.
+
+The standalone package-resource acceptance gate uses supported `dotnet publish`,
+expands the resulting `.pkg` with `pkgutil --expand-full` without installing it,
+and verifies the installed payload's resource bytes and stale-file removal before
+checking collision rejection. Logical names use macOS's decomposed Unicode form:
+`productbuild` normalizes its BOM names, and mismatched physical filenames can be
+omitted from the installer payload on case-sensitive filesystems. Canonically
+equivalent names are compared without changing resource bytes. Distinct resource
+files targeting the same bundle path fail with `MAUIAPPKIT001` rather than allowing
+the native SDK to silently select one. Apple SDK `27.2.11039` does not support
+`publish --no-build`: it invokes `Build` through `GetApplicationArtifactsDependsOn`
+and fails with `NETSDK1085` ([upstream explanation](https://github.com/dotnet/macios/issues/19132)).
+That unsupported operation is not an AppKit acceptance requirement; GTK and WPF
+retain their strict successful no-build publish checks.
 
 The `bundle-resources` scenario runs inside the shared `MacOS.RuntimeTests` host,
 using external image/font/raw fixtures and a local raw item also matched by the

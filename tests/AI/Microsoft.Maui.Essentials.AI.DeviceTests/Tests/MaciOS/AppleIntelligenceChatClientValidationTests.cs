@@ -1,6 +1,7 @@
 #if IOS || MACCATALYST
 using Foundation;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
 using Xunit;
@@ -83,6 +84,120 @@ public class AppleIntelligenceChatClientValidationTests
 
 	private sealed class UnrecognizedContent : AIContent;
 
+	// FunctionInvokingChatClient resumes after invoking calls (possibly split across Tool messages by approval decision).
+	[Theory]
+	[InlineData("single", true)]
+	[InlineData("split", true)]
+	[InlineData("missing", false)]
+	[InlineData("extra", false)]
+	[InlineData("noCalls", false)]
+	public void ValidateCurrentPrompt_ToolResultSuffix_AcceptsOnlyCompleteResults(string shape, bool accepted)
+	{
+		var messages = new List<ChatMessage> { new(ChatRole.User, "Do both") };
+		messages.Add(shape == "noCalls"
+			? new(ChatRole.Assistant, "No calls")
+			: new(ChatRole.Assistant, [new FunctionCallContent("a", "one"), new FunctionCallContent("b", "two")]));
+		switch (shape)
+		{
+			case "single":
+				messages.Add(new(ChatRole.Tool, [new FunctionResultContent("a", "1"), new FunctionResultContent("b", "2")]));
+				break;
+			case "split":
+				messages.Add(new(ChatRole.Tool, [new FunctionResultContent("b", "rejected")]));
+				messages.Add(new(ChatRole.Tool, [new FunctionResultContent("a", "1")]));
+				break;
+			case "missing":
+				messages.Add(new(ChatRole.Tool, [new FunctionResultContent("a", "1")]));
+				break;
+			case "extra":
+				messages.Add(new(ChatRole.Tool, [new FunctionResultContent("a", "1"), new FunctionResultContent("b", "2"), new FunctionResultContent("c", "3")]));
+				break;
+			case "noCalls":
+				messages.Add(new(ChatRole.Tool, [new FunctionResultContent("a", "1")]));
+				break;
+		}
+
+		// Results without a matching preceding call are rejected while mapping, before prompt validation.
+		if (shape is "extra" or "noCalls")
+		{
+			Assert.Throws<ArgumentException>(() => AppleIntelligenceChatClient.ToNative(messages, null).ToArray());
+			return;
+		}
+
+		var native = AppleIntelligenceChatClient.ToNative(messages, null).ToArray();
+
+		Assert.Equal(accepted, AppleIntelligenceChatClient.IsToolResultResume(native));
+		if (accepted)
+			AppleIntelligenceChatClient.ValidateCurrentPrompt(native);
+		else
+			Assert.Throws<ArgumentException>(() => AppleIntelligenceChatClient.ValidateCurrentPrompt(native));
+	}
+
+	// FICC groups approved calls by message ID and can split mixed-decision results into separate Tool messages.
+	[Theory]
+	[InlineData("complete", true)]
+	[InlineData("missing", false)]
+	[InlineData("duplicate-result", false)]
+	[InlineData("duplicate-call", false)]
+	[InlineData("interrupted", false)]
+	public void ValidateCurrentPrompt_SplitAssistantCalls_RequiresOneResultPerCall(string shape, bool accepted)
+	{
+		List<ChatMessage> messages =
+		[
+			new(ChatRole.User, "Do both"),
+			new(ChatRole.Assistant, [new FunctionCallContent("a", "one")])
+		];
+		if (shape == "interrupted")
+			messages.Add(new(ChatRole.User, "New turn"));
+		messages.Add(new(ChatRole.Assistant,
+			[new FunctionCallContent(shape == "duplicate-call" ? "a" : "b", "two")]));
+		messages.Add(new(ChatRole.Tool, [new FunctionResultContent("a", "1")]));
+		if (shape != "missing" && shape != "duplicate-call")
+			messages.Add(new(ChatRole.Tool, [new FunctionResultContent(shape == "duplicate-result" ? "a" : "b", "2")]));
+
+		var native = AppleIntelligenceChatClient.ToNative(messages, null);
+
+		Assert.Equal(accepted, AppleIntelligenceChatClient.IsToolResultResume(native));
+		if (accepted)
+			AppleIntelligenceChatClient.ValidateCurrentPrompt(native);
+		else
+			Assert.Throws<ArgumentException>(() => AppleIntelligenceChatClient.ValidateCurrentPrompt(native));
+	}
+
+	// Retained history from a completed FICC approval round must not block the next user turn (R3).
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void ToNative_CompletedApprovalContent_IsSkipped(bool approved)
+	{
+		var call = new FunctionCallContent("a", "guarded") { InformationalOnly = true };
+		var request = new ToolApprovalRequestContent("ficc_a", call);
+		var messages = new List<ChatMessage>
+		{
+			new(ChatRole.User, "Do it"),
+			new(ChatRole.Assistant, [request]),
+			new(ChatRole.User, [request.CreateResponse(approved)]),
+			new(ChatRole.Assistant, [new FunctionCallContent("a", "guarded")]),
+			new(ChatRole.Tool, [new FunctionResultContent("a", approved ? "done" : "rejected")]),
+			new(ChatRole.Assistant, "Finished"),
+			new(ChatRole.User, "Next question"),
+		};
+
+		var native = AppleIntelligenceChatClient.ToNative(messages, null).ToArray();
+
+		Assert.Single(native.SelectMany(m => m.Contents).OfType<FunctionCallContentNative>());
+		AppleIntelligenceChatClient.ValidateCurrentPrompt(native);
+	}
+
+	// Unresolved approval requests must still be rejected; FICC should have handled them.
+	[Fact]
+	public void ToNative_PendingApprovalContent_Throws()
+	{
+		var request = new ToolApprovalRequestContent("ficc_a", new FunctionCallContent("a", "guarded"));
+		Assert.ThrowsAny<Exception>(() => AppleIntelligenceChatClient.ToNative(
+			[new(ChatRole.User, "Do it"), new(ChatRole.Assistant, [request])], null).ToArray());
+	}
+
 	// Inspects Apple's StrictSchemaTransformCache: native structured output requires even optional CLR fields to be required.
 	[Fact]
 	public void ResponseSchema_WithOptionalProperties_RequiresAllNativeFields()
@@ -106,6 +221,77 @@ public class AppleIntelligenceChatClientValidationTests
 			Assert.Contains(name, required);
 		}
 		Assert.False(schema.Value.GetProperty("additionalProperties").GetBoolean());
+	}
+
+	// Nullable CLR members produce "type": ["<type>", "null"]. The strict transform must accept the array form (it used to
+	// read "type" as a string and throw "The node must be of type 'JsonValue'") and still title nullable objects.
+	[Fact]
+	public void ResponseSchema_WithNullableProperties_KeepsNullableTypesAndTitlesObjects()
+	{
+		var format = Assert.IsType<ChatResponseFormatJson>(
+			ChatResponseFormat.ForJsonSchema<NullableResponse>(JsonSerializerOptions.Web));
+
+		var schema = AppleIntelligenceChatClient.StrictSchemaTransformCache.GetOrCreateTransformedSchema(format);
+
+		Assert.NotNull(schema);
+		var properties = schema.Value.GetProperty("properties");
+		foreach (var (name, type) in new[] { ("quantity", "number"), ("count", "integer"), ("name", "string"), ("detail", "object") })
+		{
+			var types = properties.GetProperty(name).GetProperty("type").EnumerateArray().Select(t => t.GetString()).ToArray();
+			Assert.Contains(type, types);
+			Assert.Contains("null", types);
+		}
+		Assert.True(properties.GetProperty("detail").TryGetProperty("title", out _));
+		var required = schema.Value.GetProperty("required").EnumerateArray().Select(value => value.GetString()!).ToArray();
+		Assert.Equal(["quantity", "count", "name", "detail"], required);
+	}
+
+	[Theory]
+	[InlineData("\"object\"", "object", true)]
+	[InlineData("\"string\"", "object", false)]
+	[InlineData("[\"object\", \"null\"]", "object", true)]
+	[InlineData("[\"number\", \"null\"]", "object", false)]
+	[InlineData("[]", "object", false)]
+	[InlineData("42", "object", false)]
+	public void AllowsType_ReadsStringAndArrayTypeKeywords(string json, string type, bool expected)
+		=> Assert.Equal(expected, AppleIntelligenceChatClient.AllowsType(JsonNode.Parse(json), type));
+
+	public sealed class NullableResponse
+	{
+		public double? Quantity { get; set; }
+
+		public int? Count { get; set; }
+
+		public string? Name { get; set; }
+
+		public NullableDetail? Detail { get; set; }
+	}
+
+	public sealed class NullableDetail
+	{
+		public string Note { get; set; } = string.Empty;
+	}
+
+	// The native session honors nullable members: the strict schema requires each field, which may be null.
+	[Fact]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public async Task GetResponseAsync_WithNullableSchema_ReturnsParsableResponse()
+	{
+		if (!OperatingSystem.IsIOSVersionAtLeast(26, 4) && !OperatingSystem.IsMacCatalystVersionAtLeast(26, 4))
+			return;
+
+		var client = new AppleIntelligenceChatClient();
+		var options = new ChatOptions
+		{
+			ResponseFormat = ChatResponseFormat.ForJsonSchema<NullableResponse>(JsonSerializerOptions.Web)
+		};
+
+		var response = await client.GetResponseAsync(
+			[new ChatMessage(ChatRole.User, "A store receipt line reads \"POOL SALT 40 LB\". Give its quantity and name; leave count and detail empty.")],
+			options);
+
+		var parsed = JsonSerializer.Deserialize<NullableResponse>(response.Text!, JsonSerializerOptions.Web);
+		Assert.NotNull(parsed);
 	}
 
 	// Apple's native strict-schema path forces all optional fields across repeated requests; JSON Schema generally permits omission.

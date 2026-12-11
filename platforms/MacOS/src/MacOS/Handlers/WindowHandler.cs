@@ -95,6 +95,16 @@ internal class MacOSWindowDelegate : NSWindowDelegate
         return true;
     }
 
+    public override void DidMove(NSNotification notification) => ReportFrame(notification);
+
+    public override void DidResize(NSNotification notification) => ReportFrame(notification);
+
+    void ReportFrame(NSNotification notification)
+    {
+        if (notification.Object is NSWindow window && _handlerRef.TryGetTarget(out var handler))
+            handler.ReportFrame(window);
+    }
+
     public override void WillClose(NSNotification notification)
     {
         if (!_handlerRef.TryGetTarget(out var handler))
@@ -131,12 +141,40 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
     MacOSToolbarManager? _toolbarManager;
     MacOSModalManager? _modalManager;
     MacOSWindowDelegate? _windowDelegate;
+    MacOSFocusTracker? _focusTracker;
+    bool _reportFrame;
     readonly WindowCloseCoordinator _closeCoordinator = new();
     static int _windowCascadeOffset;
 
     public WindowHandler() : base(Mapper)
     {
     }
+
+    internal MacOSModalManager? ModalManager => _modalManager;
+
+    internal void StartReportingFrame()
+    {
+        if (((IElementHandler)this).PlatformView is not NSWindow window || _windowDelegate is null)
+            return;
+
+        // Initial size and position mappings must run before publishing the native frame.
+        _reportFrame = true;
+        ReportFrame(window);
+    }
+
+    internal void ReportFrame(NSWindow platformWindow)
+    {
+        if (!_reportFrame || platformWindow != PlatformView)
+            return;
+
+        var frame = platformWindow.Frame;
+        VirtualView.FrameChanged(new Graphics.Rect(frame.X, PrimaryScreenTop(platformWindow) - frame.GetMaxY(),
+            frame.Width, frame.Height));
+    }
+
+    static nfloat PrimaryScreenTop(NSWindow window) =>
+        (NSScreen.Screens.FirstOrDefault() ?? window.Screen ?? NSScreen.MainScreen)?.Frame.GetMaxY()
+        ?? window.Frame.GetMaxY();
 
     /// <summary>
     /// Called when the NSWindow is closed or the application terminates.
@@ -147,6 +185,8 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         if (!_closeCoordinator.ShouldHandleClose(this, closedNsWindow))
             return;
 
+        DetachToolbar();
+        StopReportingFrame(closedNsWindow ?? ((IElementHandler)this).PlatformView as NSWindow);
         var macApp = IPlatformApplication.Current as MacOSMauiApplication;
         if (_closeCoordinator.Close(this, window => macApp?.RemoveWindow(window)))
         {
@@ -170,21 +210,46 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
 
     protected override void DisconnectHandler(NSWindow platformView)
     {
-        if (platformView.Delegate == _windowDelegate)
-            platformView.Delegate = null;
-        _windowDelegate = null;
+        DetachToolbar();
+        StopReportingFrame(platformView);
+        _focusTracker?.Dispose();
+        _focusTracker = null;
 
         UnsubscribeModalEvents();
         UnsubscribePageChanges();
         _observedContent = null;
+        // MAUI only disconnects the window handler when a window is destroyed. Disconnect the root
+        // page shown in this window too, so handlers such as Shell release native observers and chrome.
+        if (((IElementHandler)this).VirtualView is IWindow { Content.Handler: { } contentHandler } &&
+            contentHandler.PlatformView is NSView { Window: var contentWindow } &&
+            (contentWindow == null || contentWindow == platformView))
+            contentHandler.DisconnectHandler();
         if (_contentContainer != null)
+        {
             _contentContainer.ContentView = null;
+            foreach (var subview in _contentContainer.Subviews)
+                subview.RemoveFromSuperview();
+        }
 
         if (((IElementHandler)this).VirtualView is IWindow window &&
             IPlatformApplication.Current is MacOSMauiApplication macApp)
             macApp.RemoveWindow(window);
 
         base.DisconnectHandler(platformView);
+    }
+
+    void DetachToolbar()
+    {
+        _toolbarManager?.Detach();
+        _toolbarManager = null;
+    }
+
+    void StopReportingFrame(NSWindow? platformView)
+    {
+        _reportFrame = false;
+        if (platformView is not null && platformView.Delegate == _windowDelegate)
+            platformView.Delegate = null;
+        _windowDelegate = null;
     }
 
     protected override NSWindow CreatePlatformElement()
@@ -230,6 +295,9 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
 
         // Create the modal manager
         _modalManager = new MacOSModalManager(_contentContainer, window);
+
+        // Keep IView.IsFocused (Focused/Unfocused events, Focused visual state) in step with the first responder
+        _focusTracker = new MacOSFocusTracker(window);
 
         // Set the window delegate to handle close events
         _windowDelegate = new MacOSWindowDelegate(this);
@@ -297,7 +365,10 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
             // Recreate modal manager with the new content view
             var contentView = handler.PlatformView.ContentView;
             if (contentView != null)
+            {
+                handler._modalManager?.ClearModalStack();
                 handler._modalManager = new MacOSModalManager(contentView, handler.PlatformView);
+            }
 
             handler.SubscribeModalEvents(window);
             handler.ObservePageChanges(page);
@@ -347,21 +418,15 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
 
     public static void MapPosition(WindowHandler handler, IWindow window)
     {
-        if (handler.PlatformView == null)
+        if (handler.PlatformView is not { } platformWindow)
             return;
 
-        if (window.X >= 0 && window.Y >= 0)
-        {
-            var screen = handler.PlatformView.Screen ?? NSScreen.MainScreen;
-            if (screen != null)
-            {
-                // Convert MAUI top-left origin to AppKit bottom-left origin
-                var frame = handler.PlatformView.Frame;
-                var screenHeight = screen.Frame.Height;
-                var newY = screenHeight - (nfloat)window.Y - frame.Height;
-                handler.PlatformView.SetFrameOrigin(new CGPoint((nfloat)window.X, newY));
-            }
-        }
+        var frame = platformWindow.Frame;
+        var x = double.IsFinite(window.X) ? (nfloat)window.X : frame.X;
+        var y = double.IsFinite(window.Y) ? PrimaryScreenTop(platformWindow) - (nfloat)window.Y - frame.Height : frame.Y;
+        var origin = new CGPoint(x, y);
+        if (frame.Location != origin)
+            platformWindow.SetFrameOrigin(origin);
     }
 
     void ObservePageChanges(IView content)
@@ -563,6 +628,7 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         handler.PlatformView.MaxSize = new CGSize(maxW, maxH);
     }
 
+#if !NET11_0_OR_GREATER
     Window? _subscribedWindow;
 
     void SubscribeModalEvents(IWindow window)
@@ -598,4 +664,13 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         if (_modalManager != null)
             _modalManager.PopModal(true);
     }
+#else
+    void SubscribeModalEvents(IWindow window)
+    {
+    }
+
+    void UnsubscribeModalEvents()
+    {
+    }
+#endif
 }

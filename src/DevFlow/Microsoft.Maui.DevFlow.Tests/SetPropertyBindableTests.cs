@@ -3,8 +3,10 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Maui;
+using Microsoft.Maui.Cli.DevFlow.Flows;
 using Microsoft.Maui.Cli.DevFlow.Inspector;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.DevFlow.Agent.Core;
@@ -14,16 +16,17 @@ using Microsoft.Maui.Dispatching;
 
 namespace Microsoft.Maui.DevFlow.Tests;
 
+[Collection("XamlSourceMapRegistry")]
 public class SetPropertyBindableTests
 {
-    private const string SiblingXaml = """
+    private static readonly string SiblingXaml = """
         <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui">
           <VerticalStackLayout>
             <Label Text="First" />
             <Label Text="Second" />
           </VerticalStackLayout>
         </ContentView>
-        """;
+        """.ReplaceLineEndings("\n");
 
     [Fact]
     public async Task GetPropertyAsync_AutomationIdWithSpace_ResolvesBindingContext()
@@ -205,6 +208,157 @@ public class SetPropertyBindableTests
         }
     }
 
+    [Fact]
+    public async Task MauiSourceInfo_ReorderedSiblings_PersistsTheCorrectDeclarationAndRejectsStaleContent()
+    {
+        const string diagnosticsSwitch = "Microsoft.Maui.RuntimeFeature.EnableMauiDiagnostics";
+        var previousDiagnostics = AppContext.TryGetSwitch(diagnosticsSwitch, out var enabled)
+            ? enabled
+            : AppContext.TryGetSwitch("Microsoft.Maui.RuntimeFeature.EnableDiagnostics", out enabled) && enabled;
+        AppContext.SetSwitch(diagnosticsSwitch, true);
+        XamlSourceMapRegistry.Instance.Reset();
+        var root = Path.Combine(Path.GetTempPath(), $"devflow-native-source-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var xaml = SiblingXaml.Replace("Text=\"First\"", "Text=\"Same\"", StringComparison.Ordinal)
+                .Replace("Text=\"Second\"", "Text=\"Same\"", StringComparison.Ordinal);
+            var project = Path.Combine(root, "App.csproj");
+            var source = Path.Combine(root, "MainPage.xaml");
+            await File.WriteAllTextAsync(project, "<Project />");
+            await File.WriteAllTextAsync(source, xaml);
+            var first = new Label { AutomationId = "native-first", Text = "Same" };
+            var second = new Label { AutomationId = "native-second", Text = "Same" };
+            var assembly = typeof(SourceMappedView).Assembly.GetName().Name!;
+            var uri = new Uri($"MainPage.xaml;assembly={assembly}", UriKind.Relative);
+            VisualDiagnostics.RegisterSourceInfo(first, uri, 3, 6);
+            VisualDiagnostics.RegisterSourceInfo(second, uri, 4, 6);
+            var view = new SourceMappedView
+            {
+                Content = new VerticalStackLayout { Children = { second, first } }
+            };
+            var map = XamlSourceMap.Parse(xaml, "MainPage.xaml", null, null, null, "MainPage.xaml", assembly)!;
+            using var harness = await SetPropertyTestHarness.CreateAsync(new SiblingMapProvider(map), view);
+            var id = await harness.GetElementIdAsync(second.AutomationId);
+            var detail = Assert.IsType<Microsoft.Maui.DevFlow.Driver.ElementInfo>(
+                await harness.Client.GetElementAsync(id));
+            Assert.Equal(4, detail.SourceLine);
+            var editor = new XamlSourcePropertyEditor(project);
+
+            var result = await editor.PersistAsync(detail, "Text", "Correct sibling");
+
+            Assert.Equal(XamlSourceEditStatus.Success, result.Status);
+            var expected = xaml.Replace(
+                "    <Label Text=\"Same\" />\n  </VerticalStackLayout>",
+                "    <Label Text=\"Correct sibling\" />\n  </VerticalStackLayout>",
+                StringComparison.Ordinal);
+            Assert.Equal(expected, await File.ReadAllTextAsync(source));
+
+            var external = expected + "\n<!-- external edit -->";
+            await File.WriteAllTextAsync(source, external);
+            var stale = await editor.PersistAsync(detail, "Text", "Must not save");
+            Assert.Equal(XamlSourceEditStatus.Stale, stale.Status);
+            Assert.Equal(external, await File.ReadAllTextAsync(source));
+        }
+        finally
+        {
+            XamlSourceMapRegistry.Instance.Reset();
+            AppContext.SetSwitch(diagnosticsSwitch, previousDiagnostics);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ElementDetailCache_InvalidatesWhenSourceMapsUpdate()
+    {
+        XamlSourceMapRegistry.Instance.Reset();
+        try
+        {
+            var label = new Label { AutomationId = "cached-label", Text = "First" };
+            var view = new SourceMappedView
+            {
+                Content = new VerticalStackLayout
+                {
+                    Children = { label, new Label { Text = "Second" } }
+                }
+            };
+            var provider = new MutableSiblingMapProvider(XamlSourceMap.Parse(SiblingXaml, "MainPage.xaml")!);
+            using var harness = await SetPropertyTestHarness.CreateAsync(provider, view);
+            var id = await harness.GetElementIdAsync(label.AutomationId);
+            var before = Assert.IsType<Microsoft.Maui.DevFlow.Driver.ElementInfo>(
+                await harness.Client.GetElementAsync(id));
+            Assert.Equal(3, before.SourceLine);
+
+            var updated = SiblingXaml.Replace(
+                "  <VerticalStackLayout>\n",
+                "  <VerticalStackLayout>\n    <!-- moved declarations -->\n",
+                StringComparison.Ordinal);
+            provider.Map = XamlSourceMap.Parse(updated, "MainPage.xaml")!;
+            XamlSourceMapHotReloadHandler.ClearCache(null);
+            var after = Assert.IsType<Microsoft.Maui.DevFlow.Driver.ElementInfo>(
+                await harness.Client.GetElementAsync(id));
+
+            Assert.Equal(4, after.SourceLine);
+            Assert.Equal(provider.Map.ContentHash, after.SourceHash);
+            Assert.NotEqual(before.SourceHash, after.SourceHash);
+        }
+        finally
+        {
+            XamlSourceMapRegistry.Instance.Reset();
+        }
+    }
+
+    [Fact]
+    public async Task HotReload_StableAutomationId_PersistsAgainstTheUpdatedSource()
+    {
+        XamlSourceMapRegistry.Instance.Reset();
+        var root = Path.Combine(Path.GetTempPath(), $"devflow-updated-source-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var xaml = SiblingXaml.Replace(
+                "Text=\"First\"", "AutomationId=\"stable-label\" Text=\"First\"", StringComparison.Ordinal);
+            var project = Path.Combine(root, "App.csproj");
+            var source = Path.Combine(root, "MainPage.xaml");
+            await File.WriteAllTextAsync(project, "<Project />");
+            await File.WriteAllTextAsync(source, xaml);
+            var label = new Label { AutomationId = "stable-label", Text = "First" };
+            var view = new SourceMappedView
+            {
+                Content = new VerticalStackLayout { Children = { label, new Label { Text = "Second" } } }
+            };
+            var provider = new MutableSiblingMapProvider(XamlSourceMap.Parse(xaml, "MainPage.xaml")!);
+            using var harness = await SetPropertyTestHarness.CreateAsync(provider, view);
+            var id = await harness.GetElementIdAsync(label.AutomationId);
+            var original = Assert.IsType<Microsoft.Maui.DevFlow.Driver.ElementInfo>(
+                await harness.Client.GetElementAsync(id));
+            Assert.Equal(3, original.SourceLine);
+
+            var updated = xaml.Replace("Text=\"First\"", "Text=\"Hot Reload\"", StringComparison.Ordinal)
+                .Replace("  <VerticalStackLayout>\n",
+                    "  <VerticalStackLayout>\n    <!-- moved declaration -->\n", StringComparison.Ordinal);
+            await File.WriteAllTextAsync(source, updated);
+            provider.Map = XamlSourceMap.Parse(updated, "MainPage.xaml")!;
+            label.Text = "Hot Reload";
+            XamlSourceMapHotReloadHandler.ClearCache(null);
+            var current = Assert.IsType<Microsoft.Maui.DevFlow.Driver.ElementInfo>(
+                await harness.Client.GetElementAsync(id));
+            Assert.Equal(4, current.SourceLine);
+            Assert.NotEqual(original.SourceHash, current.SourceHash);
+
+            var result = await new XamlSourcePropertyEditor(project).PersistAsync(current, "Text", "Saved");
+
+            Assert.Equal(XamlSourceEditStatus.Success, result.Status);
+            Assert.Equal(updated.Replace("Text=\"Hot Reload\"", "Text=\"Saved\"", StringComparison.Ordinal),
+                await File.ReadAllTextAsync(source));
+        }
+        finally
+        {
+            XamlSourceMapRegistry.Instance.Reset();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("First")]
     [InlineData("{Binding Title}")]
@@ -262,6 +416,291 @@ public class SetPropertyBindableTests
                 break;
             }
         }
+    }
+
+    [Fact]
+    public async Task UiEventsWebSocket_PublishesCorrelatedActionLifecycle()
+    {
+        var button = new Button
+        {
+            AutomationId = "action-event-button",
+            Text = "Run"
+        };
+
+        using var harness = await SetPropertyTestHarness.CreateAsync(button);
+        harness.Client.MutationLeaseHolderKind = "mcp";
+        var target = Assert.Single(
+            await harness.Client.QueryAsync(automationId: button.AutomationId));
+        using var socket = await ConnectUiEventsAsync(
+            harness.Port,
+            "ui-action-started",
+            "ui-action-completed");
+
+        using (harness.Client.UseActionContext(
+            actionId: "action-test",
+            frameId: "frame-test",
+            coordinateSpace: "appLogical",
+            x: 123,
+            y: 45))
+        {
+            var result = await harness.Client.TapResultAsync(
+                target.Id,
+                target.CaptureEpoch,
+                target.RegistryGeneration);
+            Assert.True(result.Success);
+        }
+
+        using var started = await ReceiveUiEventAsync(
+            socket,
+            "ui-action-started",
+            "action-test");
+        var startData = started.RootElement.GetProperty("data");
+        Assert.Equal("tap", startData.GetProperty("kind").GetString());
+        Assert.Equal(target.Id, startData.GetProperty("elementId").GetString());
+        Assert.Equal(123, startData.GetProperty("x").GetDouble());
+        Assert.Equal(45, startData.GetProperty("y").GetDouble());
+        Assert.Equal(target.CaptureEpoch, startData.GetProperty("captureEpoch").GetInt64());
+        Assert.False(string.IsNullOrWhiteSpace(
+            startData.GetProperty("diagnosticInputsRevision").GetString()));
+        var correlation = startData.GetProperty("correlation");
+        Assert.Equal("mcp", correlation.GetProperty("source").GetString());
+        Assert.Equal("frame-test", correlation.GetProperty("frameId").GetString());
+        Assert.Equal("appLogical", correlation.GetProperty("coordinateSpace").GetString());
+
+        using var completed = await ReceiveUiEventAsync(
+            socket,
+            "ui-action-completed",
+            "action-test");
+        var completedData = completed.RootElement.GetProperty("data");
+        Assert.True(completedData.GetProperty("success").GetBoolean());
+        Assert.Equal("completed", completedData.GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task PointerHeartbeat_DoesNotAdvanceDiagnosticInputsRevision()
+    {
+        using var harness = await SetPropertyTestHarness.CreateAsync(new Button
+        {
+            AutomationId = "heartbeat-button",
+            Text = "Run"
+        });
+
+        var start = await harness.Client.StartPointerSessionAsync(new PointerSessionStartRequest
+        {
+            SessionId = "heartbeat-session",
+            PointerId = 1,
+            PointerType = "touch",
+            CoordinateSpace = "windowLogical",
+            X = 5,
+            Y = 6,
+            ElapsedMs = 0
+        });
+        Assert.True(start.Success);
+
+        var before = await harness.Client.GetTreeSnapshotAsync(includeNative: false);
+        Assert.NotNull(before);
+        Assert.True((await harness.Client.MovePointerSessionAsync(
+            "heartbeat-session",
+            1,
+            [])).Success);
+        var after = await harness.Client.GetTreeSnapshotAsync(includeNative: false);
+        Assert.NotNull(after);
+        Assert.Equal(before.DiagnosticInputsRevision, after.DiagnosticInputsRevision);
+
+        Assert.True((await harness.Client.CancelPointerSessionAsync(
+            "heartbeat-session",
+            "test-cleanup")).Success);
+    }
+
+    [Fact]
+    public async Task UiEventsWebSocket_DoesNotPublishSensitiveActionPayloads()
+    {
+        using var harness = await SetPropertyTestHarness.CreateAsync(new Entry
+        {
+            AutomationId = "secret-entry"
+        });
+        harness.Client.MutationLeaseHolderKind = "mcp";
+        using var socket = await ConnectUiEventsAsync(
+            harness.Port,
+            "ui-action-started",
+            "ui-action-completed");
+
+        const string secret = "do-not-publish-this-value";
+        using (harness.Client.UseActionContext(actionId: "secret-action"))
+        {
+            var result = await harness.Client.FillResultAsync(
+                "missing-element",
+                secret,
+                captureEpoch: null,
+                registryGeneration: null);
+            Assert.False(result.Success);
+        }
+
+        using var started = await ReceiveUiEventAsync(
+            socket,
+            "ui-action-started",
+            "secret-action");
+        using var completed = await ReceiveUiEventAsync(
+            socket,
+            "ui-action-completed",
+            "secret-action");
+        var lifecycleJson = started.RootElement.GetRawText()
+            + completed.RootElement.GetRawText();
+        Assert.DoesNotContain(secret, lifecycleJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"text\"", lifecycleJson, StringComparison.Ordinal);
+        Assert.False(completed.RootElement
+            .GetProperty("data")
+            .GetProperty("success")
+            .GetBoolean());
+    }
+
+    [Fact]
+    public async Task UiEventsWebSocket_BatchPublishesOneLifecyclePerLogicalAction()
+    {
+        var button = new Button
+        {
+            AutomationId = "batch-action-button",
+            Text = "Run"
+        };
+
+        using var harness = await SetPropertyTestHarness.CreateAsync(button);
+        harness.Client.MutationLeaseHolderKind = "mcp";
+        var snapshot = Assert.IsType<ElementTreeSnapshot>(
+            await harness.Client.GetTreeSnapshotAsync());
+        var expectedRevision = Assert.IsType<string>(
+            snapshot.DiagnosticInputsRevision);
+        var target = Assert.Single(
+            FlattenElements(snapshot.Elements),
+            element => element.AutomationId == button.AutomationId);
+        using var socket = await ConnectUiEventsAsync(
+            harness.Port,
+            "ui-action-started",
+            "ui-action-completed");
+
+        using (harness.Client.UseActionContext(actionId: "batch-container"))
+        {
+            var response = await harness.Client.BatchAsync(
+                [
+                    new JsonObject
+                    {
+                        ["action"] = "tap",
+                        ["elementId"] = target.Id
+                    },
+                    new JsonObject
+                    {
+                        ["action"] = "tap",
+                        ["elementId"] = target.Id
+                    }
+                ],
+                continueOnError: false,
+                captureEpoch: target.CaptureEpoch,
+                registryGeneration: target.RegistryGeneration);
+            Assert.True(response.GetProperty("success").GetBoolean());
+        }
+
+        var startedIds = new HashSet<string>(StringComparer.Ordinal);
+        var completedIds = new HashSet<string>(StringComparer.Ordinal);
+        var startedRevisions = new List<string?>();
+        while (startedIds.Count < 2 || completedIds.Count < 2)
+        {
+            using var message = await ReceiveUiEventAsync(socket);
+            var type = message.RootElement.GetProperty("type").GetString();
+            var data = message.RootElement.GetProperty("data");
+            var id = data
+                .GetProperty("correlation")
+                .GetProperty("actionId")
+                .GetString()!;
+            if (type == "ui-action-started")
+            {
+                startedIds.Add(id);
+                startedRevisions.Add(
+                    data.GetProperty("diagnosticInputsRevision").GetString());
+            }
+            else if (type == "ui-action-completed")
+                completedIds.Add(id);
+        }
+
+        Assert.Equal(2, startedIds.Count);
+        Assert.True(startedIds.SetEquals(completedIds));
+        Assert.DoesNotContain("batch-container", startedIds);
+        Assert.All(
+            startedRevisions,
+            revision => Assert.Equal(expectedRevision, revision));
+    }
+
+    [Fact]
+    public async Task UiEventsWebSocket_ReplayPublishesDistinctReplayLifecycles()
+    {
+        var button = new Button
+        {
+            AutomationId = "replay-button",
+            Text = "Run"
+        };
+        var entry = new Entry
+        {
+            AutomationId = "replay-entry"
+        };
+        using var harness = await SetPropertyTestHarness.CreateAsync(button, entry);
+        using var socket = await ConnectUiEventsAsync(
+            harness.Port,
+            "ui-action-started",
+            "ui-action-completed");
+        var flow = new MauiFlow
+        {
+            Name = "lifecycle",
+            Steps =
+            {
+                new FlowStep
+                {
+                    Seq = 1,
+                    Action = FlowActions.Tap,
+                    Args = new FlowStepArgs
+                    {
+                        Selector = new FlowSelector { AutomationId = button.AutomationId }
+                    }
+                },
+                new FlowStep
+                {
+                    Seq = 2,
+                    Action = FlowActions.Fill,
+                    Args = new FlowStepArgs
+                    {
+                        Selector = new FlowSelector { AutomationId = entry.AutomationId },
+                        Text = "value"
+                    }
+                }
+            }
+        };
+
+        using (harness.Client.UseActionContext(source: "replay"))
+        {
+            var report = await new FlowReplayer(
+                harness.Client,
+                pollTries: 1,
+                pollGapMs: 0).ReplayAsync(flow);
+            Assert.True(report.Ok, JsonSerializer.Serialize(report));
+        }
+
+        var startedIds = new HashSet<string>(StringComparer.Ordinal);
+        var completedIds = new HashSet<string>(StringComparer.Ordinal);
+        while (startedIds.Count < 2 || completedIds.Count < 2)
+        {
+            using var message = await ReceiveUiEventAsync(socket);
+            var data = message.RootElement.GetProperty("data");
+            Assert.Equal(
+                "replay",
+                data.GetProperty("correlation").GetProperty("source").GetString());
+            Assert.True(data.TryGetProperty("captureEpoch", out var captureEpoch));
+            Assert.True(captureEpoch.GetInt64() > 0);
+            var id = data.GetProperty("correlation").GetProperty("actionId").GetString()!;
+            if (message.RootElement.GetProperty("type").GetString() == "ui-action-started")
+                startedIds.Add(id);
+            else
+                completedIds.Add(id);
+        }
+
+        Assert.Equal(2, startedIds.Count);
+        Assert.True(startedIds.SetEquals(completedIds));
     }
 
     [Fact]
@@ -328,6 +767,17 @@ public class SetPropertyBindableTests
 
         Assert.NotNull(observation);
         Assert.Equal("10", observation.Value);
+    }
+
+    private static IEnumerable<Microsoft.Maui.DevFlow.Driver.ElementInfo> FlattenElements(
+        IEnumerable<Microsoft.Maui.DevFlow.Driver.ElementInfo> roots)
+    {
+        foreach (var root in roots)
+        {
+            yield return root;
+            foreach (var child in FlattenElements(root.Children ?? []))
+                yield return child;
+        }
     }
 
     private sealed class SetPropertyTestHarness : IDisposable
@@ -414,6 +864,35 @@ public class SetPropertyBindableTests
         public VisualTreeWalker Walker { get; private set; } = null!;
 
         protected override VisualTreeWalker CreateTreeWalker() => Walker = base.CreateTreeWalker();
+
+        protected override PointerStreamSupport GetPointerStreamSupport()
+            => new(
+                Supported: true,
+                Fidelity: "test",
+                RequiresOptIn: false,
+                Reason: null);
+
+        protected override Task<PointerSessionBackendStartResult> StartPointerSessionBackendAsync(
+            PointerSessionStartRequest request,
+            CancellationToken cancellationToken)
+            => Task.FromResult(PointerSessionBackendStartResult.Started(new object(), "test"));
+
+        protected override Task<PointerSessionBackendResult> MovePointerSessionBackendAsync(
+            object state,
+            IReadOnlyList<PointerSessionSample> samples,
+            CancellationToken cancellationToken)
+            => Task.FromResult(PointerSessionBackendResult.Applied());
+
+        protected override Task<PointerSessionBackendResult> EndPointerSessionBackendAsync(
+            object state,
+            PointerSessionSample sample,
+            CancellationToken cancellationToken)
+            => Task.FromResult(PointerSessionBackendResult.Applied());
+
+        protected override Task<PointerSessionBackendResult> CancelPointerSessionBackendAsync(
+            object state,
+            string reason)
+            => Task.FromResult(PointerSessionBackendResult.Applied());
     }
 
     private sealed class SourceMappedView : ContentView;
@@ -422,6 +901,13 @@ public class SetPropertyBindableTests
     {
         public XamlSourceMap? GetMap(string fullTypeName)
             => fullTypeName == typeof(SourceMappedView).FullName ? map : null;
+    }
+
+    private sealed class MutableSiblingMapProvider(XamlSourceMap map) : IXamlSourceMapProvider
+    {
+        public XamlSourceMap Map { get; set; } = map;
+        public XamlSourceMap? GetMap(string fullTypeName)
+            => fullTypeName == typeof(SourceMappedView).FullName ? Map : null;
     }
 
     private static async Task<MemoryStream> ReceiveMessageAsync(ClientWebSocket socket, CancellationToken cancellationToken)
@@ -439,6 +925,56 @@ public class SetPropertyBindableTests
         while (!result.EndOfMessage);
 
         return message;
+    }
+
+    private static async Task<ClientWebSocket> ConnectUiEventsAsync(
+        int port,
+        params string[] events)
+    {
+        var socket = new ClientWebSocket();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await socket.ConnectAsync(
+            new Uri($"ws://localhost:{port}/ws/v1/ui/events"),
+            timeout.Token);
+        var subscription = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            type = "subscribe",
+            data = new { events }
+        }));
+        await socket.SendAsync(
+            subscription,
+            WebSocketMessageType.Text,
+            true,
+            timeout.Token);
+        return socket;
+    }
+
+    private static async Task<JsonDocument> ReceiveUiEventAsync(
+        ClientWebSocket socket,
+        string? expectedType = null,
+        string? expectedActionId = null)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            using var message = await ReceiveMessageAsync(socket, timeout.Token);
+            var document = JsonDocument.Parse(message.ToArray());
+            var root = document.RootElement;
+            var messageType = root.TryGetProperty("type", out var type)
+                ? type.GetString()
+                : null;
+            var typeMatches = expectedType is null
+                ? messageType is "ui-action-started" or "ui-action-completed"
+                : messageType == expectedType;
+            var actionMatches = expectedActionId is null
+                || root.TryGetProperty("data", out var data)
+                && data.TryGetProperty("correlation", out var correlation)
+                && correlation.TryGetProperty("actionId", out var actionId)
+                && actionId.GetString() == expectedActionId;
+            if (typeMatches && actionMatches)
+                return document;
+            document.Dispose();
+        }
     }
 
     private sealed class ImmediateDispatcher : IDispatcher

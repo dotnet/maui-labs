@@ -63,7 +63,7 @@ public class DatePickerHandler : GtkViewHandler<IDatePicker, Gtk.Box>
 		if (parent == null)
 			return;
 
-		var dialog = new Gtk.Window();
+		var dialog = Gtk.Window.New();
 		dialog.SetTitle("Select Date");
 		dialog.SetModal(true);
 		dialog.SetTransientFor(parent);
@@ -159,7 +159,7 @@ public class DatePickerHandler : GtkViewHandler<IDatePicker, Gtk.Box>
 	public static void MapCharacterSpacing(DatePickerHandler handler, IDatePicker datePicker)
 	{
 		var button = handler.PlatformView?.GetFirstChild() as Gtk.Button;
-		handler.UpdateCss(button, $"letter-spacing: {datePicker.CharacterSpacing}px;");
+		handler.UpdateCss(button, $"letter-spacing: {CssPx(datePicker.CharacterSpacing)};");
 	}
 
 	public static void MapTextColor(DatePickerHandler handler, IDatePicker datePicker)

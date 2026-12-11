@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Maui;
 using Microsoft.Maui.Graphics;
@@ -428,15 +429,16 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		}
 	}
 
-	static string BuildLinearGradientCss(LinearGradientPaint paint)
+	protected static string BuildLinearGradientCss(LinearGradientPaint paint)
 	{
 		// MAUI uses StartPoint/EndPoint in 0-1 relative coordinates
 		var angle = CalculateGradientAngle(paint.StartPoint, paint.EndPoint);
 		var stops = string.Join(", ",
 			paint.GradientStops
 				.OrderBy(s => s.Offset)
-				.Select(s => $"{ToGtkColor(s.Color)} {s.Offset * 100:F0}%"));
-		return $"background-image: linear-gradient({angle:F0}deg, {stops}); background-color: transparent;";
+				.Select(s => string.Create(CultureInfo.InvariantCulture, $"{ToGtkColor(s.Color)} {s.Offset * 100:F0}%")));
+		return string.Create(CultureInfo.InvariantCulture,
+			$"background-image: linear-gradient({angle:F0}deg, {stops}); background-color: transparent;");
 	}
 
 	static double CalculateGradientAngle(Point start, Point end)
@@ -449,7 +451,7 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		return (degrees + 360) % 360;
 	}
 
-	static string BuildRadialGradientCss(RadialGradientPaint paint)
+	protected static string BuildRadialGradientCss(RadialGradientPaint paint)
 	{
 		// MAUI: Center (0-1), Radius (0-1 of element size)
 		var cx = paint.Center.X * 100;
@@ -458,13 +460,17 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		var stops = string.Join(", ",
 			paint.GradientStops
 				.OrderBy(s => s.Offset)
-				.Select(s => $"{ToGtkColor(s.Color)} {s.Offset * 100:F0}%"));
-		return $"background-image: radial-gradient(circle {r:F0}% at {cx:F0}% {cy:F0}%, {stops}); background-color: transparent;";
+				.Select(s => string.Create(CultureInfo.InvariantCulture, $"{ToGtkColor(s.Color)} {s.Offset * 100:F0}%")));
+		// GTK rejects a percentage size for a circular gradient, so use an ellipse
+		// with the same relative radius on both axes.
+		return string.Create(CultureInfo.InvariantCulture,
+			$"background-image: radial-gradient(ellipse {r:F0}% {r:F0}% at {cx:F0}% {cy:F0}%, {stops}); background-color: transparent;");
 	}
 
 	static void MapOpacity(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
 	{
-		handler.PlatformView?.SetOpacity(view.Opacity);
+		if (handler.PlatformView is { } platformView)
+			GtkLayoutPanel.SetOpacity(platformView, view.Opacity);
 	}
 
 	static void MapVisibility(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
@@ -482,15 +488,39 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 	/// Maps MAUI SemanticProperties to GTK4 accessibility.
 	/// GTK4 uses the Gtk.Accessible interface with AT-SPI on Linux.
 	/// </summary>
-	static void MapSemantics(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
+	protected static void MapSemantics(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
 	{
 		var widget = handler.PlatformView;
-		if (widget == null || view.Semantics == null)
+		if (widget == null)
 			return;
 
 		var semantics = view.Semantics;
+		if (semantics == null)
+		{
+			widget.ResetProperty(Gtk.AccessibleProperty.Description);
+			if (GtkRuntime.SupportsAccessibleHelpText)
+				widget.ResetProperty(Gtk.AccessibleProperty.HelpText);
+			widget.SetHeading(false);
+			return;
+		}
 
-		// Combine Description and Hint for tooltip
+		if (GtkRuntime.SupportsAccessibleHelpText)
+		{
+			widget.SetAccessibleText(Gtk.AccessibleProperty.Description, semantics.Description);
+			widget.SetAccessibleText(Gtk.AccessibleProperty.HelpText, semantics.Hint);
+		}
+		else
+		{
+			// GtkAccessibleProperty.HelpText was added in GTK 4.16. Preserve the
+			// hint for the supported 4.12/4.14 runtimes without passing enum value
+			// 19 to an older GTK, which emits gtk_accessible_attribute_set_remove.
+			var description = string.Join(" — ",
+				new[] { semantics.Description, semantics.Hint }
+					.Where(value => !string.IsNullOrWhiteSpace(value)));
+			widget.SetAccessibleText(Gtk.AccessibleProperty.Description, description);
+		}
+		widget.SetHeading(semantics.HeadingLevel != SemanticHeadingLevel.None);
+
 		var tooltipParts = new List<string>();
 		if (!string.IsNullOrEmpty(semantics.Description))
 			tooltipParts.Add(semantics.Description);
@@ -564,9 +594,19 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		return fontManager?.BuildFontCss(font) ?? GtkFontManager.BuildFallbackFontCss(font);
 	}
 
+	// GTK CSS needs '.' decimals and an ASCII minus sign, which some cultures don't use.
+	internal static string CssPx(double value) => value.ToString(CultureInfo.InvariantCulture) + "px";
+
 	protected static string ToGtkColor(Color color)
 	{
-		return $"rgba({(int)(color.Red * 255)},{(int)(color.Green * 255)},{(int)(color.Blue * 255)},{color.Alpha})";
+		return ToGtkColor(color, color.Alpha);
+	}
+
+	internal static string ToGtkColor(Color color, double alpha)
+	{
+		// GTK CSS needs '.' decimals regardless of the current culture.
+		return string.Create(CultureInfo.InvariantCulture,
+			$"rgba({(int)(color.Red * 255)},{(int)(color.Green * 255)},{(int)(color.Blue * 255)},{Math.Clamp(alpha, 0, 1):0.###})");
 	}
 
 	static void MapShadow(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
@@ -574,18 +614,22 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		var widget = handler.PlatformView;
 		if (widget == null) return;
 
-		var shadow = view.Shadow;
-		if (shadow == null || shadow.Paint is not SolidPaint paint || paint.Color == null)
-		{
-			handler.UpdateCss(widget, null);
-			return;
-		}
+		handler.UpdateCss(widget, BuildShadowCss(view.Shadow));
+	}
 
-		var color = ToGtkColor(paint.Color);
-		var ox = shadow.Offset.X;
-		var oy = shadow.Offset.Y;
-		var radius = shadow.Radius;
-		handler.UpdateCss(widget, $"box-shadow: {ox:F0}px {oy:F0}px {radius:F0}px {color};");
+	internal static string? BuildShadowCss(IShadow? shadow)
+	{
+		if (shadow == null || shadow.Paint is not SolidPaint paint || paint.Color == null)
+			return null;
+
+		// Shadow.Opacity scales the brush's own alpha, as on the other platforms.
+		var alpha = paint.Color.Alpha * shadow.Opacity;
+		if (alpha <= 0)
+			return null;
+
+		// Some cultures format negative numbers with U+2212, which GTK CSS rejects.
+		return string.Create(CultureInfo.InvariantCulture,
+			$"box-shadow: {shadow.Offset.X:F0}px {shadow.Offset.Y:F0}px {shadow.Radius:F0}px {ToGtkColor(paint.Color, alpha)};");
 	}
 
 	static void MapInputTransparent(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)

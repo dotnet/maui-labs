@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security;
+using Microsoft.Maui.DevFlow.Analyzers;
 
 namespace Microsoft.Maui.DevFlow.Tests;
 
@@ -54,7 +55,7 @@ public sealed class MauiDevFlowAgentTargetsTests : IDisposable
             <Project>
               <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
                 <Configuration>{{configuration}}</Configuration>
                 <DevFlowXamlSourceMapsEnabled>{{enabled}}</DevFlowXamlSourceMapsEnabled>
                 <EnableDefaultMauiItems>false</EnableDefaultMauiItems>
@@ -94,15 +95,139 @@ public sealed class MauiDevFlowAgentTargetsTests : IDisposable
         Assert.Contains("InitializeComponent", generated);
         Assert.Contains("CounterBtn", generated);
         var editorConfig = File.ReadAllText(Path.Combine(
-            _projectDirectory, "obj", configuration, "net10.0", "Test.GeneratedMSBuildEditorConfig.editorconfig"));
+            _projectDirectory, "obj", configuration, "net11.0", "Test.GeneratedMSBuildEditorConfig.editorconfig"));
         var expectSourceMaps = enabled == "true" || (enabled == "" && configuration == "Debug");
         Assert.Equal(expectSourceMaps,
             editorConfig.Contains("build_metadata.AdditionalFiles.DevFlowXaml = true", StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData("net10.0")]
-    [InlineData("net10.0-windows")]
+    [InlineData("net10.0", "Debug", "", true, true)]
+    [InlineData("net10.0", "Debug", "", false, false)]
+    [InlineData("net10.0", "Debug", "false", true, true)]
+    [InlineData("net10.0", "Release", "", true, false)]
+    [InlineData("net10.0", "Release", "true", true, false)]
+    [InlineData("net11.0", "Debug", "", true, true)]
+    [InlineData("net11.0", "Debug", "", false, false)]
+    [InlineData("net11.0", "Debug", "false", true, false)]
+    [InlineData("net11.0", "Release", "", true, false)]
+    [InlineData("net11.0", "Release", "true", true, true)]
+    public async Task CoreSourceMapTarget_MatchesActualMauiDiagnostics(
+        string targetFramework, string configuration, string diagnostics, bool runtimeDiagnostics, bool expectDiagnostics)
+    {
+        File.WriteAllText(Path.Combine(_projectDirectory, "Directory.Packages.props"), $$"""
+            <Project>
+              <Import Project="{{SecurityElement.Escape(Path.Combine(RepoRoot, "eng", "Versions.props"))}}" />
+              <Import Project="{{SecurityElement.Escape(Path.Combine(RepoRoot, "Directory.Packages.props"))}}" />
+            </Project>
+            """);
+        Directory.CreateDirectory(Path.Combine(_projectDirectory, "Source Folder"));
+        File.WriteAllText(Path.Combine(_projectDirectory, "Source Folder", "Main Page.xaml"), """
+            <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+                         xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+                         x:Class="SourceMapBuild.TestPage">
+              <Button Text="Click me" />
+            </ContentPage>
+            """);
+        File.WriteAllText(Path.Combine(_projectDirectory, "Program.cs"), $$"""
+            using System;
+            using Microsoft.Maui;
+            using Microsoft.Maui.DevFlow.Agent.Core.SourceMapping;
+
+            Environment.SetEnvironmentVariable("ENABLE_XAML_DIAGNOSTICS_SOURCE_INFO", null);
+            AppContext.SetSwitch("Microsoft.Maui.RuntimeFeature.EnableMauiDiagnostics", {{runtimeDiagnostics.ToString().ToLowerInvariant()}});
+            var page = new SourceMapBuild.TestPage();
+            var source = VisualDiagnostics.GetSourceInfo(page.Content);
+            var map = XamlSourceMapRegistry.Instance.GetMap(typeof(SourceMapBuild.TestPage).FullName!)
+                ?? throw new Exception("No generated source map.");
+            if (map.File != "Source Folder/Main Page.xaml")
+                throw new Exception($"Unexpected physical source path: {map.File}");
+            if ((source is not null) != {{expectDiagnostics.ToString().ToLowerInvariant()}})
+                throw new Exception($"Unexpected diagnostic registration: {source}");
+            if (source is not null)
+            {
+                var identity = source.SourceUri.OriginalString.Split(";assembly=");
+                if (identity.Length != 2 || identity[0] != map.DiagnosticsPath ||
+                    identity[1] != map.DiagnosticsAssembly)
+                    throw new Exception($"MAUI source {source.SourceUri} does not match map {map.DiagnosticsPath};assembly={map.DiagnosticsAssembly}.");
+                if (source.LineNumber != 4 || source.LinePosition != 4)
+                    throw new Exception($"Unexpected location: {source.LineNumber}:{source.LinePosition}.");
+            }
+            Console.WriteLine("MAUI source identity verified.");
+
+            namespace SourceMapBuild
+            {
+                public partial class TestPage : Microsoft.Maui.Controls.ContentPage
+                {
+                    public TestPage() => InitializeComponent();
+                }
+            }
+            """);
+        File.WriteAllText(ProjectFilePath, $$"""
+            <Project>
+              <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+              <PropertyGroup>
+                <TargetFramework>{{targetFramework}}</TargetFramework>
+                <OutputType>Exe</OutputType>
+                <RollForward>Major</RollForward>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <Configuration>{{configuration}}</Configuration>
+                <EnableMauiXamlDiagnostics>{{diagnostics}}</EnableMauiXamlDiagnostics>
+                <DevFlowXamlSourceMapsEnabled>true</DevFlowXamlSourceMapsEnabled>
+                <EnableDefaultMauiItems>false</EnableDefaultMauiItems>
+                <RestoreConfigFile>{{SecurityElement.Escape(Path.Combine(RepoRoot, "NuGet.config"))}}</RestoreConfigFile>
+              </PropertyGroup>
+              <Import Project="{{SecurityElement.Escape(Path.Combine(CoreBuildPath, "Microsoft.Maui.DevFlow.Agent.Core.props"))}}" />
+              <ItemGroup>
+                <PackageReference Include="Microsoft.Maui.Controls" />
+                <MauiXaml Include="Source Folder/Main Page.xaml" Link="Pages/Linked Page.xaml" />
+                <Analyzer Include="{{SecurityElement.Escape(typeof(XamlSourceMapGenerator).Assembly.Location)}}" />
+                <Compile Include="{{SecurityElement.Escape(Path.Combine(
+                    RepoRoot, "src", "DevFlow", "Microsoft.Maui.DevFlow.Agent.Core",
+                    "SourceMapping", "XamlSourceMap.cs"))}}" />
+                <Compile Include="{{SecurityElement.Escape(Path.Combine(
+                    RepoRoot, "src", "DevFlow", "Microsoft.Maui.DevFlow.Agent.Core",
+                    "SourceMapping", "XamlSourceMapRegistry.cs"))}}" />
+                <Compile Include="{{SecurityElement.Escape(Path.Combine(
+                    RepoRoot, "src", "DevFlow", "Microsoft.Maui.DevFlow.Agent.Core",
+                    "SourceMapping", "IXamlSourceMapProvider.cs"))}}" />
+              </ItemGroup>
+              <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+              <Import Project="{{SecurityElement.Escape(Path.Combine(CoreBuildPath, "Microsoft.Maui.DevFlow.Agent.Core.targets"))}}" />
+            </Project>
+            """);
+
+        RunMsBuildTarget(
+            "Build", "/restore", "/m:1", "/nr:false", "/p:UseSharedCompilation=false",
+            $"/p:TargetFramework={targetFramework}");
+        var executable = Path.Combine(_projectDirectory, "bin", configuration, targetFramework, "Test.dll");
+        var startInfo = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = _projectDirectory,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false
+        };
+        startInfo.ArgumentList.Add(executable);
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start the MAUI source-map test.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(30_000))
+        {
+            process.Kill(entireProcessTree: true);
+            Assert.Fail("MAUI source-map test timed out.");
+        }
+        var stdout = await output;
+        var stderr = await error;
+        Assert.True(process.ExitCode == 0, $"MAUI source-map test failed: {stdout}{stderr}");
+        Assert.Contains("MAUI source identity verified.", stdout);
+    }
+
+    [Theory]
+    [InlineData("net11.0")]
+    [InlineData("net11.0-windows")]
     public void CoreSourceMapTarget_ImportsWithoutPrivateMauiTargets(string targetFramework)
     {
         var targetPath = Path.Combine(
@@ -141,14 +266,20 @@ public sealed class MauiDevFlowAgentTargetsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("net10.0", true)]
+    [InlineData("net11.0", true)]
     [InlineData("net11.0", false)]
-    [InlineData("net10.0-macos", true)]
+    [InlineData("net11.0-macos", true)]
     [InlineData("net11.0-macos", false)]
     [InlineData("net10.0-android", true)]
     [InlineData("net10.0-ios", false)]
     [InlineData("net10.0-maccatalyst", true)]
+    [InlineData("net10.0-tvos", true)]
     [InlineData("net10.0-windows", false)]
+    [InlineData("net11.0-android", true)]
+    [InlineData("net11.0-ios", false)]
+    [InlineData("net11.0-maccatalyst", true)]
+    [InlineData("net11.0-tvos", true)]
+    [InlineData("net11.0-windows", false)]
     public void CoreSourceMapTarget_PreservesMauiPipeline_ForEveryTfm(string targetFramework, bool importBeforeMaui)
     {
         var import = $"""<Import Project="{SecurityElement.Escape(Path.Combine(CoreBuildPath, "Microsoft.Maui.DevFlow.Agent.Core.targets"))}" />""";
@@ -436,7 +567,7 @@ public sealed class MauiDevFlowAgentTargetsTests : IDisposable
     private static DateTime SentinelTimestampUtc { get; } = new(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     private string GetGeneratedFilePath(string configuration) =>
-        Path.Combine(_projectDirectory, "obj", configuration, "net10.0", "Microsoft.Maui.DevFlowPort.g.cs");
+        Path.Combine(_projectDirectory, "obj", configuration, "net11.0", "Microsoft.Maui.DevFlowPort.g.cs");
 
     private void CreateTestProject(string relativeTargetPath, string? additionalProperties = null)
     {
@@ -452,7 +583,7 @@ public sealed class MauiDevFlowAgentTargetsTests : IDisposable
         File.WriteAllText(ProjectFilePath, $$"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework>
+                <TargetFramework>net11.0</TargetFramework>
             {{additionalProperties}}
               </PropertyGroup>
               <Import Project="{{escapedTargetFilePath}}" />

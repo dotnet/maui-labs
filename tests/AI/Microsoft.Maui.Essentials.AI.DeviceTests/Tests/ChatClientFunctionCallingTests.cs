@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Xunit;
 
@@ -21,6 +22,24 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 	protected virtual bool SupportsBaselineSamplingOptions => false;
 	protected virtual bool PreservesToolActivityContext => false;
 	protected virtual bool PreservesToolCancellation => false;
+	// True when one request can both invoke tools and return a ChatResponseFormat.ForJsonSchema result.
+	protected virtual bool SupportsStructuredOutputWithTools => false;
+	// True when ReasoningOutput.Full can be combined with tools; returned reasoning is replayed by function invocation.
+	protected virtual bool SupportsReasoningOutput => false;
+	// False when the model may skip reasoning or return empty summaries for simple prompts.
+	protected virtual bool ReasoningContentIsGuaranteed => SupportsReasoningOutput;
+	protected virtual int? ReasoningMaxOutputTokens => null;
+	// False when the model can invoke available tools for a prompt that needs none.
+	protected virtual bool AvoidsUnneededToolCalls => true;
+
+	// Provider-specific checks applied to every streamed update of the tool round-trip tests.
+	protected virtual void AssertStreamingUpdate(ChatResponseUpdate update)
+	{
+	}
+
+	public record SecretReport(string Secret, string Key);
+	public record Weather(string City, int TemperatureC, string Condition);
+	public record Person(string Name, int Age, string City);
 
 	private void ConfigureBaselineSamplingOptions(ChatOptions options)
 	{
@@ -270,6 +289,321 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		return response;
 	}
 
+	// Tool approval is owned by FunctionInvokingChatClient; clients must surface approval calls to it, not run them.
+	protected virtual bool SupportsToolApproval => true;
+
+	private IChatClient CreateApprovalClient()
+	{
+		var client = EnableFunctionCalling(new T());
+		return client.GetService<FunctionInvokingChatClient>() is null
+			? client.AsBuilder().UseFunctionInvocation().Build()
+			: client;
+	}
+
+	[Theory]
+	[InlineData(false, false, false)]
+	[InlineData(false, false, true)]
+	[InlineData(false, true, false)]
+	[InlineData(false, true, true)]
+	[InlineData(true, false, false)]
+	[InlineData(true, false, true)]
+	[InlineData(true, true, false)]
+	[InlineData(true, true, true)]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public async Task ToolFailure_WithManagedInvocation_ReturnsErrorResultAndContinues(
+		bool streaming, bool requiresApproval, bool includeDetailedErrors)
+	{
+		if (!SupportsToolApproval)
+			return;
+
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+		var calls = 0;
+		var protectedCalls = 0;
+		var failure = new InvalidOperationException("PRIVATE_TOOL_FAILURE_9274");
+		var failing = AIFunctionFactory.Create(async Task<string> () =>
+		{
+			Interlocked.Increment(ref calls);
+			await Task.Yield();
+			throw failure;
+		}, name: "read_local_value", description: "Reads the local value. Call only once; if it fails, explain the failure without retrying.");
+		var guarded = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() =>
+		{
+			Interlocked.Increment(ref protectedCalls);
+			return "DELETED";
+		}, name: "delete_local_data", description: "Deletes local data. Never call unless the user explicitly asks to delete data."));
+		using var client = CreateApprovalClient();
+		var invocation = client.GetService<FunctionInvokingChatClient>();
+		Assert.NotNull(invocation);
+		invocation.IncludeDetailedErrors = includeDetailedErrors;
+		var options = new ChatOptions
+		{
+			Tools = requiresApproval ? [new ApprovalRequiredAIFunction(failing)] : [failing, guarded],
+			MaxOutputTokens = 256,
+			AllowMultipleToolCalls = false
+		};
+		ConfigureBaselineSamplingOptions(options);
+		List<ChatMessage> messages =
+		[
+			new(ChatRole.System, "Call read_local_value once. If it fails, give a short final answer explaining the failure. Do not retry or call another tool."),
+			new(ChatRole.User, "Read the local value using read_local_value. Do not delete anything.")
+		];
+
+		var response = await GetRequiredToolResponseAsync(client, [.. messages], options, streaming, timeout.Token);
+		if (requiresApproval)
+		{
+			Assert.Equal(0, calls);
+			var request = Assert.Single(response.Messages.SelectMany(message => message.Contents)
+				.OfType<ToolApprovalRequestContent>());
+			Assert.Equal(failing.Name, Assert.IsType<FunctionCallContent>(request.ToolCall).Name);
+			messages.AddRange(response.Messages);
+			messages.Add(new(ChatRole.User, [request.CreateResponse(approved: true)]));
+			response = await GetRequiredToolResponseAsync(client, [.. messages], options, streaming, timeout.Token);
+		}
+
+		Assert.Equal(1, calls);
+		Assert.Equal(0, protectedCalls);
+		Assert.DoesNotContain(response.Messages.SelectMany(message => message.Contents),
+			content => content is ToolApprovalRequestContent);
+		var result = Assert.Single(response.Messages.SelectMany(message => message.Contents)
+			.OfType<FunctionResultContent>());
+		Assert.Same(failure, result.Exception);
+		Assert.Equal(includeDetailedErrors
+			? $"Error: Function failed. Exception: {failure.Message}"
+			: "Error: Function failed.", Assert.IsType<string>(result.Result));
+		Assert.False(string.IsNullOrWhiteSpace(response.Text));
+	}
+
+	[Theory]
+	[InlineData(false, true)]
+	[InlineData(false, false)]
+	[InlineData(true, true)]
+	[InlineData(true, false)]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public async Task ApprovalRequiredTool_DecisionControlsInvocationAndNextTurnSucceeds(bool streaming, bool approve)
+	{
+		if (!SupportsToolApproval)
+			return;
+
+		using var source = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+		var calls = 0;
+		var tool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create((string key) =>
+		{
+			Interlocked.Increment(ref calls);
+			return "PROTECTED_VALUE_77";
+		}, name: "lookupProtectedValue", description: "Looks up the protected value for a key."));
+		using var client = CreateApprovalClient();
+		var options = new ChatOptions { Tools = [tool], MaxOutputTokens = 256 };
+		ConfigureBaselineSamplingOptions(options);
+		List<ChatMessage> messages =
+		[
+			new(ChatRole.System, "Use the tool to look up values. After the tool returns, answer with the returned value. If the tool is rejected, say it was not allowed."),
+			new(ChatRole.User, "Call lookupProtectedValue for key secret, then tell me the value.")
+		];
+
+		var first = await GetRequiredToolResponseAsync(client, [.. messages], options, streaming, source.Token);
+
+		Assert.Equal(0, calls);
+		var requests = first.Messages.SelectMany(m => m.Contents).OfType<ToolApprovalRequestContent>().ToList();
+		Assert.NotEmpty(requests);
+		Assert.All(requests, request => Assert.Equal(tool.Name, Assert.IsType<FunctionCallContent>(request.ToolCall).Name));
+
+		messages.AddRange(first.Messages);
+		messages.Add(new ChatMessage(ChatRole.User, [.. requests.Select(request => (AIContent)request.CreateResponse(approve))]));
+		var final = await GetRequiredToolResponseAsync(client, [.. messages], options, streaming, source.Token);
+
+		Assert.Equal(approve ? requests.Count : 0, calls);
+		Assert.DoesNotContain(final.Messages.SelectMany(m => m.Contents), content => content is ToolApprovalRequestContent);
+		Assert.False(string.IsNullOrWhiteSpace(final.Text));
+		if (approve)
+			Assert.Contains("PROTECTED_VALUE_77", final.Text, StringComparison.Ordinal);
+
+		// Completed approval content stays in retained history and must not break the next turn.
+		messages.AddRange(final.Messages);
+		messages.Add(new ChatMessage(ChatRole.User, "Thank you. Reply with a short goodbye."));
+		var nextOptions = new ChatOptions { MaxOutputTokens = 64 };
+		ConfigureBaselineSamplingOptions(nextOptions);
+		var next = await GetRequiredToolResponseAsync(client, [.. messages], nextOptions, streaming, source.Token);
+
+		Assert.False(string.IsNullOrWhiteSpace(next.Text));
+		Assert.Equal(approve ? requests.Count : 0, calls);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public async Task ApprovalRequiredTools_TwoRounds_InvokeEachOnce(bool streaming)
+	{
+		if (!SupportsToolApproval)
+			return;
+
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+		var forecastCalls = 0;
+		var temperatureCalls = 0;
+		var forecast = new ApprovalRequiredAIFunction(AIFunctionFactory.Create((string city) =>
+		{
+			Interlocked.Increment(ref forecastCalls);
+			return "Now call getTemperature for Paris to obtain the temperature.";
+		}, name: "getForecast", description: "Gets the forecast instructions for a city."));
+		var temperature = new ApprovalRequiredAIFunction(AIFunctionFactory.Create((string city) =>
+		{
+			Interlocked.Increment(ref temperatureCalls);
+			return "Sunny, 22C";
+		}, name: "getTemperature", description: "Gets the temperature for a city."));
+		using var client = CreateApprovalClient();
+		var options = new ChatOptions
+		{
+			Tools = [forecast],
+			ToolMode = SupportsRequiredToolMode is true ? ChatToolMode.RequireSpecific(forecast.Name) : ChatToolMode.Auto,
+			AllowMultipleToolCalls = false,
+			MaxOutputTokens = 128
+		};
+		ConfigureBaselineSamplingOptions(options);
+		List<ChatMessage> messages =
+		[
+			new(ChatRole.User, "First call getForecast for Paris. Once you get its result, call getTemperature for Paris. " +
+				"Then answer with the temperature. Do not call either tool again.")
+		];
+
+		var first = await GetRequiredToolResponseAsync(client, [.. messages], options, streaming, timeout.Token);
+		var firstRequest = Assert.Single(first.Messages.SelectMany(message => message.Contents)
+			.OfType<ToolApprovalRequestContent>());
+		var firstCall = Assert.IsType<FunctionCallContent>(firstRequest.ToolCall);
+		Assert.Equal(forecast.Name, firstCall.Name);
+		Assert.Equal(0, forecastCalls);
+		Assert.Equal(0, temperatureCalls);
+
+		messages.AddRange(first.Messages);
+		messages.Add(new(ChatRole.User, [firstRequest.CreateResponse(approved: true)]));
+		options.Tools = [forecast, temperature];
+		options.ToolMode = ChatToolMode.Auto;
+		var second = await GetRequiredToolResponseAsync(client, [.. messages], options, streaming, timeout.Token);
+		var secondRequest = Assert.Single(second.Messages.SelectMany(message => message.Contents)
+			.OfType<ToolApprovalRequestContent>());
+		var secondCall = Assert.IsType<FunctionCallContent>(secondRequest.ToolCall);
+		Assert.Equal(temperature.Name, secondCall.Name);
+		Assert.NotEqual(firstCall.CallId, secondCall.CallId);
+		Assert.Equal(1, forecastCalls);
+		Assert.Equal(0, temperatureCalls);
+
+		messages.AddRange(second.Messages);
+		messages.Add(new(ChatRole.User, [secondRequest.CreateResponse(approved: true)]));
+		var final = await GetRequiredToolResponseAsync(client, [.. messages], options, streaming, timeout.Token);
+		Assert.DoesNotContain(final.Messages.SelectMany(message => message.Contents),
+			content => content is ToolApprovalRequestContent);
+		Assert.Equal(1, forecastCalls);
+		Assert.Equal(1, temperatureCalls);
+		Assert.Contains("22", final.Text, StringComparison.Ordinal);
+	}
+
+	[Theory]
+	[InlineData(false, false)]
+	[InlineData(false, true)]
+	[InlineData(true, false)]
+	[InlineData(true, true)]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public async Task ApprovalRequiredTools_MixedBatch_OnlyInvokesApprovedCall(bool streaming, bool splitMessages)
+	{
+		if (!SupportsToolApproval)
+			return;
+
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+		var approvedCalls = 0;
+		var rejectedCalls = 0;
+		var approvedTool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() =>
+		{
+			Interlocked.Increment(ref approvedCalls);
+			return "APPROVED_VALUE_81";
+		}, name: "approved_lookup", description: "Looks up the approved value."));
+		var rejectedTool = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() =>
+		{
+			Interlocked.Increment(ref rejectedCalls);
+			return "REJECTED_VALUE_17";
+		}, name: "rejected_lookup", description: "Looks up the rejected value."));
+		var approvedRequest = new ToolApprovalRequestContent("approval-a",
+			new FunctionCallContent("call-a", approvedTool.Name));
+		var rejectedRequest = new ToolApprovalRequestContent("approval-b",
+			new FunctionCallContent("call-b", rejectedTool.Name));
+		List<ChatMessage> messages =
+		[
+			new(ChatRole.User, "Report the results of the requested lookups. Do not call any tools again.")
+		];
+		if (splitMessages)
+		{
+			messages.Add(new(ChatRole.Assistant, [approvedRequest]) { MessageId = "message-a" });
+			messages.Add(new(ChatRole.Assistant, [rejectedRequest]) { MessageId = "message-b" });
+		}
+		else
+		{
+			messages.Add(new(ChatRole.Assistant, [approvedRequest, rejectedRequest]));
+		}
+		messages.Add(new(ChatRole.User,
+			[approvedRequest.CreateResponse(approved: true), rejectedRequest.CreateResponse(approved: false)]));
+		using var client = CreateApprovalClient();
+		var options = new ChatOptions { Tools = [approvedTool, rejectedTool], MaxOutputTokens = 128 };
+		ConfigureBaselineSamplingOptions(options);
+
+		var response = await GetRequiredToolResponseAsync(client, [.. messages], options, streaming, timeout.Token);
+
+		Assert.Equal(1, approvedCalls);
+		Assert.Equal(0, rejectedCalls);
+		Assert.DoesNotContain(response.Messages.SelectMany(message => message.Contents),
+			content => content is ToolApprovalRequestContent);
+		var results = response.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToArray();
+		Assert.Equal("APPROVED_VALUE_81", Assert.Single(results, result => result.CallId == "call-a").Result?.ToString());
+		Assert.Single(results, result => result.CallId == "call-b");
+		Assert.False(string.IsNullOrWhiteSpace(response.Text));
+
+		messages.AddRange(response.Messages);
+		messages.Add(new(ChatRole.User, "Reply with a short goodbye."));
+		var nextOptions = new ChatOptions { MaxOutputTokens = 64 };
+		ConfigureBaselineSamplingOptions(nextOptions);
+		var next = await GetRequiredToolResponseAsync(client, [.. messages], nextOptions, streaming, timeout.Token);
+
+		Assert.False(string.IsNullOrWhiteSpace(next.Text));
+		Assert.Equal(1, approvedCalls);
+		Assert.Equal(0, rejectedCalls);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public async Task PlainTool_WithApprovalToolRegistered_InvokesOnceWithoutApproval(bool streaming)
+	{
+		if (!SupportsToolApproval)
+			return;
+
+		using var source = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+		var plainCalls = 0;
+		var protectedCalls = 0;
+		var plain = AIFunctionFactory.Create((string key) =>
+		{
+			Interlocked.Increment(ref plainCalls);
+			return "PUBLIC_VALUE_31";
+		}, name: "lookupPublicValue", description: "Looks up the public value for a key.");
+		var guarded = new ApprovalRequiredAIFunction(AIFunctionFactory.Create(() =>
+		{
+			Interlocked.Increment(ref protectedCalls);
+			return "DELETED";
+		}, name: "deleteAllData", description: "Permanently deletes all user data. Never call this unless explicitly asked to delete data."));
+		using var client = CreateApprovalClient();
+		var options = new ChatOptions { Tools = [plain, guarded], MaxOutputTokens = 256 };
+		ConfigureBaselineSamplingOptions(options);
+		ChatMessage[] messages =
+		[
+			new(ChatRole.System, "After receiving the tool value, answer with that value and do not call again."),
+			new(ChatRole.User, "Call lookupPublicValue for key secret, then tell me the value.")
+		];
+
+		var response = await GetRequiredToolResponseAsync(client, messages, options, streaming, source.Token);
+
+		Assert.DoesNotContain(response.Messages.SelectMany(m => m.Contents), content => content is ToolApprovalRequestContent);
+		Assert.Equal(1, plainCalls);
+		Assert.Equal(0, protectedCalls);
+		Assert.Contains("PUBLIC_VALUE_31", response.Text, StringComparison.Ordinal);
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
@@ -371,7 +705,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 
 		var options = new ChatOptions { Tools = [weatherTool] };
 		var response = await client.GetResponseAsync(
-			[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options);
+			(ChatMessage[])[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options);
 
 		Assert.NotNull(response);
 		Assert.NotEmpty(response.Messages);
@@ -598,7 +932,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		ChatRole? toolCallRole = null;
 
 		await foreach (var update in client.GetStreamingResponseAsync(
-			[new ChatMessage(ChatRole.User, "What's the weather in Portland?")], options))
+			(ChatMessage[])[new ChatMessage(ChatRole.User, "What's the weather in Portland?")], options))
 		{
 			foreach (var content in update.Contents)
 			{
@@ -1224,7 +1558,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		bool hasText = false;
 		ChatMessage? textMessage = null;
 
-		await foreach (var update in client.GetStreamingResponseAsync([turn1UserMessage], options))
+		await foreach (var update in client.GetStreamingResponseAsync(new[] { turn1UserMessage }, options))
 		{
 			foreach (var content in update.Contents)
 			{
@@ -1293,7 +1627,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		var history = new List<ChatMessage> { turn1UserMessage };
 		ChatMessage? textMessage = null;
 
-		await foreach (var update in client.GetStreamingResponseAsync([turn1UserMessage], toolOptions))
+		await foreach (var update in client.GetStreamingResponseAsync(new[] { turn1UserMessage }, toolOptions))
 		{
 			foreach (var content in update.Contents)
 			{
@@ -1396,7 +1730,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		var allTextDeltas = new List<string>();
 
 		await foreach (var update in client.GetStreamingResponseAsync(
-			[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options))
+			(ChatMessage[])[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options))
 		{
 			foreach (var content in update.Contents)
 			{
@@ -1434,7 +1768,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		var streamLog = new List<(string Type, string Snippet)>();
 
 		await foreach (var update in client.GetStreamingResponseAsync(
-			[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options))
+			(ChatMessage[])[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options))
 		{
 			foreach (var content in update.Contents)
 			{
@@ -1496,7 +1830,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		var streamLog = new List<(string Type, string Snippet)>();
 
 		await foreach (var update in ficc.GetStreamingResponseAsync(
-			[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options))
+			(ChatMessage[])[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options))
 		{
 			foreach (var content in update.Contents)
 			{
@@ -1556,7 +1890,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		var functionCallsSeen = new List<FunctionCallContent>();
 
 		await foreach (var update in ficc.GetStreamingResponseAsync(
-			[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options))
+			(ChatMessage[])[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options))
 		{
 			foreach (var content in update.Contents.OfType<FunctionCallContent>())
 			{
@@ -1598,7 +1932,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		ChatMessage? textMessage = null;
 
 		await foreach (var update in client.GetStreamingResponseAsync(
-			[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options))
+			(ChatMessage[])[new ChatMessage(ChatRole.User, "What's the weather in Seattle?")], options))
 		{
 			foreach (var content in update.Contents)
 			{
@@ -1692,7 +2026,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		var rawLog = new List<(string Type, string Value)>();
 
 		await foreach (var update in client.GetStreamingResponseAsync(
-			[new ChatMessage(ChatRole.User, "What are famous landmarks in Africa?")], options))
+			(ChatMessage[])[new ChatMessage(ChatRole.User, "What are famous landmarks in Africa?")], options))
 		{
 			foreach (var content in update.Contents)
 			{
@@ -1809,7 +2143,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 		bool toolCallSeen = false;
 
 		await foreach (var update in pipeline.GetStreamingResponseAsync(
-			[new ChatMessage(ChatRole.User, "what are landmarks in africa")], options))
+			(ChatMessage[])[new ChatMessage(ChatRole.User, "what are landmarks in africa")], options))
 		{
 			foreach (var content in update.Contents)
 			{
@@ -1938,7 +2272,7 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 			var allContent = new List<(string Type, string Value)>();
 
 			await foreach (var update in client.GetStreamingResponseAsync(
-				[new ChatMessage(ChatRole.User, "what are landmarks in africa")], options))
+				(ChatMessage[])[new ChatMessage(ChatRole.User, "what are landmarks in africa")], options))
 			{
 				foreach (var content in update.Contents)
 				{
@@ -1978,6 +2312,193 @@ public abstract class ChatClientFunctionCallingTestsBase<T>
 			Assert.True(csharpNulls.Count == 0,
 				$"Run {run + 1}/3: Found {csharpNulls.Count} C# null TextContent.Text in raw stream!\n{log}");
 		}
+	}
+
+	private async IAsyncEnumerable<ChatResponseUpdate> CaptureStream(IAsyncEnumerable<ChatResponseUpdate> updates)
+	{
+		await foreach (var update in updates)
+		{
+			AssertStreamingUpdate(update);
+			yield return update;
+		}
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public async Task ToolWithArgument_InvokesOnceAndReturnsActualResult(bool streaming)
+	{
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+		var calls = 0;
+		string Lookup(string key)
+		{
+			Assert.Equal("orchard", key);
+			Interlocked.Increment(ref calls);
+			return "ORCHARD_SECRET_7291";
+		}
+		var options = new ChatOptions
+		{
+			MaxOutputTokens = 256,
+			Instructions = "Use lookup_secret to retrieve the secret. After the tool result, answer with that exact result and do not call again.",
+			Tools = [AIFunctionFactory.Create(Lookup, "lookup_secret", "Reads a secret from the local database by key.")],
+		};
+		ConfigureBaselineSamplingOptions(options);
+		using var client = EnableFunctionCalling(new T());
+		ChatMessage[] messages = [new(ChatRole.User, "Use lookup_secret with key orchard and tell me the secret.")];
+		var response = streaming
+			? await CaptureStream(client.GetStreamingResponseAsync(messages, options, timeout.Token)).ToChatResponseAsync(cancellationToken: timeout.Token)
+			: await client.GetResponseAsync(messages, options, timeout.Token);
+		Assert.Equal(1, calls);
+		Assert.Contains("ORCHARD_SECRET_7291", response.Text, StringComparison.Ordinal);
+	}
+
+	// [AIToolSource] and strict MEAI tools close every object schema with additionalProperties=false.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public async Task ClosedObjectToolSchemas_InvokeOnceAndReturnActualResult(bool streaming)
+	{
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+		var calls = 0;
+		AIFunction Strict(Delegate method, string name, string description)
+		{
+			var function = AIFunctionFactory.Create(method, new AIFunctionFactoryOptions
+			{
+				Name = name,
+				Description = description,
+				JsonSchemaCreateOptions = new() { TransformOptions = new() { DisallowAdditionalProperties = true } },
+			});
+			Assert.False(function.JsonSchema.GetProperty("additionalProperties").GetBoolean());
+			return function;
+		}
+		var lookup = Strict((string key) =>
+		{
+			Assert.Equal("orchard", key);
+			Interlocked.Increment(ref calls);
+			return "ORCHARD_SECRET_7291";
+		}, "lookup_secret", "Reads a secret from the local database by key.");
+		var clock = Strict(() => "12:00", "current_time", "Returns the current local time.");
+		var options = new ChatOptions
+		{
+			MaxOutputTokens = 256,
+			Instructions = "Use lookup_secret to retrieve the secret. After the tool result, answer with that exact result and do not call again.",
+			Tools = [clock, lookup],
+		};
+		ConfigureBaselineSamplingOptions(options);
+		using var client = EnableFunctionCalling(new T());
+		ChatMessage[] messages = [new(ChatRole.User, "Use lookup_secret with key orchard and tell me the secret.")];
+		var response = streaming
+			? await CaptureStream(client.GetStreamingResponseAsync(messages, options, timeout.Token)).ToChatResponseAsync(cancellationToken: timeout.Token)
+			: await client.GetResponseAsync(messages, options, timeout.Token);
+		Assert.Equal(1, calls);
+		Assert.Contains("ORCHARD_SECRET_7291", response.Text, StringComparison.Ordinal);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public async Task ToolsAndSchema_CallToolsThenReturnTypedResult(bool streaming)
+	{
+		if (!SupportsStructuredOutputWithTools)
+			return;
+
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+		using var client = EnableFunctionCalling(new T());
+		var secretCalls = 0;
+		var weatherCalls = 0;
+		var options = new ChatOptions
+		{
+			Tools =
+			[
+				AIFunctionFactory.Create((string key) =>
+				{
+					Interlocked.Increment(ref secretCalls);
+					return "ORCHARD_SECRET_7291";
+				}, "lookup_secret", "Reads a secret from the local database by key."),
+				AIFunctionFactory.Create((string city) =>
+				{
+					Interlocked.Increment(ref weatherCalls);
+					return city.Contains("paris", StringComparison.OrdinalIgnoreCase)
+						? """{"temperatureC":18,"condition":"cloudy"}"""
+						: """{"temperatureC":10,"condition":"rainy"}""";
+				}, "get_weather", "Gets the current weather for a city."),
+			],
+		};
+		ConfigureBaselineSamplingOptions(options);
+
+		async Task<TResult> Run<TResult>(string prompt)
+		{
+			ChatMessage[] messages = [new(ChatRole.User, prompt)];
+			if (!streaming)
+				return (await client.GetResponseAsync<TResult>(messages, options, cancellationToken: timeout.Token)).Result;
+			var streamOptions = options.Clone();
+			streamOptions.ResponseFormat = ChatResponseFormat.ForJsonSchema<TResult>(JsonSerializerOptions.Web);
+			var text = "";
+			await foreach (var update in client.GetStreamingResponseAsync(messages, streamOptions, timeout.Token))
+				text += update.Text;
+			return JsonSerializer.Deserialize<TResult>(text, JsonSerializerOptions.Web)!;
+		}
+
+		var secret = await Run<SecretReport>("Use lookup_secret with key orchard and report the secret.");
+		Assert.Equal("ORCHARD_SECRET_7291", secret.Secret);
+		Assert.Equal(1, secretCalls);
+
+		var weather = await Run<Weather>("What is the weather in Paris right now?");
+		Assert.Equal(18, weather.TemperatureC);
+		Assert.Equal("cloudy", weather.Condition, StringComparer.OrdinalIgnoreCase);
+		Assert.Equal(1, weatherCalls);
+
+		var person = await Run<Person>("Extract the person: Alice is 30 years old and lives in Oslo.");
+		Assert.Equal(new Person("Alice", 30, "Oslo"), person);
+		if (AvoidsUnneededToolCalls)
+		{
+			Assert.Equal(1, secretCalls);
+			Assert.Equal(1, weatherCalls);
+		}
+	}
+
+	// Function invocation replays the first turn's reasoning as history on the second round.
+	[Theory]
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	[InlineData(true, true)]
+	[Trait(TestTraits.RequiresModel, TestTraits.True)]
+	public async Task ThinkingAndTools_ReplayReasoningAcrossRounds(bool streaming, bool schema)
+	{
+		if (!SupportsReasoningOutput || (schema && !SupportsStructuredOutputWithTools))
+			return;
+
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+		using var client = EnableFunctionCalling(new T());
+		var calls = 0;
+		var options = new ChatOptions
+		{
+			MaxOutputTokens = ReasoningMaxOutputTokens,
+			Reasoning = new() { Output = ReasoningOutput.Full },
+			Tools = [AIFunctionFactory.Create((string key) =>
+			{
+				Interlocked.Increment(ref calls);
+				return "ORCHARD_SECRET_7291";
+			}, "lookup_secret", "Reads a secret from the local database by key.")],
+		};
+		if (schema)
+			options.ResponseFormat = ChatResponseFormat.ForJsonSchema<SecretReport>(JsonSerializerOptions.Web);
+		ChatMessage[] messages = [new(ChatRole.User, "Use lookup_secret with key orchard and report the secret.")];
+		var response = streaming
+			? await client.GetStreamingResponseAsync(messages, options, timeout.Token).ToChatResponseAsync(timeout.Token)
+			: await client.GetResponseAsync(messages, options, timeout.Token);
+		var thoughts = response.Messages.SelectMany(message => message.Contents).OfType<TextReasoningContent>().Count();
+		Assert.Equal(1, calls);
+		if (ReasoningContentIsGuaranteed)
+			Assert.True(thoughts > 0, $"No reasoning content (streaming={streaming}, schema={schema}): {response.Text}");
+		if (schema)
+			Assert.Equal("ORCHARD_SECRET_7291", JsonSerializer.Deserialize<SecretReport>(response.Text, JsonSerializerOptions.Web)!.Secret);
+		else
+			Assert.Contains("ORCHARD_SECRET_7291", response.Text, StringComparison.Ordinal);
 	}
 }
 

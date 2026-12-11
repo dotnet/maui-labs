@@ -1,5 +1,6 @@
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Graphics;
 using System.Text;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
@@ -92,7 +93,7 @@ public class LabelHandler : GtkViewHandler<ILabel, Gtk.Label>
 
 	public static void MapCharacterSpacing(LabelHandler handler, ILabel label)
 	{
-		handler.UpdateCss(handler.PlatformView, $"letter-spacing: {label.CharacterSpacing}px;");
+		handler.UpdateCss(handler.PlatformView, $"letter-spacing: {CssPx(label.CharacterSpacing)};");
 	}
 
 	public static void MapLineHeight(LabelHandler handler, ILabel label)

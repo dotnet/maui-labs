@@ -61,7 +61,7 @@ public class TimePickerHandler : GtkViewHandler<ITimePicker, Gtk.Box>
 		if (parent == null)
 			return;
 
-		var dialog = new Gtk.Window();
+		var dialog = Gtk.Window.New();
 		dialog.SetTitle("Select Time");
 		dialog.SetModal(true);
 		dialog.SetTransientFor(parent);
@@ -158,7 +158,7 @@ public class TimePickerHandler : GtkViewHandler<ITimePicker, Gtk.Box>
 	public static void MapCharacterSpacing(TimePickerHandler handler, ITimePicker timePicker)
 	{
 		var button = handler.PlatformView?.GetFirstChild() as Gtk.Button;
-		handler.UpdateCss(button, $"letter-spacing: {timePicker.CharacterSpacing}px;");
+		handler.UpdateCss(button, $"letter-spacing: {CssPx(timePicker.CharacterSpacing)};");
 	}
 
 	public static void MapTextColor(TimePickerHandler handler, ITimePicker timePicker)

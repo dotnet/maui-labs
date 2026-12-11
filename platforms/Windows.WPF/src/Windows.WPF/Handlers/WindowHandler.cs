@@ -67,6 +67,9 @@ namespace Microsoft.Maui.Handlers.WPF
 
 			// Set up modal navigation overlay host
 			Microsoft.Maui.Platforms.Windows.WPF.ModalNavigationManager.EnsureOverlayHost(platformView);
+#if NET10_0
+			SubscribeModalEvents(VirtualView as Microsoft.Maui.Controls.Window);
+#endif
 
 			// Wire up MenuBar if the window's page has one
 			if (VirtualView?.Content is IMenuBarElement menuBarElement && menuBarElement.MenuBar?.Count > 0)
@@ -112,19 +115,21 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		void UpdateVirtualViewFrame(PlatformView platformView)
 		{
-			if (VirtualView == null) return;
+			// Can run from a queued dispatcher callback after disconnect, where the
+			// strongly-typed VirtualView getter throws instead of returning null.
+			if (((IElementHandler)this).VirtualView is not IWindow window) return;
 			double w = platformView.ActualWidth;
 			double h = platformView.ActualHeight;
 			if (w <= 0 || h <= 0) return;
 			double x = double.IsNaN(platformView.Left) ? 0 : platformView.Left;
 			double y = double.IsNaN(platformView.Top) ? 0 : platformView.Top;
-			VirtualView.FrameChanged(new Microsoft.Maui.Graphics.Rect(x, y, w, h));
+			window.FrameChanged(new Microsoft.Maui.Graphics.Rect(x, y, w, h));
 
 			// MAUI's cross-platform layout isn't driven by WPF's layout pass on the root
 			// Content, so pages (FlyoutPage / ContentPage / Shell) never receive a non-zero
 			// Frame. Manually measure + arrange the root content whenever the window resizes
 			// so VisualElement.Bounds are correct for layout, hit-testing, and inspection.
-			if (VirtualView.Content is IView content)
+			if (window.Content is IView content)
 			{
 				var size = new Microsoft.Maui.Graphics.Size(w, h);
 				var bounds = new Microsoft.Maui.Graphics.Rect(0, 0, w, h);
@@ -161,9 +166,56 @@ namespace Microsoft.Maui.Handlers.WPF
 				platformView.Closing -= _onClosing;
 			if (_onClosed != null)
 				platformView.Closed -= _onClosed;
+#if NET10_0
+			UnsubscribeModalEvents();
+			Microsoft.Maui.Platforms.Windows.WPF.ModalNavigationManager.ClearModals(platformView);
+#endif
 
 			base.DisconnectHandler(platformView);
 		}
+
+#if NET10_0
+		// MAUI 10 has no IModalNavigationPlatformFactory, so modal pushes reach the
+		// platform only through these window events (net11 uses WPFModalNavigationPlatform).
+		Microsoft.Maui.Controls.Window? _modalEventsWindow;
+
+		void SubscribeModalEvents(Microsoft.Maui.Controls.Window? window)
+		{
+			UnsubscribeModalEvents();
+			if (window == null) return;
+			_modalEventsWindow = window;
+			window.ModalPushed += OnModalPushed;
+			window.ModalPopped += OnModalPopped;
+
+			// Modals pushed before this handler connected raised ModalPushed with nobody listening.
+			if (PlatformView is { } platformWindow && MauiContext is { } context)
+				foreach (var modal in window.Navigation.ModalStack)
+					Microsoft.Maui.Platforms.Windows.WPF.ModalNavigationManager.PushModal(platformWindow, modal, context, animated: false);
+		}
+
+		void UnsubscribeModalEvents()
+		{
+			if (_modalEventsWindow == null) return;
+			_modalEventsWindow.ModalPushed -= OnModalPushed;
+			_modalEventsWindow.ModalPopped -= OnModalPopped;
+			_modalEventsWindow = null;
+		}
+
+		// These events carry no animated flag, so transitions are immediate: MAUI 10 callers
+		// asking for PopModalAsync(false) must not see the outgoing modal linger, and WinUI
+		// swaps the window content without a transition anyway.
+		void OnModalPushed(object? sender, Microsoft.Maui.Controls.ModalPushedEventArgs e)
+		{
+			if (PlatformView is { } window && MauiContext is { } context)
+				Microsoft.Maui.Platforms.Windows.WPF.ModalNavigationManager.PushModal(window, e.Modal, context, animated: false);
+		}
+
+		void OnModalPopped(object? sender, Microsoft.Maui.Controls.ModalPoppedEventArgs e)
+		{
+			if (PlatformView is { } window)
+				Microsoft.Maui.Platforms.Windows.WPF.ModalNavigationManager.PopModal(window, e.Modal, animated: false);
+		}
+#endif
 
 		public static void MapTitle(WindowHandler handler, IWindow window)
 		{
@@ -180,22 +232,40 @@ namespace Microsoft.Maui.Handlers.WPF
 			if (container != null && handler.VirtualView.Content is IView content)
 			{
 				var platformEl = (FrameworkElement)content.ToPlatform(handler.MauiContext);
-				container.AddPage(platformEl);
+				container.SetRootPage(platformEl);
 			}
+
+#if NET10_0
+			// MAUI 10 empties the logical modal stack on a root-page change without raising
+			// ModalPopped, so drop the overlays it no longer knows about. The page-change
+			// notification may arrive after this mapper, hence the deferred second pass.
+			handler.SyncModalOverlays();
+			handler.PlatformView.Dispatcher.BeginInvoke(new Action(handler.SyncModalOverlays));
+#endif
 		}
+
+#if NET10_0
+		void SyncModalOverlays()
+		{
+			if (((IElementHandler)this).VirtualView is Microsoft.Maui.Controls.Window window && PlatformView is { } platformWindow)
+				Microsoft.Maui.Platforms.Windows.WPF.ModalNavigationManager.RetainOnly(platformWindow, window.Navigation.ModalStack);
+		}
+#endif
 
 		static WindowRootViewContainer? FindRootViewContainer(System.Windows.Window window)
 		{
 			if (window.Content is WindowRootViewContainer direct)
 				return direct;
 
-			// ModalNavigationManager may have wrapped it in a Grid
+			// ModalNavigationManager may have wrapped it in a Grid, inside its own base layer
 			if (window.Content is System.Windows.Controls.Panel panel)
 			{
 				foreach (var child in panel.Children)
 				{
 					if (child is WindowRootViewContainer rvc)
 						return rvc;
+					if (child is System.Windows.Controls.Decorator { Child: WindowRootViewContainer layered })
+						return layered;
 				}
 			}
 

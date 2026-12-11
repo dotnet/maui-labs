@@ -15,7 +15,7 @@ static class Registration
     [ModuleInitializer]
     public static void Register() =>
         ScenarioRegistry.Register(new("menu-localization", 5,
-            context => new MenuLocalizationScenario().CreateDelegate(context), ExpectedAssertions: 24));
+            context => new MenuLocalizationScenario().CreateDelegate(context), ExpectedAssertions: 27));
 }
 
 sealed class MenuLocalizationScenario : MauiRuntimeScenario
@@ -39,14 +39,17 @@ sealed class MenuLocalizationScenario : MauiRuntimeScenario
         var expected = language switch
         {
             "de" => new[] { "Bearbeiten", "Fenster", "Kopieren", "Über {0}", "{0} ausblenden", "{0} beenden",
-                "Andere ausblenden", "Alle einblenden", "Im Dock ablegen", "Zoomen", "Vollbildmodus", "Menüprüfung" },
+                "Andere ausblenden", "Alle einblenden", "Im Dock ablegen", "Zoomen", "Vollbildmodus", "Menüprüfung",
+                "Ablage", "Schließen", "Mehr" },
             "fr" => new[] { "Édition", "Fenêtre", "Copier", "À propos de {0}", "Masquer {0}", "Quitter {0}",
                 "Masquer les autres", "Tout afficher", "Placer dans le Dock", "Réduire/agrandir",
-                "Activer le mode plein écran", "Vérification des menus" },
+                "Activer le mode plein écran", "Vérification des menus", "Fichier", "Fermer", "Plus" },
             "nl" => new[] { "Wijzig", "Venster", "Kopieer", "Over {0}", "Verberg {0}", "Stop {0}",
-                "Verberg andere", "Toon alles", "Minimaliseer", "Zoom", "Schakel schermvullende weergave in", "Menutest" },
+                "Verberg andere", "Toon alles", "Minimaliseer", "Zoom", "Schakel schermvullende weergave in", "Menutest",
+                "Archief", "Sluit", "Meer" },
             _ => new[] { "Edit", "Window", "Copy", "About {0}", "Hide {0}", "Quit {0}", "Hide Others",
-                "Show All", "Minimize", "Zoom", "Enter Full Screen", "Menu Localization Tests" }
+                "Show All", "Minimize", "Zoom", "Enter Full Screen", "Menu Localization Tests",
+                "File", "Close", "More" }
         };
         Dump(evidence, "initial");
         var edit = main.Items.SingleOrDefault(item => item.Title == expected[0])?.Submenu;
@@ -106,12 +109,45 @@ sealed class MenuLocalizationScenario : MauiRuntimeScenario
         evidence.Assert(main.Items.Count(item => item.Title == expected[0]) == 1 &&
             main.Items.Count(item => item.Title == expected[1]) == 1,
             "Localized custom titles suppress the corresponding defaults.");
-        evidence.Assert(app.WindowsMenu?.Handle != windows.Handle,
-            "Removing the default Window menu clears AppKit's old reference (AppKit may lazily create a replacement).");
+        evidence.Assert(app.WindowsMenu?.Handle != windows.Handle &&
+            app.WindowsMenu?.Handle == main.Items.Single(item => item.Title == expected[1]).Submenu!.Handle,
+            "Removing the default Window menu clears AppKit's old reference and registers the localized custom replacement.");
         MenuBarManager.UpdateMenuBar([new MenuBarItem { Text = "Edit" }, new MenuBarItem { Text = "Window" }]);
         evidence.Assert(main.Items.Count(item => item.Title == "Edit") == 1 &&
-            main.Items.Count(item => item.Title == "Window") == 1 && main.Count == 3,
+            main.Items.Count(item => item.Title == "Window") == 1 && main.Count == 3 &&
+            app.WindowsMenu?.Handle == main.Items.Single(item => item.Title == "Window").Submenu!.Handle,
             "Legacy English custom titles still suppress defaults in a non-English app.");
+        var page = (ContentPage)window.Page!;
+        var file = new MenuBarItem { Text = expected[12] };
+        file.Add(new MenuFlyoutItem { Text = "Open" });
+        page.MenuBarItems.Add(file);
+        page.ToolbarItems.Add(new ToolbarItem { Text = "Overflow", Order = ToolbarItemOrder.Secondary });
+        await RuntimeTestContext.FlushMainQueueAsync();
+        Dump(evidence, "localized-file-and-more");
+        var close = main.Items.Single(item => item.Title == expected[12]).Submenu!.Items
+            .SingleOrDefault(item => item.Action?.Name == "performClose:");
+        evidence.Assert(close is { KeyEquivalent: "w" } && close.Title == expected[13],
+            "A localized custom File menu gains the localized Close command with Command-W.");
+        var more = ((NSWindow)window.Handler!.PlatformView!).Toolbar?.Items.OfType<NSMenuToolbarItem>()
+            .SingleOrDefault(item => item.Identifier == "MauiSecondaryMenu");
+        evidence.Assert(more?.Label == expected[14], "The toolbar overflow menu uses the localized More label.");
+        var englishWindow = new MenuBarItem { Text = "Window" };
+        englishWindow.Add(new MenuFlyoutItem { Text = "English window action" });
+        var localizedWindow = new MenuBarItem { Text = expected[1] };
+        localizedWindow.Add(new MenuFlyoutItem { Text = "Localized window action" });
+        page.MenuBarItems.Add(englishWindow);
+        page.MenuBarItems.Add(localizedWindow);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        var windowMenus = main.Items.Where(item => item.Title == "Window" || item.Title == expected[1]).ToList();
+        evidence.Assert(windowMenus.Count == 1 && app.WindowsMenu?.Handle == windowMenus[0].Submenu!.Handle &&
+            windowMenus[0].Submenu!.Items.Any(item => item.Title == "English window action") &&
+            windowMenus[0].Submenu!.Items.Any(item => item.Title == "Localized window action"),
+            "English and localized Window titles merge into the single registered native Window menu.");
+        page.MenuBarItems.Remove(englishWindow);
+        page.MenuBarItems.Remove(localizedWindow);
+        page.MenuBarItems.Remove(file);
+        page.ToolbarItems.Clear();
+        await RuntimeTestContext.FlushMainQueueAsync();
         evidence.Pass("custom-overrides");
 
         var clicks = 0;

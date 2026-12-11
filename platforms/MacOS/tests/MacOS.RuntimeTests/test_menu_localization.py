@@ -54,7 +54,7 @@ class MenuDriverContractTests(unittest.TestCase):
     def test_each_shipped_language_has_the_complete_key_set_and_valid_app_name_templates(self):
         root = HOST.parents[1] / "src/MacOS/Resources/MauiMenuBar.bundle/Contents/Resources"
         english = self.read_strings(root / "en.lproj/MenuBar.strings")
-        self.assertEqual(len(english), 17)
+        self.assertEqual(len(english), 20)
         for language in ("en", "de", "fr", "nl"):
             strings = self.read_strings(root / f"{language}.lproj/MenuBar.strings")
             self.assertEqual(set(strings), set(english))

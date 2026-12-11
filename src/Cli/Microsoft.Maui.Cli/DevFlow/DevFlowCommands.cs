@@ -71,8 +71,8 @@ public partial class DevFlowCommands
         // ambiguity/refusal sentinel (issue #343) must be skipped when targeting a remote host.
         var agentHostOption = new Option<string>("--agent-host", "-ah") { Description = "Agent HTTP host", DefaultValueFactory = _ => "localhost" };
         var agentPortOption = new Option<int>("--agent-port", "-ap") { Description = "Agent HTTP port (auto-discovered via broker, .mauidevflow, or default 9223)", DefaultValueFactory = ar => ResolveAgentPort(ar.GetValue(agentHostOption)) };
-        var deviceOption = new Option<string?>("--device") { Description = "Android serial for forwarding or recording, or iOS simulator UDID for recording" };
-        var platformOption = new Option<string>("--platform", "-p") { Description = "Target platform (maccatalyst, android, ios, windows)", DefaultValueFactory = _ => "maccatalyst" };
+        var deviceOption = new Option<string?>("--device") { Description = "Android serial for forwarding or recording, or iOS/tvOS simulator UDID for recording" };
+        var platformOption = new Option<string>("--platform", "-p") { Description = "Target platform (maccatalyst, android, ios, tvos, windows)", DefaultValueFactory = _ => "maccatalyst" };
         var noJsonOption = new Option<bool>("--no-json") { Description = "Force human-readable output even when piped", DefaultValueFactory = _ => false };
 
         agentPortOption.Recursive = true;
@@ -319,7 +319,7 @@ public partial class DevFlowCommands
         var themeArg = new Argument<string>("theme") { Description = "Theme to apply: light, dark, or system" };
         var themeScopeOption = new Option<string>("--scope") { Description = "Where to apply the theme: auto, app, or system", DefaultValueFactory = _ => "auto" };
         var themeDeviceOption = new Option<string?>("--device", "-d") { Description = "Android adb device/emulator serial for system-scope changes" };
-        var themeUdidOption = new Option<string?>("--udid") { Description = "iOS Simulator UDID for system-scope changes (auto-detects booted simulator if omitted for simulator targets)" };
+        var themeUdidOption = new Option<string?>("--udid") { Description = "iOS simulator UDID for system-scope changes (defaults to the selected agent's simulator)" };
         var themeSetCmd = new Command("set", "Set the app or system light-dark theme") { themeArg, themeScopeOption, themeDeviceOption, themeUdidOption };
         themeSetCmd.SetAction(async (ctx, ct) =>
         {
@@ -1058,7 +1058,7 @@ public partial class DevFlowCommands
         // logs command
         var logsLimitOption = new Option<int>("--limit") { Description = "Number of log entries to return", DefaultValueFactory = _ => 100 };
         var logsSkipOption = new Option<int>("--skip") { Description = "Number of newest entries to skip", DefaultValueFactory = _ => 0 };
-        var logsSourceOption = new Option<string?>("--source") { Description = "Filter by log source: native, webview, or all (default: all)", DefaultValueFactory = _ => null };
+        var logsSourceOption = new Option<string?>("--source") { Description = "Filter by log source: native, webview, or maui-diagnostics (omit for all sources)", DefaultValueFactory = _ => null };
         var logsFollowOption = new Option<bool>("--follow", "-f") { Description = "Stream logs in real-time (Ctrl+C to stop)", DefaultValueFactory = _ => false };
                 var logsReplayOption = new Option<int>("--replay") { Description = "Number of recent entries to replay on connect (use with --follow, 0 to skip)", DefaultValueFactory = _ => 100 };
         var mauiLogsCmd = new Command("logs", "Fetch application logs") { logsLimitOption, logsSkipOption, logsSourceOption, logsFollowOption, logsReplayOption };

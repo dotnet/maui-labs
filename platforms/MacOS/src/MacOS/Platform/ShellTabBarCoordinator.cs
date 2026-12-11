@@ -27,7 +27,25 @@ internal sealed class ShellTabBarCoordinator : IDisposable
     public int SelectedIndex => Array.IndexOf(_sections, _item?.CurrentItem);
     public bool IsVisible => Sections.Count > 0 &&
         (_item is TabBar || Sections.Count > 1) &&
-        (_page == null || Shell.GetTabBarIsVisible(_page));
+        GetTabBarIsVisible();
+
+    bool GetTabBarIsVisible()
+    {
+        BindableObject?[] sources =
+        [
+            _page,
+            _item?.CurrentItem?.CurrentItem,
+            _item?.CurrentItem,
+            _item,
+            _shell,
+        ];
+        foreach (var source in sources)
+        {
+            if (source?.IsSet(Shell.TabBarIsVisibleProperty) == true)
+                return Shell.GetTabBarIsVisible(source);
+        }
+        return true;
+    }
 
     public void SetPage(Page? page)
     {
@@ -67,6 +85,8 @@ internal sealed class ShellTabBarCoordinator : IDisposable
             ObserveCurrentItem();
             _changed();
         }
+        else if (e.PropertyName == Shell.TabBarIsVisibleProperty.PropertyName)
+            _changed();
     }
 
     void ObserveCurrentItem()
@@ -135,6 +155,8 @@ internal sealed class ShellTabBarCoordinator : IDisposable
     {
         if (e.PropertyName == nameof(ShellItem.CurrentItem))
             _changed();
+        if (e.PropertyName == Shell.TabBarIsVisibleProperty.PropertyName)
+            _changed();
     }
 
     void OnSectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -146,11 +168,14 @@ internal sealed class ShellTabBarCoordinator : IDisposable
         if (e.PropertyName is nameof(ShellSection.IsVisible) or nameof(ShellSection.IsEnabled)
             or nameof(ShellSection.Title) or nameof(ShellSection.CurrentItem))
             _changed();
+        if (e.PropertyName == Shell.TabBarIsVisibleProperty.PropertyName)
+            _changed();
     }
 
     void OnContentPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ShellContent.Title))
+        if (e.PropertyName is nameof(ShellContent.Title) ||
+            e.PropertyName == Shell.TabBarIsVisibleProperty.PropertyName)
             _changed();
     }
 

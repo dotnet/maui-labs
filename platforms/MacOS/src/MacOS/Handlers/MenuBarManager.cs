@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using AppKit;
 using Foundation;
 using Microsoft.Maui.Controls;
@@ -14,17 +16,10 @@ namespace Microsoft.Maui.Platforms.MacOS.Handlers;
 public static class MenuBarManager
 {
     static MacOSMenuBarOptions _options = new();
-    static readonly Lazy<NSBundle> _menuResources = new(() =>
-    {
-        var path = NSBundle.MainBundle.PathForResource("MauiMenuBar", "bundle")
-            ?? throw new InvalidOperationException("The MauiMenuBar.bundle localization resources are missing.");
-        return NSBundle.FromPath(path)
-            ?? throw new InvalidOperationException($"Cannot load menu localization bundle '{path}'.");
-    });
-
-    static string Localize(string key) =>
-        NSBundle.MainBundle.GetLocalizedString(key,
-            _menuResources.Value.GetLocalizedString(key, key, "MenuBar"), "MauiMenuBar");
+    static readonly List<Action> _unobserve = new();
+    static bool _pending;
+    static bool _observingWindows;
+    static string Localize(string key) => MenuStrings.Get(key);
 
     static void ClearWindowMenu()
     {
@@ -41,6 +36,13 @@ public static class MenuBarManager
     public static void SetupDefaultMenuBar(MacOSMenuBarOptions? options = null)
     {
         _options = options ?? new MacOSMenuBarOptions();
+        MenuBarRefresh.Schedule = ScheduleRefresh;
+        if (!_observingWindows)
+        {
+            _observingWindows = true;
+            NSNotificationCenter.DefaultCenter.AddObserver(NSWindow.DidBecomeKeyNotification, _ => ScheduleRefresh());
+            NSNotificationCenter.DefaultCenter.AddObserver(NSWindow.WillCloseNotification, _ => ScheduleRefresh());
+        }
         ClearWindowMenu();
 
         var mainMenu = new NSMenu();
@@ -56,6 +58,147 @@ public static class MenuBarManager
     }
 
     public static void UpdateMenuBar(IList<MenuBarItem>? menuBarItems)
+        => UpdateMenuBar(menuBarItems, mergeDefaults: false);
+
+    internal static void ScheduleRefresh()
+    {
+        if (_pending)
+            return;
+        _pending = true;
+        NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+        {
+            _pending = false;
+            RefreshCurrentWindow();
+        });
+    }
+
+    static void RefreshCurrentWindow()
+    {
+        foreach (var unsubscribe in _unobserve)
+            unsubscribe();
+        _unobserve.Clear();
+
+        var keyWindow = NSApplication.SharedApplication.KeyWindow;
+        var windows = (Application.Current?.Windows ?? [])
+            .Where(window => window.Handler?.PlatformView is NSWindow { IsVisible: true }).ToList();
+        var current = windows.FirstOrDefault(window => ReferenceEquals(window.Handler?.PlatformView, keyWindow))
+            ?? windows.FirstOrDefault();
+        if (current?.Page is not Page root)
+        {
+            UpdateMenuBar(null);
+            return;
+        }
+
+        var sources = new List<Page>();
+        CollectPages(root, sources);
+
+        foreach (var source in sources)
+        {
+            Observe(source.MenuBarItems);
+            foreach (var menu in source.MenuBarItems)
+            {
+                Observe(menu);
+                ObserveElements(menu);
+            }
+        }
+        var items = sources.SelectMany(source => source.MenuBarItems)
+            .OrderBy(item => item.Priority).ToList();
+        UpdateMenuBar(items, mergeDefaults: true);
+    }
+
+    static void CollectPages(Page page, List<Page> sources)
+    {
+        sources.Add(page);
+        switch (page)
+        {
+            case Shell shell:
+                shell.Navigated += OnShellNavigated;
+                _unobserve.Add(() => shell.Navigated -= OnShellNavigated);
+                var section = shell.CurrentItem?.CurrentItem;
+                var stack = section?.Navigation?.NavigationStack;
+                var displayed = stack is { Count: > 1 } ? stack[^1] : shell.CurrentPage;
+                if (displayed != null && !ReferenceEquals(displayed, page))
+                    CollectPages(displayed, sources);
+                break;
+            case FlyoutPage flyout:
+                flyout.PropertyChanged += OnFlyoutPropertyChanged;
+                _unobserve.Add(() => flyout.PropertyChanged -= OnFlyoutPropertyChanged);
+                if (flyout.Detail != null)
+                    CollectPages(flyout.Detail, sources);
+                break;
+            case TabbedPage tabbed:
+                tabbed.CurrentPageChanged += OnCurrentPageChanged;
+                _unobserve.Add(() => tabbed.CurrentPageChanged -= OnCurrentPageChanged);
+                if (tabbed.CurrentPage != null)
+                    CollectPages(tabbed.CurrentPage, sources);
+                break;
+            case NavigationPage navigation:
+                navigation.Pushed += OnNavigationChanged;
+                navigation.Popped += OnNavigationChanged;
+                _unobserve.Add(() =>
+                {
+                    navigation.Pushed -= OnNavigationChanged;
+                    navigation.Popped -= OnNavigationChanged;
+                });
+                if (navigation.CurrentPage != null)
+                    CollectPages(navigation.CurrentPage, sources);
+                break;
+        }
+    }
+
+    static void ObserveElements(IEnumerable<IMenuElement> elements)
+    {
+        foreach (var element in elements)
+        {
+            Observe(element);
+            if (element is MenuFlyoutItem item)
+            {
+                Observe(item.KeyboardAccelerators);
+                foreach (var accelerator in item.KeyboardAccelerators)
+                    Observe(accelerator);
+            }
+            if (element is MenuFlyoutSubItem subItem)
+                ObserveElements(subItem);
+        }
+    }
+
+    static void Observe(object source)
+    {
+        if (source is Element container && source is MenuBarItem or MenuFlyoutSubItem)
+        {
+            container.ChildAdded += OnChildChanged;
+            container.ChildRemoved += OnChildChanged;
+            _unobserve.Add(() =>
+            {
+                container.ChildAdded -= OnChildChanged;
+                container.ChildRemoved -= OnChildChanged;
+            });
+        }
+        if (source is INotifyPropertyChanged properties)
+        {
+            properties.PropertyChanged += OnChanged;
+            _unobserve.Add(() => properties.PropertyChanged -= OnChanged);
+        }
+        if (source is INotifyCollectionChanged collection)
+        {
+            collection.CollectionChanged += OnCollectionChanged;
+            _unobserve.Add(() => collection.CollectionChanged -= OnCollectionChanged);
+        }
+    }
+
+    static void OnChanged(object? sender, PropertyChangedEventArgs e) => ScheduleRefresh();
+    static void OnChildChanged(object? sender, ElementEventArgs e) => ScheduleRefresh();
+    static void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleRefresh();
+    static void OnShellNavigated(object? sender, ShellNavigatedEventArgs e) => ScheduleRefresh();
+    static void OnCurrentPageChanged(object? sender, EventArgs e) => ScheduleRefresh();
+    static void OnNavigationChanged(object? sender, NavigationEventArgs e) => ScheduleRefresh();
+    static void OnFlyoutPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(FlyoutPage.Detail))
+            ScheduleRefresh();
+    }
+
+    static void UpdateMenuBar(IList<MenuBarItem>? menuBarItems, bool mergeDefaults)
     {
         var mainMenu = NSApplication.SharedApplication.MainMenu;
         if (mainMenu == null)
@@ -74,93 +217,150 @@ public static class MenuBarManager
         else
             AddDefaultAppMenu(mainMenu);
 
-        // Add custom menus from the page
-        var customTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (menuBarItems != null)
+        var editTitle = Localize("Edit");
+        var windowTitle = Localize("Window");
+        var fileTitle = Localize("File");
+
+        // AppKit can't show two top-level menus with the same title, so Shell and page menus coalesce.
+        var menus = (menuBarItems ?? [])
+            .GroupBy(item => IsNamed(item.Text, "Edit", editTitle) ? "\0Edit"
+                : IsNamed(item.Text, "Window", windowTitle) ? "\0Window"
+                : IsNamed(item.Text, "File", fileTitle) ? "\0File"
+                : item.Text ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .Select(group => (Title: group.First().Text, Submenu: CreateSubmenu(group.ToList()),
+                Enabled: group.Any(item => item.IsEnabled)))
+            .ToList();
+
+        // Enabled app shortcuts win over the rebuilt standard Edit/Window items. Release them before
+        // the custom items join those menus so AppKit never sees duplicate key equivalents. A disabled
+        // item leaves the shortcut to the standard command; IsEnabled changes rebuild the menu.
+        var claimed = menus.SelectMany(menu => AllItems(menu.Submenu))
+            .Where(item => item.Enabled && item.KeyEquivalent.Length > 0)
+            .Select(item => (item.KeyEquivalent, item.KeyEquivalentModifierMask))
+            .ToHashSet();
+
+        // A disabled MAUI item must not keep a shortcut that an enabled or standard command uses:
+        // AppKit resolves duplicates as the menu bar is assembled, and a disabled match swallows the key.
+        var reserved = new HashSet<(string, NSEventModifierMask)>(claimed);
+        using (var defaults = new NSMenu())
         {
-            foreach (var menuBarItem in menuBarItems)
+            AddDefaultEditMenu(defaults);
+            AddDefaultWindowMenu(defaults, register: false);
+            var appSubmenu = mainMenu.ItemAt(0)?.Submenu;
+            foreach (var item in AllItems(defaults).Concat(appSubmenu is null ? [] : AllItems(appSubmenu)))
+                if (item.KeyEquivalent.Length > 0)
+                    reserved.Add((item.KeyEquivalent, item.KeyEquivalentModifierMask));
+        }
+        if (menus.Any(menu => IsNamed(menu.Title, "File", fileTitle)))
+            reserved.Add(("w", NSEventModifierMask.CommandKeyMask));
+        foreach (var item in menus.SelectMany(menu => AllItems(menu.Submenu)))
+            if (!item.Enabled && MauiMenuBuilder.IsMauiItem(item) &&
+                reserved.Contains((item.KeyEquivalent, item.KeyEquivalentModifierMask)))
+                item.KeyEquivalent = string.Empty;
+
+        NSMenu AddStandardMenu(bool edit)
+        {
+            if (edit) AddDefaultEditMenu(mainMenu);
+            else AddDefaultWindowMenu(mainMenu, register: false);
+            var standard = mainMenu.ItemAt((nint)mainMenu.Count - 1)!.Submenu!;
+            foreach (var item in standard.Items)
+                if (claimed.Contains((item.KeyEquivalent, item.KeyEquivalentModifierMask)))
+                    item.KeyEquivalent = string.Empty;
+            return standard;
+        }
+
+        // Add custom menus from the active Shell and page.
+        var customTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (title, custom, enabled) in menus)
+        {
+            var submenu = custom;
+            bool isEdit = IsNamed(title, "Edit", editTitle);
+            bool isWindow = IsNamed(title, "Window", windowTitle);
+            if (mergeDefaults && _options.IncludeDefaultMenus &&
+                (isEdit && _options.IncludeDefaultEditMenu || isWindow && _options.IncludeDefaultWindowMenu))
             {
-                var nsMenuItem = new NSMenuItem(menuBarItem.Text ?? string.Empty);
-                var submenu = new NSMenu(menuBarItem.Text ?? string.Empty);
-
-                foreach (var element in menuBarItem)
+                var standard = AddStandardMenu(isEdit);
+                mainMenu.RemoveItem(mainMenu.ItemAt((nint)mainMenu.Count - 1)!);
+                if (custom.Count > 0) standard.AddItem(NSMenuItem.SeparatorItem);
+                foreach (var child in custom.Items.ToArray())
                 {
-                    switch (element)
-                    {
-                        case MenuFlyoutSeparator:
-                            submenu.AddItem(NSMenuItem.SeparatorItem);
-                            break;
-                        case MenuFlyoutSubItem subItem:
-                            submenu.AddItem(CreateSubMenuItem(subItem));
-                            break;
-                        case MenuFlyoutItem flyoutItem:
-                            submenu.AddItem(CreateMenuItem(flyoutItem));
-                            break;
-                    }
+                    custom.RemoveItem(child);
+                    standard.AddItem(child);
                 }
-
-                nsMenuItem.Submenu = submenu;
-                mainMenu.AddItem(nsMenuItem);
-                if (menuBarItem.Text != null)
-                    customTitles.Add(menuBarItem.Text);
+                submenu = standard;
             }
+
+            // A merged standard menu stays usable; disabled MAUI sources disable only their own items.
+            mainMenu.AddItem(new NSMenuItem(title ?? string.Empty)
+                { Enabled = enabled || submenu != custom, Submenu = submenu });
+            if (isWindow)
+                NSApplication.SharedApplication.WindowsMenu = submenu;
+            if (title != null)
+                customTitles.Add(title);
         }
 
         // Re-append default Edit/Window menus unless overridden by custom items
         if (_options.IncludeDefaultMenus)
         {
             if (_options.IncludeDefaultEditMenu &&
-                !customTitles.Contains("Edit") && !customTitles.Contains(Localize("Edit")))
-                AddDefaultEditMenu(mainMenu);
+                !customTitles.Contains("Edit") && !customTitles.Contains(editTitle))
+                AddStandardMenu(edit: true);
 
             if (_options.IncludeDefaultWindowMenu &&
-                !customTitles.Contains("Window") && !customTitles.Contains(Localize("Window")))
-                AddDefaultWindowMenu(mainMenu);
+                !customTitles.Contains("Window") && !customTitles.Contains(windowTitle))
+                NSApplication.SharedApplication.WindowsMenu = AddStandardMenu(edit: false);
         }
-    }
-
-    static NSMenuItem CreateMenuItem(MenuFlyoutItem flyoutItem)
-    {
-        var keyEquivalent = flyoutItem.KeyboardAccelerators?.FirstOrDefault();
-        var wrapper = new MenuItemCommandWrapper(flyoutItem);
-        var nsItem = new NSMenuItem(
-            flyoutItem.Text ?? string.Empty,
-            new ObjCRuntime.Selector("menuItemClicked:"),
-            keyEquivalent != null ? GetKeyEquivalent(keyEquivalent) : string.Empty);
-
-        nsItem.Target = wrapper;
-        nsItem.RepresentedObject = wrapper;
-
-        if (keyEquivalent != null)
-            nsItem.KeyEquivalentModifierMask = GetModifierMask(keyEquivalent);
-
-        return nsItem;
-    }
-
-    static NSMenuItem CreateSubMenuItem(MenuFlyoutSubItem subItem)
-    {
-        var nsItem = new NSMenuItem(subItem.Text ?? string.Empty);
-        var submenu = new NSMenu(subItem.Text ?? string.Empty);
-
-        foreach (var element in subItem)
+        if (mergeDefaults && menuBarItems != null)
         {
-            switch (element)
+            var app = mainMenu.ItemAt(0)!;
+            var custom = mainMenu.Items.Skip(1).ToList();
+            var fileIndex = custom.FindIndex(item => IsNamed(item.Title, "File", fileTitle));
+            var commandW = ("w", NSEventModifierMask.CommandKeyMask);
+            if (fileIndex >= 0 && custom[fileIndex].Submenu is { } fileMenu &&
+                !fileMenu.Items.Any(item => item.Action?.Name == "performClose:") &&
+                !claimed.Contains(commandW))
+                fileMenu.AddItem(new NSMenuItem(Localize("Close"), new ObjCRuntime.Selector("performClose:"), "w"));
+            var edit = custom.FirstOrDefault(item => IsNamed(item.Title, "Edit", editTitle));
+            var window = custom.FirstOrDefault(item => IsNamed(item.Title, "Window", windowTitle));
+            if (edit != null && fileIndex >= 0)
             {
-                case MenuFlyoutSeparator:
-                    submenu.AddItem(NSMenuItem.SeparatorItem);
-                    break;
-                case MenuFlyoutSubItem nested:
-                    submenu.AddItem(CreateSubMenuItem(nested));
-                    break;
-                case MenuFlyoutItem flyoutItem:
-                    submenu.AddItem(CreateMenuItem(flyoutItem));
-                    break;
+                custom.Remove(edit);
+                custom.Insert(custom.FindIndex(item => IsNamed(item.Title, "File", fileTitle)) + 1, edit);
             }
+            if (window != null)
+            {
+                custom.Remove(window);
+                var help = custom.FindIndex(item => IsNamed(item.Title, "Help"));
+                custom.Insert(help >= 0 ? help : custom.Count, window);
+            }
+            mainMenu.RemoveAllItems();
+            mainMenu.AddItem(app);
+            foreach (var item in custom)
+                mainMenu.AddItem(item);
         }
-
-        nsItem.Submenu = submenu;
-        return nsItem;
     }
+
+    static NSMenu CreateSubmenu(IReadOnlyList<MenuBarItem> sources)
+    {
+        var menu = new NSMenu(sources[0].Text ?? string.Empty);
+        foreach (var source in sources)
+        {
+            if (menu.Count > 0 && source.Count > 0)
+                menu.AddItem(NSMenuItem.SeparatorItem);
+            var start = menu.Count;
+            MauiMenuBuilder.AddItems(menu, source);
+            if (!source.IsEnabled)
+                for (var index = start; index < menu.Count; index++)
+                    menu.ItemAt(index)!.Enabled = false;
+        }
+        return menu;
+    }
+
+    static IEnumerable<NSMenuItem> AllItems(NSMenu menu) => menu.Items.SelectMany(item =>
+        item.Submenu is { } submenu ? AllItems(submenu).Prepend(item) : [item]);
+
+    static bool IsNamed(string? title, params string[] names)
+        => names.Any(name => string.Equals(title, name, StringComparison.OrdinalIgnoreCase));
 
     static string GetAppName()
     {
@@ -237,7 +437,7 @@ public static class MenuBarManager
         mainMenu.AddItem(editMenuItem);
     }
 
-    static void AddDefaultWindowMenu(NSMenu mainMenu)
+    static void AddDefaultWindowMenu(NSMenu mainMenu, bool register = true)
     {
         var windowMenuItem = new NSMenuItem(Localize("Window"));
         var windowMenu = new NSMenu(Localize("Window"));
@@ -255,43 +455,9 @@ public static class MenuBarManager
         mainMenu.AddItem(windowMenuItem);
 
         // Register the native Window menu so AppKit can manage the window list and update commands.
-        NSApplication.SharedApplication.WindowsMenu = windowMenu;
+        // Callers that still add items register it afterwards, or AppKit's window list lands mid-menu.
+        if (register)
+            NSApplication.SharedApplication.WindowsMenu = windowMenu;
     }
 
-    static string GetKeyEquivalent(KeyboardAccelerator accelerator)
-    {
-        return accelerator.Key?.ToLower() ?? string.Empty;
-    }
-
-    static NSEventModifierMask GetModifierMask(KeyboardAccelerator accelerator)
-    {
-        var mask = NSEventModifierMask.CommandKeyMask;
-        if (accelerator.Modifiers.HasFlag(KeyboardAcceleratorModifiers.Shift))
-            mask |= NSEventModifierMask.ShiftKeyMask;
-        if (accelerator.Modifiers.HasFlag(KeyboardAcceleratorModifiers.Alt))
-            mask |= NSEventModifierMask.AlternateKeyMask;
-        if (accelerator.Modifiers.HasFlag(KeyboardAcceleratorModifiers.Ctrl))
-            mask |= NSEventModifierMask.ControlKeyMask;
-        return mask;
-    }
-}
-
-/// <summary>
-/// Wraps a MenuFlyoutItem's command for invocation from NSMenuItem action.
-/// </summary>
-internal class MenuItemCommandWrapper : Foundation.NSObject
-{
-    readonly MenuFlyoutItem _flyoutItem;
-
-    public MenuItemCommandWrapper(MenuFlyoutItem flyoutItem)
-    {
-        _flyoutItem = flyoutItem;
-    }
-
-    [Foundation.Export("menuItemClicked:")]
-    public void MenuItemClicked(Foundation.NSObject sender)
-    {
-        _flyoutItem.Command?.Execute(_flyoutItem.CommandParameter);
-        (_flyoutItem as IMenuFlyoutItem)?.Clicked();
-    }
 }

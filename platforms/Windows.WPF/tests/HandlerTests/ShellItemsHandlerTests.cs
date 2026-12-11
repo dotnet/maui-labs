@@ -1387,6 +1387,236 @@ public class ShellItemsHandlerTests
 	}
 
 	[Fact]
+	public void FlyoutItemIsVisible_OnImplicitOrExplicitItems_IsHonouredAtBuildAndRunTime()
+	{
+		Run((shell, handler) =>
+		{
+			var first = Item("First");
+			var second = Item("Second");
+			var hiddenContent = Content("Hidden at build");
+			Shell.SetFlyoutItemIsVisible(hiddenContent, false);
+			shell.Items.Add(first);
+			shell.Items.Add(second);
+			shell.Items.Add(hiddenContent);
+			DrainDispatcher();
+			// Shell wraps the bare ShellContent in implicit FlyoutItem/Tab; the flag on the content still hides it.
+			AssertFlyout(handler, first, second);
+
+			Shell.SetFlyoutItemIsVisible(second, false);
+			DrainDispatcher();
+			AssertFlyout(handler, first);
+
+			Shell.SetFlyoutItemIsVisible(second, true);
+			DrainDispatcher();
+			AssertFlyout(handler, first, second);
+		});
+	}
+
+	[Fact]
+	public void ItemTemplate_ReplacedAtRunTime_RebuildsTheFlyoutRowsWithoutAnItemsChange()
+	{
+		Run((shell, handler) =>
+		{
+			shell.Items.Add(Item("First"));
+			shell.ItemTemplate = new Microsoft.Maui.Controls.DataTemplate(() => new Microsoft.Maui.Controls.Entry { Text = "black" });
+			DrainDispatcher();
+			Assert.Equal("black", Assert.IsType<TextBox>(((System.Windows.Controls.Button)Flyout(handler).Children[0]).Content).Text);
+
+			shell.ItemTemplate = new Microsoft.Maui.Controls.DataTemplate(() => new Microsoft.Maui.Controls.Entry { Text = "red" });
+
+			Assert.Equal("red", Assert.IsType<TextBox>(((System.Windows.Controls.Button)Flyout(handler).Children[0]).Content).Text);
+		});
+	}
+
+	[Theory]
+	[InlineData("Shell")]
+	[InlineData("Content")]
+	[InlineData("Page")]
+	public void NavBarIsVisible_InheritedFromShellOrContentAndToggledOnThePage_UpdatesTheNavBar(string source)
+	{
+		Run((shell, handler) =>
+		{
+			var content = Content("First");
+			shell.Items.Add(new FlyoutItem { Title = "First", Items = { new Tab { Title = "First", Items = { content } } } });
+			DrainDispatcher();
+			var page = shell.CurrentPage;
+			Assert.NotNull(page);
+			Assert.Equal(System.Windows.Visibility.Visible, NavBarTitle(handler).Visibility);
+			Assert.Equal(FlyoutBehavior.Flyout, shell.FlyoutBehavior);
+
+			BindableObject target = source switch { "Shell" => shell, "Content" => content, _ => page };
+			Shell.SetNavBarIsVisible(target, false);
+			DrainDispatcher();
+			Assert.Equal(System.Windows.Visibility.Collapsed, NavBarTitle(handler).Visibility);
+			// As on WinUI, whose toolbar hosts the flyout toggle, the whole bar row goes to the page.
+			Assert.Equal(System.Windows.Visibility.Collapsed, Toolbar(handler).Visibility);
+
+			Shell.SetNavBarIsVisible(target, true);
+			DrainDispatcher();
+			Assert.Equal(System.Windows.Visibility.Visible, NavBarTitle(handler).Visibility);
+			Assert.Equal(System.Windows.Visibility.Visible, Toolbar(handler).Visibility);
+
+			if (target != page)
+			{
+				// A value set closer to the page wins, as on WinUI.
+				Shell.SetNavBarIsVisible(page, true);
+				Shell.SetNavBarIsVisible(target, false);
+				DrainDispatcher();
+				Assert.Equal(System.Windows.Visibility.Visible, NavBarTitle(handler).Visibility);
+			}
+		});
+	}
+
+	[Fact]
+	public void MenuItemTemplate_AppliesToMenuItemRowsBoundToTheMenuItem()
+	{
+		Run((shell, handler) =>
+		{
+			shell.Items.Add(Item("First"));
+			var menuItem = new Microsoft.Maui.Controls.MenuItem { Text = "Help" };
+			shell.Items.Add(menuItem);
+			shell.ItemTemplate = new DataTemplate(() => new Microsoft.Maui.Controls.Entry { Text = "item" });
+			shell.MenuItemTemplate = new DataTemplate(() =>
+			{
+				var entry = new Microsoft.Maui.Controls.Entry();
+				entry.SetBinding(Microsoft.Maui.Controls.Entry.TextProperty, nameof(Microsoft.Maui.Controls.MenuItem.Text));
+				return entry;
+			});
+			DrainDispatcher();
+
+			var rows = Flyout(handler).Children.Cast<System.Windows.Controls.Button>()
+				.Select(button => Assert.IsType<TextBox>(button.Content).Text).ToArray();
+			Assert.Equal(["item", "Help"], rows);
+		});
+	}
+
+	[Fact]
+	public void TemplateMapper_RebuildsRowsOnlyWhenATemplateChanges()
+	{
+		Run((shell, handler) =>
+		{
+			shell.Items.Add(Item("First"));
+			shell.Items.Add(new Microsoft.Maui.Controls.MenuItem { Text = "Help" });
+			shell.ItemTemplate = new DataTemplate(() => new Microsoft.Maui.Controls.Entry { Text = "item 1" });
+			shell.MenuItemTemplate = new DataTemplate(() => new Microsoft.Maui.Controls.Entry { Text = "menu 1" });
+			DrainDispatcher();
+			Assert.Equal(["item 1", "menu 1"], RowTexts());
+			var selections = 0;
+			shell.ItemTemplate = new CountingSelector(new DataTemplate(() => new Microsoft.Maui.Controls.Entry { Text = "item 1" }), () => selections++);
+			DrainDispatcher();
+			Assert.Equal(["item 1", "menu 1"], RowTexts());
+			Assert.True(selections > 0);
+			selections = 0;
+
+			handler.UpdateValue(nameof(Shell.ItemTemplate));
+			handler.UpdateValue(nameof(Shell.MenuItemTemplate));
+			Assert.Equal(0, selections);
+
+			shell.ItemTemplate = new DataTemplate(() => new Microsoft.Maui.Controls.Entry { Text = "item 2" });
+			Assert.Equal(["item 2", "menu 1"], RowTexts());
+			shell.MenuItemTemplate = new DataTemplate(() => new Microsoft.Maui.Controls.Entry { Text = "menu 2" });
+			Assert.Equal(["item 2", "menu 2"], RowTexts());
+
+			string[] RowTexts() => Flyout(handler).Children.Cast<System.Windows.Controls.Button>()
+				.Select(button => Assert.IsType<TextBox>(button.Content).Text).ToArray();
+		});
+	}
+
+	[Fact]
+	public void NavBarIsVisible_ToggledOnAPushedPage_RestoresTheBackButton()
+	{
+		Run((shell, handler) =>
+		{
+			shell.Items.Add(Item("First"));
+			DrainDispatcher();
+			Assert.Equal(System.Windows.Visibility.Collapsed, BackButton(handler).Visibility);
+			var detail = new ContentPage { Title = "Detail" };
+			CompleteNavigation(shell.Navigation.PushAsync(detail, false));
+			// This test covers NavBarIsVisible, not push refresh, so show the pushed page explicitly.
+			handler.UpdateValue(nameof(Shell.CurrentItem));
+			DrainDispatcher();
+			Assert.Equal("Detail", NavBarTitle(handler).Text);
+			Assert.Equal(System.Windows.Visibility.Visible, BackButton(handler).Visibility);
+
+			Shell.SetNavBarIsVisible(detail, false);
+			DrainDispatcher();
+			Assert.Equal(System.Windows.Visibility.Collapsed, BackButton(handler).Visibility);
+
+			Shell.SetNavBarIsVisible(detail, true);
+			DrainDispatcher();
+			Assert.Equal(System.Windows.Visibility.Visible, BackButton(handler).Visibility);
+		});
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ClickingAMenuItemRow_ActivatesTheMenuItemWithoutNavigating(bool templated)
+	{
+		Run((shell, handler) =>
+		{
+			shell.Items.Add(Item("First"));
+			var clicked = 0;
+			var executed = 0;
+			var menuItem = new Microsoft.Maui.Controls.MenuItem { Text = "Help", Command = new Command(() => executed++) };
+			menuItem.Clicked += (_, _) => clicked++;
+			shell.Items.Add(menuItem);
+			if (templated)
+				shell.MenuItemTemplate = new DataTemplate(() => new Microsoft.Maui.Controls.Entry { Text = "Help" });
+			DrainDispatcher();
+			var current = shell.CurrentItem;
+			var page = shell.CurrentPage;
+
+			var row = Flyout(handler).Children.Cast<System.Windows.Controls.Button>().Last();
+			Assert.Equal(templated, row.Content is TextBox);
+			row.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+			DrainDispatcher();
+
+			Assert.Equal(1, clicked);
+			Assert.Equal(1, executed);
+			Assert.Same(current, shell.CurrentItem);
+			Assert.Same(page, shell.CurrentPage);
+		});
+	}
+
+	sealed class CountingSelector(DataTemplate template, Action selected) : Microsoft.Maui.Controls.DataTemplateSelector
+	{
+		protected override DataTemplate OnSelectTemplate(object item, BindableObject container)
+		{
+			selected();
+			return template;
+		}
+	}
+
+	static TextBlock NavBarTitle(ShellHandler handler)
+		=> (TextBlock)handler.PlatformView.GetType().GetField("_titleLabel",
+			System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(handler.PlatformView)!;
+
+	static System.Windows.Controls.DockPanel Toolbar(ShellHandler handler)
+		=> (System.Windows.Controls.DockPanel)handler.PlatformView.GetType().GetField("_toolbar",
+			System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(handler.PlatformView)!;
+
+	static System.Windows.Controls.Button BackButton(ShellHandler handler)
+		=> (System.Windows.Controls.Button)handler.PlatformView.GetType().GetField("_backButton",
+			System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(handler.PlatformView)!;
+
+	static void CompleteNavigation(Task navigation)
+	{
+		var dispatcher = Dispatcher.CurrentDispatcher;
+		var frame = new DispatcherFrame();
+		var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+		timer.Tick += (_, _) => frame.Continue = false;
+		timer.Start();
+		_ = navigation.ContinueWith(_ => dispatcher.BeginInvoke(
+			new Action(() => frame.Continue = false)), TaskScheduler.Default);
+		if (!navigation.IsCompleted)
+			Dispatcher.PushFrame(frame);
+		timer.Stop();
+		Assert.True(navigation.IsCompleted, "Shell navigation did not complete.");
+		navigation.GetAwaiter().GetResult();
+	}
+
+	[Fact]
 	public void Items_ClearThenAddTabBar_ReplacesFlyoutWithTabsWithoutCreatingInactivePages()
 	{
 		Run((shell, handler) =>
@@ -1706,7 +1936,7 @@ public class ShellItemsHandlerTests
 		AssertCallbacks(typeof(Shell), nameof(Shell.Navigated), "OnShellNavigated");
 		AssertCallbacks(typeof(Shell), nameof(Shell.Navigating), "OnShellNavigating");
 		AssertCallbacks(typeof(BindableObject), nameof(Shell.PropertyChanged),
-			"OnSelectionShellPropertyChanged", "OnShellPropertyChanged");
+			"OnNavBarSourcePropertyChanged", "OnSelectionShellPropertyChanged", "OnShellPropertyChanged");
 
 		void AssertCallbacks(Type declaringType, string eventName, params string[] expected)
 		{
