@@ -239,12 +239,18 @@ public class WindowTitleBarTests
 					Assert.Equal(48, host.TitleRow.ActualHeight, 1);
 					Assert.Equal(780, host.BodyHost.ActualWidth, 1);
 					Assert.Equal(352, host.BodyHost.ActualHeight, 1);
-					Assert.NotNull(FindAnnouncement(nativeWindow, "first"));
+					var first = FindAnnouncement(nativeWindow, "first");
+					Assert.NotNull(first);
 
 					window.TitleBar = null;
 					DrainDispatcher();
 					reader.Announce("second");
-					Assert.NotNull(FindAnnouncement(nativeWindow, "second"));
+					var second = FindAnnouncement(nativeWindow, "second");
+					Assert.NotNull(second);
+					Assert.Null(first!.Parent);
+
+					reader.Announce("third");
+					Assert.Same(second, FindAnnouncement(nativeWindow, "third"));
 				}
 				finally
 				{
