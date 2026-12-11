@@ -33,6 +33,9 @@ jobs:
     with:
       project-path: platforms/Browser/Browser.slnx
       project-name: browser
+      # The test host targets .NET 10; Arcade uses the repository-pinned .NET 11 SDK.
+      additional-dotnet-version: 10.0.403
+      isolated-dotnet: true
       # Playwright 1.52 cannot install Chromium on Ubuntu 26.04.
       os: '["ubuntu-24.04", "windows-latest"]'
       install-workloads: false
