@@ -14,6 +14,8 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
     static readonly string[] PlacementKeys = ["superview", "window", "layer"];
     static readonly string[] GeometryKeys = ["bounds", "position", "anchorPoint", "transform", "zPosition", "opacity", "hidden", "cornerRadius"];
     readonly NSView _view = view;
+    // The handler that last mapped this view's shadow. A handler whose view was taken over must not clear it.
+    WeakReference<IViewHandler>? _owner;
     ShadowObserver? _placementObserver;
     ShadowObserver? _geometryObserver;
     IShadow? _shadow;
@@ -39,12 +41,13 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
             States.Remove(view);
     }
 
-    internal static void Set(NSView view, IShadow? shadow)
+    internal static void Set(NSView view, IShadow? shadow, IViewHandler owner)
     {
         if (shadow is null)
         {
             if (States.TryGetValue(view, out var existing))
             {
+                existing._owner = new(owner);
                 existing.Dispose();
                 if (!existing._clipsBounds)
                     States.Remove(view);
@@ -57,13 +60,15 @@ internal sealed class MacOSViewShadow(NSView view) : IDisposable
         {
             _clipsBounds = view.Layer?.MasksToBounds == true,
         });
+        state._owner = new(owner);
         state._shadow = shadow;
         state.Apply();
     }
 
-    internal static void Clear(NSView view)
+    internal static void Clear(NSView view, IViewHandler owner)
     {
-        if (States.TryGetValue(view, out var state))
+        if (States.TryGetValue(view, out var state) &&
+            (state._owner is null || !state._owner.TryGetTarget(out var current) || current == owner))
         {
             States.Remove(view);
             state.Dispose();
