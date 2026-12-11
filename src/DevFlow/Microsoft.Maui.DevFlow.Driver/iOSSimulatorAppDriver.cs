@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -61,7 +62,7 @@ public class iOSSimulatorAppDriver : AppDriverBase, IAlertDriver
 
         EnsureDeviceUdid();
         var appearance = theme == DevFlowTheme.Dark ? "dark" : "light";
-        await RunProcessAsync("xcrun", $"simctl ui {DeviceUdid} appearance {appearance}").ConfigureAwait(false);
+        await RunProcessAsync(CreateSimctlProcessStartInfo("ui", DeviceUdid!, "appearance", appearance)).ConfigureAwait(false);
 
         return new ThemeResult
         {
@@ -252,7 +253,8 @@ public class iOSSimulatorAppDriver : AppDriverBase, IAlertDriver
     {
         EnsureNativeInteractionSupported();
         EnsureDeviceUdid();
-        await RunProcessAsync("apple", $"simulator idb tap {DeviceUdid} {x} {y}").ConfigureAwait(false);
+        await RunProcessAsync(CreateAppleIdbProcessStartInfo(
+            "tap", DeviceUdid!, x.ToString(CultureInfo.InvariantCulture), y.ToString(CultureInfo.InvariantCulture))).ConfigureAwait(false);
     }
 
     // --- Screenshot via xcrun simctl io screenshot ---
@@ -273,7 +275,7 @@ public class iOSSimulatorAppDriver : AppDriverBase, IAlertDriver
                 var tempFile = Path.Combine(Path.GetTempPath(), $"devflow-simctl-{Guid.NewGuid():N}.png");
                 try
                 {
-                    await RunProcessAsync("xcrun", $"simctl io {DeviceUdid} screenshot --type png \"{tempFile}\"")
+                    await RunProcessAsync(CreateSimctlProcessStartInfo("io", DeviceUdid!, "screenshot", "--type", "png", tempFile))
                         .ConfigureAwait(false);
 
                     if (File.Exists(tempFile))
@@ -305,13 +307,7 @@ public class iOSSimulatorAppDriver : AppDriverBase, IAlertDriver
         EnsureDeviceUdid();
 
         var fullPath = Path.GetFullPath(outputFile);
-        var psi = new ProcessStartInfo("xcrun",
-            $"simctl io {DeviceUdid} recordVideo --codec h264 \"{fullPath}\"")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
-        };
+        var psi = CreateSimctlProcessStartInfo("io", DeviceUdid!, "recordVideo", "--codec", "h264", fullPath);
 
         var process = Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start xcrun simctl io recordVideo");
@@ -396,11 +392,11 @@ public class iOSSimulatorAppDriver : AppDriverBase, IAlertDriver
             _ => throw new ArgumentOutOfRangeException(nameof(service))
         };
 
-        var args = bundleId is not null
-            ? $"simctl privacy {DeviceUdid} {action} {serviceStr} {bundleId}"
-            : $"simctl privacy {DeviceUdid} {action} {serviceStr}";
+        var psi = bundleId is not null
+            ? CreateSimctlProcessStartInfo("privacy", DeviceUdid!, action, serviceStr, bundleId)
+            : CreateSimctlProcessStartInfo("privacy", DeviceUdid!, action, serviceStr);
 
-        return RunProcessAsync("xcrun", args);
+        return RunProcessAsync(psi);
     }
 
     private async Task<string> RunIdbAccessibilityInfoAsync()
@@ -408,7 +404,7 @@ public class iOSSimulatorAppDriver : AppDriverBase, IAlertDriver
         EnsureNativeInteractionSupported();
         try
         {
-            return await RunProcessWithOutputAsync("apple", $"simulator idb accessibility {DeviceUdid}").ConfigureAwait(false);
+            return await RunProcessWithOutputAsync(CreateAppleIdbProcessStartInfo("accessibility", DeviceUdid!)).ConfigureAwait(false);
         }
         catch
         {
@@ -416,35 +412,37 @@ public class iOSSimulatorAppDriver : AppDriverBase, IAlertDriver
         }
     }
 
-    private static async Task RunProcessAsync(string command, string args)
-    {
-        var psi = new ProcessStartInfo(command, args)
+    internal static ProcessStartInfo CreateSimctlProcessStartInfo(string operation, string deviceUdid, params string[] arguments)
+        => new("xcrun", ["simctl", operation, deviceUdid, .. arguments])
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false
         };
 
-        using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {command}");
+    internal static ProcessStartInfo CreateAppleIdbProcessStartInfo(string operation, string deviceUdid, params string[] arguments)
+        => new("apple", ["simulator", "idb", operation, deviceUdid, .. arguments])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+
+    private static async Task RunProcessAsync(ProcessStartInfo psi)
+    {
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {psi.FileName}");
         await proc.WaitForExitAsync().ConfigureAwait(false);
 
         if (proc.ExitCode != 0)
         {
             var stderr = await proc.StandardError.ReadToEndAsync().ConfigureAwait(false);
-            throw new InvalidOperationException($"{command} failed (exit {proc.ExitCode}): {stderr}");
+            throw new InvalidOperationException($"{psi.FileName} failed (exit {proc.ExitCode}): {stderr}");
         }
     }
 
-    private static async Task<string> RunProcessWithOutputAsync(string command, string args)
+    private static async Task<string> RunProcessWithOutputAsync(ProcessStartInfo psi)
     {
-        var psi = new ProcessStartInfo(command, args)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
-        };
-
-        using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {command}");
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {psi.FileName}");
         var output = await proc.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
         await proc.WaitForExitAsync().ConfigureAwait(false);
         return output;

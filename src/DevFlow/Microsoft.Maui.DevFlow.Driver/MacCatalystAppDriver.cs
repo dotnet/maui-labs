@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.Maui.DevFlow.Driver.Mac;
 
@@ -291,14 +292,7 @@ public class MacCatalystAppDriver : AppDriverBase, IAlertDriver
         var windowId = TryGetWindowId()
             ?? throw new InvalidOperationException(
                 "No visible app window was found. Refusing to record the entire desktop.");
-        var args = $"-v -l {windowId} \"{fullPath}\"";
-
-        var psi = new ProcessStartInfo("screencapture", args)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
-        };
+        var psi = CreateRecordingProcessStartInfo(windowId, fullPath);
 
         var process = Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start screencapture");
@@ -317,6 +311,14 @@ public class MacCatalystAppDriver : AppDriverBase, IAlertDriver
             TimeoutSeconds = timeoutSeconds
         });
     }
+
+    internal static ProcessStartInfo CreateRecordingProcessStartInfo(int windowId, string fullPath)
+        => new("screencapture", ["-v", "-l", windowId.ToString(CultureInfo.InvariantCulture), fullPath])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
 
     public override async Task<string> StopRecordingAsync()
     {

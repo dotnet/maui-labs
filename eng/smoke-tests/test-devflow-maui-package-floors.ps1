@@ -37,6 +37,40 @@ foreach ($id in $PackageIds) {
         } finally {
             $reader.Dispose()
         }
+
+        # .NET 10 SDK apps get WinRT.Runtime 2.2.0.0 by default; a net10 assembly that references a newer
+        # one crashes those apps at start-up (https://github.com/dotnet/maui-labs/issues/1002).
+        $net10WindowsEntries = @($archive.Entries | Where-Object { $_.FullName -match '^lib/net10\.0-windows[^/]*/[^/]+\.dll$' })
+        if ($ConsumerFramework -like '*-windows*' -and $id -eq 'Microsoft.Maui.DevFlow.Agent' -and
+            @($net10WindowsEntries | Where-Object { $_.FullName -match "^lib/net10\.0-windows10\.0\.19041[^/]*/$([regex]::Escape($id))\.dll$" }).Count -eq 0) {
+            throw "$id has no net10.0-windows10.0.19041 $id.dll to check."
+        }
+        foreach ($entry in $net10WindowsEntries) {
+            $stream = [IO.MemoryStream]::new()
+            try {
+                $entryStream = $entry.Open()
+                try {
+                    $entryStream.CopyTo($stream)
+                } finally {
+                    $entryStream.Dispose()
+                }
+                $stream.Position = 0
+                $peReader = [Reflection.PortableExecutable.PEReader]::new($stream)
+                try {
+                    $metadata = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($peReader)
+                    foreach ($handle in $metadata.AssemblyReferences) {
+                        $reference = $metadata.GetAssemblyReference($handle)
+                        if ($metadata.GetString($reference.Name) -eq 'WinRT.Runtime' -and $reference.Version -gt [Version] '2.2.0.0') {
+                            throw "$id $($entry.FullName) references WinRT.Runtime $($reference.Version); .NET 10 SDK apps only provide 2.2.0.0."
+                        }
+                    }
+                } finally {
+                    $peReader.Dispose()
+                }
+            } finally {
+                $stream.Dispose()
+            }
+        }
     } finally {
         $archive.Dispose()
     }

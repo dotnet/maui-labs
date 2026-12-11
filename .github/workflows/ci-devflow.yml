@@ -13,6 +13,7 @@ on:
       - 'src/Cli/Microsoft.Maui.Cli/DevFlow/**'
       - '.github/extensions/maui-devflow-canvas/**'
       - '.github/workflows/ci-devflow.yml'
+      - '.github/workflows/_build.yml'
       - 'samples/DevFlow.Sample.Native/**'
       - 'eng/**'
       - 'Directory.Build.props'
@@ -32,6 +33,7 @@ on:
       - 'src/Cli/Microsoft.Maui.Cli/DevFlow/**'
       - '.github/extensions/maui-devflow-canvas/**'
       - '.github/workflows/ci-devflow.yml'
+      - '.github/workflows/_build.yml'
       - 'samples/DevFlow.Sample.Native/**'
       - 'eng/**'
       - 'Directory.Build.props'
@@ -39,6 +41,9 @@ on:
       - 'Directory.Packages.props'
       - 'global.json'
       - 'NuGet.config'
+
+permissions:
+  contents: read
 
 jobs:
   analyzer-packaging:

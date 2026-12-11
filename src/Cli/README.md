@@ -18,6 +18,13 @@ A command-line tool for .NET MAUI development environment setup and device manag
 dotnet tool install -g Microsoft.Maui.Cli --prerelease
 ```
 
+The tool requires .NET 9 or later. Installation selects the highest compatible
+packaged target (`net9.0` or `net11.0`); a .NET 10 SDK selects `net9.0`.
+Both targets can roll forward to a newer major runtime when their matching
+runtime is absent, so a .NET 10 installation does not also need the .NET 9 runtime.
+Rolling forward does not change the compiled feature set: `maui go` and the network
+monitor TUI still require the `net11.0` tool build selected by a .NET 11 SDK.
+
 ### Updating the CLI
 
 ```bash
@@ -622,4 +629,15 @@ dotnet test src/Cli/Microsoft.Maui.Cli.UnitTests/Microsoft.Maui.Cli.UnitTests.cs
 
 # Run locally without installing
 dotnet run --project src/Cli/Microsoft.Maui.Cli/ -- doctor
+```
+
+The CLI CI workflow installs the packed tool with isolated .NET 9, 10, and 11 SDKs
+and checks both the selected tool target and the loaded runtime from host traces.
+To repeat the .NET 10 case locally in PowerShell 7, supply a packed CLI and a private
+SDK installation containing only .NET 10 (do not remove machine-wide runtimes):
+
+```powershell
+.\eng\smoke-tests\cli-runtime-smoke-test.ps1 `
+  -Package <path-to-Microsoft.Maui.Cli.nupkg> -DotNetRoot <private-dotnet10-root> `
+  -ExpectedFramework net9.0 -ExpectedRuntimeMajor 10
 ```

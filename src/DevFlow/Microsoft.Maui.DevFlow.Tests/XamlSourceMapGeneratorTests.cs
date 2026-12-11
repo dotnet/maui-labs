@@ -176,6 +176,35 @@ public class XamlSourceMapGeneratorTests
     }
 
     [Fact]
+    public void GeneratedProvider_RecordsMauiDocumentIdentityWithoutEmbeddingAbsolutePaths()
+    {
+        var project = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SourceMapProject");
+        var path = System.IO.Path.Combine(project, "Views", "MainPage.xaml");
+        var (output, diagnostics, generated) = Run(
+            ("MainPage.xaml", SampleXaml, true, path),
+            relativePath: @"Linked\MainPage.xaml",
+            projectDirectory: project);
+
+        Assert.Empty(diagnostics);
+        Assert.NotNull(generated);
+        Assert.DoesNotContain(project, generated, StringComparison.Ordinal);
+        XamlSourceMapRegistry.Instance.Reset();
+        try
+        {
+            LoadAndRunModuleInitializer(output);
+            var map = Assert.IsType<XamlSourceMap>(
+                XamlSourceMapRegistry.Instance.GetMap("TestApp.MainPage"));
+            Assert.Equal("Views/MainPage.xaml", map.File);
+            Assert.Equal("Linked/MainPage.xaml", map.DiagnosticsPath);
+            Assert.Equal(output.AssemblyName, map.DiagnosticsAssembly);
+        }
+        finally
+        {
+            XamlSourceMapRegistry.Instance.Reset();
+        }
+    }
+
+    [Fact]
     public void GeneratedProvider_RegistersMap_ForXamlWithProjectWideNamespaces()
     {
         var (output, diagnostics, generated) =
@@ -442,9 +471,16 @@ public class XamlSourceMapGeneratorTests
         => Run((file.Name, file.Xaml, file.Marked, @"C:\proj\" + file.Name), source: null);
 
     private static (Compilation Output, ImmutableArray<Diagnostic> Diagnostics, string? Generated) Run(
+        (string Name, string Xaml, bool Marked) file,
+        string source)
+        => Run((file.Name, file.Xaml, file.Marked, @"C:\proj\" + file.Name), source);
+
+    private static (Compilation Output, ImmutableArray<Diagnostic> Diagnostics, string? Generated) Run(
         (string Name, string Xaml, bool Marked, string Path) file,
         string? source = null,
-        MetadataReference? additionalReference = null)
+        MetadataReference? additionalReference = null,
+        string? relativePath = null,
+        string? projectDirectory = null)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
         var compilation = CSharpCompilation.Create(
@@ -459,7 +495,7 @@ public class XamlSourceMapGeneratorTests
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
         var additionalText = new TestAdditionalText(file.Path, file.Xaml);
-        var optionsProvider = new TestOptionsProvider(additionalText, file.Marked);
+        var optionsProvider = new TestOptionsProvider(additionalText, file.Marked, relativePath, projectDirectory);
 
         var driver = CSharpGeneratorDriver.Create(
             generators: new[] { new XamlSourceMapGenerator().AsSourceGenerator() },
@@ -550,21 +586,44 @@ public class XamlSourceMapGeneratorTests
     {
         private readonly AdditionalText _file;
         private readonly bool _marked;
-        public TestOptionsProvider(AdditionalText file, bool marked) { _file = file; _marked = marked; }
-        public override AnalyzerConfigOptions GlobalOptions => EmptyOptions.Instance;
+        private readonly string? _relativePath;
+        private readonly string? _projectDirectory;
+        public TestOptionsProvider(AdditionalText file, bool marked, string? relativePath = null, string? projectDirectory = null)
+        {
+            _file = file;
+            _marked = marked;
+            _relativePath = relativePath;
+            _projectDirectory = projectDirectory;
+        }
+        public override AnalyzerConfigOptions GlobalOptions => _projectDirectory is null
+            ? EmptyOptions.Instance
+            : new TestOptions("build_property.MSBuildProjectDirectory", _projectDirectory);
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => EmptyOptions.Instance;
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile)
-            => ReferenceEquals(textFile, _file) && _marked ? MarkedOptions.Instance : EmptyOptions.Instance;
+            => ReferenceEquals(textFile, _file) && _marked ? new MarkedOptions(_relativePath) : EmptyOptions.Instance;
     }
 
-    private sealed class MarkedOptions : AnalyzerConfigOptions
+    private sealed class MarkedOptions(string? relativePath) : AnalyzerConfigOptions
     {
-        public static readonly MarkedOptions Instance = new();
         public override bool TryGetValue(string key, out string value)
         {
             if (key == "build_metadata.AdditionalFiles.DevFlowXaml") { value = "true"; return true; }
+            if (key == "build_metadata.AdditionalFiles.RelativePath" && relativePath is not null)
+            {
+                value = relativePath;
+                return true;
+            }
             value = null!;
             return false;
+        }
+    }
+
+    private sealed class TestOptions(string name, string optionValue) : AnalyzerConfigOptions
+    {
+        public override bool TryGetValue(string key, out string value)
+        {
+            value = optionValue;
+            return key == name;
         }
     }
 

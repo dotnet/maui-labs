@@ -88,13 +88,19 @@ public sealed class XamlSourceMapGenerator : IIncrementalGenerator
             return null;
 
         var fullTypeName = TryReadClass(root);
+        var sourcePath = NormalizeSourcePath(file.Path, optionsProvider.GlobalOptions);
+        var diagnosticsPath = options.TryGetValue(
+                "build_metadata.AdditionalFiles.RelativePath",
+                out var relativePath)
+            && !string.IsNullOrWhiteSpace(relativePath)
+                ? NormalizeDiagnosticsPath(relativePath)
+                : NormalizeDiagnosticsPath(sourcePath);
         return fullTypeName is null
             ? null
             : new XamlModel(
                 fullTypeName,
-                NormalizeSourcePath(
-                    file.Path,
-                    optionsProvider.GlobalOptions),
+                sourcePath,
+                diagnosticsPath,
                 xaml!,
                 root.DescendantsAndSelf()
                     .Select(static element => new XmlElementName(
@@ -102,6 +108,18 @@ public sealed class XamlSourceMapGenerator : IIncrementalGenerator
                         element.Name.LocalName))
                     .Distinct()
                     .ToImmutableArray());
+    }
+
+    private static string? NormalizeDiagnosticsPath(string path)
+    {
+        var normalized = path.Replace('\\', '/');
+        if (normalized.StartsWith("/", StringComparison.Ordinal)
+            || normalized.IndexOf(':') >= 0
+            || normalized.Split('/').Any(static part => part.Length == 0 || part == "." || part == ".."))
+        {
+            return null;
+        }
+        return normalized;
     }
 
     private static string NormalizeSourcePath(
@@ -362,20 +380,21 @@ public sealed class XamlSourceMapGenerator : IIncrementalGenerator
         builder.AppendLine("        }");
         builder.AppendLine("        public global::Microsoft.Maui.DevFlow.Agent.Core.SourceMapping.XamlSourceMap? GetMap(string fullTypeName)");
         builder.AppendLine("        {");
-        builder.AppendLine("            (string File, string Xaml)? entry = fullTypeName switch");
+        builder.AppendLine("            (string File, string Xaml, string? DiagnosticsPath)? entry = fullTypeName switch");
         builder.AppendLine("            {");
         foreach (var model in unique.Values)
         {
             builder.AppendLine(
                 $"                {SymbolDisplay.FormatLiteral(model.FullTypeName, true)} => "
                 + $"({SymbolDisplay.FormatLiteral(model.Path, true)}, "
-                + $"{SymbolDisplay.FormatLiteral(model.Xaml, true)}),");
+                + $"{SymbolDisplay.FormatLiteral(model.Xaml, true)}, "
+                + $"{(model.DiagnosticsPath is null ? "null" : SymbolDisplay.FormatLiteral(model.DiagnosticsPath, true))}),");
         }
         builder.AppendLine("                _ => null");
         builder.AppendLine("            };");
         builder.AppendLine("            if (entry is null) return null;");
         builder.AppendLine("            var metadata = GetMetadata();");
-        builder.AppendLine("            return global::Microsoft.Maui.DevFlow.Agent.Core.SourceMapping.XamlSourceMap.Parse(entry.Value.Xaml, entry.Value.File, null, metadata.Namespaces, metadata.Types);");
+        builder.AppendLine("            return global::Microsoft.Maui.DevFlow.Agent.Core.SourceMapping.XamlSourceMap.Parse(entry.Value.Xaml, entry.Value.File, null, metadata.Namespaces, metadata.Types, entry.Value.DiagnosticsPath, typeof(__DevFlowXamlSourceMapProvider).Assembly.GetName().Name);");
         builder.AppendLine("        }");
         builder.AppendLine("        private static global::System.Collections.Generic.IReadOnlyDictionary<string, string> GetNamespaces() =>");
         builder.AppendLine("            new global::System.Collections.Generic.Dictionary<string, string>(global::System.StringComparer.Ordinal)");
@@ -546,6 +565,7 @@ public sealed class XamlSourceMapGenerator : IIncrementalGenerator
     private readonly record struct XamlModel(
         string FullTypeName,
         string Path,
+        string? DiagnosticsPath,
         string Xaml,
         ImmutableArray<XmlElementName> Elements);
 
