@@ -183,9 +183,11 @@ public class ModalNavigationParityTests
 	}
 
 	[Theory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public void PushModal_PoppedFromTheCoveredEntrysUnfocused_RestoresIsFocused(bool animated)
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	// The handler then runs a nested message loop, as a dialog shown from it would.
+	[InlineData(false, true)]
+	public void PushModal_PoppedFromTheCoveredEntrysUnfocused_RestoresIsFocused(bool animated, bool nestedLoop)
 	{
 		WpfApplicationHost.Run(nativeApp =>
 		{
@@ -212,13 +214,31 @@ public class ModalNavigationParityTests
 				underEntry.Unfocused += (_, _) =>
 				{
 					overlay ??= modalNative?.Parent as System.Windows.UIElement;
+					var first = pop is null;
 					pop ??= window.Navigation.PopModalAsync(animated);
+					if (nestedLoop && first)
+					{
+						var frame = new System.Windows.Threading.DispatcherFrame();
+						var started = DateTime.UtcNow;
+						void Spin()
+						{
+							if (DateTime.UtcNow - started > TimeSpan.FromMilliseconds(150))
+								frame.Continue = false;
+							else
+								System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, Spin);
+						}
+						Spin();
+						System.Windows.Threading.Dispatcher.PushFrame(frame);
+					}
 				};
 
 				var modal = new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.Transparent, Content = new Entry() };
 				// The pop disconnects the handler, so keep the first platform view.
 				modal.HandlerChanged += (_, _) => modalNative ??= modal.Handler?.PlatformView as WFrameworkElement;
 				var pushed = DateTime.UtcNow;
+				var modalEvents = new System.Collections.Generic.List<string>();
+				window.ModalPushed += (_, e) => { if (ReferenceEquals(e.Modal, modal)) modalEvents.Add("pushed"); };
+				window.ModalPopped += (_, e) => { if (ReferenceEquals(e.Modal, modal)) modalEvents.Add("popped"); };
 				Wait(window.Navigation.PushModalAsync(modal, animated));
 				Assert.NotNull(pop);
 				PumpUntil(() => pop!.IsCompleted);
@@ -236,12 +256,65 @@ public class ModalNavigationParityTests
 #endif
 
 				Assert.Empty(window.Navigation.ModalStack);
+				Assert.DoesNotContain(modal, ((Microsoft.Maui.IVisualTreeElement)window).GetVisualChildren());
+#if !NET10_0
+				// .NET 10 presents from inside the window's own ModalPushed handler, so the pop's event nests in it.
+				Assert.Equal(new[] { "pushed", "popped" }, modalEvents);
+#endif
 				Assert.True(underNative.IsKeyboardFocusWithin);
 				Assert.True(underEntry.IsFocused);
 				Assert.Equal(1, focused);
 				// The pop's fade-out completed and removed the overlay; the push did not fade it back in.
 				Assert.NotNull(modalNative);
 				Assert.Null(WWindow.GetWindow(modalNative!));
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushModal_ANestedModalPoppedFromTheCoveredEntrysUnfocused_CompletesItsPop()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				nativeWindow.Activate();
+				Assert.True(underEntry.Focus());
+				PumpUntil(() => underEntry.IsFocused);
+
+				var outer = new ContentPage { Content = new Label() };
+				var nested = new ContentPage { Content = new Label() };
+				Task? pop = null;
+				underEntry.Unfocused += (_, _) =>
+				{
+					if (pop is not null)
+						return;
+					// The outer push is still running here; the nested push completes inside it.
+					Wait(window.Navigation.PushModalAsync(nested, false));
+					pop = window.Navigation.PopModalAsync(false);
+				};
+
+				Wait(window.Navigation.PushModalAsync(outer, false));
+				Assert.NotNull(pop);
+				PumpUntil(() => pop!.IsCompleted);
+				Assert.True(pop!.IsCompleted, "The nested modal's pop never completed.");
+				Wait(pop!);
+
+				Assert.Equal(new Page[] { outer }, window.Navigation.ModalStack);
+				var children = ((Microsoft.Maui.IVisualTreeElement)window).GetVisualChildren();
+				Assert.DoesNotContain(nested, children);
+				Assert.Contains(outer, children);
+				Wait(window.Navigation.PopModalAsync(false));
 			}
 			finally
 			{
