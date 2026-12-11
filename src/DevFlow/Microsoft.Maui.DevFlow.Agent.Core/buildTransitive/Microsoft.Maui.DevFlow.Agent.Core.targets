@@ -6,7 +6,9 @@
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="RelativePath" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(DevFlowXamlSourceMapsEnabled)' == 'true'">
+  <!-- In every configuration: besides the XAML source maps (which only read the XAML files marked below), the
+       analyzers check [DevFlowAction] methods and keep them when the app is trimmed or compiled with NativeAOT. -->
+  <ItemGroup>
     <Analyzer Include="$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/Microsoft.Maui.DevFlow.Analyzers.dll"
               Condition="Exists('$(MSBuildThisFileDirectory)../analyzers/dotnet/cs/Microsoft.Maui.DevFlow.Analyzers.dll')" />
   </ItemGroup>
