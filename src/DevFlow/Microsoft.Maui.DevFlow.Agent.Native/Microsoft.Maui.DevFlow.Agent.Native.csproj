@@ -33,6 +33,10 @@
     <PackageReference Include="Microsoft.Extensions.Http" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared.UIKit\UIKitControlTap.cs" Link="UIKit\UIKitControlTap.cs" />
+  </ItemGroup>
+
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'macos'">
     <Compile Include="..\Shared.AppKit\AppKitWindowCapture.cs" Link="AppKit\AppKitWindowCapture.cs" />
   </ItemGroup>

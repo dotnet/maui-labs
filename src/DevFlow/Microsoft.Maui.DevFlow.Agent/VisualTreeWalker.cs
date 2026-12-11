@@ -785,14 +785,9 @@ public partial class PlatformVisualTreeWalker : VisualTreeWalker
             }
 #endif
 
-#if TVOS
-            // A Siri Remote select press raises PrimaryActionTriggered; TouchUpInside comes from
-            // touchscreens only.
-            control.SendActionForControlEvents(UIKit.UIControlEvent.PrimaryActionTriggered);
-#else
-            control.SendActionForControlEvents(UIKit.UIControlEvent.TouchUpInside);
-#endif
-            return "ok";
+            return UIKitControlTap.Send(control) is not null
+                ? "ok"
+                : $"Native element '{elementId}' has no tap action";
         }
 
         if (nativeElement is UIKit.UIBarButtonItem barButtonItem)

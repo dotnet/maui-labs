@@ -937,7 +937,9 @@ public class AgentClient : IDisposable
     /// <paramref name="y"/> are device-independent units from the element's top-left corner. This
     /// is how content drawn on a canvas — SkiaSharp, Microsoft.Maui.Graphics, Syncfusion charts —
     /// is tapped, since what is drawn has no element id of its own. On iOS and Mac Catalyst the app
-    /// must enable synthetic touch (<c>capabilities.syntheticTouch</c> in the agent status).
+    /// must enable synthetic touch (<c>capabilities.syntheticTouch</c> in the agent status), except
+    /// where the point lands on a control with a tap action, such as the button inside a
+    /// <c>UIColorWell</c>; that action is fired directly.
     /// </summary>
     public Task<ActionResult> TapResultAsync(
         string elementId,

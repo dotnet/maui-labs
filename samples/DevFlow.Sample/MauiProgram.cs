@@ -27,6 +27,11 @@ public static class MauiProgram
 				fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
 			});
 
+#if IOS || MACCATALYST
+		builder.ConfigureMauiHandlers(handlers =>
+			handlers.AddHandler<CompositeTapControl, CompositeTapControlHandler>());
+#endif
+
 		// Blazor WebView
 		builder.Services.AddMauiBlazorWebView();
 

@@ -13,7 +13,7 @@
     </ContentPage.ToolbarItems>
 
     <ScrollView Padding="16">
-        <VerticalStackLayout Spacing="12">
+        <VerticalStackLayout x:Name="InteractionStack" Spacing="12">
 
             <!-- Status label to verify interactions -->
             <Label x:Name="StatusLabel"
