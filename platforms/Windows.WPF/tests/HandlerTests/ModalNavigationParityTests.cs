@@ -205,28 +205,35 @@ public class ModalNavigationParityTests
 				Assert.True(underEntry.IsFocused);
 
 				Task? pop = null;
+				System.Windows.UIElement? overlay = null;
+				var modalNative = (WFrameworkElement?)null;
 				var focused = 0;
 				underEntry.Focused += (_, _) => focused++;
-				underEntry.Unfocused += (_, _) => pop ??= window.Navigation.PopModalAsync(animated);
+				underEntry.Unfocused += (_, _) =>
+				{
+					overlay ??= modalNative?.Parent as System.Windows.UIElement;
+					pop ??= window.Navigation.PopModalAsync(animated);
+				};
 
 				var modal = new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.Transparent, Content = new Entry() };
-				var modalNative = (WFrameworkElement?)null;
 				// The pop disconnects the handler, so keep the first platform view.
 				modal.HandlerChanged += (_, _) => modalNative ??= modal.Handler?.PlatformView as WFrameworkElement;
+				var pushed = DateTime.UtcNow;
 				Wait(window.Navigation.PushModalAsync(modal, animated));
 				Assert.NotNull(pop);
-				if (animated)
-				{
-					// The popped overlay must only fade out; the push must not start its fade-in over it.
-					var overlay = (System.Windows.UIElement)modalNative!.Parent;
-					Pump(40);
-					var earlier = overlay.Opacity;
-					Pump(60);
-					Assert.True(overlay.Opacity < earlier, $"Overlay opacity went from {earlier} to {overlay.Opacity}; the popped modal faded in.");
-				}
 				PumpUntil(() => pop!.IsCompleted);
 				Assert.True(pop!.IsCompleted, "The re-entrant pop never completed.");
 				Wait(pop!);
+#if !NET10_0
+				// .NET 10's Controls pushes modals without animation.
+				if (animated)
+				{
+					// Let a fade-in, had the push started one over the popped overlay, run to its end at 1.
+					Assert.NotNull(overlay);
+					PumpUntil(() => DateTime.UtcNow - pushed > TimeSpan.FromMilliseconds(400));
+					Assert.Equal(0, overlay!.Opacity);
+				}
+#endif
 
 				Assert.Empty(window.Navigation.ModalStack);
 				Assert.True(underNative.IsKeyboardFocusWithin);
