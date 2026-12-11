@@ -285,6 +285,12 @@ extends:
               workingDirectory: $(Build.SourcesDirectory)/src/AI/AndroidNative/EssentialsAI
               env:
                 ANDROID_HOME: $(ANDROID_HOME)
+            # Compiles against the EssentialsAI bridge AAR built in the previous step.
+            - script: ./gradlew --no-daemon testReleaseUnitTest assembleRelease exportLiteRtLmRuntime
+              displayName: Build and Test LiteRT-LM Kotlin Bridge
+              workingDirectory: $(Build.SourcesDirectory)/src/AI/AndroidNative/LiteRtLm
+              env:
+                ANDROID_HOME: $(ANDROID_HOME)
             - script: |
                 ./eng/common/build.sh \
                   --configuration $(_BuildConfig) \
@@ -294,6 +300,7 @@ extends:
                   --ci \
                   --projects $(Build.SourcesDirectory)/src/AI/EssentialsAI.slnf \
                   /p:EssentialsAIAndroidNativeArtifactsPath=$(Build.SourcesDirectory)/src/AI/AndroidNative/EssentialsAI/build/outputs \
+                  /p:EssentialsAILiteRtLmAndroidNativeArtifactsPath=$(Build.SourcesDirectory)/src/AI/AndroidNative/LiteRtLm/build/outputs \
                   /p:UseNet11AppleTargets=true \
                   /p:ValidateXcodeVersion=false
               displayName: Build EssentialsAI (macOS)
@@ -315,6 +322,14 @@ extends:
                   aar/EssentialsAI-release.aar
                   mlkit-runtime/**
                 TargetFolder: '$(Agent.TempDirectory)/native-binaries/AndroidNative'
+            - task: CopyFiles@2
+              displayName: Copy LiteRT-LM Android Native Binaries
+              inputs:
+                SourceFolder: '$(Build.SourcesDirectory)/src/AI/AndroidNative/LiteRtLm/build/outputs'
+                Contents: |
+                  aar/LiteRtLm-release.aar
+                  litertlm-runtime/**
+                TargetFolder: '$(Agent.TempDirectory)/native-binaries/AndroidNative/litertlm'
 
           - job: EssentialsAI
             displayName: EssentialsAI - Windows

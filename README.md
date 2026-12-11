@@ -156,24 +156,29 @@ A WPF-based alternative to the official WinUI backend for .NET MAUI. Run MAUI ap
 ### Essentials.AI
 
 On-device chat and embeddings through `Microsoft.Extensions.AI`, backed by Apple
-Intelligence, Apple NaturalLanguage, Windows AI, and Gemini Nano on supported
-systems.
+Intelligence, Apple NaturalLanguage, Windows AI, Gemini Nano, and open models run
+with LiteRT-LM on supported systems.
 
 - **Chat:** iOS, Mac Catalyst, and macOS 26+ support text, streaming, structured
   responses, and tool calling. OS 27+ adds image input and token usage metadata.
 - **Windows AI:** Windows 11 24H2+ on supported Copilot+ hardware supports text,
   streaming, and structured JSON.
-- **Embeddings:** Apple NaturalLanguage generates text vectors on supported systems.
+- **Embeddings:** Apple NaturalLanguage generates text vectors on supported systems;
+  on Android, the LiteRT-LM package runs `.litertlm` embedding models such as EmbeddingGemma.
 - **Android:** Gemini Nano text/image chat, streaming, structured responses, and
   input-token usage on supported AICore devices, plus native tools on capable
   Nano V4 profiles.
   Model download is explicit and observable.
+- **Android LiteRT-LM (opt-in package):** open `.litertlm` models (Qwen, Gemma,
+  and others) on any arm64/x86_64 device or emulator, on the CPU or GPU, with
+  streaming, structured responses, token usage, and tools/thinking on capable models.
 
 See [Essentials.AI](src/AI/README.md) for documentation and samples.
 
 | Package | Description |
 |---------|-------------|
 | [![NuGet: Microsoft.Maui.Essentials.AI](https://img.shields.io/nuget/v/Microsoft.Maui.Essentials.AI.svg?label=Microsoft.Maui.Essentials.AI)](https://www.nuget.org/packages/Microsoft.Maui.Essentials.AI/) | On-device AI APIs for MAUI |
+| [![NuGet: Microsoft.Maui.Essentials.AI.LiteRtLm](https://img.shields.io/nuget/v/Microsoft.Maui.Essentials.AI.LiteRtLm.svg?label=Microsoft.Maui.Essentials.AI.LiteRtLm)](https://www.nuget.org/packages/Microsoft.Maui.Essentials.AI.LiteRtLm/) | Opt-in on-device chat and embeddings with open models on Android through LiteRT-LM |
 
 ### AppProjectReference
 
