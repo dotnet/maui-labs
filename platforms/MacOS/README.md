@@ -129,11 +129,13 @@ assertions as `appkit-runtime-shell-sections-default`. See the
   request they take the space offered (400 points when unconstrained).
 - A relative `WebView.Source` (or a `file:` URL, with its query and fragment) loads from the app package (the bundle's
   `Resources`, where `MauiAsset` files go) with read access to it; paths are resolved with symbolic links followed and
-  nothing outside the package loads, as pages are only given read access to the package. An
+  nothing else loads unless the app adds a directory of its own with
+  `builder.ConfigureMacOSWebView(o => o.AddReadAccessDirectory(path))`. A `file:` URL inside it then loads with read
+  access to that whole directory; folders shared with other apps, such as `~/Library/Caches` itself, are refused. An
   `HtmlWebViewSource` without a `BaseUrl` resolves relative links against the package, the macOS counterpart of the bundle
   root MAUI's iOS WebView uses, so such a page is not isolated: it can load package files (its script cannot read them
-  directly); set `BaseUrl = "about:blank"` for untrusted markup. A relative `BaseUrl` is resolved in the package, or is `about:blank`
-  when it is not there. See [WebView files](docs/guides/controls.md#webview-files).
+  directly); set `BaseUrl = "about:blank"` for untrusted markup. A relative `BaseUrl` is resolved in the package, or is
+  `about:blank` when it is not there. See [WebView files](docs/guides/controls.md#webview-files).
 - `OrientationSensor` is registered as an unsupported sensor (`IsSupported` is `false`, `Start` throws
   `FeatureNotSupportedException`) like the other motion sensors.
 - `MauiIcon` honors `Color`, `ForegroundFile` and `ForegroundScale` when it builds `AppIcon.icns` (through MAUI's

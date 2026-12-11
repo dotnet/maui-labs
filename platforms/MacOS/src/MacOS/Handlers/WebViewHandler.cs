@@ -1,6 +1,7 @@
 using System.Threading.Tasks;
 using CoreGraphics;
 using Foundation;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Handlers;
@@ -56,9 +57,10 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
         if (html == null)
             return;
 
-        var resolved = ResolveBaseUrl(baseUrl, out var inAppPackage);
-        // A simulated request, unlike LoadHtmlString, lets a page based in the app package read the files next to it.
-        if (inAppPackage)
+        var resolved = ResolveBaseUrl(baseUrl, Options, out var fileBase);
+        // A simulated request keeps a file base URL as the page's location; unlike LoadFileUrl it grants no read access,
+        // so a page based in the package reads it only because the bundle is always readable.
+        if (fileBase)
             PlatformView.LoadSimulatedRequest(new NSUrlRequest(resolved), html);
         else
             PlatformView.LoadHtmlString(html, resolved);
@@ -75,10 +77,11 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
             return;
         }
 
-        // A relative path names a file of the app package, and so may a file URL; WKWebView only loads files by file URL.
-        // Nothing outside the package loads: a page is only given read access to the package. A page needs its folder for
-        // its own links and style sheets, and even read access to just the file let a page in the app's caches folder load
-        // the files next to it, so a file elsewhere would expose its neighbors.
+        // A relative path names a file of the app package; a file URL may name one, or one in a directory the app added
+        // with MacOSWebViewOptions.AddReadAccessDirectory. WKWebView only loads files by file URL, and nothing else loads:
+        // a page needs its folder for its own links and style sheets, and WebKit widens even read access to just the file
+        // to its folder, so a file elsewhere would expose its neighbors. LoadRequest is never used for a file URL, as
+        // WebKit then lets the page read any file the app can.
         var root = AppPackageFiles.Root;
         string? file;
         string suffix;
@@ -94,51 +97,57 @@ public partial class WebViewHandler : MacOSViewHandler<IWebView, WKWebView>, IWe
             suffix = rest;
         }
 
-        var allowed = file != null && AppPackageFiles.IsInside(file, root);
-        var fileUrl = allowed && File.Exists(file) ? AppPackageFiles.FileUrl(file!, suffix) : null;
+        var readAccess = file == null ? null
+            : AppPackageFiles.IsInside(file, root) ? root
+            : uri != null ? Options?.FindReadAccessDirectory(file) : null;
+        var fileUrl = readAccess != null && File.Exists(file) ? AppPackageFiles.FileUrl(file!, suffix) : null;
         if (fileUrl == null)
         {
             VirtualView?.Navigated(WebNavigationEvent.NewPage, url, WebNavigationResult.Failure);
             return;
         }
 
-        // Read access covers the page's own links and style sheets.
-        PlatformView.LoadFileUrl(fileUrl, NSUrl.FromFilename(root!));
+        // Read access to the whole package or directory covers the page's own links and style sheets.
+        PlatformView.LoadFileUrl(fileUrl, new NSUrl(readAccess!, true));
     }
+
+    MacOSWebViewOptions? Options => MauiContext?.Services.GetService<MacOSWebViewOptions>();
 
     // Like MAUI's iOS WebView, a page without a base URL resolves its relative links against the app package: iOS uses
     // the bundle root, where its MauiAsset files are, which on macOS is the bundle's Resources folder. A file base URL
-    // outside the package, or a relative one that does not resolve there, becomes about:blank: WebKit lets a page read
-    // the files next to a file base URL, and a relative path is never read against the process's current directory.
-    static NSUrl ResolveBaseUrl(string? baseUrl, out bool inAppPackage)
+    // outside the package and the app's read access directories, or a relative one that does not resolve in the package,
+    // becomes about:blank, and a relative path is never read against the process's current directory. A base URL in a
+    // read access directory is kept, but the page is given no read access to it.
+    static NSUrl ResolveBaseUrl(string? baseUrl, MacOSWebViewOptions? options, out bool fileBase)
     {
-        inAppPackage = false;
+        fileBase = false;
         var root = AppPackageFiles.Root;
         if (string.IsNullOrEmpty(baseUrl))
         {
-            inAppPackage = root != null;
+            fileBase = root != null;
             return root != null ? new NSUrl(root, true) : new NSUrl("about:blank");
         }
 
         string? local;
+        var allowed = false;
         if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri))
         {
             if (!uri.IsFile)
                 return NSUrl.FromString(baseUrl) ?? new NSUrl("about:blank");
 
             local = AppPackageFiles.Canonical(uri.LocalPath);
+            allowed = local != null && options?.FindReadAccessDirectory(local) != null;
         }
         else
         {
             local = AppPackageFiles.Find(Uri.UnescapeDataString(baseUrl));
         }
 
-        // WebKit lets a page read the files next to a file base URL, so only one in the package is passed on.
-        if (local == null || !AppPackageFiles.IsInside(local, root))
+        if (local == null || !(allowed || AppPackageFiles.IsInside(local, root)))
             return new NSUrl("about:blank");
 
         // A folder URL ends in a slash, or relative links would resolve beside the folder.
-        inAppPackage = true;
+        fileBase = true;
         return new NSUrl(local, Directory.Exists(local));
     }
 
