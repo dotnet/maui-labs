@@ -1,3 +1,8 @@
+parameters:
+- name: installationPath
+  type: string
+  default: ''
+
 steps:
 - pwsh: |
     $globalJsonPath = Join-Path '$(Build.SourcesDirectory)' 'global.json'
@@ -16,3 +21,5 @@ steps:
   inputs:
     packageType: sdk
     version: $(DotNetSdkVersion)
+    ${{ if ne(parameters.installationPath, '') }}:
+      installationPath: ${{ parameters.installationPath }}

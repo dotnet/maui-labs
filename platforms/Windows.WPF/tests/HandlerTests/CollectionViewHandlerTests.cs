@@ -1268,6 +1268,24 @@ public class CollectionViewHandlerTests
 		list.UpdateLayout();
 	}
 
+	[Fact]
+	public void ItemRoot_NegativeMargin_IsHonoredByNativeItemHost()
+	{
+		Run((collection, handler, list, created) =>
+		{
+			collection.ItemTemplate = new DataTemplate(() =>
+				new Label { Text = "Row", HeightRequest = 40, Margin = new Thickness(0, 0, 0, -12) });
+			collection.ItemsSource = new[] { "A", "B" };
+			Realize(list);
+
+			// No cross-platform layout frames a template root, so the ListBoxItem must apply the margin (#963).
+			var first = GetContainer(list, 0);
+			var second = GetContainer(list, 1);
+			var rowPitch = second.TranslatePoint(default, list).Y - first.TranslatePoint(default, list).Y;
+			Assert.InRange(rowPitch, 27, 33);
+		});
+	}
+
 	static WListBoxItem GetContainer(MauiCollectionListBox list, int index)
 	{
 		var container = list.ItemContainerGenerator.ContainerFromIndex(index);

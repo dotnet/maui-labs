@@ -17,8 +17,7 @@ public sealed class XamlSourceMapRegistry : IXamlSourceMapProvider
 
     private readonly List<IXamlSourceMapProvider> _providers = [];
     private readonly object _gate = new();
-    private ConcurrentDictionary<string, XamlSourceMap> _cache =
-        new(StringComparer.Ordinal);
+    private CacheState _cache = new(0);
 
     private XamlSourceMapRegistry()
     {
@@ -41,40 +40,46 @@ public sealed class XamlSourceMapRegistry : IXamlSourceMapProvider
     {
         if (string.IsNullOrEmpty(fullTypeName))
             return null;
-        var cache = Volatile.Read(ref _cache);
-        if (cache.TryGetValue(fullTypeName, out var cached))
-            return cached;
-
-        IXamlSourceMapProvider[] providers;
-        lock (_gate)
+        while (true)
         {
-            if (_providers.Count == 0)
-                return null;
-            providers = _providers.ToArray();
-        }
-
-        foreach (var provider in providers)
-        {
-            var map = provider.GetMap(fullTypeName);
-            if (map is null)
+            var cache = Volatile.Read(ref _cache);
+            if (cache.Maps.TryGetValue(fullTypeName, out var cached))
+            {
+                if (ReferenceEquals(cache, Volatile.Read(ref _cache)))
+                    return cached;
                 continue;
-            cache[fullTypeName] = map;
-            return map;
-        }
+            }
 
-        return null;
+            IXamlSourceMapProvider[] providers;
+            lock (_gate)
+                providers = _providers.ToArray();
+
+            XamlSourceMap? map = null;
+            foreach (var provider in providers)
+            {
+                map = provider.GetMap(fullTypeName);
+                if (map is not null)
+                    break;
+            }
+
+            if (!ReferenceEquals(cache, Volatile.Read(ref _cache)))
+                continue;
+            if (map is not null)
+                cache.Maps[fullTypeName] = map;
+            if (ReferenceEquals(cache, Volatile.Read(ref _cache)))
+                return map;
+        }
     }
 
     internal void Reset()
     {
         lock (_gate)
+        {
             _providers.Clear();
-        InvalidateCache();
+            Volatile.Write(ref _cache, new CacheState(0));
+        }
     }
 
-    // A lookup already in flight must not repopulate the new cache with its old result.
-    // Providers are invalidated first so that a lookup which reads the old cache cannot
-    // place a map built from stale provider data into the new one.
     internal void InvalidateCache()
     {
         IXamlSourceMapProvider[] providers;
@@ -82,8 +87,14 @@ public sealed class XamlSourceMapRegistry : IXamlSourceMapProvider
             providers = _providers.ToArray();
         foreach (var provider in providers)
             provider.InvalidateCache();
-        Interlocked.Exchange(ref _cache, new(StringComparer.Ordinal));
+        lock (_gate)
+        {
+            var cache = Volatile.Read(ref _cache);
+            Volatile.Write(ref _cache, new CacheState(cache.Generation + 1));
+        }
     }
+
+    internal long Generation => Volatile.Read(ref _cache).Generation;
 
     internal bool HasProviders
     {
@@ -92,5 +103,12 @@ public sealed class XamlSourceMapRegistry : IXamlSourceMapProvider
             lock (_gate)
                 return _providers.Count > 0;
         }
+    }
+
+    private sealed class CacheState(long generation)
+    {
+        public long Generation { get; } = generation;
+        public ConcurrentDictionary<string, XamlSourceMap> Maps { get; } =
+            new(StringComparer.Ordinal);
     }
 }

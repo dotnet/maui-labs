@@ -20,18 +20,36 @@ namespace Microsoft.Maui.Handlers
 			if (rect.Width < 0 || rect.Height < 0)
 				return;
 
-			var wpfRect = new global::System.Windows.Rect(rect.X, rect.Y, rect.Width, rect.Height);
-
 			if (platformView.Dispatcher.CheckAccess())
 			{
-				platformView.Arrange(wpfRect);
+				ArrangeOnThread(platformView, rect);
 			}
 			else
 			{
-				platformView.Dispatcher.BeginInvoke(() => platformView.Arrange(wpfRect));
+				platformView.Dispatcher.BeginInvoke(() => ArrangeOnThread(platformView, rect));
 			}
 
 			this.Invoke(nameof(IView.Frame), rect);
+		}
+
+		static void ArrangeOnThread(UIElement platformView, Microsoft.Maui.Graphics.Rect rect)
+		{
+			// The MAUI frame already excludes the view's Margin (the cross-platform layout applied it).
+			// The native Margin is kept so native hosts (ScrollViewer, ListBoxItem, ...) honor it,
+			// so inflate the arrange rect by it here; WPF then deflates it once (#963).
+			// The Margin mapping writes to PlatformView; this reads it from the arranged element,
+			// which is the same element as long as ContainerView is not used.
+			// Clamp so WPF's Rect never sees a negative size (it throws). Inside cross-platform layouts
+			// the native Margin only holds non-negative parts (see the Margin mapping), so this only
+			// guards odd frames.
+			var margin = (platformView as FrameworkElement)?.Margin ?? default;
+			var wpfRect = new global::System.Windows.Rect(
+				rect.X - margin.Left,
+				rect.Y - margin.Top,
+				Math.Max(0, rect.Width + margin.Left + margin.Right),
+				Math.Max(0, rect.Height + margin.Top + margin.Bottom));
+
+			platformView.Arrange(wpfRect);
 		}
 
 		public override Microsoft.Maui.Graphics.Size GetDesiredSize(double widthConstraint, double heightConstraint)
@@ -58,11 +76,21 @@ namespace Microsoft.Maui.Handlers
 			widthConstraint = AdjustForExplicitSize(widthConstraint, platformView.Width);
 			heightConstraint = AdjustForExplicitSize(heightConstraint, platformView.Height);
 
-			var measureConstraint = new global::System.Windows.Size(widthConstraint, heightConstraint);
+			// MAUI constraints and desired sizes exclude the Margin, while WPF's DesiredSize includes
+			// the native Margin. Translate both ways so the Margin is not counted twice (#963).
+			var margin = platformView.Margin;
+			var horizontalMargin = margin.Left + margin.Right;
+			var verticalMargin = margin.Top + margin.Bottom;
+
+			var measureConstraint = new global::System.Windows.Size(
+				Math.Max(0, widthConstraint + horizontalMargin),
+				Math.Max(0, heightConstraint + verticalMargin));
 
 			platformView.Measure(measureConstraint);
 
-			return new Graphics.Size(platformView.DesiredSize.Width, platformView.DesiredSize.Height);
+			return new Graphics.Size(
+				Math.Max(0, platformView.DesiredSize.Width - horizontalMargin),
+				Math.Max(0, platformView.DesiredSize.Height - verticalMargin));
 		}
 
 		static double AdjustForExplicitSize(double externalConstraint, double explicitValue)

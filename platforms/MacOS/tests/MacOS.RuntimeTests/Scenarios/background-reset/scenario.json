@@ -9,8 +9,8 @@
   "baseline": {
     "source": "platforms/MacOS/src/MacOS/Handlers/LayoutHandler.cs",
     "replace": {
-      "old": "            handler.PlatformView.Layer.BackgroundColor = solidPaint.Color.ToPlatformColor().CGColor;\n        else\n            handler.PlatformView.Layer.BackgroundColor = null;\n",
-      "new": "            handler.PlatformView.Layer.BackgroundColor = solidPaint.Color.ToPlatformColor().CGColor;\n"
+      "old": "        => MacOSViewHandler<ILayout, MacOSContainerView>.MapBackground(handler, layout);\n",
+      "new": "    {\n        if (handler.PlatformView.Layer is { } layer && layout.Background is Graphics.SolidPaint { Color: { } color })\n            layer.BackgroundColor = color.ToPlatformColor().CGColor;\n    }\n"
     },
     "exitCode": 42,
     "outcome": "regression",

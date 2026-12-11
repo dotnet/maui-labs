@@ -189,8 +189,7 @@ sealed class ContentViewClippingScenario : MauiRuntimeScenario
             zoomLabelText = (labelNative as NSTextField)?.StringValue,
         });
 
-        if (!clips && !clipsAgain && outsideClipIsLavender &&
-            magentaTextPixels == 0 && zoomedMagentaTextPixels == 0)
+        if (!clips && !clipsAgain && outsideClipIsLavender && magentaTextPixels == 0)
         {
             context.Assert(true,
                 "Observed paint outside the ContentView and missing text after moving it into view.");

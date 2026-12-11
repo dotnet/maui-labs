@@ -18,11 +18,19 @@ version: 2
 #     (.github/aw/actions-lock.json) and would be overwritten on the next `gh aw compile`.
 
 updates:
-  # .NET SDK version in global.json.
+  # .NET SDK version in global.json. src/Testing must stay on the root SDK, so both are bumped
+  # in one PR; the official pipeline reads tools.dotnet from the root global.json.
+  # src/Comet/global.json deliberately pins its own preview SDK and is not managed here.
   - package-ecosystem: "dotnet-sdk"
-    directory: "/"
+    directories:
+      - "/"
+      - "/src/Testing"
     schedule:
       interval: "daily"
+    groups:
+      dotnet-sdk:
+        patterns: ["*"]
+        group-by: "dependency-name"
 
   # DevFlow Inspector: shared client + VS Code host (npm workspaces).
   # This ships — the VS Code host is packaged into a VSIX.

@@ -116,7 +116,7 @@ namespace Microsoft.Maui.Handlers.WPF
 
 			// Main content grid
 			var mainGrid = new WGrid();
-			mainGrid.RowDefinitions.Add(new WRowDefinition { Height = new WGridLength(44) });
+			mainGrid.RowDefinitions.Add(new WRowDefinition { Height = WGridLength.Auto });
 			mainGrid.RowDefinitions.Add(new WRowDefinition { Height = WGridLength.Auto });
 			mainGrid.RowDefinitions.Add(new WRowDefinition { Height = new WGridLength(1, WGridUnitType.Star) });
 
@@ -295,6 +295,7 @@ namespace Microsoft.Maui.Handlers.WPF
 						OnFlyoutOpenChanged?.Invoke(true);
 					break;
 			}
+			SetNavBarIsVisible(_navBarVisible);
 		}
 
 		public void SetFlyoutBackground(WBrush? brush)
@@ -322,6 +323,58 @@ namespace Microsoft.Maui.Handlers.WPF
 			}
 		}
 
+		// Shell wraps a bare ShellContent/ShellSection in implicit parents, so
+		// Shell.FlyoutItemIsVisible set on the content must hide the generated row too.
+		internal static bool IsFlyoutItemVisible(ShellItem item)
+		{
+			if (!Shell.GetFlyoutItemIsVisible(item))
+				return false;
+			if (!IsImplicit(item))
+				return true;
+
+			foreach (var section in item.Items)
+			{
+				if (!Shell.GetFlyoutItemIsVisible(section))
+					return false;
+				if (IsImplicit(section) && section.Items.Count == 1 &&
+					!Shell.GetFlyoutItemIsVisible(section.Items[0]))
+					return false;
+			}
+
+			return true;
+		}
+
+		static bool IsImplicit(BindableObject element)
+			=> Routing.GetRoute(element)?.StartsWith("IMPL_", StringComparison.Ordinal) == true;
+
+		// A MenuItem added to Shell.Items is wrapped in MAUI's internal MenuShellItem.
+		internal static Microsoft.Maui.Controls.MenuItem? GetMenuItem(ShellItem item)
+			=> item.GetType().Name == "MenuShellItem"
+				? item.GetType().GetProperty("MenuItem")?.GetValue(item) as Microsoft.Maui.Controls.MenuItem
+				: null;
+
+		bool _navBarVisible = true;
+		bool _canGoBack;
+
+		public void SetNavBarIsVisible(bool visible)
+		{
+			_navBarVisible = visible;
+			// As on WinUI, whose toolbar hosts the pane toggle button, hiding the nav bar also hides
+			// the flyout toggle and gives its row to the page.
+			_toolbar.Visibility = visible ? WVisibility.Visible : WVisibility.Collapsed;
+			var content = visible ? WVisibility.Visible : WVisibility.Collapsed;
+			_titleLabel.Visibility = content;
+			_toolbarItemsPanel.Visibility = content;
+			_backButton.Visibility = visible && _canGoBack ? WVisibility.Visible : WVisibility.Collapsed;
+		}
+
+		Microsoft.Maui.Controls.DataTemplate? _builtItemTemplate;
+		Microsoft.Maui.Controls.DataTemplate? _builtMenuItemTemplate;
+
+		internal bool FlyoutItemTemplatesChanged(Shell shell)
+			=> !ReferenceEquals(shell.ItemTemplate, _builtItemTemplate) ||
+				!ReferenceEquals(shell.MenuItemTemplate, _builtMenuItemTemplate);
+
 		public void BuildFlyoutItems(Shell shell)
 		{
 			UnregisterNativeElements();
@@ -333,31 +386,38 @@ namespace Microsoft.Maui.Handlers.WPF
 
 			bool hasFlyoutItems = false;
 			var itemTemplate = shell.ItemTemplate;
+			_builtItemTemplate = itemTemplate;
+			_builtMenuItemTemplate = shell.MenuItemTemplate;
 			var nativeItems = new List<FrameworkElement>();
 			var retainedItems = new HashSet<ShellItem>();
 
 			foreach (var item in shell.Items)
 			{
-				if (item is not TabBar && item.FlyoutItemIsVisible)
+				if (item is not TabBar && IsFlyoutItemVisible(item))
 				{
 					hasFlyoutItems = true;
 					var capturedItem = item;
 
 					FrameworkElement itemElement;
 
+					// Like WinUI, MenuItem rows use MenuItemTemplate bound to the MenuItem; other rows use ItemTemplate.
+					var menuItem = GetMenuItem(item);
+					var entryTemplate = menuItem != null ? shell.MenuItemTemplate : itemTemplate;
+					object entryContext = (object?)menuItem ?? item;
+
 					// Try to use the Shell.ItemTemplate (CustomFlyoutItem)
-					if (itemTemplate != null && MauiContext != null)
+					if (entryTemplate != null && MauiContext != null)
 					{
 						View? pendingView = null;
 						try
 						{
-							var resolved = itemTemplate;
-							if (itemTemplate is Microsoft.Maui.Controls.DataTemplateSelector selector)
-								resolved = selector.SelectTemplate(item, shell);
+							var resolved = entryTemplate;
+							if (entryTemplate is Microsoft.Maui.Controls.DataTemplateSelector selector)
+								resolved = selector.SelectTemplate(entryContext, shell);
 
 							if (_flyoutTemplateItems.TryGetValue(item, out var existing))
 							{
-								if (existing.Matches(itemTemplate, resolved, item))
+								if (existing.Matches(entryTemplate, resolved, entryContext))
 								{
 									nativeItems.Add(existing.Native);
 									retainedItems.Add(item);
@@ -371,7 +431,7 @@ namespace Microsoft.Maui.Handlers.WPF
 							if (content != null)
 							{
 								pendingView = content;
-								content.BindingContext = item;
+								content.BindingContext = entryContext;
 								var platformItem = Microsoft.Maui.Platform.ElementExtensions.ToPlatform((IElement)content, MauiContext);
 								// Use Button instead of Border for UIAutomation InvokePattern support
 								var container = new WButton
@@ -390,7 +450,7 @@ namespace Microsoft.Maui.Handlers.WPF
 										ToggleFlyout(false);
 								};
 								container.Click += onClick;
-								_flyoutTemplateItems.Add(item, new FlyoutTemplateView(itemTemplate, resolved, item, content, container, onClick));
+								_flyoutTemplateItems.Add(item, new FlyoutTemplateView(entryTemplate, resolved, entryContext, content, container, onClick));
 								pendingView = null;
 								retainedItems.Add(item);
 								itemElement = container;
@@ -1024,7 +1084,8 @@ namespace Microsoft.Maui.Handlers.WPF
 		{
 			_contentArea.Content = content;
 			_titleLabel.Text = title ?? string.Empty;
-			_backButton.Visibility = showBack ? WVisibility.Visible : WVisibility.Collapsed;
+			_canGoBack = showBack;
+			SetNavBarIsVisible(true);
 		}
 
 		public void SetContent(FrameworkElement? content) => _contentArea.Content = content;
@@ -1042,6 +1103,8 @@ namespace Microsoft.Maui.Handlers.WPF
 				[nameof(Shell.FlyoutWidth)] = MapFlyoutWidth,
 				[nameof(Shell.BackgroundColor)] = MapShellBackground,
 				[nameof(Shell.Items)] = MapItems,
+				[nameof(Shell.ItemTemplate)] = MapFlyoutItemTemplate,
+				[nameof(Shell.MenuItemTemplate)] = MapFlyoutItemTemplate,
 				[nameof(Shell.CurrentItem)] = MapCurrentItem,
 			};
 
@@ -1116,6 +1179,7 @@ namespace Microsoft.Maui.Handlers.WPF
 		{
 			platformView.OnShellSectionSelected = null;
 			platformView.CancelTabIconLoads();
+			UntrackNavBarIsVisible();
 			DisconnectShellSelection();
 			platformView.UnregisterNativeElements();
 			platformView.ClearFlyoutTemplates();
@@ -1187,6 +1251,7 @@ namespace Microsoft.Maui.Handlers.WPF
 
 			try
 			{
+				UntrackNavBarIsVisible();
 				var item = VirtualView.CurrentItem;
 				var section = item?.CurrentItem;
 				if (item == null || !VirtualView.Items.Contains(item) ||
@@ -1199,6 +1264,12 @@ namespace Microsoft.Maui.Handlers.WPF
 
 				Microsoft.Maui.Controls.Page? currentPage = VirtualView.CurrentPage;
 
+				// Shell.CurrentPage reports the top modal page while one is presented. Modal pages
+				// are shown full-window by the modal navigation layer (as on WinUI), so the Shell
+				// content area keeps showing the page underneath. A modal NavigationPage reports its
+				// inner page, so any presented modal means CurrentPage is not a Shell page.
+				if (VirtualView.Navigation.ModalStack.Count > 0)
+					currentPage = null;
 				if (currentPage == null)
 				{
 					// Check navigation stack first (for pushed pages via GoToAsync)
@@ -1228,12 +1299,61 @@ namespace Microsoft.Maui.Handlers.WPF
 
 				PlatformView.UpdateBackButtonRegistration(currentPage);
 				PlatformView.ShowPage(platformView as FrameworkElement, title, hasNavStack);
+				TrackNavBarIsVisible(currentPage);
+				PlatformView.SetNavBarIsVisible(GetEffectiveNavBarIsVisible(currentPage));
 			}
 			catch (Exception ex)
 			{
 				MauiContext.Services.GetService<ILogger<ShellHandler>>()?
 					.LogError(ex, "Showing current Shell page failed.");
 			}
+		}
+
+		// Like Shell.GetEffectiveValue on WinUI: the nearest element from the page up to the
+		// Shell that sets NavBarIsVisible decides, so a value set on the Shell or a ShellContent applies.
+		internal static bool GetEffectiveNavBarIsVisible(Element page)
+		{
+			for (Element? element = page; element != null; element = element.Parent)
+			{
+				if (element.IsSet(Shell.NavBarIsVisibleProperty))
+					return Shell.GetNavBarIsVisible(element);
+				if (element is Shell)
+					break;
+			}
+			return true;
+		}
+
+		readonly List<Element> _navBarSources = new();
+
+		void TrackNavBarIsVisible(Element? page)
+		{
+			UntrackNavBarIsVisible();
+			for (Element? element = page; element != null; element = element.Parent)
+			{
+				element.PropertyChanged += OnNavBarSourcePropertyChanged;
+				_navBarSources.Add(element);
+				if (element is Shell)
+					break;
+			}
+		}
+
+		void UntrackNavBarIsVisible()
+		{
+			foreach (var element in _navBarSources)
+				element.PropertyChanged -= OnNavBarSourcePropertyChanged;
+			_navBarSources.Clear();
+		}
+
+		void OnNavBarSourcePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+		{
+			if (e.PropertyName != Shell.NavBarIsVisibleProperty.PropertyName || _navBarSources.Count == 0)
+				return;
+			var page = _navBarSources[0];
+			PlatformView?.Dispatcher.InvokeAsync(() =>
+			{
+				if (_navBarSources.Count > 0 && ReferenceEquals(_navBarSources[0], page))
+					PlatformView.SetNavBarIsVisible(GetEffectiveNavBarIsVisible(page));
+			});
 		}
 
 		void OnShellSectionSelected(ShellSection section)
@@ -1267,6 +1387,13 @@ namespace Microsoft.Maui.Handlers.WPF
 		async void OnShellItemSelected(ShellItem item)
 		{
 			if (VirtualView == null) return;
+
+			// Like WinUI, selecting a MenuItem row runs its Clicked/Command instead of navigating.
+			if (ShellContainerView.GetMenuItem(item) is IMenuItemController menuItem)
+			{
+				menuItem.Activate();
+				return;
+			}
 
 			try
 			{
@@ -1374,6 +1501,15 @@ namespace Microsoft.Maui.Handlers.WPF
 			handler.UpdateValue(nameof(Shell.FlyoutBackgroundColor));
 			handler.UpdateValue(nameof(Shell.FlyoutBackground));
 			handler.ShowCurrentPage();
+		}
+
+		static void MapFlyoutItemTemplate(ShellHandler handler, Shell shell)
+		{
+			// The mapper also runs during SetVirtualView, before ConnectHandler builds the flyout, and
+			// again right after it; only a template that differs from the last build needs a rebuild.
+			if (handler.MauiContext != null && handler.PlatformView.MauiContext != null &&
+				handler.PlatformView.FlyoutItemTemplatesChanged(shell))
+				handler.PlatformView.BuildFlyoutItems(shell);
 		}
 
 		static void MapCurrentItem(ShellHandler handler, Shell shell)

@@ -469,7 +469,8 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 
 	static void MapOpacity(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
 	{
-		handler.PlatformView?.SetOpacity(view.Opacity);
+		if (handler.PlatformView is { } platformView)
+			GtkLayoutPanel.SetOpacity(platformView, view.Opacity);
 	}
 
 	static void MapVisibility(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)

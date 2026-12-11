@@ -146,7 +146,8 @@ public class ShellNavigationRuntimeTests
 				{
 					var root = (Gtk.Box)shell.Handler!.PlatformView!;
 					var paned = Assert.IsType<Gtk.Paned>(root.GetFirstChild());
-					var notebook = Assert.IsType<Gtk.Notebook>(paned.GetEndChild());
+					var content = Assert.IsType<Gtk.Box>(paned.GetEndChild());
+					var notebook = Assert.IsType<Gtk.Notebook>(content.GetLastChild());
 					var selected = notebook.GetNthPage(notebook.GetCurrentPage());
 					Assert.True(selected == widget || selected == widget.GetParent(), $"Wrong notebook child at {phase}");
 					Console.WriteLine($"GTK-NAV {phase}: mapped={widget.GetMapped()} width={widget.GetWidth()} height={widget.GetHeight()} route={shell.CurrentState.Location}");

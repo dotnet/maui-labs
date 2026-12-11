@@ -413,7 +413,9 @@ public partial class PlatformVisualTreeWalker : VisualTreeWalker
         while (current is Microsoft.UI.Xaml.FrameworkElement frameworkElement)
         {
             if (frameworkElement.Visibility != Microsoft.UI.Xaml.Visibility.Visible
-                || frameworkElement.Opacity <= 0)
+                || frameworkElement.Opacity <= 0
+                || frameworkElement.ActualWidth <= 0
+                || frameworkElement.ActualHeight <= 0)
             {
                 return false;
             }
@@ -1068,6 +1070,7 @@ public partial class PlatformVisualTreeWalker : VisualTreeWalker
 #elif WINDOWS
             if (platformView is Microsoft.UI.Xaml.FrameworkElement frameworkElement)
             {
+                info.IsVisible &= IsWinUiElementVisible(frameworkElement);
                 var props = new Dictionary<string, string?>();
                 var automationId = Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(frameworkElement);
                 if (!string.IsNullOrEmpty(automationId))
@@ -1873,9 +1876,38 @@ public partial class PlatformVisualTreeWalker : VisualTreeWalker
 
     private BoundsInfo? ResolveBoundsWindows(object marker)
     {
-        // Windows NavigationView doesn't expose easily queryable sub-parts
-        // for nav bar / tab regions. Return null for now — can be enhanced later.
+        if (marker is NavBarTitleMarker titleMarker)
+        {
+            var shell = GetShellForPage(titleMarker.Page);
+            if (shell?.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.NavigationView navigationView
+                && (navigationView.Header as Microsoft.Maui.Platform.MauiToolbar
+                    ?? navigationView.PaneFooter as Microsoft.Maui.Platform.MauiToolbar) is { } toolbar
+                && toolbar.FindName("title") is Microsoft.UI.Xaml.Controls.TextBlock title
+                && string.Equals(title.Text, titleMarker.Title, StringComparison.Ordinal)
+                && IsWinUiElementVisible(title))
+            {
+                var point = title.TransformToVisual(null)
+                    .TransformPoint(new global::Windows.Foundation.Point(0, 0));
+                return new BoundsInfo
+                {
+                    X = point.X,
+                    Y = point.Y,
+                    Width = title.ActualWidth,
+                    Height = title.ActualHeight
+                };
+            }
+        }
+
         return null;
+    }
+
+    private static Shell? GetShellForPage(Page page)
+    {
+        Element? ancestor = page.Parent;
+        while (ancestor is not null and not Shell)
+            ancestor = ancestor.Parent;
+
+        return ancestor as Shell;
     }
 
     private void PopulateNativeInfoWindows(ElementInfo info, object marker)
@@ -1885,7 +1917,7 @@ public partial class PlatformVisualTreeWalker : VisualTreeWalker
             FlyoutButtonMarker m => m.Shell,
             ShellFlyoutItemMarker m => m.Shell,
             ShellTabMarker m => m.Shell,
-            NavBarTitleMarker => Shell.Current,
+            NavBarTitleMarker m => GetShellForPage(m.Page),
             _ => null
         };
 

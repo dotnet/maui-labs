@@ -15,7 +15,10 @@
       },
       {
         "source": "platforms/MacOS/src/MacOS/Handlers/MacOSViewHandler.cs",
-        "commit": "b46ff30c6f37c70bec2297adc3453dba89579f1a"
+        "replace": {
+          "old": "        MapTransform(handler, view);\n    }\n\n    public static new void MapInputTransparent",
+          "new": "        if (handler.PlatformView is NSView platformView)\n            ApplyLayerTransform(platformView, view, externalFrame: true);\n    }\n\n    public static new void MapInputTransparent"
+        }
       }
     ],
     "exitCode": 42,
