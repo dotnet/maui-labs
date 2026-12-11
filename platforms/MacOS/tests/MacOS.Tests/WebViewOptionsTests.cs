@@ -108,8 +108,9 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
         public void AddReadAccessDirectory_MissingProtectedFolderUnderLinkedParent_Throws()
         {
             var target = Directory.CreateDirectory(Path.Combine(_temp, "private-tmp")).FullName;
-            _links["/tmp"] = target;
-            var options = Create("/tmp/custom-tmp");
+            // A link name that no temporary folder starts with, so the stub never maps its own target again.
+            _links["/linked-tmp"] = target;
+            var options = Create("/linked-tmp/custom-tmp");
             Assert.Throws<ArgumentException>(() => options.AddReadAccessDirectory(Path.Combine(target, "custom-tmp")));
         }
 
