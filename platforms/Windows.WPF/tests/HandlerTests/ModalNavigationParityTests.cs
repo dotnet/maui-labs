@@ -182,8 +182,10 @@ public class ModalNavigationParityTests
 		});
 	}
 
-	[Fact]
-	public void PushModal_PoppedFromTheCoveredEntrysUnfocused_RestoresIsFocused()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void PushModal_PoppedFromTheCoveredEntrysUnfocused_RestoresIsFocused(bool animated)
 	{
 		WpfApplicationHost.Run(nativeApp =>
 		{
@@ -198,22 +200,29 @@ public class ModalNavigationParityTests
 				Assert.True(underEntry.Focus());
 				PumpUntil(() => underNative.IsKeyboardFocusWithin);
 				Assert.True(underNative.IsKeyboardFocusWithin);
+				// Drain the setup's queued focus callbacks so only the restore can republish focus.
+				Pump(100);
+				Assert.True(underEntry.IsFocused);
 
 				Task? pop = null;
 				var focused = 0;
 				underEntry.Focused += (_, _) => focused++;
-				underEntry.Unfocused += (_, _) => pop ??= window.Navigation.PopModalAsync(false);
+				underEntry.Unfocused += (_, _) => pop ??= window.Navigation.PopModalAsync(animated);
 
 				var modal = new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.Transparent, Content = new Entry() };
-				Wait(window.Navigation.PushModalAsync(modal, false));
+				var modalNative = (WFrameworkElement?)null;
+				modal.HandlerChanged += (_, _) => modalNative = modal.Handler?.PlatformView as WFrameworkElement;
+				Wait(window.Navigation.PushModalAsync(modal, animated));
 				Assert.NotNull(pop);
 				Wait(pop!);
-				PumpUntil(() => underEntry.IsFocused);
 
 				Assert.Empty(window.Navigation.ModalStack);
 				Assert.True(underNative.IsKeyboardFocusWithin);
 				Assert.True(underEntry.IsFocused);
 				Assert.Equal(1, focused);
+				// The pop's fade-out completed and removed the overlay; the push did not fade it back in.
+				Assert.NotNull(modalNative);
+				Assert.Null(WWindow.GetWindow(modalNative!));
 			}
 			finally
 			{

@@ -179,7 +179,9 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				FocusTracker.UnfocusWhere(overlay, element => IsCovered(ctx, element));
 			FocusFirst(ctx, overlay);
 
-			if (animated)
+			// A focus callback above may already have popped this modal; starting the fade-in would
+			// replace that pop's fade-out, whose completion removes the overlay.
+			if (animated && ctx.Stack.Exists(entry => ReferenceEquals(entry.Overlay, overlay)))
 			{
 				var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(250))
 				{
