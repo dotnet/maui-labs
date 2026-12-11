@@ -17,8 +17,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("window-view", 12, context => new WindowViewScenario().CreateDelegate(context),
-            ExpectedAssertions: 40));
+        ScenarioRegistry.Register(new("window-view", 13, context => new WindowViewScenario().CreateDelegate(context),
+            ExpectedAssertions: 44));
 }
 
 sealed class WindowViewScenario : MauiRuntimeScenario
@@ -28,6 +28,16 @@ sealed class WindowViewScenario : MauiRuntimeScenario
     sealed class ProbeHandler() : MacOSViewHandler<Probe, NSView>(ViewMapper)
     {
         protected override NSView CreatePlatformView() => new();
+    }
+
+    sealed class CachedProbe : View;
+
+    // A handler that reuses a cached native view, so a replacement handler connects to the same NSView
+    // before the replaced handler is disconnected.
+    sealed class CachedProbeHandler() : MacOSViewHandler<CachedProbe, NSView>(ViewMapper)
+    {
+        static NSView? s_cached;
+        protected override NSView CreatePlatformView() => s_cached ??= new();
     }
 
     readonly VerticalStackLayout _root = new() { Spacing = 12, Padding = 20 };
@@ -41,7 +51,11 @@ sealed class WindowViewScenario : MauiRuntimeScenario
     int _sizesChanged;
 
     public override void Configure(MauiAppBuilder builder) =>
-        builder.ConfigureMauiHandlers(handlers => handlers.AddHandler<Probe, ProbeHandler>());
+        builder.ConfigureMauiHandlers(handlers =>
+        {
+            handlers.AddHandler<Probe, ProbeHandler>();
+            handlers.AddHandler<CachedProbe, CachedProbeHandler>();
+        });
 
     public override Window CreateWindow(IActivationState? activationState)
     {
@@ -105,7 +119,12 @@ sealed class WindowViewScenario : MauiRuntimeScenario
         if (initial == measured && resized != measured && _sizesChanged == 0)
         {
             context.Assert(initial == _whenCreated, "Requested initial frame was applied before reproducing stale resize.");
-            context.BaselineFailure("window-view.stale-frame", "The native resize did not update the MAUI window frame.");
+            var lost = await DisconnectReplacedHandlerLateAsync(context, window, nativeWindow);
+            context.Assert(!lost.MappingKept && !lost.Native && lost.Erased,
+                "The stale handler's mappings and late disconnect did not clear the replacement handler's shadow.",
+                "window-view.baseline-shadow-takeover");
+            context.BaselineFailure("window-view.baseline",
+                "The native resize did not update the MAUI window frame, and a replaced handler cleared another handler's shadow.");
             return;
         }
 
@@ -216,6 +235,66 @@ sealed class WindowViewScenario : MauiRuntimeScenario
         await VerifyCompositingAsync(context, window, nativeWindow);
         await VerifyShadowAttachmentAsync(context, window, nativeWindow);
         await VerifyUnclippedShadowDirectionAsync(context, window, nativeWindow);
+
+        var takeover = await DisconnectReplacedHandlerLateAsync(context, window, nativeWindow);
+        context.Assert(takeover.MappingKept,
+            "A shadow mapping from the replaced handler changed the shadow of the handler that took over its native view.",
+            "window-view.shadow-takeover-mapping");
+        context.Assert(takeover.Native && takeover.Rendered,
+            "A late disconnect of the replaced handler cleared the shadow of the handler that took over its native view.",
+            "window-view.shadow-takeover");
+        context.Assert(takeover.Cleared,
+            "Disconnecting the handler that owns the native view left its shadow installed.", "window-view.shadow-takeover-clear");
+        context.Pass("late-disconnect-keeps-replacement-shadow");
+    }
+
+    // Replaces a view whose handler reuses a cached NSView, then lets the still-connected replaced handler map its
+    // shadow and disconnect afterwards, as a page teardown would. Only the handler that currently owns the native
+    // view may change or clear its shadow.
+    static async Task<(bool MappingKept, bool Native, bool Rendered, bool Erased, bool Cleared)> DisconnectReplacedHandlerLateAsync(
+        RuntimeTestContext context, Window window, NSWindow nativeWindow)
+    {
+        Shadow Cast(Color color) => new() { Brush = new SolidColorBrush(color), Opacity = 1, Radius = 0, Offset = new Point(10, 14) };
+        var replaced = new CachedProbe { BackgroundColor = Colors.Lime, Shadow = Cast(Colors.Red) };
+        var replacement = new CachedProbe { BackgroundColor = Colors.Lime, Shadow = Cast(Colors.Blue) };
+        AbsoluteLayout.SetLayoutBounds(replaced, new Rect(60, 80, 100, 60));
+        AbsoluteLayout.SetLayoutBounds(replacement, new Rect(60, 80, 100, 60));
+        var host = new AbsoluteLayout { BackgroundColor = Colors.White, Children = { replaced } };
+        SetScene(window, host);
+        await SettleAsync();
+        var replacedHandler = replaced.Handler!;
+
+        host.Children[0] = replacement;
+        var view = Native(replacement);
+        var before = await CaptureCompositedAsync(context, nativeWindow, "shadow-takeover-before.png");
+        context.Assert(ReferenceEquals(view, replacedHandler.PlatformView) && replacement.Handler != replacedHandler &&
+            view.Superview == Native(host) && view.Shadow is not null && Samples(before).All(IsBlue),
+            "The replacement handler did not take over the cached native view with its own shadow.", "window-view.shadow-takeover-setup");
+
+        replaced.Shadow = Cast(Colors.Red);
+        var restyled = Samples(await CaptureCompositedAsync(context, nativeWindow, "shadow-takeover-stale-shadow.png"));
+        replaced.Shadow = null;
+        var removed = Samples(await CaptureCompositedAsync(context, nativeWindow, "shadow-takeover-stale-removal.png"));
+        var mappingKept = restyled.All(IsBlue) && removed.All(IsBlue);
+
+        // Reapply the replacement's shadow so the late disconnect is checked independently of the mappings.
+        replacement.Shadow = Cast(Colors.Blue);
+        await SettleAsync();
+        replacedHandler.DisconnectHandler();
+        var after = Samples(await CaptureCompositedAsync(context, nativeWindow, "shadow-takeover.png"));
+        var native = view.Shadow is not null;
+        var rendered = after.All(IsBlue);
+        var erased = after.All(IsWhite);
+        context.WriteJson("shadow-takeover.json", new { mappingKept, native, rendered, erased,
+            restyled = restyled.Select(p => p.ToString()).ToArray(), removed = removed.Select(p => p.ToString()).ToArray(),
+            samples = after.Select(p => p.ToString()).ToArray() });
+
+        replacement.Handler!.DisconnectHandler();
+        await SettleAsync();
+        return (mappingKept, native, rendered, erased, view.Shadow is null);
+
+        (byte R, byte G, byte B)[] Samples(RuntimeBitmap bitmap) =>
+            [Pixel(bitmap, nativeWindow, view, 50, 67), Pixel(bitmap, nativeWindow, view, 105, 30)];
     }
 
     // NSShadow documents a positive height as "up"; check that AppKit's own shadow still falls down and right on

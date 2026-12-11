@@ -66,7 +66,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
 
     protected override void DisconnectHandler(TPlatformView platformView)
     {
-        MacOSViewShadow.Clear(platformView);
+        MacOSViewShadow.Clear(platformView, this);
         MacOSViewGeometry.Unregister(platformView, this);
 #if !NET11_0_OR_GREATER
         if (VirtualView is Microsoft.Maui.Controls.View mauiView)
@@ -95,7 +95,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
     public static new void MapShadow(IViewHandler handler, IView view)
     {
         if (handler.PlatformView is NSView platformView)
-            MacOSViewShadow.Set(platformView, view.Shadow);
+            MacOSViewShadow.Set(platformView, view.Shadow, handler);
     }
 
     public static new void MapOpacity(IViewHandler handler, IView view)
