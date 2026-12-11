@@ -214,7 +214,7 @@ public class DevFlowCliIntegrationTests
     }
 
     [Fact]
-    public async Task DiagnoseJson_WhenBrokerIsNotRunning_ReportsJsonArraysWithoutStartingBroker()
+    public async Task DiagnoseJson_WhenBrokerIsNotRunning_ReportsFailedBrokerCheckWithoutStartingBroker()
     {
         var cli = new CliTestHarness(mockAgentPort: 9223);
         var tempDir = Directory.CreateTempSubdirectory("maui-devflow-diagnose-");
@@ -247,13 +247,12 @@ public class DevFlowCliIntegrationTests
             Assert.True(brokerPortResolverCalled);
 
             var json = result.ParseJsonOutput();
-            Assert.False(json.GetProperty("broker_running").GetBoolean());
-            Assert.False(json.TryGetProperty("broker_port", out _));
-            Assert.Equal(0, json.GetProperty("agent_count").GetInt32());
-            Assert.Equal(JsonValueKind.Array, json.GetProperty("agents").ValueKind);
-            Assert.Empty(json.GetProperty("agents").EnumerateArray());
-            Assert.Equal(JsonValueKind.Array, json.GetProperty("projects").ValueKind);
-            Assert.Equal("App.csproj", Assert.Single(json.GetProperty("projects").EnumerateArray()).GetString());
+            Assert.Equal("failed", json.GetProperty("status").GetString());
+            Assert.Equal("failed", GetDiagnoseCheck(json, "broker").GetProperty("status").GetString());
+            Assert.Equal("skipped", GetDiagnoseCheck(json, "agents").GetProperty("status").GetString());
+            var projects = GetDiagnoseCheck(json, "devflow-projects");
+            Assert.Equal("passed", projects.GetProperty("status").GetString());
+            Assert.Equal("1 DevFlow-enabled project(s) found", projects.GetProperty("message").GetString());
         }
         finally
         {
@@ -264,7 +263,7 @@ public class DevFlowCliIntegrationTests
     }
 
     [Fact]
-    public async Task DiagnoseJson_WhenBrokerIsRunning_ReportsAgentsAsJsonArray()
+    public async Task DiagnoseJson_WhenBrokerIsRunning_ReportsAgentsCheck()
     {
         var cli = new CliTestHarness(mockAgentPort: 9223);
         var tempDir = Directory.CreateTempSubdirectory("maui-devflow-diagnose-");
@@ -301,15 +300,12 @@ public class DevFlowCliIntegrationTests
             Assert.Equal(0, result.ExitCode);
 
             var json = result.ParseJsonOutput();
-            Assert.True(json.GetProperty("broker_running").GetBoolean());
-            Assert.Equal(19223, json.GetProperty("broker_port").GetInt32());
-            Assert.Equal(1, json.GetProperty("agent_count").GetInt32());
-            Assert.Equal(JsonValueKind.Array, json.GetProperty("agents").ValueKind);
-            var agent = Assert.Single(json.GetProperty("agents").EnumerateArray());
-            Assert.Equal("agent-1", agent.GetProperty("id").GetString());
-            Assert.Equal("SampleApp", agent.GetProperty("appName").GetString());
-            Assert.Equal(JsonValueKind.Array, json.GetProperty("projects").ValueKind);
-            Assert.Empty(json.GetProperty("projects").EnumerateArray());
+            Assert.Equal("Broker running on port 19223", GetDiagnoseCheck(json, "broker").GetProperty("message").GetString());
+            var agents = GetDiagnoseCheck(json, "agents");
+            Assert.Equal("passed", agents.GetProperty("status").GetString());
+            Assert.Equal("1 agent(s) connected", agents.GetProperty("message").GetString());
+            Assert.Equal("warning", GetDiagnoseCheck(json, "devflow-projects").GetProperty("status").GetString());
+            Assert.DoesNotContain(json.GetProperty("checks").EnumerateArray(), c => c.GetProperty("id").GetString() == "android-forwarding");
         }
         finally
         {
@@ -375,12 +371,7 @@ public class DevFlowCliIntegrationTests
 
             Assert.Equal(0, result.ExitCode);
             var json = result.ParseJsonOutput();
-            var android = json.GetProperty("android");
-            Assert.Equal("emulator-5554", android.GetProperty("selected_serial").GetString());
-            Assert.True(android.GetProperty("broker_reverse_present").GetBoolean());
-            var forward = Assert.Single(android.GetProperty("agent_forwards").EnumerateArray());
-            Assert.Equal(9223, forward.GetProperty("port").GetInt32());
-            Assert.True(forward.GetProperty("present_after").GetBoolean());
+            Assert.Equal("passed", GetDiagnoseCheck(json, "android-forwarding").GetProperty("status").GetString());
             Assert.Contains("-s emulator-5554 reverse --list", runner.Commands);
             Assert.Contains("-s emulator-5554 forward --list", runner.Commands);
         }
@@ -391,6 +382,9 @@ public class DevFlowCliIntegrationTests
             tempDir.Delete(recursive: true);
         }
     }
+
+    static JsonElement GetDiagnoseCheck(JsonElement json, string id)
+        => Assert.Single(json.GetProperty("checks").EnumerateArray(), c => c.GetProperty("id").GetString() == id);
 
     [Fact]
     public async Task DiagnoseHuman_WhenBrokerUsesCustomPort_ReportsCustomBrokerReversePort()
