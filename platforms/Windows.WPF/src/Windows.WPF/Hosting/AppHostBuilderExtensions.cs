@@ -314,6 +314,12 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 					{
 						// Depending on registration order, Controls' Focus mapping may wrap this one or be
 						// wrapped by it; let it run first so its "already focused" shortcut still applies.
+						if (args is FocusRequest covered && handler.PlatformView is System.Windows.DependencyObject coveredElement &&
+							Microsoft.Maui.Platforms.Windows.WPF.ModalNavigationManager.IsCoveredByModal(coveredElement))
+						{
+							covered.TrySetResult(false);
+							return;
+						}
 						next?.Invoke(handler, view, args);
 						if (args is FocusRequest request && !HasResult(request))
 							request.TrySetResult(Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Focus(view, handler.PlatformView as System.Windows.DependencyObject));

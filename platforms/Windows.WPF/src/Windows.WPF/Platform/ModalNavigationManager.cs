@@ -173,6 +173,10 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			ctx.Stack.Add((page, overlay, System.Windows.Input.FocusManager.GetFocusedElement(window), showsBelow));
 			ctx.OverlayHost.Children.Add(overlay);
 			UpdateInteractivity(ctx);
+			// Retire covered focus now, not only once the overlay loads, so no view reads focused (and
+			// Controls' "already focused" Focus() shortcut cannot succeed) behind the modal meanwhile.
+			if (ReferenceEquals(TopLayer(ctx), overlay))
+				FocusTracker.UnfocusWhere(overlay, element => IsCovered(ctx, element));
 			FocusFirst(ctx, overlay);
 
 			if (animated)

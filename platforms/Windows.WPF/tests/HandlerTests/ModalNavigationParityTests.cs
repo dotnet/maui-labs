@@ -139,29 +139,37 @@ public class ModalNavigationParityTests
 		});
 	}
 
-	[Fact]
-	public void PushModal_FocusOnTheCoveredEntryBeforeTheModalLoads_ReturnsFalse()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void PushModal_FocusOnTheCoveredViewBeforeTheModalLoads_ReturnsFalse(bool editor)
 	{
 		WpfApplicationHost.Run(nativeApp =>
 		{
-			var underEntry = new Entry();
-			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			View underView = editor ? new Editor() : new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underView });
 			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
 			try
 			{
-				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				var underNative = (WFrameworkElement)underView.Handler!.PlatformView!;
 				PumpUntil(() => underNative.IsLoaded);
 				nativeWindow.Activate();
-				Assert.True(underEntry.Focus());
-				Assert.True(underEntry.IsFocused);
+				Assert.True(underView.Focus());
+				Assert.True(underView.IsFocused);
+				var underUnfocused = 0;
+				underView.Unfocused += (_, _) => underUnfocused++;
 
-				var push = window.Navigation.PushModalAsync(new ContentPage { Content = new Entry() }, false);
-				// No pump: the overlay's Loaded (which retires the covered focus) has not run yet.
-				Assert.False(underEntry.Focus());
+				// An explicit background keeps the covered page visible, as on WinUI.
+				var push = window.Navigation.PushModalAsync(				new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.White, Content = new Entry() }, false);
+				// No pump: the overlay's Loaded has not run yet, but the covered view is already retired.
+				Assert.False(underView.IsFocused);
+				Assert.Equal(1, underUnfocused);
+				Assert.False(underView.Focus());
 
 				Wait(push);
-				PumpUntil(() => !underEntry.IsFocused);
-				Assert.False(underEntry.IsFocused);
+				PumpUntil(() => !underView.IsFocused);
+				Assert.False(underView.IsFocused);
+				Assert.Equal(1, underUnfocused);
 			}
 			finally
 			{
