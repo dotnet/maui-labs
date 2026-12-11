@@ -33,6 +33,10 @@
              Link="Platform/MacOSShapePaths.cs" />
     <Compile Include="../../src/MacOS/Platform/MacOSBorderGeometry.cs"
              Link="Platform/MacOSBorderGeometry.cs" />
+    <Compile Include="../../src/MacOS/Platform/MacOSWebViewOptions.cs"
+             Link="Platform/MacOSWebViewOptions.cs" />
+    <Compile Include="../../src/MacOS/Hosting/WebViewBuilderExtensions.cs"
+             Link="Hosting/WebViewBuilderExtensions.cs" />
     <Compile Include="../../src/MacOS.Essentials/MediaCaptureCoordinator.cs"
              Link="Essentials/MediaCaptureCoordinator.cs" />
   </ItemGroup>
