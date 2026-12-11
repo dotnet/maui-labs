@@ -30,7 +30,7 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		void OnLostFocus(object sender, System.Windows.RoutedEventArgs e)
 		{
-			if (VirtualView == null) return;
+			if (VirtualView == null || ((IElementHandler)this).PlatformView == null) return;
 			if (TimeSpan.TryParse(PlatformView.Text, out var time))
 				VirtualView.Time = time;
 		}

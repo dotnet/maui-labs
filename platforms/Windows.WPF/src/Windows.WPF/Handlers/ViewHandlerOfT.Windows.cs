@@ -163,5 +163,16 @@ namespace Microsoft.Maui.Handlers
 		protected WPFViewHandler(IPropertyMapper mapper, CommandMapper? commandMapper = null) : base(mapper, commandMapper)
 		{
 		}
+
+		protected override void DisconnectHandler(TPlatformView platformView)
+		{
+			// Release the platform view first so focus moves raised by Unfocused callbacks can't be
+			// attributed to the departing view; then, like WinUI, it can no longer hold focus.
+			Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Unregister(platformView as System.Windows.DependencyObject, this);
+			if (VirtualView is { IsFocused: true } view)
+				Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.ClearFocused(view, platformView as System.Windows.DependencyObject);
+
+			base.DisconnectHandler(platformView);
+		}
 	}
 }
