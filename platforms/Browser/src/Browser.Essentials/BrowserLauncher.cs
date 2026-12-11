@@ -5,7 +5,7 @@ namespace Microsoft.Maui.Platforms.Browser.Essentials;
 
 /// <summary>
 /// Launcher backed by window.open for web URLs and location.assign for
-/// protocol-handler schemes (mailto:, tel:, sms:). Files open as blob URLs in a new tab.
+/// protocol-handler schemes (mailto:, tel:, sms:). Files are handed off as browser downloads.
 /// </summary>
 [SupportedOSPlatform("browser")]
 public class BrowserLauncher : ILauncher
@@ -29,10 +29,9 @@ public class BrowserLauncher : ILauncher
 		if (request.File is null)
 			return false;
 		var bytes = await File.ReadAllBytesAsync(request.File.FullPath).ConfigureAwait(false);
-		return BrowserEssentialsInterop.OpenFileBlob(
-			Convert.ToBase64String(bytes),
-			request.File.ContentType,
-			Path.GetFileName(request.File.FullPath));
+		BrowserEssentialsInterop.DownloadFileBlob(
+			Convert.ToBase64String(bytes), Path.GetFileName(request.File.FullPath));
+		return true;
 	}
 
 	public async Task<bool> TryOpenAsync(Uri uri) =>

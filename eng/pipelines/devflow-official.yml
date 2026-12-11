@@ -487,17 +487,15 @@ extends:
                     /p:TeamName=$(_TeamName)
                     /p:OfficialBuildId=$(BUILD.BUILDNUMBER)
             steps:
-            - task: UseDotNet@2
-              displayName: Install .NET SDK
-              inputs:
-                version: 10.0.301
+            - script: eng\common\dotnet.cmd --info
+              displayName: Provision .NET SDK via Arcade
             - script: eng\common\cibuild.cmd
                 -configuration $(_BuildConfig)
                 -prepareMachine
                 -projects $(Build.SourcesDirectory)\platforms\Browser\src\Browser.Essentials\Browser.Essentials.csproj
                 $(_OfficialBuildArgs)
               displayName: Build and Pack Browser Essentials
-            
+
           - job: Testing
             displayName: MAUI Testing - Windows
             pool:

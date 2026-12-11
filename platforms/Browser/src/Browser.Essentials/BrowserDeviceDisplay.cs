@@ -12,7 +12,6 @@ namespace Microsoft.Maui.Platforms.Browser.Essentials;
 public class BrowserDeviceDisplay : IDeviceDisplay
 {
 	bool watching;
-	bool keepScreenOnRequested;
 
 	public bool KeepScreenOn
 	{
@@ -24,8 +23,7 @@ public class BrowserDeviceDisplay : IDeviceDisplay
 		set
 		{
 			BrowserEssentials.EnsureInitialized();
-			keepScreenOnRequested = value;
-			// Wake lock acquisition is async; fire and forget, tracked by the sentinel in JS.
+			// JavaScript owns the asynchronous wake lock and its visibility lifecycle.
 			_ = BrowserEssentialsInterop.SetWakeLock(value);
 		}
 	}
@@ -41,13 +39,15 @@ public class BrowserDeviceDisplay : IDeviceDisplay
 			var orientation = orientationType.StartsWith("portrait", StringComparison.Ordinal)
 				? DisplayOrientation.Portrait
 				: DisplayOrientation.Landscape;
-			var rotation = orientationType switch
+			var angle = root.GetProperty("angle");
+			var rotation = angle.ValueKind == JsonValueKind.Number ? angle.GetInt32() switch
 			{
-				"portrait-primary" or "landscape-primary" => DisplayRotation.Rotation0,
-				"landscape-secondary" => DisplayRotation.Rotation180,
-				"portrait-secondary" => DisplayRotation.Rotation180,
+				0 => DisplayRotation.Rotation0,
+				90 => DisplayRotation.Rotation90,
+				180 => DisplayRotation.Rotation180,
+				270 => DisplayRotation.Rotation270,
 				_ => DisplayRotation.Unknown,
-			};
+			} : DisplayRotation.Unknown;
 			return new DisplayInfo(
 				width: root.GetProperty("width").GetDouble(),
 				height: root.GetProperty("height").GetDouble(),
@@ -76,11 +76,6 @@ public class BrowserDeviceDisplay : IDeviceDisplay
 			return;
 		watching = true;
 		BrowserEssentialsInterop.WatchDisplay(() =>
-		{
-			mainDisplayInfoChanged?.Invoke(this, new DisplayInfoChangedEventArgs(MainDisplayInfo));
-			// Wake locks are released by the browser when the page is hidden; re-request.
-			if (keepScreenOnRequested && !BrowserEssentialsInterop.GetWakeLock())
-				_ = BrowserEssentialsInterop.SetWakeLock(true);
-		});
+			mainDisplayInfoChanged?.Invoke(this, new DisplayInfoChangedEventArgs(MainDisplayInfo)));
 	}
 }

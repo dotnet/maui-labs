@@ -30,6 +30,10 @@ public sealed class TestAppFixture : IAsyncLifetime
 
 	public async Task InitializeAsync()
 	{
+		// xUnit can initialize class fixtures even when every test is skipped.
+		if (BrowserTestsFactAttribute.ShouldSkip)
+			return;
+
 		var testAppDirectory = FindTestAppDirectory();
 		var publishDirectory = Path.Combine(Path.GetTempPath(), "browser-essentials-tests", Guid.NewGuid().ToString("N"));
 		PublishTestApp(testAppDirectory, publishDirectory);

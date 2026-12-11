@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using Microsoft.Maui.Storage;
@@ -36,8 +37,10 @@ public class BrowserFilePicker : IFilePicker
 			var contentType = file.GetProperty("type").GetString();
 			var bytes = Convert.FromBase64String(file.GetProperty("dataBase64").GetString() ?? string.Empty);
 
-			Directory.CreateDirectory(pickDirectory);
-			var path = Path.Combine(pickDirectory, name);
+			// Different selections can have the same file name; keep their backing paths distinct.
+			var fileDirectory = Path.Combine(pickDirectory, results.Count.ToString(CultureInfo.InvariantCulture));
+			Directory.CreateDirectory(fileDirectory);
+			var path = Path.Combine(fileDirectory, name);
 			await File.WriteAllBytesAsync(path, bytes).ConfigureAwait(false);
 
 			var result = new FileResult(path, string.IsNullOrEmpty(contentType) ? "application/octet-stream" : contentType);

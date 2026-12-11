@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using Microsoft.Maui.ApplicationModel;
@@ -10,11 +11,13 @@ namespace Microsoft.Maui.Platforms.Browser.Essentials;
 /// Shared plumbing for sensors backed by devicemotion/deviceorientation events.
 /// SensorSpeed is ignored — browsers deliver events at their own fixed rate.
 /// On iOS Safari the first Start triggers the motion-permission prompt and must be
-/// called from a user gesture.
+/// called from a user gesture. IsMonitoring becomes true once the listener is installed.
 /// </summary>
 [SupportedOSPlatform("browser")]
 public abstract class BrowserSensorBase
 {
+	// JavaScript has one registration per kind, including permission requests in progress.
+	static readonly Dictionary<string, Registration> registrations = new();
 	readonly string kind;
 
 	private protected BrowserSensorBase(string kind) => this.kind = kind;
@@ -28,36 +31,67 @@ public abstract class BrowserSensorBase
 		}
 	}
 
-	public bool IsMonitoring { get; private set; }
+	public bool IsMonitoring => GetRegistration()?.IsMonitoring == true;
+
+	Registration? GetRegistration() =>
+		registrations.TryGetValue(kind, out var registration) && ReferenceEquals(registration.Owner, this)
+			? registration : null;
 
 	private protected void StartCore(SensorSpeed sensorSpeed)
 	{
 		BrowserEssentials.EnsureInitialized();
 		if (!IsSupported)
 			throw new FeatureNotSupportedException($"The {kind} sensor is not available in this browser.");
-		if (IsMonitoring)
+		if (registrations.ContainsKey(kind))
 			throw new InvalidOperationException($"The {kind} sensor is already being monitored.");
-		IsMonitoring = true;
-		_ = StartListenerAsync();
+		var registration = new Registration(this);
+		registrations.Add(kind, registration);
+		_ = StartListenerAsync(registration);
 	}
 
-	async Task StartListenerAsync()
+	async Task StartListenerAsync(Registration registration)
 	{
-		var started = await BrowserEssentialsInterop.SensorStart(kind, OnReading).ConfigureAwait(false);
-		if (!started)
-			IsMonitoring = false;
+		var started = false;
+		try
+		{
+			started = await BrowserEssentialsInterop.SensorStart(kind, json =>
+			{
+				if (registration.IsMonitoring && ReferenceEquals(GetRegistration(), registration))
+					OnReading(json);
+			});
+		}
+		catch (JSException)
+		{
+			// Start cannot report asynchronous JavaScript failures through the sensor interface.
+		}
+		finally
+		{
+			if (ReferenceEquals(GetRegistration(), registration))
+			{
+				if (started)
+					registration.IsMonitoring = true;
+				else
+					registrations.Remove(kind);
+			}
+		}
 	}
 
 	public void Stop()
 	{
-		if (!IsMonitoring)
+		if (GetRegistration() is null)
 			return;
 		BrowserEssentials.EnsureInitialized();
+		registrations.Remove(kind);
 		BrowserEssentialsInterop.SensorStop(kind);
-		IsMonitoring = false;
 	}
 
 	private protected abstract void OnReading(string json);
+
+	sealed class Registration(BrowserSensorBase owner)
+	{
+		public BrowserSensorBase Owner { get; } = owner;
+		public bool IsMonitoring { get; set; }
+	}
 }
 
 /// <summary>Accelerometer from devicemotion accelerationIncludingGravity, reported in g.</summary>

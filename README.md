@@ -140,9 +140,9 @@ A WPF-based alternative to the official WinUI backend for .NET MAUI. Run MAUI ap
 
 ### Browser Essentials
 
-MAUI Essentials implementations for the browser (WebAssembly) — use the standard Essentials interfaces (`IPreferences`, `ISecureStorage`, `IClipboard`, `IGeolocation`, and more) in Blazor WebAssembly and plain wasm browser apps, backed by web APIs via `[JSImport]` interop. No Blazor dependency in the library itself.
+MAUI Essentials implementations for the browser (WebAssembly) — use supported Essentials interfaces (`IPreferences`, `IClipboard`, `IGeolocation`, and more) in Blazor WebAssembly and plain wasm browser apps, backed by web APIs via `[JSImport]` interop. No Blazor dependency in the library itself.
 
-- **Storage** — Preferences on `localStorage`, SecureStorage with WebCrypto AES-GCM encryption
+- **Storage** — Preferences on `localStorage`. The built-in `ISecureStorage` implementation is not supported in browsers; apps can register their own.
 - **Device** — device/display/app info, connectivity, battery, vibration, haptics, wake lock
 - **Sensors** — geolocation, accelerometer, gyroscope, orientation, compass
 - **Sharing & launching** — Web Share API (incl. files), clipboard, `mailto:`/`tel:`/`sms:` handlers

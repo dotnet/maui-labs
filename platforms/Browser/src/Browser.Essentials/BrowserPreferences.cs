@@ -10,7 +10,10 @@ public class BrowserPreferences : IPreferences
 {
 	const string KeyPrefix = "maui:prefs:";
 
-	static string GetContainer(string? sharedName) => KeyPrefix + (sharedName ?? "_default") + ":";
+	// Length-prefix named containers so Clear can match them without parsing keys.
+	static string GetContainer(string? sharedName) => sharedName is null
+		? KeyPrefix + "default:"
+		: KeyPrefix + sharedName.Length.ToString(CultureInfo.InvariantCulture) + ":" + sharedName + ":";
 
 	static string GetStorageKey(string key, string? sharedName) => GetContainer(sharedName) + key;
 

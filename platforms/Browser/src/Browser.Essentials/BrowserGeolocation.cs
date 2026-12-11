@@ -9,10 +9,18 @@ namespace Microsoft.Maui.Platforms.Browser.Essentials;
 [SupportedOSPlatform("browser")]
 public class BrowserGeolocation : IGeolocation
 {
+	readonly object watchLock = new();
 	Location? lastKnownLocation;
-	int watchId = -1;
+	ForegroundWatch? watch;
 
-	public bool IsListeningForeground => watchId >= 0;
+	public bool IsListeningForeground
+	{
+		get
+		{
+			lock (watchLock)
+				return watch?.Id >= 0;
+		}
+	}
 
 	// Browsers only reveal permission state at request time; assume available.
 	public bool IsEnabled => true;
@@ -29,9 +37,24 @@ public class BrowserGeolocation : IGeolocation
 		cancelToken.ThrowIfCancellationRequested();
 		try
 		{
-			var json = await BrowserEssentialsInterop.GeoGetCurrentPosition(
-				UseHighAccuracy(request), request.Timeout.TotalMilliseconds).ConfigureAwait(false);
-			return lastKnownLocation = ParseLocation(json);
+			var positionTask = BrowserEssentialsInterop.GeoGetCurrentPosition(
+				UseHighAccuracy(request), request.Timeout.TotalMilliseconds);
+			string json;
+			try
+			{
+				json = await positionTask.WaitAsync(cancelToken).ConfigureAwait(false);
+			}
+			catch (OperationCanceledException) when (cancelToken.IsCancellationRequested)
+			{
+				// The browser cannot cancel getCurrentPosition; observe a late rejection.
+				_ = positionTask.ContinueWith(static task => _ = task.Exception, CancellationToken.None,
+					TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+				throw;
+			}
+
+			var location = ParseLocation(json);
+			cancelToken.ThrowIfCancellationRequested();
+			return lastKnownLocation = location;
 		}
 		catch (Exception ex) when (ex.Message.Contains("permission", StringComparison.OrdinalIgnoreCase))
 		{
@@ -45,32 +68,112 @@ public class BrowserGeolocation : IGeolocation
 
 	public async Task<bool> StartListeningForegroundAsync(GeolocationListeningRequest request)
 	{
+		ArgumentNullException.ThrowIfNull(request);
 		await BrowserEssentials.WhenInitializedAsync().ConfigureAwait(false);
-		if (IsListeningForeground)
-			throw new InvalidOperationException("Already listening for location changes.");
+		var current = new ForegroundWatch();
+		lock (watchLock)
+		{
+			if (watch is not null)
+				throw new InvalidOperationException("Already listening for location changes.");
+			watch = current;
+		}
 
-		watchId = BrowserEssentialsInterop.GeoWatchStart(
-			request.DesiredAccuracy is GeolocationAccuracy.Best or GeolocationAccuracy.High,
-			json =>
+		int id;
+		try
+		{
+			id = BrowserEssentialsInterop.GeoWatchStart(
+				request.DesiredAccuracy is GeolocationAccuracy.Best or GeolocationAccuracy.High,
+				json => OnWatchPosition(current, json),
+				error => OnWatchError(current, error));
+		}
+		catch
+		{
+			lock (watchLock)
 			{
-				var location = ParseLocation(json);
-				lastKnownLocation = location;
-				LocationChanged?.Invoke(this, new GeolocationLocationChangedEventArgs(location));
-			},
-			error => ListeningFailed?.Invoke(this, new GeolocationListeningFailedEventArgs(
-				error.Contains("permission", StringComparison.OrdinalIgnoreCase)
-					? GeolocationError.Unauthorized
-					: GeolocationError.PositionUnavailable)));
-		return watchId >= 0;
+				if (watch == current)
+					watch = null;
+			}
+			throw;
+		}
+
+		GeolocationError? pendingError = null;
+		lock (watchLock)
+		{
+			if (watch == current)
+			{
+				pendingError = current.PendingError;
+				if (id >= 0 && pendingError is null)
+				{
+					current.Id = id;
+					return true;
+				}
+				watch = null;
+			}
+		}
+
+		// Stop or failure may have arrived before the browser supplied the watch ID.
+		if (id >= 0)
+			BrowserEssentialsInterop.GeoWatchStop(id);
+		else
+			throw new FeatureNotSupportedException("Geolocation is not supported by this browser.");
+		if (pendingError is { } error)
+			RaiseListeningFailed(error);
+		return false;
 	}
 
 	public void StopListeningForeground()
 	{
-		if (!IsListeningForeground)
-			return;
-		BrowserEssentials.EnsureInitialized();
-		BrowserEssentialsInterop.GeoWatchStop(watchId);
-		watchId = -1;
+		int? id;
+		lock (watchLock)
+		{
+			id = watch?.Id;
+			watch = null;
+		}
+		if (id is int activeId)
+			BrowserEssentialsInterop.GeoWatchStop(activeId);
+	}
+
+	void OnWatchPosition(ForegroundWatch current, string json)
+	{
+		Location location;
+		lock (watchLock)
+		{
+			if (watch != current || current.PendingError is not null)
+				return;
+			lastKnownLocation = location = ParseLocation(json);
+		}
+
+		LocationChanged?.Invoke(this, new GeolocationLocationChangedEventArgs(location));
+	}
+
+	void OnWatchError(ForegroundWatch current, int errorCode)
+	{
+		var error = errorCode == 1 ? GeolocationError.Unauthorized : GeolocationError.PositionUnavailable;
+		int id;
+		lock (watchLock)
+		{
+			if (watch != current)
+				return;
+			if (current.Id is not int activeId)
+			{
+				current.PendingError ??= error;
+				return;
+			}
+			id = activeId;
+			watch = null;
+		}
+
+		BrowserEssentialsInterop.GeoWatchStop(id);
+		RaiseListeningFailed(error);
+	}
+
+	void RaiseListeningFailed(GeolocationError error) =>
+		ListeningFailed?.Invoke(this, new GeolocationListeningFailedEventArgs(error));
+
+	sealed class ForegroundWatch
+	{
+		public int? Id { get; set; }
+		public GeolocationError? PendingError { get; set; }
 	}
 
 	static bool UseHighAccuracy(GeolocationRequest request) =>

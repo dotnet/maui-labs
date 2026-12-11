@@ -15,6 +15,7 @@ public class BrowserBattery : IBattery
 	double chargeLevel = 1.0;
 	BatteryState state = BatteryState.Unknown;
 	BatteryPowerSource powerSource = BatteryPowerSource.Unknown;
+	event EventHandler<BatteryInfoChangedEventArgs>? batteryInfoChanged;
 
 	public double ChargeLevel
 	{
@@ -45,7 +46,19 @@ public class BrowserBattery : IBattery
 
 	public EnergySaverStatus EnergySaverStatus => EnergySaverStatus.Unknown;
 
-	public event EventHandler<BatteryInfoChangedEventArgs>? BatteryInfoChanged;
+	public event EventHandler<BatteryInfoChangedEventArgs>? BatteryInfoChanged
+	{
+		add
+		{
+			if (value is null)
+				return;
+
+			BrowserEssentials.EnsureInitialized();
+			batteryInfoChanged += value;
+			StartObserving();
+		}
+		remove => batteryInfoChanged -= value;
+	}
 
 	public event EventHandler<EnergySaverStatusChangedEventArgs>? EnergySaverStatusChanged
 	{
@@ -56,15 +69,17 @@ public class BrowserBattery : IBattery
 	void EnsureStarted()
 	{
 		BrowserEssentials.EnsureInitialized();
-		startTask ??= StartAsync();
+		StartObserving();
 	}
+
+	void StartObserving() => startTask ??= StartAsync();
 
 	async Task StartAsync()
 	{
 		var initial = await BrowserEssentialsInterop.BatteryStart(json =>
 		{
 			Apply(json);
-			BatteryInfoChanged?.Invoke(this, new BatteryInfoChangedEventArgs(chargeLevel, state, powerSource));
+			batteryInfoChanged?.Invoke(this, new BatteryInfoChangedEventArgs(chargeLevel, state, powerSource));
 		}).ConfigureAwait(false);
 		if (initial is not null)
 			Apply(initial);

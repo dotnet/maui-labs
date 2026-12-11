@@ -32,7 +32,7 @@ See the [package README](src/Browser.Essentials/README.md) for the full API supp
 
 - **Preferences** — `localStorage`, with shared-name containers
 - **SecureStorage** — not supported; all operations throw `PlatformNotSupportedException` (apps can register their own `ISecureStorage`)
-- **Clipboard, Share, Launcher, Browser** — async Clipboard API, Web Share (incl. Level 2 file sharing), `window.open` and `mailto:`/`tel:`/`sms:` protocol handlers
+- **Clipboard, Share, Launcher, Browser** — async Clipboard API, Web Share (incl. Level 2 file sharing), new tabs for web links, `mailto:`/`tel:`/`sms:` protocol handlers, and launcher file downloads
 - **Device APIs** — device/display/app info, connectivity, battery, vibration, haptics, wake lock (`KeepScreenOn`)
 - **Geolocation & sensors** — `navigator.geolocation`, accelerometer/gyroscope/orientation/compass from devicemotion/deviceorientation events
 - **Files** — file picker via `<input type="file">`, app package files over `fetch`, in-memory VFS for app data

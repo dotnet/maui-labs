@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/workflows/ci-browser.yml'
+      - '.github/workflows/_build.yml'
       - 'platforms/Browser/**'
       - 'eng/**'
       - 'Directory.Build.props'
@@ -15,6 +17,8 @@ on:
     types: [opened, synchronize, reopened, edited]
     branches: [main]
     paths:
+      - '.github/workflows/ci-browser.yml'
+      - '.github/workflows/_build.yml'
       - 'platforms/Browser/**'
       - 'eng/**'
       - 'Directory.Build.props'

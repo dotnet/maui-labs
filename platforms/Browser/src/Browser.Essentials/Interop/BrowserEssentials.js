@@ -94,12 +94,13 @@ export function getDeviceInfo() {
 
 export function getDisplayInfo() {
 	const screen = globalThis.screen;
-	const orientationType = (screen.orientation && screen.orientation.type) || 'landscape-primary';
+	const pixelRatio = globalThis.devicePixelRatio || 1;
 	return JSON.stringify({
-		width: screen.width,
-		height: screen.height,
-		pixelRatio: globalThis.devicePixelRatio || 1,
-		orientation: orientationType
+		width: screen.width * pixelRatio,
+		height: screen.height * pixelRatio,
+		pixelRatio,
+		orientation: screen.orientation?.type || (screen.height > screen.width ? 'portrait' : 'landscape'),
+		angle: screen.orientation?.angle ?? null
 	});
 }
 
@@ -110,23 +111,58 @@ export function watchDisplay(callback) {
 }
 
 let wakeLockSentinel = null;
+let wakeLockRequested = false;
+let wakeLockOperation = null;
+let wakeLockRevision = 0;
+let watchingWakeLockVisibility = false;
+
+function reconcileWakeLock() {
+	// Serialize native operations and recheck intent after each asynchronous step.
+	return wakeLockOperation ??= Promise.resolve().then(async () => {
+		try {
+			while (true) {
+				const revision = wakeLockRevision;
+				const shouldHold = wakeLockRequested && globalThis.document.visibilityState === 'visible';
+				try {
+					if (getWakeLock()) {
+						if (shouldHold)
+							return true;
+						await wakeLockSentinel.release();
+						wakeLockSentinel = null;
+					} else if (shouldHold) {
+						wakeLockSentinel = await globalThis.navigator.wakeLock.request('screen');
+						if (!getWakeLock() && revision === wakeLockRevision)
+							return false;
+					} else {
+						return !wakeLockRequested;
+					}
+				} catch {
+					// A new visibility or intent may have arrived while the operation failed.
+					if (revision === wakeLockRevision)
+						return false;
+				}
+			}
+		} finally {
+			wakeLockOperation = null;
+		}
+	});
+}
 
 export async function setWakeLock(enabled) {
-	try {
-		if (enabled) {
-			if (!('wakeLock' in globalThis.navigator))
-				return false;
-			wakeLockSentinel = await globalThis.navigator.wakeLock.request('screen');
-			return true;
-		}
-		if (wakeLockSentinel) {
-			await wakeLockSentinel.release();
-			wakeLockSentinel = null;
-		}
-		return true;
-	} catch {
-		return false;
+	if (!globalThis.navigator.wakeLock)
+		return !enabled;
+	if (!watchingWakeLockVisibility && enabled) {
+		globalThis.document.addEventListener('visibilitychange', () => {
+			wakeLockRevision++;
+			void reconcileWakeLock();
+		});
+		watchingWakeLockVisibility = true;
 	}
+	if (wakeLockRequested !== enabled) {
+		wakeLockRequested = enabled;
+		wakeLockRevision++;
+	}
+	return reconcileWakeLock();
 }
 
 export function getWakeLock() {
@@ -182,7 +218,7 @@ export function geoWatchStart(enableHighAccuracy, callback, errorCallback) {
 		return -1;
 	return globalThis.navigator.geolocation.watchPosition(
 		position => callback(positionToJson(position)),
-		error => errorCallback(error.code === 1 ? 'permission' : error.message),
+		error => errorCallback(error.code),
 		{ enableHighAccuracy: enableHighAccuracy });
 }
 
@@ -252,8 +288,18 @@ export function shareFiles(title, namesJson, typesJson, base64Json) {
 // ---------- Launcher / browser ----------
 
 export function openUrl(url) {
-	// noopener so the opened page cannot script this app.
-	return globalThis.window.open(url, '_blank', 'noopener') !== null;
+	const destination = new URL(url);
+	if (destination.protocol !== 'http:' && destination.protocol !== 'https:')
+		return false;
+
+	// With the noopener feature, even a successful open returns null.
+	const opened = globalThis.window.open('about:blank', '_blank');
+	if (opened === null)
+		return false;
+
+	opened.opener = null;
+	opened.location.replace(destination.href);
+	return true;
 }
 
 export function navigateTo(url) {
@@ -262,19 +308,26 @@ export function navigateTo(url) {
 	return true;
 }
 
-export function openFileBlob(base64, contentType, name) {
-	const blob = new Blob([base64ToBytes(base64)], { type: contentType || 'application/octet-stream' });
+export function downloadFileBlob(base64, name) {
+	const blob = new Blob([base64ToBytes(base64)], { type: 'application/octet-stream' });
 	const url = URL.createObjectURL(blob);
-	const opened = globalThis.window.open(url, '_blank');
-	// Give the new tab time to load before revoking.
-	setTimeout(() => URL.revokeObjectURL(url), 60000);
-	return opened !== null;
+	const link = globalThis.document.createElement('a');
+	link.href = url;
+	link.download = name;
+	try {
+		globalThis.document.body.appendChild(link);
+		link.click();
+	} finally {
+		link.remove();
+		// Revoking immediately can cancel the browser's download.
+		setTimeout(() => URL.revokeObjectURL(url), 60000);
+	}
 }
 
 // ---------- File picker ----------
 
 export function pickFiles(accept, multiple) {
-	return new Promise(resolve => {
+	return new Promise((resolve, reject) => {
 		const input = globalThis.document.createElement('input');
 		input.type = 'file';
 		if (accept) input.accept = accept;
@@ -283,20 +336,36 @@ export function pickFiles(accept, multiple) {
 		globalThis.document.body.appendChild(input);
 		const done = async files => {
 			input.remove();
-			const results = [];
-			for (const file of files) {
-				const buf = new Uint8Array(await file.arrayBuffer());
-				results.push({ name: file.name, type: file.type, size: file.size, dataBase64: bytesToBase64(buf) });
+			try {
+				const results = [];
+				for (const file of files) {
+					const buf = new Uint8Array(await file.arrayBuffer());
+					results.push({ name: file.name, type: file.type, size: file.size, dataBase64: bytesToBase64(buf) });
+				}
+				resolve(JSON.stringify(results));
+			} catch (error) {
+				reject(error);
 			}
-			resolve(JSON.stringify(results));
 		};
-		input.addEventListener('change', () => done(Array.from(input.files || [])));
-		input.addEventListener('cancel', () => done([]));
-		input.click();
+		input.addEventListener('change', () => done(Array.from(input.files || [])), { once: true });
+		input.addEventListener('cancel', () => done([]), { once: true });
+		try {
+			if (typeof input.showPicker === 'function')
+				input.showPicker();
+			else if (globalThis.navigator.userActivation?.isActive === false)
+				throw new DOMException('The file picker requires a user gesture.', 'NotAllowedError');
+			else
+				input.click();
+		} catch (error) {
+			input.remove();
+			reject(error);
+		}
 	});
 }
 
 // ---------- Text to speech ----------
+
+let cancelActiveSpeech;
 
 export function speechGetVoices() {
 	const synth = globalThis.speechSynthesis;
@@ -317,22 +386,46 @@ export function speak(text, lang, pitch, rate, volume) {
 		if (pitch >= 0) utterance.pitch = pitch;
 		if (rate >= 0) utterance.rate = rate;
 		if (volume >= 0) utterance.volume = volume;
-		utterance.onend = () => resolve();
-		utterance.onerror = e => e.error === 'canceled' || e.error === 'interrupted' ? resolve() : reject(new Error(e.error));
-		synth.speak(utterance);
+
+		function release() {
+			if (cancelActiveSpeech !== cancel) return false;
+			cancelActiveSpeech = undefined;
+			utterance.onend = null;
+			utterance.onerror = null;
+			return true;
+		}
+
+		function cancel() {
+			if (!release()) return;
+			try {
+				// Do not wait for a native event: browsers may not send one on cancellation.
+				synth.cancel();
+				resolve();
+			} catch (error) {
+				reject(error);
+			}
+		}
+
+		cancelActiveSpeech = cancel;
+		utterance.onend = () => { if (release()) resolve(); };
+		utterance.onerror = e => { if (release()) reject(new Error(e.error)); };
+		try {
+			synth.speak(utterance);
+		} catch (error) {
+			if (release()) reject(error);
+		}
 	});
 }
 
 export function speechCancel() {
-	if (globalThis.speechSynthesis)
-		globalThis.speechSynthesis.cancel();
+	cancelActiveSpeech?.();
 }
 
 // ---------- Sensors (devicemotion / deviceorientation) ----------
 
 const DEG_TO_RAD = Math.PI / 180;
 const GRAVITY = 9.80665;
-const sensorHandlers = {};
+const sensorRegistrations = new Map();
 
 function orientationToQuaternionJson(e) {
 	const x = (e.beta || 0) * DEG_TO_RAD / 2;
@@ -362,16 +455,8 @@ export function sensorIsSupported(kind) {
 }
 
 export async function sensorStart(kind, callback) {
-	if (!sensorIsSupported(kind) || sensorHandlers[kind])
+	if (!sensorIsSupported(kind) || sensorRegistrations.has(kind))
 		return false;
-	// iOS Safari requires an explicit permission request.
-	const eventCtor = kind === 'accelerometer' || kind === 'gyroscope'
-		? globalThis.DeviceMotionEvent : globalThis.DeviceOrientationEvent;
-	if (typeof eventCtor.requestPermission === 'function') {
-		const state = await eventCtor.requestPermission();
-		if (state !== 'granted')
-			return false;
-	}
 	let eventName, handler;
 	switch (kind) {
 		case 'accelerometer':
@@ -406,17 +491,32 @@ export async function sensorStart(kind, callback) {
 			};
 			break;
 	}
-	sensorHandlers[kind] = { eventName, handler };
-	globalThis.addEventListener(eventName, handler);
-	return true;
+	const registration = { eventName, handler, listening: false };
+	sensorRegistrations.set(kind, registration);
+	try {
+		// iOS Safari requires an explicit permission request.
+		const eventCtor = kind === 'accelerometer' || kind === 'gyroscope'
+			? globalThis.DeviceMotionEvent : globalThis.DeviceOrientationEvent;
+		if (typeof eventCtor.requestPermission === 'function' && await eventCtor.requestPermission() !== 'granted')
+			return false;
+		if (sensorRegistrations.get(kind) !== registration)
+			return false;
+		globalThis.addEventListener(eventName, handler);
+		registration.listening = true;
+		return true;
+	} catch {
+		return false;
+	} finally {
+		if (!registration.listening && sensorRegistrations.get(kind) === registration)
+			sensorRegistrations.delete(kind);
+	}
 }
 
 export function sensorStop(kind) {
-	const entry = sensorHandlers[kind];
-	if (entry) {
-		globalThis.removeEventListener(entry.eventName, entry.handler);
-		delete sensorHandlers[kind];
-	}
+	const registration = sensorRegistrations.get(kind);
+	sensorRegistrations.delete(kind);
+	if (registration?.listening)
+		globalThis.removeEventListener(registration.eventName, registration.handler);
 }
 
 // ---------- App package files (fetch relative to base URL) ----------

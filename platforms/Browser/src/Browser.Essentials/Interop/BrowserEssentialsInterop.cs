@@ -70,7 +70,7 @@ internal static partial class BrowserEssentialsInterop
 	internal static partial int GeoWatchStart(
 		bool enableHighAccuracy,
 		[JSMarshalAs<JSType.Function<JSType.String>>] Action<string> callback,
-		[JSMarshalAs<JSType.Function<JSType.String>>] Action<string> errorCallback);
+		[JSMarshalAs<JSType.Function<JSType.Number>>] Action<int> errorCallback);
 
 	[JSImport("geoWatchStop", Module)]
 	internal static partial void GeoWatchStop(int watchId);
@@ -103,8 +103,8 @@ internal static partial class BrowserEssentialsInterop
 	[JSImport("navigateTo", Module)]
 	internal static partial bool NavigateTo(string url);
 
-	[JSImport("openFileBlob", Module)]
-	internal static partial bool OpenFileBlob(string base64, string? contentType, string name);
+	[JSImport("downloadFileBlob", Module)]
+	internal static partial void DownloadFileBlob(string base64, string name);
 
 	// File picker
 	[JSImport("pickFiles", Module)]

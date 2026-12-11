@@ -41,12 +41,12 @@ Then inject any Essentials interface:
 | `IAppInfo` | document title/origin, entry assembly | Theme from `prefers-color-scheme` |
 | `IGeolocation` | `navigator.geolocation` | Browser prompts for permission |
 | `IShare` | Web Share API (Level 2 for files) | Needs secure context + user gesture |
-| `IBrowser` / `ILauncher` | `window.open`, protocol handlers | `mailto:`, `tel:`, `sms:` supported |
+| `IBrowser` / `ILauncher` | HTTP(S) in a new tab; launcher protocol handlers and file downloads | `mailto:`, `tel:`, `sms:` supported through `ILauncher`. File requests initiate a download rather than rendering file contents under the app's origin. Use a user gesture for web links and downloads. |
 | `IBattery` | Battery Status API | Chromium-only; `Unknown` elsewhere |
 | `IVibration` / `IHapticFeedback` | `navigator.vibrate` | Mobile browsers |
-| `IFilePicker` | `<input type="file">` | File types filter is ignored |
-| `ITextToSpeech` | `speechSynthesis` | `GetLocalesAsync` returns empty |
-| `IFileSystem` | wasm in-memory VFS + `fetch` | App data does **not** persist; package files load from the base URL |
+| `IFilePicker` | `<input type="file">` | File types filter is ignored. Files are copied into the in-memory file system. Delete `FileResult.FullPath` when finished to release the copy without reloading the page. |
+| `ITextToSpeech` | `speechSynthesis` | `GetLocalesAsync` returns empty. Cancelling active speech also clears any speech queued directly through the page's Web Speech API. |
+| `IFileSystem` | wasm in-memory VFS + `fetch` | App data does **not** persist; package files load from the base URL. Configure the host to return `404` for missing package files, including extensionless paths, instead of serving SPA fallback HTML. |
 | `IAccelerometer` / `IGyroscope` / `IOrientationSensor` / `ICompass` | devicemotion / deviceorientation | iOS Safari requires a user-gesture permission prompt |
 | `IEmail` / `IPhoneDialer` / `ISms` | `mailto:` / `tel:` / `sms:` links | No attachments / HTML body |
 | `ISemanticScreenReader` | `aria-live` region | |

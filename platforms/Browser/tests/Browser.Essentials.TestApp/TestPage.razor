@@ -1,5 +1,12 @@
 @using System.Text.Json
+@using Microsoft.Maui.ApplicationModel
+@using Microsoft.Maui.Storage
+@using System.Runtime.InteropServices.JavaScript
 @inject EssentialsTestSuite Suite
+@inject IBrowser Browser
+@inject ILauncher Launcher
+@inject IFilePicker FilePicker
+@inject NavigationManager Navigation
 
 <h1>Browser Essentials test suite</h1>
 
@@ -11,18 +18,63 @@ else
 {
     <p id="test-status">@passed / @total passed</p>
     <pre id="test-results" data-done="true" data-passed="@passed" data-total="@total">@resultsJson</pre>
+    <button id="open-browser" @onclick="OpenBrowserAsync">Open via browser</button>
+    <button id="open-launcher" @onclick="OpenLauncherAsync">Open via launcher</button>
+    <button id="open-file" @onclick="OpenFileAsync">Download file</button>
+    <button id="pick-file" @onclick="PickFileAsync">Pick file</button>
+    <button id="pick-files" @onclick="PickFilesAsync">Pick multiple files</button>
+    <output id="open-result">@openResult</output>
 }
 
 @code {
     string? resultsJson;
     int passed;
     int total;
+    string? openResult;
+
+    Uri PopupTarget => new(new Uri(Navigation.BaseUri), "test-asset.txt");
+
+    async Task OpenBrowserAsync() =>
+        openResult = await Browser.OpenAsync(PopupTarget, new()) ? "opened" : "not opened";
+
+    async Task OpenLauncherAsync() =>
+        openResult = await Launcher.TryOpenAsync(PopupTarget) ? "opened" : "not opened";
+
+    async Task OpenFileAsync()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "launch-test.html");
+        await File.WriteAllTextAsync(path, "<p>launcher test</p>");
+        openResult = await Launcher.OpenAsync(new OpenFileRequest("Test", new ReadOnlyFile(path, "text/html")))
+            ? "opened" : "not opened";
+    }
+
+    async Task PickFileAsync()
+    {
+        try
+        {
+            openResult = (await FilePicker.PickAsync())?.FileName ?? "cancelled";
+        }
+        catch (JSException error)
+        {
+            openResult = error.Message;
+        }
+    }
+
+    async Task PickFilesAsync()
+    {
+        var files = await FilePicker.PickMultipleAsync();
+        openResult = string.Join(",", files.OfType<FileResult>().Select(file =>
+            $"{file.FileName}:{File.ReadAllText(file.FullPath)}"));
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender)
             return;
-        var results = await Suite.RunAsync();
+        var fragment = new Uri(Navigation.Uri).Fragment;
+        var results = fragment.StartsWith("#regression-", StringComparison.Ordinal)
+            ? await Suite.RunRegressionAsync(fragment["#regression-".Length..])
+            : await Suite.RunAsync();
         passed = results.Count(r => r.Passed);
         total = results.Count;
         resultsJson = JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true });

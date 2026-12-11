@@ -10,9 +10,11 @@ public sealed class BrowserTestsFactAttribute : FactAttribute
 {
 	const string EnvVar = "BROWSER_ESSENTIALS_SKIP_TESTS";
 
+	internal static bool ShouldSkip => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(EnvVar));
+
 	public BrowserTestsFactAttribute()
 	{
-		if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(EnvVar)))
+		if (ShouldSkip)
 			Skip = $"Skipped because {EnvVar} is set.";
 	}
 }

@@ -8,6 +8,7 @@ using Microsoft.Maui.Networking;
 using Microsoft.Maui.Media;
 using Microsoft.Maui.Platforms.Browser.Essentials;
 using Microsoft.Maui.Storage;
+using Microsoft.JSInterop;
 
 namespace Browser.Essentials.TestApp;
 
@@ -35,8 +36,179 @@ public class EssentialsTestSuite(
 	ISemanticScreenReader screenReader,
 	IVersionTracking versionTracking,
 	IContacts contacts,
-	ILauncher launcher)
+	ILauncher launcher,
+	IJSRuntime js)
 {
+	public async Task<List<TestResult>> RunRegressionAsync(string scenario)
+	{
+		var results = new List<TestResult>();
+		await RunAsync(results, scenario, scenario switch
+		{
+			"battery" => CheckBatterySubscriptionAsync,
+			"location" => CheckGeolocationLifecycleAsync,
+			"display" => CheckDisplayLifecycleAsync,
+			"motion" => CheckMotionLifecycleAsync,
+			"speech" => CheckSpeechCancellationAsync,
+			_ => throw new ArgumentOutOfRangeException(nameof(scenario)),
+		});
+		return results;
+	}
+
+	async Task CheckSpeechCancellationAsync()
+	{
+		using var activeCancellation = new CancellationTokenSource();
+		using var queuedCancellation = new CancellationTokenSource();
+		var active = textToSpeech.SpeakAsync("first", cancelToken: activeCancellation.Token);
+		var queued = new BrowserTextToSpeech().SpeakAsync("second", cancelToken: queuedCancellation.Token);
+		queuedCancellation.Cancel();
+		await AssertThrows<OperationCanceledException>(() => queued.WaitAsync(TimeSpan.FromSeconds(5)));
+		AssertEqual("first", await js.InvokeAsync<string>("regression.submitted"));
+		AssertEqual(0, await js.InvokeAsync<int>("regression.cancelCount"));
+		AssertTrue(!active.IsCompleted, "queued cancellation must not finish active speech");
+
+		activeCancellation.Cancel();
+		await AssertThrows<OperationCanceledException>(() => active.WaitAsync(TimeSpan.FromSeconds(5)));
+		AssertEqual(1, await js.InvokeAsync<int>("regression.cancelCount"));
+
+		var next = textToSpeech.SpeakAsync("third");
+		await js.InvokeVoidAsync("regression.end");
+		await next.WaitAsync(TimeSpan.FromSeconds(5));
+		AssertEqual("first,third", await js.InvokeAsync<string>("regression.submitted"));
+
+		var interrupted = textToSpeech.SpeakAsync("fourth");
+		await js.InvokeVoidAsync("regression.interrupt");
+		await AssertThrows<System.Runtime.InteropServices.JavaScript.JSException>(
+			() => interrupted.WaitAsync(TimeSpan.FromSeconds(5)));
+	}
+
+	async Task CheckBatterySubscriptionAsync()
+	{
+		var changed = new TaskCompletionSource<BatteryInfoChangedEventArgs>();
+		void OnChanged(object? sender, BatteryInfoChangedEventArgs args) => changed.TrySetResult(args);
+		battery.BatteryInfoChanged += OnChanged;
+		try
+		{
+			var info = await changed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+			AssertEqual(0.5, info.ChargeLevel);
+			AssertEqual(BatteryState.Discharging, info.State);
+		}
+		finally
+		{
+			battery.BatteryInfoChanged -= OnChanged;
+		}
+	}
+
+	async Task CheckGeolocationLifecycleAsync()
+	{
+		using var cancellation = new CancellationTokenSource();
+		var pending = geolocation.GetLocationAsync(new GeolocationRequest(), cancellation.Token);
+		cancellation.Cancel();
+		await AssertThrows<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
+		await js.InvokeVoidAsync("regression.completeLocation");
+		AssertTrue(await geolocation.GetLastKnownLocationAsync() is null, "cancelled position not cached");
+
+		var failed = new TaskCompletionSource<bool>();
+		var error = GeolocationError.Unauthorized;
+		var positionChanges = 0;
+		void OnFailed(object? sender, GeolocationListeningFailedEventArgs args) =>
+			failed.TrySetResult(!geolocation.IsListeningForeground && args.Error == error);
+		void OnPositionChanged(object? sender, GeolocationLocationChangedEventArgs args) => positionChanges++;
+		geolocation.ListeningFailed += OnFailed;
+		geolocation.LocationChanged += OnPositionChanged;
+		try
+		{
+			var request = new GeolocationListeningRequest();
+			AssertTrue(await geolocation.StartListeningForegroundAsync(request), "watch started");
+			await js.InvokeVoidAsync("regression.denyWatch");
+			AssertTrue(await failed.Task.WaitAsync(TimeSpan.FromSeconds(5)), "watch stopped before failure event");
+			AssertEqual(42, await js.InvokeAsync<int>("regression.clearedWatch"));
+			failed = new TaskCompletionSource<bool>();
+			error = GeolocationError.PositionUnavailable;
+			AssertTrue(await geolocation.StartListeningForegroundAsync(request), "watch can restart after failure");
+			await js.InvokeVoidAsync("regression.unavailableWatch");
+			AssertTrue(await failed.Task.WaitAsync(TimeSpan.FromSeconds(5)), "position failure is terminal");
+			await js.InvokeVoidAsync("regression.completeWatch");
+			AssertEqual(0, positionChanges);
+
+			await js.InvokeVoidAsync("regression.removeGeolocation");
+			await AssertThrows<FeatureNotSupportedException>(() => geolocation.StartListeningForegroundAsync(request));
+			AssertTrue(!geolocation.IsListeningForeground, "unsupported watch did not leave a pending start");
+		}
+		finally
+		{
+			geolocation.ListeningFailed -= OnFailed;
+			geolocation.LocationChanged -= OnPositionChanged;
+			geolocation.StopListeningForeground();
+		}
+	}
+
+	async Task CheckDisplayLifecycleAsync()
+	{
+		var display = deviceDisplay.MainDisplayInfo;
+		AssertEqual(1600.0, display.Width);
+		AssertEqual(1200.0, display.Height);
+		AssertEqual(2.0, display.Density);
+		AssertEqual(DisplayRotation.Rotation90, display.Rotation);
+
+		try
+		{
+			deviceDisplay.KeepScreenOn = true;
+			await UntilAsync(async () => await js.InvokeAsync<int>("regression.requests") == 1);
+			deviceDisplay.KeepScreenOn = false;
+			await js.InvokeVoidAsync("regression.resolveLock");
+			await UntilAsync(async () => await js.InvokeAsync<int>("regression.releases") == 1);
+			AssertTrue(!deviceDisplay.KeepScreenOn, "late acquisition was released");
+
+			deviceDisplay.KeepScreenOn = true;
+			await UntilAsync(() => Task.FromResult(deviceDisplay.KeepScreenOn));
+			await js.InvokeVoidAsync("regression.setVisible", false);
+			await UntilAsync(() => Task.FromResult(!deviceDisplay.KeepScreenOn));
+			await js.InvokeVoidAsync("regression.setVisible", true);
+			await UntilAsync(() => Task.FromResult(deviceDisplay.KeepScreenOn));
+			AssertEqual(3, await js.InvokeAsync<int>("regression.requests"));
+		}
+		finally
+		{
+			deviceDisplay.KeepScreenOn = false;
+		}
+	}
+
+	async Task CheckMotionLifecycleAsync()
+	{
+		var readings = 0;
+		void OnReading(object? sender, AccelerometerChangedEventArgs args) => readings++;
+		accelerometer.ReadingChanged += OnReading;
+		try
+		{
+			accelerometer.Start(SensorSpeed.Default);
+			accelerometer.Stop();
+			await js.InvokeVoidAsync("regression.completeMotion");
+			await js.InvokeVoidAsync("regression.readMotion");
+			AssertEqual(0, readings);
+
+			accelerometer.Start(SensorSpeed.Default);
+			await js.InvokeVoidAsync("regression.rejectMotion");
+			await UntilAsync(() => Task.FromResult(!accelerometer.IsMonitoring));
+			accelerometer.Start(SensorSpeed.Default);
+			await js.InvokeVoidAsync("regression.completeMotion");
+			await UntilAsync(() => Task.FromResult(accelerometer.IsMonitoring));
+			await js.InvokeVoidAsync("regression.readMotion");
+			AssertEqual(1, readings);
+		}
+		finally
+		{
+			accelerometer.Stop();
+			accelerometer.ReadingChanged -= OnReading;
+		}
+	}
+
+	static async Task UntilAsync(Func<Task<bool>> condition)
+	{
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+		while (!await condition())
+			await Task.Delay(20, timeout.Token);
+	}
+
 	public async Task<List<TestResult>> RunAsync()
 	{
 		var results = new List<TestResult>();
@@ -87,6 +259,21 @@ public class EssentialsTestSuite(
 			preferences.Clear("container1");
 			AssertEqual("", preferences.Get("test-shared", "", "container1"));
 			AssertEqual("b", preferences.Get("test-shared", "", "container2"));
+			return Task.CompletedTask;
+		});
+		await RunAsync(results, "Preferences: delimiters and the default name do not collide", () =>
+		{
+			preferences.Set("b:c", "outer", "a");
+			preferences.Set("c", "inner", "a:b");
+			preferences.Set("name", "default");
+			preferences.Set("name", "named", "_default");
+
+			AssertEqual("outer", preferences.Get("b:c", "", "a"));
+			AssertEqual("default", preferences.Get("name", ""));
+			preferences.Clear("a");
+			AssertEqual("inner", preferences.Get("c", "", "a:b"));
+			preferences.Clear("_default");
+			AssertEqual("default", preferences.Get("name", ""));
 			return Task.CompletedTask;
 		});
 		await RunAsync(results, "SecureStorage: operations throw PlatformNotSupportedException", async () =>

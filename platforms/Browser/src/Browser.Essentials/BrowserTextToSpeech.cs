@@ -8,6 +8,9 @@ namespace Microsoft.Maui.Platforms.Browser.Essentials;
 [SupportedOSPlatform("browser")]
 public class BrowserTextToSpeech : ITextToSpeech
 {
+	// speechSynthesis.cancel() stops all browser speech, so submit only one Essentials utterance at a time.
+	static readonly SemaphoreSlim SpeechQueue = new(1, 1);
+
 	public async Task<IEnumerable<Locale>> GetLocalesAsync()
 	{
 		// Locale has no public constructor, so voices cannot be surfaced through the
@@ -19,26 +22,28 @@ public class BrowserTextToSpeech : ITextToSpeech
 
 	public async Task SpeakAsync(string text, SpeechOptions? options = null, CancellationToken cancelToken = default)
 	{
-		await BrowserEssentials.WhenInitializedAsync().ConfigureAwait(false);
-		cancelToken.ThrowIfCancellationRequested();
-
-		using var registration = cancelToken.CanBeCanceled
-			? cancelToken.Register(BrowserEssentialsInterop.SpeechCancel)
-			: default;
-
+		await BrowserEssentials.WhenInitializedAsync().WaitAsync(cancelToken).ConfigureAwait(false);
+		await SpeechQueue.WaitAsync(cancelToken).ConfigureAwait(false);
 		try
 		{
-			await BrowserEssentialsInterop.Speak(
+			cancelToken.ThrowIfCancellationRequested();
+			var speech = BrowserEssentialsInterop.Speak(
 				text,
 				options?.Locale?.Language,
 				options?.Pitch ?? -1,
 				-1,
-				options?.Volume ?? -1).ConfigureAwait(false);
+				options?.Volume ?? -1);
+			using var registration = cancelToken.Register(BrowserEssentialsInterop.SpeechCancel);
+			await speech.ConfigureAwait(false);
+			cancelToken.ThrowIfCancellationRequested();
 		}
 		catch (Exception ex) when (ex.Message.Contains("unsupported", StringComparison.OrdinalIgnoreCase))
 		{
 			throw new FeatureNotSupportedException("The Web Speech API is not available in this browser.");
 		}
-		cancelToken.ThrowIfCancellationRequested();
+		finally
+		{
+			SpeechQueue.Release();
+		}
 	}
 }
