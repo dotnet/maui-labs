@@ -1,0 +1,20 @@
+{
+  "name": "web-view-file-access",
+  "expectedCases": 3,
+  "expectedAssertions": 8,
+  "evidence": [
+    "pages.json",
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/WebViewHandler.cs",
+    "replace": {
+      "old": "        var readAccess = file == null ? null\n            : AppPackageFiles.IsInside(file, root) ? root\n            : uri != null ? Options?.FindReadAccessDirectory(file) : null;",
+      "new": "        var readAccess = file == null ? null : Path.GetDirectoryName(file);"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "web-view-file-access.external-file",
+    "message": "BASELINE_FILES: a file URL outside the app package was loaded."
+  }
+}

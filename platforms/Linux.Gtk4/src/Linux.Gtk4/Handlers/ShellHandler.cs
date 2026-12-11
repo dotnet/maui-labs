@@ -14,6 +14,7 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 /// - Gtk.Paned for flyout sidebar | content split
 /// - Gtk.ListBox for flyout menu items
 /// - Gtk.Notebook for section tabs
+/// - A navigation bar (back button, title, toolbar items) above the tabs
 /// - A stable Gtk.Box per section for its current navigation page
 /// </summary>
 public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
@@ -27,6 +28,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	Gtk.Label? _flyoutFooterLabel;
 	int _flyoutWidth = 250;
 	bool _updatingSelection;
+	bool _switchingPage;
+	bool _syncSectionPending;
 	readonly List<Gtk.Widget> _registeredFlyoutElements = new();
 	readonly List<Gtk.Widget> _registeredTabElements = new();
 	readonly List<ShellSectionNavigationObserver> _sectionObservers = new();
@@ -61,6 +64,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	{
 		base.SetVirtualView(view);
 		ObserveShell(VirtualView);
+		ScheduleNavigationBarRefresh();
 	}
 
 	void ObserveShell(Shell? shell)
@@ -68,10 +72,16 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (_observedShell == shell)
 			return;
 		if (_observedShell != null)
+		{
 			_observedShell.Navigated -= OnShellNavigated;
+			_observedShell.PropertyChanged -= OnObservedShellPropertyChanged;
+		}
 		_observedShell = shell;
 		if (_observedShell != null)
+		{
 			_observedShell.Navigated += OnShellNavigated;
+			_observedShell.PropertyChanged += OnObservedShellPropertyChanged;
+		}
 	}
 
 	protected override Gtk.Box CreatePlatformView()
@@ -125,7 +135,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_notebook.SetVexpand(true);
 		_notebook.SetHexpand(true);
 		_notebook.OnSwitchPage += OnNotebookPageSwitched;
-		_paned.SetEndChild(_notebook);
+		_paned.SetEndChild(CreateNavigationBarArea(_notebook));
 
 		root.Append(_paned);
 		return root;
@@ -150,16 +160,20 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			}
 		}
 
+		ConnectTabBarAppearance();
+
 		if (VirtualView != null)
 		{
 			ObserveShell(VirtualView);
 			RebuildFlyoutItems();
 			RebuildTabs();
 		}
+		ConnectNavigationBar(platformView);
 	}
 
 	protected override void DisconnectHandler(Gtk.Box platformView)
 	{
+		DisconnectNavigationBar(platformView);
 		ObserveShell(null);
 		ClearSectionObservers();
 		UnregisterNativeElements(_registeredFlyoutElements);
@@ -175,6 +189,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 				Gtk.StyleContext.RemoveProviderForDisplay(display, _displayCssProvider);
 			_displayCssProvider = null;
 		}
+		DisconnectTabBarAppearance();
 		base.DisconnectHandler(platformView);
 	}
 
@@ -210,6 +225,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (idx >= 0 && idx < sections.Count)
 		{
 			_updatingSelection = true;
+			_switchingPage = true;
 			try
 			{
 				VirtualView.CurrentItem.CurrentItem = sections[idx];
@@ -217,6 +233,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			finally
 			{
 				_updatingSelection = false;
+				_switchingPage = false;
 			}
 		}
 	}
@@ -349,6 +366,48 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	{
 		foreach (var observer in _sectionObservers.ToArray())
 			observer.Refresh();
+		SyncCurrentSection();
+		ScheduleNavigationBarRefresh();
+	}
+
+	// GoToAsync can switch sections inside the current ShellItem without changing
+	// Shell.CurrentItem, so the notebook has to follow ShellItem.CurrentItem here.
+	void SyncCurrentSection()
+	{
+		// GTK commits the page it is switching to after switch-page returns, so a redirect
+		// raised from that signal has to wait until the switch is done.
+		if (_switchingPage)
+		{
+			if (_syncSectionPending)
+				return;
+			_syncSectionPending = true;
+			GLib.Functions.IdleAdd(0, () =>
+			{
+				_syncSectionPending = false;
+				SyncCurrentSection();
+				return false;
+			});
+			return;
+		}
+
+		var shellItem = VirtualView?.CurrentItem;
+		if (_notebook == null || shellItem?.CurrentItem == null)
+			return;
+
+		var sectionIdx = shellItem.Items.IndexOf(shellItem.CurrentItem);
+		if (sectionIdx < 0 || sectionIdx >= _notebook.GetNPages() || sectionIdx == _notebook.GetCurrentPage())
+			return;
+
+		var wasUpdatingSelection = _updatingSelection;
+		_updatingSelection = true;
+		try
+		{
+			_notebook.SetCurrentPage(sectionIdx);
+		}
+		finally
+		{
+			_updatingSelection = wasUpdatingSelection;
+		}
 	}
 
 	void ClearSectionObservers()
@@ -408,6 +467,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	public static void MapCurrentItem(ShellHandler handler, Shell shell)
 	{
 		handler.RebuildTabs();
+		handler.ScheduleNavigationBarRefresh();
 
 		// Update flyout selection
 		if (handler._flyoutListBox != null && shell.CurrentItem != null)

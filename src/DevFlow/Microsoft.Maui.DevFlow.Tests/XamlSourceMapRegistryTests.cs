@@ -2,6 +2,9 @@ using Microsoft.Maui.DevFlow.Agent.Core.SourceMapping;
 
 namespace Microsoft.Maui.DevFlow.Tests;
 
+[CollectionDefinition("XamlSourceMapRegistry", DisableParallelization = true)]
+public sealed class XamlSourceMapRegistryCollection;
+
 /// <summary>
 /// Verifies <see cref="XamlSourceMapRegistry"/> composition semantics: no-op when empty,
 /// first-non-null-wins, reference-idempotent registration, and — critically — that it does NOT
@@ -82,27 +85,17 @@ public class XamlSourceMapRegistryTests : System.IDisposable
         provider["App.Page"] = MapFor("updated.xaml");
         XamlSourceMapHotReloadHandler.ClearCache(null);
 
+        Assert.Equal(1, XamlSourceMapRegistry.Instance.Generation);
         Assert.Equal("updated.xaml", XamlSourceMapRegistry.Instance.GetMap("App.Page")!.File);
         Assert.Equal(2, provider.CallCount);
     }
 
     [Fact]
-    public void MetadataUpdate_InvalidatesProviderCaches()
-    {
-        var provider = new FakeProvider { ["App.Page"] = MapFor("page.xaml") };
-        XamlSourceMapRegistry.Register(provider);
-
-        XamlSourceMapHotReloadHandler.ClearCache(null);
-
-        Assert.Equal(1, provider.InvalidateCount);
-    }
-
-    [Fact]
-    public async Task MetadataUpdate_DoesNotCacheAnInFlightOldMap()
+    public async Task MetadataUpdate_RetriesAnInFlightLookup()
     {
         using var provider = new BlockingProvider(MapFor("old.xaml"));
         XamlSourceMapRegistry.Register(provider);
-        var oldLookup = Task.Run(() => XamlSourceMapRegistry.Instance.GetMap("App.Page"));
+        var lookup = Task.Run(() => XamlSourceMapRegistry.Instance.GetMap("App.Page"));
         try
         {
             Assert.True(provider.Started.Wait(TimeSpan.FromSeconds(10)));
@@ -114,8 +107,19 @@ public class XamlSourceMapRegistryTests : System.IDisposable
             provider.Continue.Set();
         }
 
-        Assert.Equal("old.xaml", (await oldLookup)!.File);
+        Assert.Equal("updated.xaml", (await lookup)!.File);
         Assert.Equal("updated.xaml", XamlSourceMapRegistry.Instance.GetMap("App.Page")!.File);
+    }
+
+    [Fact]
+    public void MetadataUpdate_InvalidatesProviderCaches()
+    {
+        var provider = new FakeProvider { ["App.Page"] = MapFor("page.xaml") };
+        XamlSourceMapRegistry.Register(provider);
+
+        XamlSourceMapHotReloadHandler.ClearCache(null);
+
+        Assert.Equal(1, provider.InvalidateCount);
     }
 
     [Fact]

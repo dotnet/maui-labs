@@ -1,0 +1,38 @@
+{
+  "name": "border-label-measure",
+  "expectedCases": 5,
+  "expectedAssertions": 38,
+  "evidence": [
+    "badges.jsonl",
+    "wide.png",
+    "narrow.png",
+    "assertions.txt"
+  ],
+  "fixedEvidence": [
+    "wide-again.png",
+    "narrow-again.png",
+    "table-row.json"
+  ],
+  "baseline": {
+    "overlays": [
+      {
+        "source": "platforms/MacOS/src/MacOS/Platform/MacOSContainerView.cs",
+        "replace": {
+          "old": "        if (_arrangedMeasureConstraint != _parentMeasureConstraint && IsMeasuredBySuperView())\n            NeedsLayout = true;\n",
+          "new": ""
+        }
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/BorderHandler.cs",
+        "replace": {
+          "old": "            if (_arrangedMeasureConstraint != size && IsMeasuredBySuperView())\n                NeedsLayout = true;\n",
+          "new": ""
+        }
+      }
+    ],
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "border-label-measure.stale-arrangement",
+    "message": "BASELINE_BADGE: a re-measured row kept its frame and the badge arrangement of an earlier, narrower measure."
+  }
+}

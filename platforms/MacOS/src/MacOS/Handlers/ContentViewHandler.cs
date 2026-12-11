@@ -67,29 +67,17 @@ public partial class ContentViewHandler : MacOSViewHandler<IContentView, MacOSCo
         }
 
         // New content needs measurement and layout
-        handler.PlatformView.InvalidateIntrinsicContentSize();
-        handler.PlatformView.NeedsLayout = true;
+        MacOSViewMappings.InvalidateNativeLayout(handler.PlatformView);
     }
 
     public static void MapClipsToBounds(ContentViewHandler handler, IContentView contentView)
     {
         handler.PlatformView.WantsLayer = true;
-        if (handler.PlatformView.Layer != null)
-        {
-            handler.PlatformView.Layer.MasksToBounds =
-                contentView is Microsoft.Maui.Controls.TemplatedView { IsClippedToBounds: true }
-                || contentView is ILayout { ClipsToBounds: true };
-        }
+        MacOSViewShadow.SetBoundsClip(handler.PlatformView,
+            contentView is Microsoft.Maui.Controls.TemplatedView { IsClippedToBounds: true }
+            || contentView is ILayout { ClipsToBounds: true });
     }
 
     public static void MapBackground(ContentViewHandler handler, IContentView contentView)
-    {
-        if (handler.PlatformView.Layer == null)
-            return;
-
-        if (contentView.Background is Graphics.SolidPaint solidPaint && solidPaint.Color != null)
-            handler.PlatformView.Layer.BackgroundColor = solidPaint.Color.ToPlatformColor().CGColor;
-        else
-            handler.PlatformView.Layer.BackgroundColor = null;
-    }
+        => MacOSViewHandler<IContentView, MacOSContainerView>.MapBackground(handler, contentView);
 }

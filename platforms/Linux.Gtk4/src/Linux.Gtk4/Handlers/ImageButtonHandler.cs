@@ -57,11 +57,11 @@ public class ImageButtonHandler : GtkViewHandler<IImageButton, Gtk.Button>
 
 	public static void MapPadding(ImageButtonHandler handler, IImageButton imageButton)
 	{
+		// Padding goes inside the button, between its edge and the image. Margins on the
+		// button itself would shrink the image to nothing in a fixed-size ImageButton.
 		var p = imageButton.Padding;
-		handler.PlatformView?.SetMarginStart((int)p.Left);
-		handler.PlatformView?.SetMarginEnd((int)p.Right);
-		handler.PlatformView?.SetMarginTop((int)p.Top);
-		handler.PlatformView?.SetMarginBottom((int)p.Bottom);
+		handler.UpdateCss(handler.PlatformView,
+			$"padding: {(int)p.Top}px {(int)p.Right}px {(int)p.Bottom}px {(int)p.Left}px;");
 	}
 
 	public static void MapSource(ImageButtonHandler handler, IImageButton imageButton)
@@ -152,7 +152,7 @@ public class ImageButtonHandler : GtkViewHandler<IImageButton, Gtk.Button>
 			css += $"border-radius: {(int)imageButton.CornerRadius}px; ";
 
 		if (imageButton.StrokeColor != null && imageButton.StrokeThickness > 0)
-			css += $"border: {imageButton.StrokeThickness}px solid {ToGtkColor(imageButton.StrokeColor)}; ";
+			css += $"border: {CssPx(imageButton.StrokeThickness)} solid {ToGtkColor(imageButton.StrokeColor)}; ";
 		else if (imageButton.StrokeThickness <= 0)
 			css += "border: none; ";
 

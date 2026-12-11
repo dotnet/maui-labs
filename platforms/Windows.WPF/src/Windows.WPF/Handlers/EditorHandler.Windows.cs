@@ -63,6 +63,9 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		void OnFocusChanged(object sender, RoutedEventArgs e)
 		{
+			// The event route outlives a disconnect made from a Focused/Unfocused handler.
+			if (((IElementHandler)this).PlatformView == null)
+				return;
 			UpdatePlaceholderVisibility();
 		}
 

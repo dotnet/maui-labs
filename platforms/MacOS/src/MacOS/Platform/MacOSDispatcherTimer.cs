@@ -32,9 +32,11 @@ public class MacOSDispatcherTimer : IDispatcherTimer
             _interval,
             t =>
             {
-                Tick?.Invoke(this, EventArgs.Empty);
+                // A timer that doesn't repeat is finished before its Tick runs, not after: a handler that
+                // starts it again (or stops and starts it) would otherwise be undone as soon as it returned.
                 if (!IsRepeating)
                     Stop();
+                Tick?.Invoke(this, EventArgs.Empty);
             });
     }
 

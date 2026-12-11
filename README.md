@@ -18,6 +18,7 @@ At a glance:
 | [Linux GTK4 Backend](#linux-gtk4-backend) | Native GTK4 backend for running MAUI apps on Linux desktops. |
 | [macOS AppKit Backend](#macos-appkit-backend) | Native AppKit backend for running MAUI apps as macOS apps without Mac Catalyst. |
 | [WPF Backend](#wpf-backend) | WPF-based Windows desktop backend for .NET MAUI apps. |
+| [Browser Essentials](#browser-essentials) | MAUI Essentials for Blazor WebAssembly and wasm browser apps via web APIs. |
 | [Essentials.AI](#essentialsai) | On-device AI APIs for chat completion, embeddings, and tool calling in MAUI apps. |
 | [AppProjectReference](#appprojectreference) | MSBuild package for referencing MAUI app projects and consuming their platform artifacts. |
 | [MAUI Testing](#maui-testing) | MTP-based Android, iOS, and Mac Catalyst test lifecycle and single-project template. |
@@ -153,6 +154,21 @@ A WPF-based alternative to the official WinUI backend for .NET MAUI. Run MAUI ap
 | [![NuGet: Microsoft.Maui.Platforms.Windows.WPF](https://img.shields.io/nuget/v/Microsoft.Maui.Platforms.Windows.WPF.svg?label=Microsoft.Maui.Platforms.Windows.WPF)](https://www.nuget.org/packages/Microsoft.Maui.Platforms.Windows.WPF/) | Core WPF backend — handlers, hosting, Blazor WebView |
 | [![NuGet: Microsoft.Maui.Platforms.Windows.WPF.Essentials](https://img.shields.io/nuget/v/Microsoft.Maui.Platforms.Windows.WPF.Essentials.svg?label=Microsoft.Maui.Platforms.Windows.WPF.Essentials)](https://www.nuget.org/packages/Microsoft.Maui.Platforms.Windows.WPF.Essentials/) | Essentials APIs for WPF |
 
+### Browser Essentials
+
+MAUI Essentials implementations for the browser (WebAssembly) — use supported Essentials interfaces (`IPreferences`, `IClipboard`, `IGeolocation`, and more) in Blazor WebAssembly and plain wasm browser apps, backed by web APIs via `[JSImport]` interop. No Blazor dependency in the library itself.
+
+- **Storage** — Preferences on `localStorage`. The built-in `ISecureStorage` implementation is not supported in browsers; apps can register their own.
+- **Device** — device/display/app info, connectivity, battery, vibration, haptics, wake lock
+- **Sensors** — geolocation, accelerometer, gyroscope, orientation, compass
+- **Sharing & launching** — Web Share API (incl. files), clipboard, `mailto:`/`tel:`/`sms:` handlers
+- **Files** — file picker, app package files over `fetch`
+- **Tested in the browser** — Playwright-driven test suite runs inside headless Chromium
+
+| Package | Description |
+|---------|-------------|
+| `Microsoft.Maui.Platforms.Browser.Essentials` | Essentials APIs for the browser (WebAssembly) |
+
 ### Essentials.AI
 
 On-device chat and embeddings through `Microsoft.Extensions.AI`, backed by Apple
@@ -211,7 +227,8 @@ This repository is also a marketplace for distributable agent skills for .NET MA
 
 | Plugin | Description |
 |--------|-------------|
-| [`dotnet-maui`](plugins/dotnet-maui/) | MAUI development: DevFlow automation, profiling, accessibility, platform bindings, diagnostics, session review |
+| [`dotnet-maui`](plugins/dotnet-maui/) | .NET MAUI app development, including architecture, UI, accessibility, testing, and migration |
+| [`dotnet-maui-tooling`](plugins/dotnet-maui-tooling/) | DevFlow automation, session review, platform bindings, and workload diagnostics |
 
 ```bash
 # Preview recommended setup and exact scopes for VS Code
@@ -234,14 +251,7 @@ maui ai add mcp maui-devflow --env Claude --yes
 
 `--yes`/`-y` accepts prompts; `--force` separately authorizes replacement. Copilot CLI MCP registration is user-wide; other supported MCP destinations are project-scoped. See the [CLI guide](src/Cli/README.md#ai-command-scope-and-options) for targeting, provenance, and safety semantics.
 
-Direct plugin installation remains available for agent runtimes that support plugin marketplaces:
-
-```bash
-/plugin marketplace add dotnet/maui-labs
-/plugin install dotnet-maui@dotnet-maui-labs
-```
-
-See [plugins/](plugins/) for the full catalog and [plugins/CONTRIBUTING.md](plugins/CONTRIBUTING.md) for how to add skills.
+See the [plugin catalog and installation guide](plugins/README.md#installation) for client-specific commands and [Contributing Skills](plugins/CONTRIBUTING.md) for how to add skills.
 
 ## Nightly Builds
 

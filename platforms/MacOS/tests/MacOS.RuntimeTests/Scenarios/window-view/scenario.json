@@ -1,0 +1,29 @@
+{
+  "name": "window-view",
+  "expectedCases": 13,
+  "expectedAssertions": 44,
+  "evidence": ["window.json", "assertions.txt", "shadow-takeover-before.png", "shadow-takeover-stale-shadow.png", "shadow-takeover-stale-removal.png", "shadow-takeover.png", "shadow-takeover.json"],
+  "fixedEvidence": ["geometry.json", "paint.png", "rotation.png", "review-linear-and-clipped.png", "review-radial-and-moved.png", "review-shadow-removed.png", "shadow-direction.png"],
+  "baseline": {
+    "overlays": [
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/WindowHandler.cs",
+        "replace": {
+          "old": "        _reportFrame = true;\n        ReportFrame(window);",
+          "new": "        _reportFrame = false;"
+        }
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/MacOSViewShadow.cs",
+        "replace": {
+          "old": "        handler is IMacOSViewTransformHandler && MacOSViewGeometry.TryGetHandler(view, out var connected) && connected != handler;\n\n    // Only the handler that last mapped the shadow clears it on disconnect.\n    static bool IsOwnedByOther(MacOSViewShadow state, IViewHandler handler) =>\n        state._owner is { } owner && owner.TryGetTarget(out var current) && current != handler;\n",
+          "new": "        false;\n\n    // Only the handler that last mapped the shadow clears it on disconnect.\n    static bool IsOwnedByOther(MacOSViewShadow state, IViewHandler handler) =>\n        false;\n"
+        }
+      }
+    ],
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "window-view.baseline",
+    "message": "The native resize did not update the MAUI window frame, and a replaced handler cleared another handler's shadow."
+  }
+}

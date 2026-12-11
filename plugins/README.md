@@ -1,6 +1,6 @@
 # Agent Skills
 
-Distributable agent skills for .NET MAUI development. Installable via the Copilot CLI, Claude Code, or VS Code plugin system.
+Distributable agent skills for .NET MAUI development. Install the plugins in Claude Code, Codex, GitHub Copilot CLI, or VS Code.
 
 ## Plugins
 
@@ -12,6 +12,8 @@ Distributable agent skills for .NET MAUI development. Installable via the Copilo
 DevFlow runtime skills (`maui-devflow-onboard`, `maui-devflow-debug`, `maui-devflow-session-review`) live in `plugins/dotnet-maui-tooling/skills/`, are bundled with the `maui` CLI by `maui devflow init`, and are exposed through the plugin manifest.
 
 ## Installation
+
+### Install an individual skill
 
 For one skill, use a `maui` CLI build that exposes `maui ai add skill`:
 
@@ -30,18 +32,31 @@ The skill must exist in the selected public catalog revision before these
 commands can discover it. Older published CLI versions may not expose the
 `ai` commands; verify `maui ai --help` and the skill listing first.
 
-Alternatively, install the complete plugin in an agent that supports marketplaces:
+For other clients that support Agent Skills, run `gh skill install` from your app's Git repository. Use `gh skill install --help` for agent IDs such as `cursor`, `gemini-cli`, and `opencode`.
 
 ```bash
-# Add this repo as a marketplace
+gh skill install dotnet/maui-labs plugins/dotnet-maui/skills/maui-app-architecture/SKILL.md --agent gemini-cli --scope project
+```
+
+### Install a plugin
+
+In a Claude Code or GitHub Copilot CLI session, add the marketplace and install either or both plugins.
+
+```text
 /plugin marketplace add dotnet/maui-labs
-
-# Install app-development skills
 /plugin install dotnet-maui@dotnet-maui-labs
-
-# Install specialist tooling skills
 /plugin install dotnet-maui-tooling@dotnet-maui-labs
 ```
+
+Use a current Codex CLI to run these commands in your terminal.
+
+```bash
+codex plugin marketplace add dotnet/maui-labs
+codex plugin add dotnet-maui@dotnet-maui-labs
+codex plugin add dotnet-maui-tooling@dotnet-maui-labs
+```
+
+In VS Code with GitHub Copilot, enable `chat.plugins.enabled`. In **Agent Customizations → Browse**, open the source menu and select **Configure Marketplaces → Add Marketplace**. Enter `dotnet/maui-labs`, then return to **Browse** to select the marketplace and install either plugin. See [VS Code agent plugins](https://code.visualstudio.com/docs/agent-customization/agent-plugins).
 
 ## dotnet-maui skills
 

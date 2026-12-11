@@ -10,6 +10,16 @@ Dialog registration supports both the nested MAUI 10.0.41-10.0.60 subscription
 interface and the top-level interface in 10.0.70+. An unrecognized contract fails
 during registration instead of leaving alert, prompt, or action-sheet tasks pending.
 
+AppKit reports the native window frame after creation and on move and resize,
+with positions relative to the primary screen's top left. Layouts and content
+views support linear and radial backgrounds, measure content within size requests,
+and mirror child frames in right-to-left layouts. Layouts, content views and borders
+arrange their children again whenever their parent measures them differently, even
+when it keeps their frame. Frame-managed views support
+anchored 2D rotation. Native shadows remain visible when generic view content is
+clipped, and gradient backgrounds stay behind children at every MAUI Z-index.
+Native scrolling and swipe offsets remain in physical coordinates in RTL layouts.
+
 > **Inspiration:** Originally based on the
 > [shinyorg/mauiplatforms](https://github.com/shinyorg/mauiplatforms) project. The Xamarin.Forms
 > [`Xamarin.Forms.Platform.MacOS`](https://github.com/xamarin/Xamarin.Forms/tree/5.0.0/Xamarin.Forms.ControlGallery.MacOS)
@@ -24,13 +34,52 @@ during registration instead of leaving alert, prompt, or action-sheet tasks pend
 | `Microsoft.Maui.Platforms.MacOS.Essentials` | MAUI Essentials implementations (clipboard, preferences, sensors, …) |
 | `Microsoft.Maui.Platforms.MacOS.BlazorWebView` | Blazor Hybrid (`BlazorWebView`) support |
 
+## Text controls
+
+Labels measure wrapped text within requested/maximum widths, vertically align padded text,
+and support multiline tail truncation with `MaxLines`. Formatted spans inherit unset font,
+color, paragraph and `TextTransform` properties from their label; all text mappings preserve the complete style.
+Like the base AppKit measure and other MAUI platforms, explicit `WidthRequest`/`HeightRequest` values are
+reported even when larger than the offered constraint, still clamped by minimum/maximum requests.
+Identical render inputs reuse attributed text, and paragraph-only HTML changes reuse the imported
+document. Same-direction recycling does not rebuild text.
+Label and Entry Start/End alignment follows effective parent flow direction, including runtime
+changes, through the `FlowDirection` mapping that Controls raises on affected descendants (no
+ancestor subscriptions). Restyling a focused Entry (for example from a `Focused` visual state)
+restyles the text being edited without ending the edit or moving the caret. Text fields, paragraphs and Entry field editors retain natural writing direction so
+Hebrew/Arabic and Latin text order punctuation correctly regardless of layout flow.
+Zero character spacing leaves built-in pair kerning enabled for labels, spans, HTML and other text controls.
+Editors measure their text (or placeholder) with a six-point vertical inset. With
+`AutoSize="TextChanges"` they re-measure as text, placeholder or `MaxLength` truncation changes;
+with `AutoSize="Disabled"` they keep their size, as in Controls.
+Button attributed titles update on live theme changes. ImageButtons are borderless and honor
+MAUI padding, background and border properties; rounded clipping preserves an external rounded
+shadow through the shared clip-aware shadow helper. That helper now honors `layer.CornerRadius` for
+any clipped view, so the bounds mask and shadow path are rounded exactly as Core Animation's own
+corner clipping would be. Slider `MinimumTrackColor` maps to native track
+fill; maximum-track and thumb colors retain AppKit defaults (no native tint properties).
+The `text-controls` runtime scenario covers these behaviors, including glyph-pixel alignment.
+
 ## Shell navigation
 
 Shell displays native segmented tabs for a `TabBar` (including a single tab) and for
 `FlyoutItem`s with multiple visible sections. The strip scrolls horizontally when
 the tabs do not fit a narrow window. Section titles, enabled/visible state, collection
 changes and selection update the strip without creating inactive pages.
-`Shell.TabBarIsVisible` on the displayed page hides the strip.
+`Shell.TabBarIsVisible` on the displayed page or its ShellContent, Tab, ShellItem
+or Shell hides the strip; the most specific explicitly set value wins. Shell
+also presents `FlyoutContent`, `FlyoutHeader` and `FlyoutFooter` in the native sidebar.
+Shell and current-page `MenuBarItems` are merged into the native menu bar with
+live items, accelerators, enabled state and navigation changes. View
+`ContextFlyout` menus update on opening; secondary `ToolbarItems` appear in a
+More menu and font icons render as native toolbar images.
+Keyboard accelerators honor their explicit modifiers (specify `Cmd` for ⌘).
+**Behavior change:** a page's `Edit` or `Window` menu now extends the native menu
+instead of replacing it, and its shortcuts win over the standard commands; see
+[the menu bar guide](docs/guides/menu-bar.md).
+**Behavior change:** the standard window titlebar is now opaque by default
+(`TitlebarTransparent=false`; previously `true`). To restore the old translucent
+look, call `MacOSWindow.SetTitlebarTransparent(window, true)` on your MAUI Window.
 
 Portable presentation tests run with
 `dotnet test platforms/MacOS/tests/MacOS.Tests/MacOS.Tests.csproj`.
@@ -67,6 +116,67 @@ pre-fix Shell handlers and the current code through full MAUI/AppKit startup.
 The `native-runtime` CI matrix uploads screenshots, navigation state and all 59
 assertions as `appkit-runtime-shell-sections-default`. See the
 [shared runner](tests/MacOS.RuntimeTests/README.md) for local macOS usage.
+
+## Control sizing and resources
+
+- `Switch`, `Stepper` and `CheckBox` keep their native intrinsic width at the leading edge of the space they fill, like
+  their UIKit counterparts, unless a `WidthRequest` or another `HorizontalOptions` says otherwise. In a right-to-left
+  layout the control sits at the right once the backend mirrors frames for `FlowDirection` (#977); until then it sits at
+  the left, like the rest of the unmirrored layout.
+- `SwipeView` measures and arranges its content. `DatePicker` and `TimePicker` measure the native picker's cell, so the
+  control grows when `Format` or the value changes the elements it shows.
+- `WebView` and `BlazorWebView` size by `WidthRequest`/`HeightRequest` and the minimum and maximum requests; without a
+  request they take the space offered (400 points when unconstrained).
+- A relative `WebView.Source` (or a `file:` URL, with its query and fragment) loads from the app package (the bundle's
+  `Resources`, where `MauiAsset` files go) with read access to it; paths are resolved with symbolic links followed and
+  nothing else loads unless the app adds a directory of its own with
+  `builder.ConfigureMacOSWebView(o => o.AddReadAccessDirectory(path))`. A `file:` URL inside it then loads with read
+  access to that whole directory; folders shared with other apps or users, such as `~/Library/Caches` itself or
+  `/Users/Shared`, are refused, and markup shown after a page from the directory cannot read it. An
+  `HtmlWebViewSource` without a `BaseUrl` resolves relative links against the package, the macOS counterpart of the bundle
+  root MAUI's iOS WebView uses, so such a page is not isolated: it can load package files (its script cannot read them
+  directly); set `BaseUrl = "about:blank"` for untrusted markup. A relative `BaseUrl` is resolved in the package, or is
+  `about:blank` when it is not there. See [WebView files](docs/guides/controls.md#webview-files).
+- `OrientationSensor` is registered as an unsupported sensor (`IsSupported` is `false`, `Start` throws
+  `FeatureNotSupportedException`) like the other motion sensors.
+- `MauiIcon` honors `Color`, `ForegroundFile` and `ForegroundScale` when it builds `AppIcon.icns` (through MAUI's
+  Resizetizer). Without Resizetizer a plain icon file is scaled as is; `ForegroundFile` or `Color` fails with
+  `MAUIAPPKIT003`, and `TintColor`, `BaseSize` and `ForegroundScale` are ignored with warning `MAUIAPPKIT004`.
+
+## Templates and collection controls
+
+- `RadioButton` keeps native `NSButton` radios for plain text, and renders its
+  `ControlTemplate` (or `RadioButton.DefaultTemplate` for `View` content) with
+  `GroupName` and `Checked`/`Unchecked` visual states when templated. When
+  `Content` changes from a `View` back to text, the injected default template is
+  removed and the native radio returns; an explicit template is kept.
+- `IndicatorView` supports `IndicatorTemplate` (including `Position`/`Count`
+  updates) and restores native dots when `IndicatorTemplate` is cleared to `null`.
+  A custom `IndicatorLayout` is hosted as-is, as on iOS and Android. Native dots
+  honour `MaximumVisible` and `HideSingle`; because `HideSingle` defaults to
+  `true`, a single-page indicator renders nothing and measures 0 high.
+- `CollectionView` `Header`/`Footer` views and `HeaderTemplate`/`FooterTemplate`
+  inherit and track the `CollectionView`'s `BindingContext`, including after
+  scrolling out of view and back. `EmptyViewTemplate` may be a
+  `DataTemplateSelector`.
+- `CollectionView` applies `Selected`/`Normal` visual states for `Single` and
+  `Multiple` selection and suppresses the default selection tint when the item
+  template defines a `Selected` background setter.
+
+## Borders, Frame and shapes
+
+`Border` draws like iOS: its background (solid or gradient) fills the stroke shape, the stroke
+(solid or gradient, dashed in multiples of `StrokeThickness`) lies inside the bounds, and the
+content is clipped inside the stroke by a host view filling the border, independent of the content's own
+`Clip` and transforms. A `Shadow` follows the shape: the border never masks its own layer, and a `Clip`
+on the border casts the shadow outside the clip, as for any other view. The obsolete `Frame` renders as
+on iOS (5-point default `CornerRadius`, 1-point `BorderColor`, `HasShadow`). Shapes draw with
+MAUI's `ShapeDrawable`, including gradient fills and strokes, `FillRule`, a `Background` behind the
+`Fill` (or filling the shape when there is no `Fill`), and `Aspect` and the stroke inset (MAUI 10 and 11
+semantics), which MAUI only applies in its platform builds and the backend applies itself. A custom
+`ShapeViewHandler` that creates its own platform view still draws the shape, under any drawable it set.
+A custom shape that throws while a border resizes is logged instead of terminating the app. The
+`border-rendering` native scenario covers these.
 
 ## Prerequisites
 

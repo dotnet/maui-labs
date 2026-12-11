@@ -143,13 +143,24 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # global.json's SDK can roll forward, but Arcade's tools.dotnet is exact.
+      # Install both in the same root so Arcade retains the additional runtimes.
+      - name: Read Arcade .NET SDK version
+        id: arcade-dotnet
+        shell: pwsh
+        run: |
+          $globalJson = Get-Content global.json -Raw | ConvertFrom-Json
+          "version=$($globalJson.tools.dotnet)" >> $env:GITHUB_OUTPUT
+
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
         env:
           DOTNET_INSTALL_DIR: ${{ inputs.isolated-dotnet && format('{0}/maui-ci-dotnet', runner.temp) || '' }}
         with:
           global-json-file: global.json
-          dotnet-version: ${{ inputs.additional-dotnet-version }}
+          dotnet-version: |
+            ${{ steps.arcade-dotnet.outputs.version }}
+            ${{ inputs.additional-dotnet-version }}
 
       - name: Install native dependencies
         if: inputs.native-deps != ''
@@ -368,36 +379,67 @@ jobs:
                 exit 1
               fi
             done
-
-            mapfile -t driver_packages < <(find artifacts/packages/Release/Shipping \
-              -name 'Microsoft.Maui.DevFlow.Driver.[0-9]*.nupkg' ! -name '*.symbols.nupkg' -type f)
-            if [[ ${#driver_packages[@]} -ne 1 ]]; then
-              echo "::error::Expected exactly one shipping Driver package."
-              exit 1
-            fi
-
-            driver_files="$(unzip -Z1 "${driver_packages[0]}")"
-            driver_dlls="$(grep -E '^lib/[^/]+/Microsoft\.Maui\.DevFlow\.Driver\.dll$' <<< "$driver_files" || true)"
-            if [[ -z "$driver_dlls" ]]; then
-              echo "::error::Missing Driver DLL in lib/<tfm>/."
-              exit 1
-            fi
-            while IFS= read -r driver_dll; do
-              folder="${driver_dll%/*}"
-              if ! grep -Fxq "$folder/Xamarin.Android.Tools.AndroidSdk.dll" <<< "$driver_files"; then
-                echo "::error::Missing Android SDK DLL alongside $driver_dll."
-                exit 1
-              fi
-            done <<< "$driver_dlls"
-
-            driver_nuspec="$(unzip -p "${driver_packages[0]}" Microsoft.Maui.DevFlow.Driver.nuspec)"
-            if grep -Fqi 'id="Xamarin.Android.Tools.AndroidSdk"' <<< "$driver_nuspec"; then
-              echo "::error::Driver must not declare an Android SDK package dependency."
-              exit 1
-            fi
           fi
 
           printf '%s\n' "$produced_packages"
+
+      - name: Validate DevFlow Driver package
+        if: inputs.pack && inputs.project-name == 'devflow'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $shippingDirectory = 'artifacts/packages/Release/Shipping'
+          $driverPackages = @(
+            Get-ChildItem -LiteralPath $shippingDirectory -Filter 'Microsoft.Maui.DevFlow.Driver.*.nupkg' -File -Recurse |
+              Where-Object { $_.Name -cmatch '^Microsoft\.Maui\.DevFlow\.Driver\.[0-9][^/]*\.nupkg$' -and $_.Name -cnotmatch '\.symbols\.nupkg$' }
+          )
+          if ($driverPackages.Count -ne 1) {
+            throw "Expected exactly one shipping Driver package; found $($driverPackages.Count)."
+          }
+
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($driverPackages[0].FullName)
+          try {
+            $driverFiles = @($archive.Entries | ForEach-Object { $_.FullName })
+            $driverDlls = @($driverFiles | Where-Object { $_ -cmatch '^lib/[^/]+/Microsoft\.Maui\.DevFlow\.Driver\.dll$' })
+            if ($driverDlls.Count -eq 0) {
+              throw 'Missing Driver DLL in lib/<tfm>/.'
+            }
+
+            foreach ($driverDll in $driverDlls) {
+              $folder = $driverDll.Substring(0, $driverDll.LastIndexOf('/'))
+              if ($driverFiles -cnotcontains "$folder/Xamarin.Android.Tools.AndroidSdk.dll") {
+                throw "Missing Android SDK DLL alongside $driverDll."
+              }
+            }
+
+            $nuspecEntry = $archive.GetEntry('Microsoft.Maui.DevFlow.Driver.nuspec')
+            if ($null -eq $nuspecEntry) {
+              throw 'Missing Microsoft.Maui.DevFlow.Driver.nuspec.'
+            }
+
+            $reader = [System.IO.StreamReader]::new($nuspecEntry.Open())
+            try {
+              $nuspec = $reader.ReadToEnd()
+            }
+            finally {
+              $reader.Dispose()
+            }
+
+            if ($nuspec.IndexOf('id="Xamarin.Android.Tools.AndroidSdk"', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+              throw 'Driver must not declare an Android SDK package dependency.'
+            }
+          }
+          finally {
+            $archive.Dispose()
+          }
+
+      - name: Verify DevFlow MAUI package floors
+        if: inputs.pack && inputs.project-name == 'devflow'
+        shell: pwsh
+        env:
+          DEVFLOW_FLOOR_FRAMEWORK: ${{ runner.os == 'Windows' && 'net11.0-windows10.0.19041.0' || '' }}
+        run: ./eng/smoke-tests/test-devflow-maui-package-floors.ps1 -PackageDirectory artifacts/packages/Release/Shipping -ConsumerFramework $env:DEVFLOW_FLOOR_FRAMEWORK
 
       - name: Upload packages
         if: inputs.pack

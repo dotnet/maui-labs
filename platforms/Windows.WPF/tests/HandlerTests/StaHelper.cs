@@ -23,6 +23,12 @@ public static class StaHelper
 			{
 				exception = ex;
 			}
+			finally
+			{
+				// Without a shutdown, windows created by the action outlive the pumping thread and
+				// in-process UI Automation clients (AlertManagerTests) block on them until UIA_E_TIMEOUT.
+				System.Windows.Threading.Dispatcher.FromThread(Thread.CurrentThread)?.InvokeShutdown();
+			}
 		});
 		thread.SetApartmentState(ApartmentState.STA);
 		thread.Start();

@@ -51,7 +51,7 @@ Attached properties on `MacOSWindow` for native titlebar configuration:
 | Property | Status | Notes |
 |----------|--------|-------|
 | [x] **TitlebarStyle** | ✅ | `Automatic` / `Expanded` / `Preference` / `Unified` (default) / `UnifiedCompact` → `NSWindowToolbarStyle` |
-| [x] **TitlebarTransparent** | ✅ | Transparent titlebar blends with content (default: `true`) |
+| [x] **TitlebarTransparent** | ✅ | Transparent titlebar blends with content (default: `false`; opt in explicitly) |
 | [x] **TitleVisibility** | ✅ | `Visible` / `Hidden` (default) → `NSWindowTitleVisibility` |
 | [x] **FullSizeContentView** | ✅ | Content extends behind titlebar for edge-to-edge appearance (default: `true`) |
 | [x] **TitlebarSeparatorStyle** | ✅ | `Automatic` (default) / `None` / `Line` → `NSTitlebarSeparatorStyle` |
@@ -324,6 +324,7 @@ Every handler inherits these property mappings from `MacOSViewHandler`.
 | Feature | Status | Notes |
 |---------|--------|-------|
 | [x] **URL loading** | ✅ | Navigate to URLs via `WKWebView.LoadRequest` |
+| [x] **Local files** | ✅ | App-package files via `LoadFileUrl` with read access to the package; extra directories opt in with `ConfigureMacOSWebView(o => o.AddReadAccessDirectory(path))` |
 | [x] **HTML content** | ✅ | Display raw HTML via `WKWebView.LoadHtmlString` |
 | [x] **JavaScript execution** | ✅ | `EvaluateJavaScriptAsync` via `WKWebView.EvaluateJavaScript` |
 | [x] **Navigation commands** | ✅ | GoBack, GoForward, Reload commands mapped |
