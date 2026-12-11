@@ -99,6 +99,10 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			return false;
 		}
 
+		/// <summary>Whether <paramref name="element"/> sits under a modal in its window and so cannot take focus.</summary>
+		internal static bool IsCoveredByModal(DependencyObject element) =>
+			WWindow.GetWindow(element) is { } window && GetContext(window) is { } ctx && IsCovered(ctx, element);
+
 		// Walks visual parents, falling back to logical parents so content elements (Hyperlink) resolve
 		// to the layer that owns them. Popup content stops at the PopupRoot, so it is never "within".
 		static bool IsWithin(DependencyObject? element, DependencyObject ancestor)
@@ -260,6 +264,9 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			{
 				if (!overlay.IsVisible || !ReferenceEquals(TopLayer(ctx), overlay))
 					return;
+				// Covered views are unfocused even where WPF keeps their logical focus (an inactive window,
+				// a nested focus scope, or a modal with nothing focusable).
+				FocusTracker.UnfocusWhere(overlay, element => IsCovered(ctx, element));
 				if (WWindow.GetWindow(overlay) is { IsActive: false } inactive)
 				{
 					// Taking keyboard focus would activate a background window, so focus the modal once the

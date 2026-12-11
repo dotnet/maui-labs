@@ -89,6 +89,88 @@ public class ModalNavigationParityTests
 		});
 	}
 
+	// Issue #964: the MAUI focus state follows the modal's focus moves, and a covered view cannot take focus.
+	[Fact]
+	public void PushModal_CoveredEntryLosesFocusAndRejectsFocus_PopRestoresIt()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				nativeWindow.Activate();
+				Assert.True(underEntry.Focus());
+				Assert.True(underEntry.IsFocused);
+
+				var underUnfocused = 0;
+				var underFocused = 0;
+				underEntry.Unfocused += (_, _) => underUnfocused++;
+				underEntry.Focused += (_, _) => underFocused++;
+
+				var modalEntry = new Entry();
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = modalEntry }, false));
+				var modalNative = (WFrameworkElement)modalEntry.Handler!.PlatformView!;
+				PumpUntil(() => IsWithin(FocusedElement(nativeWindow), modalNative));
+
+				Assert.False(underEntry.IsFocused);
+				Assert.Equal(1, underUnfocused);
+				Assert.True(modalEntry.IsFocused);
+
+				Assert.False(underEntry.Focus());
+				Assert.False(underEntry.IsFocused);
+				Assert.Equal(0, underFocused);
+				Assert.True(modalEntry.IsFocused);
+
+				Wait(window.Navigation.PopModalAsync(false));
+
+				Assert.Same(underNative, FocusedElement(nativeWindow));
+				Assert.True(underEntry.IsFocused);
+				Assert.Equal(1, underFocused);
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushModal_FocusOnTheCoveredEntryBeforeTheModalLoads_ReturnsFalse()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				nativeWindow.Activate();
+				Assert.True(underEntry.Focus());
+				Assert.True(underEntry.IsFocused);
+
+				var push = window.Navigation.PushModalAsync(new ContentPage { Content = new Entry() }, false);
+				// No pump: the overlay's Loaded (which retires the covered focus) has not run yet.
+				Assert.False(underEntry.Focus());
+
+				Wait(push);
+				PumpUntil(() => !underEntry.IsFocused);
+				Assert.False(underEntry.IsFocused);
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
 	[Fact]
 	public void PushModal_WithAnExplicitBackground_KeepsThePageUnderneathVisibleButNotInteractive()
 	{
@@ -606,6 +688,54 @@ public class ModalNavigationParityTests
 			}
 			finally
 			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	// Issue #964: in a background window WPF hands an empty logical focus to UIElement.Focus() callers,
+	// which must not let a covered view report focus.
+	[Fact]
+	public void PushModal_InInactiveWindow_CoveredEntryRejectsFocus()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			var other = new WWindow { Width = 200, Height = 100, Content = new System.Windows.Controls.TextBox() };
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				nativeWindow.Activate();
+				Assert.True(underEntry.Focus());
+
+				other.Show();
+				other.Activate();
+				PumpUntil(() => other.IsActive && !nativeWindow.IsActive);
+
+				var underUnfocused = 0;
+				var underFocused = 0;
+				underEntry.Unfocused += (_, _) => underUnfocused++;
+				underEntry.Focused += (_, _) => underFocused++;
+
+				Wait(window.Navigation.PushModalAsync(new ContentPage { Content = new Label { Text = "modal" } }, false));
+				Pump(100);
+
+				Assert.False(underEntry.IsFocused);
+				Assert.Equal(1, underUnfocused);
+
+				Assert.False(underEntry.Focus());
+				Pump(100);
+				Assert.False(underEntry.IsFocused);
+				Assert.Equal(0, underFocused);
+				Assert.False(nativeWindow.IsActive);
+			}
+			finally
+			{
+				other.Close();
 				app.CloseWindow(window);
 				nativeWindow.Close();
 			}
