@@ -377,12 +377,20 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			if (previous is not UIElement element || !CanRestore(ctx, window, element))
 				return false;
 			if (window.IsActive)
-				return element.Focus();
+			{
+				if (!element.Focus())
+					return false;
+				FocusTracker.Reconcile(element);
+				return true;
+			}
 			// Focusing in a background window would activate it; restore once it activates.
 			WhenActivated(ctx, window, () =>
 			{
 				if (CanRestore(ctx, window, element))
-					element.Focus();
+				{
+					if (element.Focus())
+						FocusTracker.Reconcile(element);
+				}
 				else if (ctx.Stack.Count > 0)
 				{
 					var top = ctx.Stack[^1].Overlay;

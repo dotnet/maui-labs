@@ -246,6 +246,13 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 		}
 
 		/// <summary>
+		/// Re-publishes focus for an element that was just focused natively. WPF raises no focus
+		/// events when the element already had keyboard focus (e.g. a modal popped from the covered
+		/// view's own Unfocused handler before keyboard focus moved), so IsFocused must be settled here.
+		/// </summary>
+		internal static void Reconcile(UIElement element) => TrySetKeyboardFocused(element);
+
+		/// <summary>
 		/// Whether <paramref name="element"/> is the logical focus of its scope. WPF never records an
 		/// element that is itself a focus scope as its own FocusedElement, so a keyboard-focused scope
 		/// counts as holding it.

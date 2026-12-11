@@ -160,16 +160,60 @@ public class ModalNavigationParityTests
 				underView.Unfocused += (_, _) => underUnfocused++;
 
 				// An explicit background keeps the covered page visible, as on WinUI.
-				var push = window.Navigation.PushModalAsync(				new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.White, Content = new Entry() }, false);
+				var modalEntry = new Entry();
+				var push = window.Navigation.PushModalAsync(new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.White, Content = modalEntry }, false);
 				// No pump: the overlay's Loaded has not run yet, but the covered view is already retired.
 				Assert.False(underView.IsFocused);
 				Assert.Equal(1, underUnfocused);
 				Assert.False(underView.Focus());
 
 				Wait(push);
-				PumpUntil(() => !underView.IsFocused);
+				// Let the overlay's Loaded-priority FocusFirst run; it must not raise a second Unfocused.
+				PumpUntil(() => modalEntry.IsFocused);
+				Assert.True(modalEntry.IsFocused);
 				Assert.False(underView.IsFocused);
 				Assert.Equal(1, underUnfocused);
+			}
+			finally
+			{
+				app.CloseWindow(window);
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void PushModal_PoppedFromTheCoveredEntrysUnfocused_RestoresIsFocused()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			var underEntry = new Entry();
+			var (app, window) = OpenWindow(nativeApp, new ContentPage { Content = underEntry });
+			var nativeWindow = (WWindow)window.Handler!.PlatformView!;
+			try
+			{
+				var underNative = (WFrameworkElement)underEntry.Handler!.PlatformView!;
+				PumpUntil(() => underNative.IsLoaded);
+				nativeWindow.Activate();
+				Assert.True(underEntry.Focus());
+				PumpUntil(() => underNative.IsKeyboardFocusWithin);
+				Assert.True(underNative.IsKeyboardFocusWithin);
+
+				Task? pop = null;
+				var focused = 0;
+				underEntry.Focused += (_, _) => focused++;
+				underEntry.Unfocused += (_, _) => pop ??= window.Navigation.PopModalAsync(false);
+
+				var modal = new ContentPage { BackgroundColor = Microsoft.Maui.Graphics.Colors.Transparent, Content = new Entry() };
+				Wait(window.Navigation.PushModalAsync(modal, false));
+				Assert.NotNull(pop);
+				Wait(pop!);
+				PumpUntil(() => underEntry.IsFocused);
+
+				Assert.Empty(window.Navigation.ModalStack);
+				Assert.True(underNative.IsKeyboardFocusWithin);
+				Assert.True(underEntry.IsFocused);
+				Assert.Equal(1, focused);
 			}
 			finally
 			{
