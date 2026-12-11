@@ -214,6 +214,13 @@ public class ModalNavigationParityTests
 				modal.HandlerChanged += (_, _) => modalNative = modal.Handler?.PlatformView as WFrameworkElement;
 				Wait(window.Navigation.PushModalAsync(modal, animated));
 				Assert.NotNull(pop);
+				// While the pop's fade-out runs, the overlay must only fade out (the push must not fade it back in).
+				var overlay = modalNative?.Parent as System.Windows.UIElement;
+				var before = overlay?.Opacity ?? 0;
+				Pump(60);
+				Assert.True((overlay?.Opacity ?? 0) <= before, $"Overlay opacity rose from {before} to {overlay?.Opacity}.");
+				PumpUntil(() => pop!.IsCompleted);
+				Assert.True(pop!.IsCompleted, "The re-entrant pop never completed.");
 				Wait(pop!);
 
 				Assert.Empty(window.Navigation.ModalStack);
