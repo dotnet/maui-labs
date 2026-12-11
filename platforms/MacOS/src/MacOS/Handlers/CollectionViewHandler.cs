@@ -103,6 +103,12 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     bool _isReloading;
     nfloat _lastMeasurementConstraint = -1;
     bool _lastMeasurementWasHorizontal;
+    bool _measureContent;
+    bool _measureContentWasHorizontal;
+    nfloat _reportedContentExtent = -1;
+    nfloat _correctedArrangedExtent = -1;
+    bool _contentMeasureInvalidationPending;
+    int _contentMeasureInvalidationGeneration;
 
     // Threshold: render items this far beyond the visible rect
     static readonly nfloat OverScanPixels = 200;
@@ -136,6 +142,9 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         {
             _disconnectGeneration++;
             _relayoutScheduled = false;
+            _measureContent = false;
+            _reportedContentExtent = -1;
+            _correctedArrangedExtent = -1;
             ClearRealizedAndPooledViews();
             RemoveEmptyView();
             _flatItems.Clear();
@@ -163,6 +172,9 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     {
         _disconnectGeneration++;
         _relayoutScheduled = false;
+        _measureContent = false;
+        _reportedContentExtent = -1;
+        _correctedArrangedExtent = -1;
         UnsubscribeScroll();
         UnsubscribeCollection();
         SubscribeVirtualViewEvents(null);
@@ -287,6 +299,97 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
     void OnScrollToRequested(object? sender, ScrollToRequestEventArgs args)
         => HandleScrollTo(args);
 
+    public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
+    {
+        var size = base.GetDesiredSize(widthConstraint, heightConstraint);
+        var isHorizontal = GetOrientation(VirtualView.ItemsLayout) == ItemsLayoutOrientation.Horizontal;
+        var view = (IView)VirtualView;
+        var explicitSize = isHorizontal ? view.Width : view.Height;
+        var measureContent = double.IsPositiveInfinity(isHorizontal ? widthConstraint : heightConstraint)
+            && !(double.IsFinite(explicitSize) && explicitSize >= 0);
+        // Sticky across finite probes so they cannot stop arrange-time row
+        // resizes from re-invalidating a parent that sizes us to content;
+        // ShouldInvalidateContentMeasure re-checks orientation/explicit size.
+        if (measureContent)
+        {
+            _measureContent = true;
+            _measureContentWasHorizontal = isHorizontal;
+        }
+        if (!measureContent || _flatItems.Count == 0 || _itemsContainer == null)
+            return size;
+
+        // NSScrollView has no intrinsic content size. In a parent ScrollView,
+        // report our document extent instead of its zero native fitting size.
+        // Predict the cross-axis size the parent will arrange us at (mirroring
+        // LayoutExtensions.ComputeFrame) and keep measure read-only, so measure
+        // probes never evict the row measurements that arrange relies on.
+        var cross = isHorizontal
+            ? ResolveCrossAxis(heightConstraint, view.Height, view.MaximumHeight, view.Margin.VerticalThickness,
+                view.VerticalLayoutAlignment, size.Height)
+            : ResolveCrossAxis(widthConstraint, view.Width, view.MaximumWidth, view.Margin.HorizontalThickness,
+                view.HorizontalLayoutAlignment, size.Width);
+        // An unknown (≤0) cross size, e.g. non-Fill or an unbounded cross axis,
+        // keeps the pre-existing native size; see known limitations in #698.
+        if (!(cross > 0))
+            return size;
+        var contentExtent = ComputeContentExtent(cross, isHorizontal);
+        // Keep the last content report across finite probes; corrections are
+        // deduplicated per reported/arranged pair, so a stale report cannot loop.
+        if (Math.Abs((double)(contentExtent - _reportedContentExtent)) > 1)
+            _correctedArrangedExtent = -1;
+        _reportedContentExtent = contentExtent;
+        var extent = (double)contentExtent;
+        var minimum = isHorizontal ? view.MinimumWidth : view.MinimumHeight;
+        var maximum = isHorizontal ? view.MaximumWidth : view.MaximumHeight;
+        extent = Math.Max(extent, double.IsFinite(minimum) && minimum >= 0 ? minimum : 0);
+        if (double.IsFinite(maximum) && maximum >= 0)
+            extent = Math.Min(extent, maximum);
+        return isHorizontal ? new Size(extent, size.Height) : new Size(size.Width, extent);
+    }
+
+    // ComputeFrame arranges Fill views without an explicit size at
+    // min(bounds, Maximum) - margin, where bounds = constraint + margin;
+    // every other view is arranged at its desired (base-measured) size.
+    static double ResolveCrossAxis(double constraint, double explicitSize, double maximum, double margin,
+        Microsoft.Maui.Primitives.LayoutAlignment alignment, double desired)
+    {
+        if (alignment != Microsoft.Maui.Primitives.LayoutAlignment.Fill || (double.IsFinite(explicitSize) && explicitSize >= 0) ||
+            !double.IsFinite(constraint))
+            return desired;
+        return Math.Max(0, Math.Min(constraint + margin, maximum) - margin);
+    }
+
+    // Read-only prediction of the scroll-axis extent. Row sizes measured at the
+    // last arranged width serve as estimates for any probe width: arrange
+    // re-measures rows at the real width and re-invalidates if they change, so
+    // measure probes neither evict the cache nor settle on generic estimates.
+    nfloat ComputeContentExtent(double cross, bool isHorizontal)
+    {
+        var saved = new (nfloat Position, nfloat Size, int Cross)[_flatItems.Count];
+        for (var i = 0; i < saved.Length; i++)
+        {
+            var info = _flatItems[i];
+            saved[i] = (info.Position, info.Size, info.CrossPosition);
+        }
+
+        var positionsCalculated = _positionsCalculated;
+        try
+        {
+            var rect = isHorizontal ? new Rect(0, 0, 0, cross) : new Rect(0, 0, cross, 0);
+            CalculateItemPositions(rect, isHorizontal);
+            return _flatItems.Max(info => info.Position + info.Size);
+        }
+        finally
+        {
+            for (var i = 0; i < saved.Length; i++)
+            {
+                var info = _flatItems[i];
+                (info.Position, info.Size, info.CrossPosition) = saved[i];
+            }
+            _positionsCalculated = positionsCalculated;
+        }
+    }
+
     public override void PlatformArrange(Rect rect)
     {
         base.PlatformArrange(rect);
@@ -298,6 +401,25 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                 InvalidateMeasurementsForConstraintChange(rect);
                 CalculatePositions(rect);
                 UpdateVisibleItems(rect);
+                // Arrange may reset rows to estimates after a width change
+                // without any row differing from its estimate; re-measure the
+                // parent whenever the arranged extent differs from the one
+                // last reported, so the slot always matches the document.
+                // At most one correction per reported/arranged pair, so a parent
+                // that only re-measures with finite probes cannot loop.
+                if (_reportedContentExtent >= 0 && _flatItems.Count > 0)
+                {
+                    var arrangedExtent = _flatItems.Max(info => info.Position + info.Size);
+                    if (Math.Abs((double)(arrangedExtent - _reportedContentExtent)) <= 1)
+                        _correctedArrangedExtent = -1;
+                    else if (
+                        Math.Abs((double)(arrangedExtent - _correctedArrangedExtent)) > 1 &&
+                        ShouldInvalidateContentMeasure())
+                    {
+                        _correctedArrangedExtent = arrangedExtent;
+                        InvalidateContentMeasure();
+                    }
+                }
             }
             finally
             {
@@ -350,6 +472,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         public nfloat Position { get; set; }
         public nfloat Size { get; set; }
         public bool Measured { get; set; }
+        public bool HasMeasurement { get; set; }
         public int CrossPosition { get; set; }
 
         public bool SpansGrid => IsHeader || IsFooter;
@@ -372,16 +495,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
 
         var layout = (VirtualView as StructuredItemsView)?.ItemsLayout;
         var isHorizontal = GetOrientation(layout) == ItemsLayoutOrientation.Horizontal;
-        var span = GetSpan(layout);
-        var itemSpacing = (nfloat)GetItemSpacing(layout);
-        var lineSpacing = (nfloat)GetLineSpacing(layout);
-
-        if (span > 1)
-            CalculateGridPositions(rect, span, itemSpacing, lineSpacing, isHorizontal);
-        else if (isHorizontal)
-            CalculateLinearPositions(rect, itemSpacing, isHorizontal: true);
-        else
-            CalculateLinearPositions(rect, itemSpacing, isHorizontal: false);
+        CalculateItemPositions(rect, isHorizontal);
 
         // Resize document/container
         var totalSize = _flatItems.Count > 0
@@ -402,13 +516,26 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         _positionsCalculated = true;
     }
 
+    void CalculateItemPositions(Rect rect, bool isHorizontal)
+    {
+        var layout = (VirtualView as StructuredItemsView)?.ItemsLayout;
+        var span = GetSpan(layout);
+        var itemSpacing = (nfloat)GetItemSpacing(layout);
+        var lineSpacing = (nfloat)GetLineSpacing(layout);
+
+        if (span > 1)
+            CalculateGridPositions(rect, span, itemSpacing, lineSpacing, isHorizontal);
+        else
+            CalculateLinearPositions(rect, itemSpacing, isHorizontal);
+    }
+
     void CalculateLinearPositions(Rect rect, nfloat spacing, bool isHorizontal)
     {
         nfloat offset = 0;
         foreach (var info in _flatItems)
         {
             info.Position = offset;
-            if (!info.Measured)
+            if (!info.HasMeasurement)
                 info.Size = _estimatedItemHeight;
             offset += info.Size + spacing;
         }
@@ -434,7 +561,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                     }
                     info.Position = x;
                     info.CrossPosition = 0;
-                    if (!info.Measured)
+                    if (!info.HasMeasurement)
                         info.Size = _estimatedItemHeight;
                     x += info.Size + hSpacing;
                     continue;
@@ -448,7 +575,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                 }
                 info.Position = x;
                 info.CrossPosition = columnCount++;
-                if (!info.Measured)
+                if (!info.HasMeasurement)
                     info.Size = _estimatedItemHeight;
                 if (info.Size > columnWidth)
                     columnWidth = info.Size;
@@ -476,7 +603,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                     }
                     info.Position = y;
                     info.CrossPosition = 0;
-                    if (!info.Measured)
+                    if (!info.HasMeasurement)
                         info.Size = _estimatedItemHeight;
                     y += info.Size + vSpacing;
                     continue;
@@ -490,7 +617,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                 }
                 info.Position = y;
                 info.CrossPosition = rowCount++;
-                if (!info.Measured)
+                if (!info.HasMeasurement)
                     info.Size = _estimatedItemHeight;
                 if (info.Size > rowHeight)
                     rowHeight = info.Size;
@@ -630,11 +757,13 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
                 {
                     info.Size = measuredSize;
                     info.Measured = true;
+                    info.HasMeasurement = true;
                     needsRecalc = true;
                 }
                 else
                 {
                     info.Measured = true;
+                    info.HasMeasurement = true;
                 }
             }
 
@@ -667,7 +796,44 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             }
             // Items shrank — more items may now fit in the viewport; re-run once
             UpdateVisibleItems(viewportOverride);
+            if (ShouldInvalidateContentMeasure())
+                InvalidateContentMeasure();
         }
+    }
+
+    bool ShouldInvalidateContentMeasure()
+    {
+        if (!_measureContent || VirtualView is not IView view)
+            return false;
+        var isHorizontal = GetOrientation((VirtualView as StructuredItemsView)?.ItemsLayout) ==
+            ItemsLayoutOrientation.Horizontal;
+        var explicitSize = isHorizontal ? view.Width : view.Height;
+        return isHorizontal == _measureContentWasHorizontal &&
+            !(double.IsFinite(explicitSize) && explicitSize >= 0);
+    }
+
+    void InvalidateContentMeasure()
+    {
+        if (_contentMeasureInvalidationPending && _contentMeasureInvalidationGeneration == _disconnectGeneration)
+            return;
+
+        if (!_isInLayout)
+        {
+            ((IView)VirtualView).InvalidateMeasure();
+            return;
+        }
+
+        _contentMeasureInvalidationPending = true;
+        var generation = _contentMeasureInvalidationGeneration = _disconnectGeneration;
+        var virtualView = ((IElementHandler)this).VirtualView;
+        CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
+        {
+            if (generation != _disconnectGeneration)
+                return;
+            _contentMeasureInvalidationPending = false;
+            if (((IElementHandler)this).VirtualView is IView current && ReferenceEquals(current, virtualView))
+                current.InvalidateMeasure();
+        });
     }
 
     void OnItemMeasureInvalidated(object? sender, EventArgs e)
@@ -920,6 +1086,7 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         foreach (var info in _flatItems)
         {
             info.Measured = false;
+            info.HasMeasurement = false;
             info.Size = _estimatedItemHeight;
         }
         _positionsCalculated = false;
@@ -1012,6 +1179,10 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
             handler.CalculatePositions(rect);
             handler.UpdateVisibleItems(rect);
         }
+
+        // The layout (notably orientation) changes which axis is content-sized, so the
+        // parent must remeasure even when this list was not content-sized before.
+        handler.InvalidateContentMeasure();
     }
 
     public static void MapSelectionMode(CollectionViewHandler handler, CollectionView view)
@@ -1307,6 +1478,10 @@ public partial class CollectionViewHandler : MacOSViewHandler<CollectionView, NS
         try
         {
             ReloadItemsCore();
+            // Only content-sized lists change their desired size with their items;
+            // skip page-wide relayout for lists sized by their parent.
+            if (_measureContent)
+                InvalidateContentMeasure();
         }
         finally
         {
