@@ -35,12 +35,30 @@ public sealed class WPFSemanticScreenReader : ISemanticScreenReader
 			?? application.MainWindow
 			?? throw new InvalidOperationException("A visible WPF Window is required for semantic announcements.");
 
+		// The window's content can be replaced after the host was added (for example when a
+		// title bar is removed), which would leave the cached host outside the window.
+		if (AnnouncementHosts.TryGetValue(window, out var cached) && !IsInWindow(cached, window))
+		{
+			(cached.Parent as Panel)?.Children.Remove(cached);
+			AnnouncementHosts.Remove(window);
+		}
+
 		var host = AnnouncementHosts.GetValue(window, CreateAnnouncementHost);
 		host.Text = text;
 		WpfAutomationProperties.SetName(host, text);
 
 		var peer = UIElementAutomationPeer.FromElement(host) ?? new TextBlockAutomationPeer(host);
 		peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+	}
+
+	static bool IsInWindow(DependencyObject element, WpfWindow window)
+	{
+		for (var current = LogicalTreeHelper.GetParent(element); current is not null; current = LogicalTreeHelper.GetParent(current))
+		{
+			if (ReferenceEquals(current, window))
+				return true;
+		}
+		return false;
 	}
 
 	static TextBlock CreateAnnouncementHost(WpfWindow window)

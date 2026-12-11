@@ -208,6 +208,69 @@ public class WindowTitleBarTests
 		});
 	}
 
+	// #991 merge review: SemanticScreenReader adds its live-region element to window.Content
+	// when that is a Panel. With a title bar that element must neither take the body's space
+	// nor be stranded in the discarded title-bar host once the title bar is removed.
+	[Fact]
+	public void TitleBar_WindowFree_ScreenReaderAnnouncementKeepsBodyLayoutAndSurvivesRemoval()
+	{
+		WpfApplicationHost.Run(nativeApp =>
+		{
+			DispatcherProvider.SetCurrent(new WPFDispatcherProvider());
+			var nativeWindow = new WWindow();
+			try
+			{
+				nativeApp.MainWindow = nativeWindow;
+				var builder = MauiApp.CreateBuilder().UseMauiAppWPF<Application>();
+				builder.Services.AddSingleton(nativeWindow);
+				using var app = builder.Build();
+				var context = new WPFMauiContext(app.Services);
+
+				var page = new ContentPage { Content = new Label { Text = "Body" } };
+				var window = new Window(page) { TitleBar = new TitleBar { Title = "Announce", HeightRequest = 48 } };
+				window.ToHandler(context);
+				try
+				{
+					var reader = new Microsoft.Maui.Platforms.Windows.WPF.Essentials.WPFSemanticScreenReader();
+					reader.Announce("first");
+					var host = Assert.IsType<WindowTitleBarHost>(nativeWindow.Content);
+					host.Measure(new System.Windows.Size(780, 400));
+					host.Arrange(new System.Windows.Rect(0, 0, 780, 400));
+					Assert.Equal(48, host.TitleRow.ActualHeight, 1);
+					Assert.Equal(780, host.BodyHost.ActualWidth, 1);
+					Assert.Equal(352, host.BodyHost.ActualHeight, 1);
+					Assert.NotNull(FindAnnouncement(nativeWindow, "first"));
+
+					window.TitleBar = null;
+					DrainDispatcher();
+					reader.Announce("second");
+					Assert.NotNull(FindAnnouncement(nativeWindow, "second"));
+				}
+				finally
+				{
+					window.Page?.Handler?.DisconnectHandler();
+					window.Handler?.DisconnectHandler();
+				}
+			}
+			finally
+			{
+				nativeWindow.Close();
+			}
+		});
+	}
+
+	static System.Windows.Controls.TextBlock? FindAnnouncement(System.Windows.DependencyObject root, string text)
+	{
+		foreach (var child in System.Windows.LogicalTreeHelper.GetChildren(root).OfType<System.Windows.DependencyObject>())
+		{
+			if (child is System.Windows.Controls.TextBlock block && System.Windows.Automation.AutomationProperties.GetName(block) == text)
+				return block;
+			if (FindAnnouncement(child, text) is { } found)
+				return found;
+		}
+		return null;
+	}
+
 	// D31: as with WinUI's ExtendsContentIntoTitleBar, the bar spans the full window width
 	// under the caption buttons; the default template's own trailing margin keeps its content
 	// clear of them. Reserving a caption column as well squeezed Content at narrow widths.
