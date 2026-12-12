@@ -4827,7 +4827,7 @@ public partial class DevFlowCommands
                 Message = "Broker is not running",
                 Remediation = new RemediationResult
                 {
-                    Type = "command",
+                    Type = "autofixable",
                     Command = "maui devflow broker start",
                 },
             });
@@ -4876,8 +4876,12 @@ public partial class DevFlowCommands
                 Message = "No DevFlow-enabled projects found in current directory",
                 Remediation = new RemediationResult
                 {
-                    Type = "command",
-                    Command = "maui devflow init",
+                    Type = "useraction",
+                    ManualSteps =
+                    [
+                        "Run 'maui devflow init' to install DevFlow onboarding skills",
+                        "Ask your AI agent to use maui-devflow-onboard",
+                    ],
                 },
             });
         }
@@ -4901,6 +4905,9 @@ public partial class DevFlowCommands
                 Name = "Android port forwarding",
                 Status = androidForwarding.IsReady ? DiagnoseCheckStatus.Passed : DiagnoseCheckStatus.Warning,
                 Message = androidForwarding.Message ?? androidForwarding.Status.ToString(),
+                Remediation = androidForwarding.Suggestions.Length > 0
+                    ? new RemediationResult { Type = "useraction", ManualSteps = androidForwarding.Suggestions }
+                    : null,
             });
         }
 
@@ -4915,6 +4922,7 @@ public partial class DevFlowCommands
 
         var result = new DiagnoseResult
         {
+            CliVersion = version,
             Status = rollupStatus,
             Message = rollupMessage,
             Checks = checks,
