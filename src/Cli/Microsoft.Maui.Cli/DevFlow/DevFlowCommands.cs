@@ -9,6 +9,8 @@ using Microsoft.Maui.Cli.DevFlow.Android;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Cli.DevFlow.Skills;
 using Microsoft.Maui.DevFlow.Driver;
+using Microsoft.Maui.Cli.Models;
+using Microsoft.Maui.Cli.Utils;
 
 namespace Microsoft.Maui.Cli.DevFlow;
 
@@ -4792,57 +4794,152 @@ public partial class DevFlowCommands
     {
         await WriteSkillFreshnessHintAsync(json, cancellationToken);
 
-        var agentsJson = new JsonArray();
-        var projectsJson = new JsonArray();
-
-        // Get CLI version
         var version = typeof(DevFlowCommands).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
-        
+
+        var checks = new List<DiagnoseCheckResult>();
+
         var discovery = await CreateAgentManagementOperations().DiagnoseAsync(deviceId, cancellationToken);
         var brokerPort = discovery.BrokerPort;
-        var brokerRunning = brokerPort != null;
-        
-        // List connected agents
         var agents = discovery.Agents;
         var agentCount = agents?.Length ?? 0;
-        if (agents is not null)
+        var projects = discovery.Projects;
+        var androidForwarding = discovery.AndroidForwarding;
+
+        // Check 1: broker
+        if (brokerPort != null)
         {
-            foreach (var agent in agents)
-                agentsJson.Add(CliJson.ParseNode(CliJson.SerializeUntyped(agent, indented: false)));
+            checks.Add(new DiagnoseCheckResult
+            {
+                Id = "broker",
+                Name = "DevFlow broker",
+                Status = DiagnoseCheckStatus.Passed,
+                Message = $"Broker running on port {brokerPort.Value}",
+            });
+        }
+        else
+        {
+            checks.Add(new DiagnoseCheckResult
+            {
+                Id = "broker",
+                Name = "DevFlow broker",
+                Status = DiagnoseCheckStatus.Failed,
+                Message = "Broker is not running",
+                Remediation = new RemediationResult
+                {
+                    Type = "autofixable",
+                    Command = "maui devflow broker start",
+                },
+            });
         }
 
-        var androidForwarding = discovery.AndroidForwarding;
-        
-        // Scan for devflow-enabled projects
-        var projects = discovery.Projects;
-        foreach (var project in projects)
-            projectsJson.Add(project);
-        
+        // Check 2: connected agents
+        if (brokerPort == null)
+        {
+            checks.Add(new DiagnoseCheckResult
+            {
+                Id = "agents",
+                Name = "Connected agents",
+                Status = DiagnoseCheckStatus.Skipped,
+                Message = "Skipped \u2014 broker is not running",
+            });
+        }
+        else if (agentCount == 0)
+        {
+            checks.Add(new DiagnoseCheckResult
+            {
+                Id = "agents",
+                Name = "Connected agents",
+                Status = DiagnoseCheckStatus.Warning,
+                Message = "No agents connected \u2014 run your app in Debug configuration",
+            });
+        }
+        else
+        {
+            checks.Add(new DiagnoseCheckResult
+            {
+                Id = "agents",
+                Name = "Connected agents",
+                Status = DiagnoseCheckStatus.Passed,
+                Message = $"{agentCount} agent(s) connected",
+            });
+        }
+
+        // Check 3: devflow-enabled projects
+        if (projects.Length == 0)
+        {
+            checks.Add(new DiagnoseCheckResult
+            {
+                Id = "devflow-projects",
+                Name = "DevFlow-enabled projects",
+                Status = DiagnoseCheckStatus.Warning,
+                Message = "No DevFlow-enabled projects found in current directory",
+                Remediation = new RemediationResult
+                {
+                    Type = "useraction",
+                    ManualSteps =
+                    [
+                        "Run 'maui devflow init' to install DevFlow onboarding skills",
+                        "Ask your AI agent to use maui-devflow-onboard",
+                    ],
+                },
+            });
+        }
+        else
+        {
+            checks.Add(new DiagnoseCheckResult
+            {
+                Id = "devflow-projects",
+                Name = "DevFlow-enabled projects",
+                Status = DiagnoseCheckStatus.Passed,
+                Message = $"{projects.Length} DevFlow-enabled project(s) found",
+            });
+        }
+
+        // Check 4: Android forwarding (only when Android agents or a device were involved)
+        if (androidForwarding is not null)
+        {
+            checks.Add(new DiagnoseCheckResult
+            {
+                Id = "android-forwarding",
+                Name = "Android port forwarding",
+                Status = androidForwarding.IsReady ? DiagnoseCheckStatus.Passed : DiagnoseCheckStatus.Warning,
+                Message = androidForwarding.Message ?? androidForwarding.Status.ToString(),
+                Remediation = androidForwarding.Suggestions.Length > 0
+                    ? new RemediationResult { Type = "useraction", ManualSteps = androidForwarding.Suggestions }
+                    : null,
+            });
+        }
+
+        var rollupStatus = DiagnoseResult.ComputeStatus(checks);
+        var rollupMessage = rollupStatus switch
+        {
+            DiagnoseStatus.Passed => "All checks passed",
+            DiagnoseStatus.Warning => "One or more checks require attention",
+            DiagnoseStatus.Failed => "One or more checks failed",
+            _ => throw new System.Diagnostics.UnreachableException($"Unhandled DiagnoseStatus: {rollupStatus}"),
+        };
+
+        var result = new DiagnoseResult
+        {
+            CliVersion = version,
+            Status = rollupStatus,
+            Message = rollupMessage,
+            Checks = checks,
+        };
+
         if (json)
         {
-            var diagnostics = new JsonObject
-            {
-                ["cli_version"] = version,
-                ["broker_running"] = brokerRunning,
-                ["agent_count"] = agentCount,
-                ["agents"] = agentsJson,
-                ["projects"] = projectsJson
-            };
-            if (brokerPort is not null)
-                diagnostics["broker_port"] = brokerPort;
-            if (androidForwarding is not null)
-                diagnostics["android"] = CliJson.ParseNode(CliJson.SerializeUntyped(androidForwarding, indented: false));
-            Output.WriteResult(diagnostics, json);
+            Output.WriteResult(result, json);
             return;
         }
-        
+
         // Human-readable output
         Console.WriteLine("DevFlow Diagnostics");
         Console.WriteLine("━━━━━━━━━━━━━━━━━━");
         Console.WriteLine($"✅ CLI version:     {version}");
         
-        if (brokerRunning)
+        if (brokerPort != null)
         {
             Console.WriteLine($"✅ Broker:          Running on port {brokerPort} ({agentCount} agent(s) connected)");
         }
