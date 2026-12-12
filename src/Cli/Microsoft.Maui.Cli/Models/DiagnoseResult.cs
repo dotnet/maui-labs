@@ -12,8 +12,11 @@ public record DiagnoseResult
     /// Schema version. Increment when introducing breaking changes to the JSON shape.
     /// Consumers should treat unknown future versions as best-effort.
     /// </summary>
-    [JsonPropertyName("version")]
-    public int Version { get; init; } = 1;
+    [JsonPropertyName("schema_version")]
+    public int SchemaVersion { get; init; } = 1;
+
+    [JsonPropertyName("cli_version")]
+    public required string CliVersion { get; init; }
 
     [JsonPropertyName("status")]
     public required DiagnoseStatus Status { get; init; }

@@ -341,8 +341,9 @@ The broker exposes a simple HTTP API on port 19223 for CLI and diagnostic use:
 - **Broker running?** Run `maui devflow broker status` to check.
 - **App actually started?** The agent registers during app startup. Verify the
   app launched successfully.
-- **Firewall?** On Android, run `maui devflow diagnose` and check the `android`
-  forwarding section. If multiple devices are online, retry with
+- **Firewall?** On Android, run `maui devflow diagnose` and check the
+  `android-forwarding` check (in `--json`, its `remediation.manual_steps` lists the exact
+  `adb` repair commands). If multiple devices are online, retry with
   `--device <serial>`.
 - **Custom port in code?** If `AddMicrosoft.Maui.DevFlowAgent(o => o.Port = XXXX)` sets a
   non-default port, the agent includes that `currentPort` during broker registration so

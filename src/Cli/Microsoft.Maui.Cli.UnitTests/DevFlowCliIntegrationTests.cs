@@ -247,6 +247,8 @@ public class DevFlowCliIntegrationTests
             Assert.True(brokerPortResolverCalled);
 
             var json = result.ParseJsonOutput();
+            Assert.Equal(1, json.GetProperty("schema_version").GetInt32());
+            Assert.False(string.IsNullOrEmpty(json.GetProperty("cli_version").GetString()));
             Assert.Equal("failed", json.GetProperty("status").GetString());
             Assert.Equal("failed", GetDiagnoseCheck(json, "broker").GetProperty("status").GetString());
             Assert.Equal("skipped", GetDiagnoseCheck(json, "agents").GetProperty("status").GetString());
@@ -321,7 +323,7 @@ public class DevFlowCliIntegrationTests
         var cli = new CliTestHarness(mockAgentPort: 9223);
         var tempDir = Directory.CreateTempSubdirectory("maui-devflow-diagnose-");
         var originalCurrentDirectory = Directory.GetCurrentDirectory();
-        var runner = new FakeAdbRunner(forwardPorts: [9223], reversePorts: [19223]);
+        var runner = new FakeAdbRunner(forwardPorts: [], reversePorts: [19223]);
 
         DevFlowCommands.ResolveRunningBrokerPortAsync = () => Task.FromResult<int?>(19223);
         DevFlowCommands.ListBrokerAgentsAsync = _ => Task.FromResult<AgentRegistration[]?>(
@@ -371,7 +373,11 @@ public class DevFlowCliIntegrationTests
 
             Assert.Equal(0, result.ExitCode);
             var json = result.ParseJsonOutput();
-            Assert.Equal("passed", GetDiagnoseCheck(json, "android-forwarding").GetProperty("status").GetString());
+            var android = GetDiagnoseCheck(json, "android-forwarding");
+            Assert.Equal("warning", android.GetProperty("status").GetString());
+            var remediation = android.GetProperty("remediation");
+            Assert.Equal("useraction", remediation.GetProperty("type").GetString());
+            Assert.Equal("adb -s emulator-5554 forward tcp:9223 tcp:9223", Assert.Single(remediation.GetProperty("manual_steps").EnumerateArray()).GetString());
             Assert.Contains("-s emulator-5554 reverse --list", runner.Commands);
             Assert.Contains("-s emulator-5554 forward --list", runner.Commands);
         }
