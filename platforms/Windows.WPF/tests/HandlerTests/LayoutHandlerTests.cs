@@ -194,8 +194,9 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 			var second = new Entry { Text = "Second", WidthRequest = 140 };
 			if (explicitHeight)
 			{
-				first.HeightRequest = 25;
-				second.HeightRequest = 35;
+				// Above the 32px text-control minimum, which (as on WinUI) wins over a smaller HeightRequest.
+				first.HeightRequest = 40;
+				second.HeightRequest = 50;
 			}
 			layout.Add(first);
 			layout.Add(second);
@@ -209,8 +210,8 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 				AssertNativeChild(second, panel);
 				if (explicitHeight)
 				{
-					Assert.Equal(25, first.Frame.Height);
-					Assert.Equal(35, second.Frame.Height);
+					Assert.Equal(40, first.Frame.Height);
+					Assert.Equal(50, second.Frame.Height);
 				}
 				if (layout is HorizontalStackLayout)
 				{
@@ -221,6 +222,51 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 				}
 				else
 					Assert.True(second.Frame.Y >= first.Frame.Bottom - 0.1);
+			});
+		});
+	}
+
+	[Theory]
+	[InlineData("entry")]
+	[InlineData("searchbar")]
+	[InlineData("editor")]
+	public void TextInput_HeightRequestBelowNativeMinimum_ClampsInUnconstrainedStack(string kind)
+	{
+		// WinUI text controls keep their 32px theme MinHeight over a smaller HeightRequest when the
+		// parent does not constrain the height (a vertical stack measures children with infinite height).
+		Run(context =>
+		{
+			View input = kind switch
+			{
+				"entry" => new Entry { HeightRequest = 20 },
+				"searchbar" => new SearchBar { HeightRequest = 20 },
+				_ => new Editor { HeightRequest = 20 },
+			};
+			var below = new Label { Text = "below" };
+			var layout = new VerticalStackLayout { input, below };
+			WithNativeLayout(layout, context, panel =>
+			{
+				MeasureAndArrange(panel, 400);
+				Assert.Equal(32, input.Frame.Height, 0.5);
+				Assert.True(below.Frame.Y >= input.Frame.Bottom - 0.1);
+			});
+		});
+	}
+
+	[Fact]
+	public void SearchBar_MinimumHeightRequestBelowDefault_InnerTextBoxFollowsGrid()
+	{
+		Run(context =>
+		{
+			var searchBar = new SearchBar { MinimumHeightRequest = 16, HeightRequest = 24 };
+			var layout = new VerticalStackLayout { searchBar };
+			WithNativeLayout(layout, context, panel =>
+			{
+				MeasureAndArrange(panel, 400);
+				Assert.Equal(24, searchBar.Frame.Height, 0.5);
+				var grid = (System.Windows.Controls.Grid)searchBar.Handler!.PlatformView!;
+				var textBox = grid.Children.OfType<System.Windows.Controls.TextBox>().Single();
+				Assert.Equal(24, textBox.RenderSize.Height, 0.5);
 			});
 		});
 	}
@@ -383,8 +429,9 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 				Wrap = FlexWrap.Wrap,
 				Children =
 				{
-					new Entry { Text = "First", WidthRequest = 80, HeightRequest = 25 },
-					new Entry { Text = "Second", WidthRequest = 80, HeightRequest = 25 },
+					// Opt out of the 32px text input minimum so rows stay 25px tall.
+					new Entry { Text = "First", WidthRequest = 80, HeightRequest = 25, MinimumHeightRequest = 25 },
+					new Entry { Text = "Second", WidthRequest = 80, HeightRequest = 25, MinimumHeightRequest = 25 },
 				},
 			};
 			var outer = new FlexLayout { Direction = FlexDirection.Column, Children = { nested } };

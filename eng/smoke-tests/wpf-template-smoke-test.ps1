@@ -168,6 +168,20 @@ if ($projectXml.SelectSingleNode('/Project/PropertyGroup/WindowsSdkPackageVersio
 if ((Get-Content $appProject -Raw) -match '__\w+_VERSION__') {
     throw 'The packed template contains unresolved version tokens.'
 }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$essentialsArchive = [IO.Compression.ZipFile]::OpenRead((Join-Path $packages "Microsoft.Maui.Platforms.Windows.WPF.Essentials.$PackageVersion.nupkg"))
+try {
+    $entry = $essentialsArchive.GetEntry('buildTransitive/Microsoft.Maui.Platforms.Windows.WPF.Essentials.targets')
+    if (!$entry) { throw 'The Essentials package is missing its Windows SDK projection check.' }
+    $reader = [IO.StreamReader]::new($entry.Open())
+    try { $essentialsTargets = $reader.ReadToEnd() } finally { $reader.Dispose() }
+} finally {
+    $essentialsArchive.Dispose()
+}
+if ($essentialsTargets -match '__WINDOWS_SDK_\w+__' -or
+    !$essentialsTargets.Contains("<_MauiWpfEssentialsWindowsSdkPackageVersion>$windowsSdkVersion<")) {
+    throw 'The packed Essentials projection check was not stamped with the Windows SDK projection versions.'
+}
 
 if ($FontScenarios) {
     # Reuse the sample's router, real font-registration callback, and native assertions.

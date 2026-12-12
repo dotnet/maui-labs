@@ -16,11 +16,17 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		protected override WGrid CreatePlatformView()
 		{
-			var grid = new WGrid();
+			// MAUI measures and sizes the outer grid (HeightRequest/MinimumHeightRequest map to it), so the
+			// text-control minimum lives only here; the TextBox stretches to the grid's height.
+			var grid = new WGrid { MinHeight = EntryHandler.TextControlMinHeight };
 			grid.ColumnDefinitions.Add(new WColumnDefinition { Width = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
 			grid.ColumnDefinitions.Add(new WColumnDefinition { Width = System.Windows.GridLength.Auto });
 
-			_textBox = new WTextBox { MinWidth = 100 };
+			_textBox = new WTextBox
+			{
+				MinWidth = 100,
+				VerticalContentAlignment = System.Windows.VerticalAlignment.Center,
+			};
 
 			// Watermark placeholder overlay
 			_placeholderBlock = new System.Windows.Controls.TextBlock

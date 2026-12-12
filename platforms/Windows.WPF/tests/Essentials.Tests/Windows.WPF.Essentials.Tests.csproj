@@ -15,6 +15,9 @@
     <ProjectReference Include="..\..\src\Windows.WPF.Essentials\Windows.WPF.Essentials.csproj" />
     <Compile Include="..\..\..\Shared\Essentials.Tests\StaticFacadeTests.cs" Link="StaticFacadeTests.cs" />
     <Compile Include="..\..\..\Shared\Essentials.Tests\FileSystemDirectoryTests.cs" Link="FileSystemDirectoryTests.cs" />
+    <None Include="..\..\src\Windows.WPF.Essentials\buildTransitive\Microsoft.Maui.Platforms.Windows.WPF.Essentials.targets"
+          Link="BuildContracts\Microsoft.Maui.Platforms.Windows.WPF.Essentials.targets"
+          CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />
     <Using Include="System.IO" />
   </ItemGroup>
