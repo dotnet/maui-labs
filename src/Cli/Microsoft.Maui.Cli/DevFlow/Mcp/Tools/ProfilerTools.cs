@@ -12,7 +12,7 @@ public sealed class ProfilerTools
 		McpAgentSession session,
 		[Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
 	{
-		var agent = await session.GetAgentClientAsync(agentPort);
+		using var agent = await session.GetAgentClientAsync(agentPort);
 		var capabilities = await agent.GetProfilerCapabilitiesAsync();
 		if (capabilities == null)
 			return "Failed to get profiler capabilities. The agent may not support profiling.";
@@ -26,7 +26,7 @@ public sealed class ProfilerTools
 		[Description("Sample collection interval in milliseconds (default: server-defined, typically 500ms)")] int? sampleIntervalMs = null,
 		[Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
 	{
-		var agent = await session.GetAgentClientAsync(agentPort);
+		using var agent = await session.GetAgentClientAsync(agentPort);
 		var sessionInfo = await agent.StartProfilerAsync(sampleIntervalMs);
 		if (sessionInfo == null)
 			return "Failed to start profiler session. Check maui_profiler_capabilities first.";
@@ -40,7 +40,7 @@ public sealed class ProfilerTools
 		[Description("Session ID to stop (default: current active session)")] string? sessionId = null,
 		[Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
 	{
-		var agent = await session.GetAgentClientAsync(agentPort);
+		using var agent = await session.GetAgentClientAsync(agentPort);
 		var sessionInfo = await agent.StopProfilerAsync(sessionId);
 		if (sessionInfo == null)
 			return "Failed to stop profiler session. No active session found.";
@@ -58,7 +58,7 @@ public sealed class ProfilerTools
 		[Description("Maximum number of samples to return (default: 500)")] int limit = 500,
 		[Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
 	{
-		var agent = await session.GetAgentClientAsync(agentPort);
+		using var agent = await session.GetAgentClientAsync(agentPort);
 		var batch = await agent.GetProfilerSamplesAsync(sessionId, sampleCursor, markerCursor, spanCursor, limit);
 		if (batch == null)
 			return "Failed to get profiler samples. No active session found.";
@@ -74,7 +74,7 @@ public sealed class ProfilerTools
 		[Description("Filter by span kind (e.g., 'ui.operation', 'navigation', 'http.request')")] string? kind = null,
 		[Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
 	{
-		var agent = await session.GetAgentClientAsync(agentPort);
+		using var agent = await session.GetAgentClientAsync(agentPort);
 		var hotspots = await agent.GetProfilerHotspotsAsync(limit, minDurationMs, kind);
 		if (hotspots.Count == 0)
 			return "No hotspots found matching the criteria.";
@@ -90,7 +90,7 @@ public sealed class ProfilerTools
 		[Description("Optional JSON payload to attach to the marker")] string? payloadJson = null,
 		[Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
 	{
-		var agent = await session.GetAgentClientAsync(agentPort);
+		using var agent = await session.GetAgentClientAsync(agentPort);
 		var success = await agent.PublishProfilerMarkerAsync(name, type, payloadJson);
 		return success
 			? $"Marker '{name}' published successfully."
