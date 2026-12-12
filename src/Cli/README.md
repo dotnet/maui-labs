@@ -331,6 +331,7 @@ VS Code, GitHub Copilot desktop, and Copilot CLI setup.
 | `maui ai add mcp <name>` | Configure one known MCP server registration |
 | **Android** | |
 | `maui android install` | Full interactive Android environment setup |
+| `maui android info` | Show Android SDK, JDK, licenses, installed packages and tool paths |
 | `maui android sdk list` | List available and installed Android SDK packages |
 | `maui android sdk install` | Install Android SDK packages |
 | `maui android sdk check` | Check Android SDK installation status |
