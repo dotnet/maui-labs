@@ -306,10 +306,10 @@ to bypass a wrapper's reported failure.
 **Prefer the `maui` CLI** — `maui apple simulator privacy` now wraps `simctl privacy`
 (the `bundle-id` is optional, so you can grant for all apps). For
 `maui devflow ui permission`, pass both `--udid` and `--bundle-id` when they
-are known. Without `--udid`, the command uses the selected Apple simulator agent's
-UDID when available; otherwise it requires an unambiguous matching booted simulator.
-Physical Apple agents are not silently substituted with a simulator. Omitting
-`--bundle-id` applies the permission change to all apps on that simulator.
+are known. The command does not consult a DevFlow agent. Without `--udid`, it
+uses the only booted simulator (any platform, including Apple TV) and errors
+if none or several are booted, so pass `--udid` when multiple simulators run.
+Omitting `--bundle-id` applies the permission change to all apps on that simulator.
 ```bash
 maui apple simulator privacy grant <UDID> location --bundle-id com.company.appid --json
 maui apple simulator privacy grant <UDID> photos --json   # all apps (no bundle id)
