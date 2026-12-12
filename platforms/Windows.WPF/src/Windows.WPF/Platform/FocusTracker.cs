@@ -124,7 +124,7 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				if (current != null && ReferenceEquals(handler.VirtualView, current) && ReferenceEquals(current.Handler, handler) &&
 					handler.PlatformView is DependencyObject element)
 				{
-					var owns = OwnsFocus(current, element);
+					var owns = OwnsFocus(current, element) && !ModalNavigationManager.IsCoveredByModal(element);
 					if (current.IsFocused != owns)
 						current.IsFocused = owns;
 					if (owns)
@@ -244,6 +244,13 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			// A null owner still clears the stale MAUI owner (keyboard returning to a native element).
 			SetFocused(owner, element);
 		}
+
+		/// <summary>
+		/// Re-publishes focus for an element that was just focused natively. WPF raises no focus
+		/// events when the element already had keyboard focus (e.g. a modal popped from the covered
+		/// view's own Unfocused handler before keyboard focus moved), so IsFocused must be settled here.
+		/// </summary>
+		internal static void Reconcile(UIElement element) => TrySetKeyboardFocused(element);
 
 		/// <summary>
 		/// Whether <paramref name="element"/> is the logical focus of its scope. WPF never records an
@@ -486,6 +493,8 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 			// (PreviewGotKeyboardFocus); the view still holding keyboard focus keeps IsFocused.
 			if (KeyboardHeldElsewhere(element, root, owner))
 				return;
+			if (owner != null && ModalNavigationManager.IsCoveredByModal(element))
+				return;
 			var counter = GetGeneration(root);
 			var generation = ++counter.Value;
 			// This request supersedes one still waiting for a queued Unfocused.
@@ -537,6 +546,9 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 
 			if (owner == null)
 				return;
+			// An Unfocused callback above may have pushed a modal over this element.
+			if (ModalNavigationManager.IsCoveredByModal(element))
+				return;
 			// Tracked before Focused is raised, so a transfer from a Focused handler can retire it.
 			Track(owner);
 			s_focusRoots.AddOrUpdate(owner, new WeakReference<DependencyObject>(root));
@@ -556,6 +568,41 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				// again, its next clear queues forever and can stall focus publication in its window.
 				DropBarriers(root, v => ReferenceEquals(v, owner));
 				throw;
+			}
+		}
+
+		/// <summary>
+		/// Unfocuses the views in <paramref name="anchor"/>'s window whose element matches
+		/// <paramref name="predicate"/>, without touching WPF focus.
+		/// </summary>
+		internal static void UnfocusWhere(DependencyObject anchor, Func<DependencyObject, bool> predicate)
+		{
+			var root = GetRoot(anchor);
+			if (s_pending.TryGetValue(root, out var pending) && predicate(pending.Element))
+				s_pending.Remove(root);
+
+			System.Collections.Generic.List<(IView View, DependencyObject Element)>? matches = null;
+			lock (s_focusedViews)
+			{
+				foreach (var weak in s_focusedViews)
+				{
+					if (weak.TryGetTarget(out var view) && view.IsFocused && view.Handler is IViewHandler handler &&
+						handler.PlatformView is DependencyObject element && element.Dispatcher == anchor.Dispatcher &&
+						ReferenceEquals(GetRoot(element), root) && predicate(element))
+					{
+						(matches ??= new()).Add((view, element));
+					}
+				}
+			}
+
+			// Raised outside the lock: Unfocused callbacks may re-enter.
+			if (matches != null)
+			{
+				foreach (var (view, element) in matches)
+				{
+					if (view.IsFocused)
+						ClearFocused(view, element);
+				}
 			}
 		}
 
@@ -682,6 +729,10 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 		internal static bool Focus(IView view, DependencyObject? target)
 		{
 			if (!view.IsEnabled || target is not UIElement element || !IsConnected(element))
+				return false;
+			// Covered elements cannot take keyboard focus, but in an inactive window UIElement.Focus()
+			// would still hand them the window's empty logical focus.
+			if (ModalNavigationManager.IsCoveredByModal(element))
 				return false;
 
 			var focusTarget = element.Focusable ? element : FindFocusableDescendant(element, view);
