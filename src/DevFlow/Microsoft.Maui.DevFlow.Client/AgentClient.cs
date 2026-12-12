@@ -2359,6 +2359,47 @@ public class AgentClient : IDisposable
         return await PostWebViewActionAsync($"{WebViewApi}/input/text", payload);
     }
 
+    /// <summary>
+    /// Query the WebView DOM by CSS selector. Returns the matching elements as a JSON array.
+    /// </summary>
+    public async Task<string> QueryWebViewDomAsync(string selector, string? contextId = null)
+    {
+        var payload = new JsonObject
+        {
+            ["selector"] = selector
+        };
+
+        if (!string.IsNullOrWhiteSpace(contextId))
+            payload["contextId"] = contextId;
+
+        using var response = await SendWithTransientRetriesAsync(HttpMethod.Post, async () =>
+        {
+            using var content = ProtocolJson.CreateJsonContent(payload);
+            return await _http.PostAsync($"{_baseUrl}{WebViewApi}/dom/query", content);
+        }, mutating: false);
+        var body = await response.Content.ReadAsStringAsync();
+        if (!response.IsSuccessStatusCode)
+            throw CreateHttpRequestException(
+                $"WebView DOM query failed with HTTP {(int)response.StatusCode}: {body}", null, response.StatusCode);
+        return body;
+    }
+
+    /// <summary>
+    /// Capture a screenshot of a WebView's content. Returns PNG bytes.
+    /// </summary>
+    public async Task<byte[]> WebViewScreenshotAsync(string? contextId = null)
+    {
+        var path = $"{WebViewApi}/screenshot";
+        if (!string.IsNullOrWhiteSpace(contextId))
+            path += $"?webview={Uri.EscapeDataString(contextId)}";
+        using var response = await SendWithTransientRetriesAsync(() => _http.GetAsync($"{_baseUrl}{path}"));
+        if (!response.IsSuccessStatusCode)
+            throw CreateHttpRequestException(
+                $"WebView screenshot failed with HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}",
+                null, response.StatusCode);
+        return await response.Content.ReadAsByteArrayAsync();
+    }
+
     private async Task<bool> PostWebViewActionAsync(string path, JsonNode body)
     {
         using var response = await SendWithTransientRetriesAsync(HttpMethod.Post, async () =>
