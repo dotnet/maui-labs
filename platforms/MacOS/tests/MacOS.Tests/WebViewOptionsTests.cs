@@ -50,7 +50,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
         MacOSWebViewOptions Create(params string[] protectedDirectories) =>
             new(Canonicalize, () => protectedDirectories.Length > 0 ? protectedDirectories : Protected);
 
-        [Theory]
+        [PosixPathTheory]
         [InlineData("/")]
         [InlineData(Home)]
         [InlineData(Home + "/Library")]
@@ -69,7 +69,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
             Assert.Contains("MyApp", exception.Message);
         }
 
-        [Theory]
+        [PosixPathTheory]
         [InlineData("/Applications")]
         [InlineData("/Library")]
         [InlineData("/Users/Shared")]
@@ -81,7 +81,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
         public void AddReadAccessDirectory_SharedFolderOrParent_Throws(string directory) =>
             Assert.Throws<ArgumentException>(() => new MacOSWebViewOptions().AddReadAccessDirectory(directory));
 
-        [Theory]
+        [PosixPathTheory]
         [InlineData("/Applications/MyApp.app/Contents/web")]
         [InlineData("/Library/Application Support/MyApp/web")]
         [InlineData("/Users/Shared/MyApp/web")]
@@ -89,7 +89,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
         public void AddReadAccessDirectory_AppFolderInsideSharedFolder_IsKept(string directory) =>
             Assert.Equal([directory], new MacOSWebViewOptions().AddReadAccessDirectory(directory).ReadAccessDirectories);
 
-        [Theory]
+        [PosixPathTheory]
         [InlineData("")]
         [InlineData("web")]
         [InlineData("./web")]
@@ -97,14 +97,14 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
         public void AddReadAccessDirectory_RelativePath_Throws(string directory) =>
             Assert.Throws<ArgumentException>(() => Create().AddReadAccessDirectory(directory));
 
-        [Fact]
+        [PosixPathFact]
         public void AddReadAccessDirectory_SymbolicLinkToProtectedFolder_Throws()
         {
             _links["/Applications/link"] = Home + "/Library";
             Assert.Throws<ArgumentException>(() => Create().AddReadAccessDirectory("/Applications/link"));
         }
 
-        [Fact]
+        [PosixPathFact]
         public void AddReadAccessDirectory_MissingProtectedFolderUnderLinkedParent_Throws()
         {
             var target = Directory.CreateDirectory(Path.Combine(_temp, "private-tmp")).FullName;
@@ -114,7 +114,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
             Assert.Throws<ArgumentException>(() => options.AddReadAccessDirectory(Path.Combine(target, "custom-tmp")));
         }
 
-        [Fact]
+        [PosixPathFact]
         public void AddReadAccessDirectory_AppFolderInsideProtectedFolders_IsKept()
         {
             _links["/var/cache-link"] = Home + "/Library/Caches";
@@ -129,7 +129,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
                 options.ReadAccessDirectories);
         }
 
-        [Fact]
+        [PosixPathFact]
         public void FindReadAccessDirectory_PicksMostSpecificExistingDirectory()
         {
             var site = Directory.CreateDirectory(Path.Combine(_temp, "site")).FullName;
@@ -144,7 +144,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
             Assert.Null(options.FindReadAccessDirectory(Path.Combine(_temp, "missing", "page.html")));
         }
 
-        [Fact]
+        [PosixPathFact]
         public void FindReadAccessDirectory_LinkRetargetedToProtectedFolder_IsIgnored()
         {
             var site = Directory.CreateDirectory(Path.Combine(_temp, "site")).FullName;
@@ -158,7 +158,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
             Assert.Null(options.FindReadAccessDirectory(Path.Combine(guard, "page.html")));
         }
 
-        [Fact]
+        [PosixPathFact]
         public void ConfigureMacOSWebView_CallsCompose_AndBuildFreezesOptions()
         {
             var builder = MauiApp.CreateBuilder(useDefaults: false);
@@ -172,7 +172,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
             Assert.Throws<NotSupportedException>(() => ((IList<string>)options.ReadAccessDirectories).Add("/Applications/MyApp/more"));
         }
 
-        [Fact]
+        [PosixPathFact]
         public void ConfigureMacOSWebView_OptionsRegisteredByType_Throws()
         {
             var builder = MauiApp.CreateBuilder(useDefaults: false);
@@ -180,7 +180,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
             Assert.Throws<InvalidOperationException>(() => builder.ConfigureMacOSWebView(o => { }));
         }
 
-        [Fact]
+        [PosixPathFact]
         public void ConfigureMacOSWebView_OptionsRegisteredByFactory_Throws()
         {
             var builder = MauiApp.CreateBuilder(useDefaults: false);
@@ -189,7 +189,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Tests
             Assert.Throws<InvalidOperationException>(() => builder.ConfigureMacOSWebView(o => { }));
         }
 
-        [Fact]
+        [PosixPathFact]
         public void ConfigureMacOSWebView_AppRegisteredOptions_AreConfiguredAndFrozen()
         {
             var registered = new MacOSWebViewOptions();
