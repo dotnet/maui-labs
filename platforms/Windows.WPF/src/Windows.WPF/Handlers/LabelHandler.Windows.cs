@@ -11,6 +11,9 @@ namespace Microsoft.Maui.Handlers.WPF
 	{
 		protected override TextBlock CreatePlatformView() => new TextBlock { TextWrapping = System.Windows.TextWrapping.Wrap };
 
+		public static void MapBackground(LabelHandler handler, ILabel label) =>
+			handler.PlatformView.Background = Microsoft.Maui.Controls.Hosting.WPF.AppHostBuilderExtensions.ConvertPaintToBrush(label.Background);
+
 		static WBrush? ToBrush(Graphics.Color? color)
 		{
 			if (color == null)

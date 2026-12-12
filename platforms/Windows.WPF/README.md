@@ -405,14 +405,14 @@ See the `samples/` directory for working examples:
 
 | Control | WPF Native Control | Status |
 |---|---|---|
-| Label | TextBlock | ✅ Full (Text, FormattedText, Font, Color, Alignment, Decorations, LineHeight, MaxLines, Padding, CharacterSpacing) |
+| Label | TextBlock | ✅ Full (Text, FormattedText, Font, Color, Background, Alignment, Decorations, LineHeight, MaxLines, Padding, CharacterSpacing) |
 | Button | Button | ✅ Full (Text, Font, TextColor, Background, CornerRadius, Padding, Clicked/Pressed/Released) |
 | Entry | TextBox / PasswordBox | ✅ Full (Text, Font, Color, Placeholder, MaxLength, IsReadOnly, IsPassword, Keyboard, CursorPosition, SelectionLength) |
 | Editor | TextBox (multiline) | ✅ Full (Text, Font, Color, Placeholder, MaxLength, IsReadOnly) |
 | Image | Image | ✅ Full (FileImageSource, UriImageSource, StreamImageSource, FontImageSource, Aspect) |
 | ImageButton | Button + Image | ✅ (Source, Aspect, Padding, BorderWidth, BorderColor) |
 | CheckBox | CheckBox | ✅ (IsChecked, Foreground via SolidPaint) |
-| Switch | Custom ControlTemplate | ✅ (IsToggled, OnColor, animated thumb toggle) |
+| Switch | Custom ControlTemplate | ✅ (IsToggled, OnColor, ThumbColor) |
 | Slider | Slider | ✅ (Value, Min, Max, MinimumTrackColor, MaximumTrackColor) |
 | ProgressBar | ProgressBar | ✅ (Progress 0-1 mapped to 0-100) |
 | ActivityIndicator | Custom rotating arc | ✅ (IsRunning, Color) |
@@ -421,7 +421,7 @@ See the `samples/` directory for working examples:
 | Picker | ComboBox | ✅ (Items, SelectedIndex, Title, TextColor, TitleColor) |
 | DatePicker | DatePicker | ✅ (Date, MinimumDate, MaximumDate, Format) |
 | TimePicker | ComboBox (time items) | ✅ (Time, Format) |
-| SearchBar | TextBox + Button | ✅ (Text, Placeholder, TextColor, MaxLength) |
+| SearchBar | TextBox + Button | ✅ (Text, Placeholder, TextColor, Background, MaxLength, editable text-box semantics) |
 | Border | Border | ✅ (Stroke, StrokeThickness, CornerRadius, Background, Padding, StrokeDashPattern) |
 | BoxView | ShapeViewHandler | ✅ (Color, CornerRadius) |
 | ScrollView | ScrollViewer | ✅ (Content, Orientation) |
@@ -434,7 +434,7 @@ See the `samples/` directory for working examples:
 
 | Control | Status | Notes |
 |---|---|---|
-| CollectionView | ✅ | WPF ListBox with DataTemplateSelector, SelectedItem, SelectionMode, EmptyView, and logical parenting of realized template views; observable flat and grouped sources update live |
+| CollectionView | ✅ | WPF ListBox with DataTemplateSelector, SelectedItem, SelectionMode, EmptyView, and logical parenting of realized template views; observable flat and grouped sources update live; vertical grids respond to Span and item-spacing changes |
 | ListView | ✅ | WPF ListBox with MAUI template bridge |
 | CarouselView | ✅ | Horizontal ListBox with arrow navigation buttons |
 | IndicatorView | ✅ | Dot indicators as Ellipses |

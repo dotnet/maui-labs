@@ -59,6 +59,7 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 			handlersCollection.AddHandler<Border, BorderHandler>();
 			handlersCollection.AddHandler<Frame, BorderHandler>();
 			handlersCollection.AddHandler<ContentView, ContentViewHandler>();
+			handlersCollection.AddHandler<TitleBar, ContentViewHandler>();
 			handlersCollection.AddHandler<BoxView, Microsoft.Maui.Handlers.WPF.BoxViewHandler>();
 			handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.Rectangle, ShapeViewHandler>();
 			handlersCollection.AddHandler<Microsoft.Maui.Controls.Shapes.RoundRectangle, ShapeViewHandler>();
@@ -706,7 +707,7 @@ namespace Microsoft.Maui.Controls.Hosting.WPF
 				(byte)(c.Alpha * 255), (byte)(c.Red * 255),
 				(byte)(c.Green * 255), (byte)(c.Blue * 255));
 
-		static System.Windows.Media.Brush? ConvertPaintToBrush(Paint? paint)
+		internal static System.Windows.Media.Brush? ConvertPaintToBrush(Paint? paint)
 		{
 			if (paint == null) return null;
 

@@ -34,7 +34,7 @@ namespace Microsoft.Maui.Handlers.WPF
 	/// <summary>
 	/// Shell container — provides flyout navigation, toolbar with back button, and content area.
 	/// </summary>
-	public class ShellContainerView : WGrid
+	public partial class ShellContainerView : WGrid
 	{
 		readonly WGrid _flyoutPanel;
 		readonly global::System.Windows.Controls.StackPanel _flyoutItems;
@@ -166,6 +166,7 @@ namespace Microsoft.Maui.Handlers.WPF
 			SetRow(_toolbar, 0);
 			mainGrid.Children.Add(_toolbar);
 
+			AddTabBarBackground(mainGrid);
 			_tabControl = new global::System.Windows.Controls.TabControl { Visibility = WVisibility.Collapsed };
 			_tabControl.SelectionChanged += TabControl_SelectionChanged;
 			SetRow(_tabControl, 1);
@@ -728,6 +729,7 @@ namespace Microsoft.Maui.Handlers.WPF
 							RegisterNativeElement(section, tab, "ShellTab");
 					}
 				}
+				UpdateTabIcons();
 				_tabControl.Visibility = hasTabs ? WVisibility.Visible : WVisibility.Collapsed;
 			}
 			finally
@@ -796,6 +798,7 @@ namespace Microsoft.Maui.Handlers.WPF
 			{
 				_updatingTabs = false;
 			}
+			UpdateTabBarAppearance(shell);
 		}
 
 		void RegisterNativeElement(object owner, DependencyObject nativeElement, string role)
@@ -1175,6 +1178,7 @@ namespace Microsoft.Maui.Handlers.WPF
 		protected override void DisconnectHandler(ShellContainerView platformView)
 		{
 			platformView.OnShellSectionSelected = null;
+			platformView.CancelTabIconLoads();
 			UntrackNavBarIsVisible();
 			DisconnectShellSelection();
 			platformView.UnregisterNativeElements();

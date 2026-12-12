@@ -11,6 +11,7 @@ namespace Microsoft.Maui.Handlers.WPF
 			[nameof(ITextStyle.Font)] = MapFont,
 			[nameof(ITextStyle.CharacterSpacing)] = MapCharacterSpacing,
 			[nameof(IView.Background)] = MapBackground,
+			["BackgroundColor"] = MapBackground,
 			[nameof(ITextAlignment.HorizontalTextAlignment)] = MapHorizontalTextAlignment,
 			[nameof(IItemDelegate<string>.GetCount)] = MapItems,
 		};

@@ -24,6 +24,7 @@ namespace Microsoft.Maui.Handlers.WPF
 			[nameof(IWindow.MaximumHeight)] = MapMaximumHeight,
 			[nameof(IWindow.MinimumWidth)] = MapMinimumWidth,
 			[nameof(IWindow.MinimumHeight)] = MapMinimumHeight,
+			["TitleBar"] = MapTitleBar,
 		};
 
 		public static CommandMapper<IWindow, IWindowHandler> CommandMapper = new(ElementCommandMapper)
@@ -124,6 +125,25 @@ namespace Microsoft.Maui.Handlers.WPF
 			double x = double.IsNaN(platformView.Left) ? 0 : platformView.Left;
 			double y = double.IsNaN(platformView.Top) ? 0 : platformView.Top;
 			window.FrameChanged(new Microsoft.Maui.Graphics.Rect(x, y, w, h));
+			ArrangeWindowContent(platformView, window, w, h);
+		}
+
+		// w/h are the window size; they are only used when there is no laid-out title-bar host.
+		internal void ArrangeWindowContent(double w, double h)
+		{
+			if (((IElementHandler)this).VirtualView is IWindow window && ((IElementHandler)this).PlatformView is PlatformView platformView)
+				ArrangeWindowContent(platformView, window, w, h);
+		}
+
+		static void ArrangeWindowContent(PlatformView platformView, IWindow window, double w, double h)
+		{
+			// Under a Window.TitleBar the content only gets the body below the title row (which
+			// can legitimately be zero high when the title row takes the whole window).
+			if (platformView.Content is WindowTitleBarHost { ActualWidth: > 0, ActualHeight: > 0 } host)
+			{
+				w = host.BodyHost.ActualWidth;
+				h = host.BodyHost.ActualHeight;
+			}
 
 			// MAUI's cross-platform layout isn't driven by WPF's layout pass on the root
 			// Content, so pages (FlyoutPage / ContentPage / Shell) never receive a non-zero
@@ -152,6 +172,8 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		protected override void DisconnectHandler(PlatformView platformView)
 		{
+			DisconnectTitleBar(platformView);
+
 			if (_onThemeChanged != null)
 				ThemeManager.ThemeChanged -= _onThemeChanged;
 			if (_onSizeChanged != null)
@@ -254,11 +276,13 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		static WindowRootViewContainer? FindRootViewContainer(System.Windows.Window window)
 		{
-			if (window.Content is WindowRootViewContainer direct)
+			var content = window.Content is WindowTitleBarHost titleBarHost ? titleBarHost.Body : window.Content;
+
+			if (content is WindowRootViewContainer direct)
 				return direct;
 
 			// ModalNavigationManager may have wrapped it in a Grid, inside its own base layer
-			if (window.Content is System.Windows.Controls.Panel panel)
+			if (content is System.Windows.Controls.Panel panel)
 			{
 				foreach (var child in panel.Children)
 				{
