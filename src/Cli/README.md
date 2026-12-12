@@ -479,9 +479,9 @@ destination is configured**. This repository does not include a destination.
 | Setting | Effect |
 |---------|--------|
 | `MAUI_CLI_TELEMETRY_CONNECTION_STRING` | Sets the Application Insights destination; overrides the build-time destination. An explicitly blank value disables reporting. |
-| `MAUI_CLI_TELEMETRY_OPTOUT=1` or `true` | Disables reporting. |
-| `DOTNET_CLI_TELEMETRY_OPTOUT=1` or `true` | Also disables reporting, regardless of the MAUI setting. |
-| `OTEL_SDK_DISABLED=1` or `true` | Disables reporting through the standard OpenTelemetry switch. |
+| `MAUI_CLI_TELEMETRY_OPTOUT=1`, `true`, or `yes` | Disables reporting. |
+| `DOTNET_CLI_TELEMETRY_OPTOUT=1`, `true`, or `yes` | Also disables reporting, regardless of the MAUI setting. |
+| `OTEL_SDK_DISABLED=1`, `true`, or `yes` | Disables reporting through the standard OpenTelemetry switch. |
 
 Opt-out values are case-insensitive. Release builders can set the MSBuild property
 `MauiCliTelemetryConnectionString` to embed a dedicated MAUI destination. The CLI
@@ -500,6 +500,9 @@ arbitrary `OTEL_RESOURCE_ATTRIBUTES` are not imported. The CLI disables the Azur
 exporter's SDK-health statistics in its process and uses a fixed `maui-cli` role
 instance instead of Azure Monitor's default machine-name fallback. Child processes
 inherit the SDK-health opt-outs; these do not disable application traces, logs, or metrics.
+Reporting is disabled when `APPLICATIONINSIGHTS_CLOUD_ROLE_NAME`,
+`APPLICATIONINSIGHTS_CLOUD_ROLE_INSTANCE`, or `APPLICATIONINSIGHTS_COMPONENT_VERSION`
+is set, because the exporter would use them in place of the fixed values.
 
 Help, CLI-version queries, invalid command lines, and `--dry-run` do not report.
 JSON, CI, redirected, DevFlow, and Go invocations never display a telemetry notice;

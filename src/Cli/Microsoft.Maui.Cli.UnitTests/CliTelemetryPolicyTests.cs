@@ -35,6 +35,10 @@ public sealed class CliTelemetryPolicyTests
 	[InlineData("MAUI_CLI_TELEMETRY_OPTOUT", " TRUE ")]
 	[InlineData("DOTNET_CLI_TELEMETRY_OPTOUT", "1")]
 	[InlineData("DOTNET_CLI_TELEMETRY_OPTOUT", "True")]
+	[InlineData("DOTNET_CLI_TELEMETRY_OPTOUT", "YES")]
+	[InlineData("APPLICATIONINSIGHTS_CLOUD_ROLE_NAME", "my-app")]
+	[InlineData("APPLICATIONINSIGHTS_CLOUD_ROLE_INSTANCE", "my-machine")]
+	[InlineData("APPLICATIONINSIGHTS_COMPONENT_VERSION", "1.2.3")]
 	[InlineData("OTEL_SDK_DISABLED", "true")]
 	[InlineData("OTEL_SDK_DISABLED", "1")]
 	public void ResolveConnectionString_AnyOptOut_DisablesBeforeReadingDestination(string name, string value)
@@ -52,7 +56,7 @@ public sealed class CliTelemetryPolicyTests
 	[InlineData(null)]
 	public void ResolveConnectionString_NotOptedOut_UsesConfiguredDestination(string? value) =>
 		Assert.Equal("build-destination", CliTelemetryPolicy.ResolveConnectionString(
-			key => key == CliTelemetryPolicy.ConnectionStringVariable ? null : value, "build-destination"));
+			key => key.EndsWith("_OPTOUT") || key == "OTEL_SDK_DISABLED" ? value : null, "build-destination"));
 
 	[Fact]
 	public void ResolveConnectionString_MauiFalse_CannotOverrideDotnetOptOut() =>

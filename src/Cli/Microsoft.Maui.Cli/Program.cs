@@ -66,6 +66,7 @@ public class Program
 			// DevFlow command handlers swallow exceptions and signal failure via a flag
 			// instead of a non-zero return; translate that into a non-zero process exit.
 			exitCode = ResolveDevFlowExitCode(exitCode);
+			telemetry?.Complete(exitCode);
 
 			if (exitCode == 0 && CliUpdatePolicy.ShouldCheck(args,
 				parseResult.GetValue(GlobalOptions.JsonOption), IsCiMode(parseResult), IsDryRun(parseResult),
@@ -78,7 +79,6 @@ public class Program
 					Console.Error.WriteLine(notice);
 			}
 
-			telemetry?.Complete(exitCode);
 			return exitCode;
 		}
 

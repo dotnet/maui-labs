@@ -12,11 +12,22 @@ internal static class CliTelemetryPolicy
 	internal const string ConnectionStringVariable = "MAUI_CLI_TELEMETRY_CONNECTION_STRING";
 	internal const string OptOutVariable = "MAUI_CLI_TELEMETRY_OPTOUT";
 
+	internal static readonly string[] IdentityOverrideVariables =
+	[
+		"APPLICATIONINSIGHTS_CLOUD_ROLE_NAME",
+		"APPLICATIONINSIGHTS_CLOUD_ROLE_INSTANCE",
+		"APPLICATIONINSIGHTS_COMPONENT_VERSION",
+	];
+
 	internal static string? ResolveConnectionString(Func<string, string?> environment, string? defaultConnectionString)
 	{
 		if (IsTrue(environment(OptOutVariable)) ||
 			IsTrue(environment("DOTNET_CLI_TELEMETRY_OPTOUT")) ||
 			IsTrue(environment("OTEL_SDK_DISABLED")))
+			return null;
+
+		// The Azure exporter lets these override the fixed role, instance, and version tags.
+		if (IdentityOverrideVariables.Any(name => !string.IsNullOrWhiteSpace(environment(name))))
 			return null;
 
 		// Do not inherit APPLICATIONINSIGHTS_CONNECTION_STRING from a user's application.
@@ -47,5 +58,6 @@ internal static class CliTelemetryPolicy
 			parseResult.GetValue(GlobalOptions.CiOption), redirected, environment);
 
 	static bool IsTrue(string? value) =>
-		value?.Trim() is { } text && (text == "1" || text.Equals("true", StringComparison.OrdinalIgnoreCase));
+		value?.Trim() is { } text && (text == "1" || text.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+			text.Equals("yes", StringComparison.OrdinalIgnoreCase));
 }
