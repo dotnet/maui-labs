@@ -24,7 +24,9 @@ explain the symptom.
 
    Then run the target app with the appropriate platform/device options.
 4. For UI runtime issues, inspect visual tree depth and logs when DevFlow is
-   available.
+   available. For scrolling, list recycling or animation jank that needs frame
+   data and traces (gfxinfo, Perfetto, simpleperf, xctrace), use the
+   `maui-jank-profiling` skill.
 5. Apply targeted fixes and re-measure.
 
 ## High-Value Fix Areas
