@@ -101,7 +101,7 @@ if (status != PermissionStatus.Granted)
 {
     if (Shell.Current is not null)
     {
-        await Shell.Current.DisplayAlert(
+        await Shell.Current.DisplayAlertAsync(
             "Camera permission required",
             "Enable camera access in Settings to use this feature.",
             "OK");

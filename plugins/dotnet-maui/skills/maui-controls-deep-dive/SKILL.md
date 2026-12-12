@@ -72,26 +72,100 @@ Example state shell:
 
 ## Safe Areas
 
-For .NET 10+ safe-area work, use `SafeAreaEdges` on the root container instead
-of hard-coded iOS-only padding:
+For .NET 10+ safe-area work, use `SafeAreaEdges` instead of hard-coded iOS-only
+padding. Each edge takes one `SafeAreaRegions` value:
 
 | Value | Effect |
 |---|---|
-| `SafeAreaEdges.Container` | Insets only the device bezel/notch boundary |
-| `SafeAreaEdges.SoftInput` | Also avoids the on-screen keyboard |
-| `SafeAreaEdges.All` | All edges including status bar and navigation areas |
+| `None` | Edge to edge: no safe-area padding |
+| `Container` | Stays out of the status bar, navigation/tab bars, notch and home indicator; content still flows under the keyboard |
+| `SoftInput` | Stays out of the on-screen keyboard |
+| `All` | Stays out of everything: bars, notch and keyboard |
+| `Default` | Platform default for the control (`ScrollView` uses UIKit automatic content insets) |
+
+`SafeAreaEdges` takes one value for all edges (`"Container"`), two values for
+horizontal and vertical edges (`"None,Container"`), or four values in the order
+**left, top, right, bottom** (`"Container,Container,Container,None"`). In C#:
+`new SafeAreaEdges(SafeAreaRegions.Container, SafeAreaRegions.Container, SafeAreaRegions.Container, SafeAreaRegions.None)`.
+
+Know the defaults before changing anything. Layouts respect the safe area and
+pages don't, so most pages already avoid the bars through their root layout:
+
+| Element | Default |
+|---|---|
+| `ContentPage` | `None` (iOS/Mac Catalyst: the legacy `ios:Page.UseSafeArea` value when `SafeAreaEdges` isn't set) |
+| `Grid`, `StackLayout`, `FlexLayout`, other `Layout`s | `Container` |
+| `ContentView`, `Border` | `None` |
+| `ScrollView` | `Default` (automatic content insets) |
+
+### Lists under a floating tab bar (iOS 26+)
+
+A `ScrollView`-rooted page scrolls its content behind the floating (Liquid
+Glass) tab bar. A page whose root `Grid` holds a `CollectionView` doesn't: the
+`Grid`'s default `Container` stops the list at the bottom safe area, above the
+tab bar. The iOS `CollectionView` handler also sets
+`ContentInsetAdjustmentBehavior = Never`, so the list never gets the automatic
+bottom inset a `ScrollView` gets. To let the list run behind the tab bar, opt
+only the bottom edge out:
 
 ```xml
-<!-- XAML: apply on the outermost layout that should respect device edges -->
-<Grid SafeAreaEdges="Container">
-    ...
+<Grid RowDefinitions="Auto,*" SafeAreaEdges="Container,Container,Container,None">
+    <SearchBar AutomationId="search" />
+    <CollectionView Grid.Row="1" AutomationId="results" ItemsSource="{Binding Results}" />
 </Grid>
 ```
 
-```csharp
-// C# Markup
-new Grid { SafeAreaEdges = SafeAreaEdges.Container }
+Because the list gets no automatic bottom inset, the last item now ends up
+**behind** the tab bar when scrolled to the end. Add the bar's height as bottom
+space. In a runtime check on iOS 27, the tab bar was 83 pt tall on an iPhone 17
+Pro and an iPhone SE. Both options below put the last item's bottom exactly at
+the bar's top edge while content still scrolled behind the bar (the footer was
+checked on the iPhone 17 Pro, the native inset on both). Treat 83 as a measured
+example, not a constant:
+
+```xml
+<!-- Option 1: a footer spacer. Use a ContentView: a BoxView with
+     Color="Transparent" rendered as a black band behind the bar. -->
+<CollectionView.Footer>
+    <ContentView HeightRequest="83" />
+</CollectionView.Footer>
 ```
+
+```csharp
+// Option 2 (iOS): inset the native list, which also keeps the scroll indicator
+// above the bar. Scope it to the lists that need it, for example with a
+// CollectionView subclass, instead of every CollectionView in the app.
+#if IOS
+Microsoft.Maui.Controls.Handlers.Items2.CollectionViewHandler2.Mapper.AppendToMapping(
+    "TabBarBottomInset", (handler, view) =>
+    {
+        if (view is not TabBarAwareCollectionView)
+            return;
+        var collectionView = handler.PlatformView as UIKit.UICollectionView
+            ?? handler.PlatformView?.Subviews.OfType<UIKit.UICollectionView>().FirstOrDefault();
+        if (collectionView is null)
+            return;
+        var inset = new UIKit.UIEdgeInsets(0, 0, 83, 0);
+        collectionView.ContentInset = inset;
+        collectionView.VerticalScrollIndicatorInsets = inset;
+    });
+#endif
+
+public class TabBarAwareCollectionView : CollectionView { }
+```
+
+The floating tab bar is an iOS 26+ behavior. Apply the bottom opt-out and the
+spacing together, only where a bottom tab bar overlaps the list. `OnPlatform`
+selects all iOS versions; if the app supports iOS versions before 26, set both
+in code behind `OperatingSystem.IsIOSVersionAtLeast(26)`. Measure Android,
+iPad and Mac Catalyst separately.
+
+Verify safe-area changes by measuring, not by eye. Scroll the list to the end
+and compare the **last item's** window-absolute bottom with the tab bar's top
+edge (the list's own frame doesn't change with a footer or inset): find
+the element IDs with `maui devflow ui query --automationId <id>`, then read
+`windowBounds` from `maui devflow ui element <id> --json`. (`--fields bounds`
+is relative to the parent and can't be compared with window edges.)
 
 Keep safe-area behavior declarative. Test with notches, rounded corners, desktop
 title bars, and soft keyboard scenarios when the page uses edge-to-edge layout.
@@ -119,6 +193,8 @@ If the MAUI version is unknown, use `maui-current-apis` before changing APIs.
   visual states too.
 - Keep list item animations modest; animating many recycled cells can hurt
   scrolling performance.
+- The `bool` returned by `FadeTo`, `ProgressTo` and the other `*To` animations
+  means "was cancelled", not "completed" (see `maui-pitfalls`).
 
 ## GraphicsView
 
