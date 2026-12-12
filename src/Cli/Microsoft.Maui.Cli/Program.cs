@@ -143,6 +143,9 @@ public class Program
 		// Port diagnostics
 		rootCommand.Add(PortCommands.Create());
 
+		// Error code catalogue
+		rootCommand.Add(ErrorsCommands.Create());
+
 		// DevFlow automation commands (maui devflow ...)
 		rootCommand.Add(DevFlow.DevFlowCommands.CreateDevFlowCommand(GlobalOptions.JsonOption));
 
