@@ -45,4 +45,9 @@ namespace Microsoft.Maui.Cli.DevFlow;
 [JsonSerializable(typeof(InspectorServer.InspectorDiagnosticRequest))]
 [JsonSerializable(typeof(InspectorServer.InspectorLayoutScanRequest))]
 [JsonSerializable(typeof(InspectorServer.InspectorLayoutScanResponse))]
+[JsonSerializable(typeof(ProfilerCapabilities))]
+[JsonSerializable(typeof(ProfilerSessionInfo))]
+[JsonSerializable(typeof(ProfilerBatch))]
+[JsonSerializable(typeof(ProfilerHotspot))]
+[JsonSerializable(typeof(List<ProfilerHotspot>))]
 internal sealed partial class DevFlowCliJsonContext : JsonSerializerContext;

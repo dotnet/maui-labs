@@ -432,7 +432,7 @@ Each product requires source setup **and** CI/CD configuration across two system
 
 ## DevFlow MCP Tools
 
-DevFlow exposes 78 MCP tools for AI agent integration (in `src/Cli/Microsoft.Maui.Cli/DevFlow/Mcp/Tools/`):
+DevFlow exposes 84 MCP tools for AI agent integration (in `src/Cli/Microsoft.Maui.Cli/DevFlow/Mcp/Tools/`):
 
 | Tool | Purpose |
 |------|---------|
@@ -488,6 +488,12 @@ DevFlow exposes 78 MCP tools for AI agent integration (in `src/Cli/Microsoft.Mau
 | `maui_preferences_get` | Read a preference value |
 | `maui_preferences_list` | List preference keys |
 | `maui_preferences_set` | Write a preference value |
+| `maui_profiler_capabilities` | Profiler features supported by the agent |
+| `maui_profiler_hotspots` | Aggregated slow operations sorted by impact |
+| `maui_profiler_marker` | Publish a named marker into the profiler timeline |
+| `maui_profiler_samples` | Get profiler samples with cursor-based pagination |
+| `maui_profiler_start` | Start a profiler session |
+| `maui_profiler_stop` | Stop a profiler session |
 | `maui_query` | Query elements by type, AutomationId, or text |
 | `maui_query_css` | Query elements by CSS selector |
 | `maui_recording_start` | Start screen recording |
