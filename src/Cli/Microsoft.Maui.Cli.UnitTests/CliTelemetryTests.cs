@@ -231,6 +231,8 @@ public sealed class CliTelemetryTests : IDisposable
 	[Fact]
 	public void Start_InvalidDestination_IsNonFatalAndDoesNotPrintTheConnectionString()
 	{
+		Directory.CreateDirectory(_directory);
+		File.WriteAllText(Path.Combine(_directory, CliTelemetry.NoticeMarker), "");
 		using var diagnostics = new StringWriter();
 		var parse = CliTelemetryPolicyTests.CreateRoot().Parse("project check --verbose");
 		using var telemetry = CliTelemetry.Start(parse, _ => null, "invalid-private-destination",
@@ -239,6 +241,26 @@ public sealed class CliTelemetryTests : IDisposable
 		Assert.Null(telemetry);
 		Assert.Contains("Initialization failed", diagnostics.ToString());
 		Assert.DoesNotContain("invalid-private-destination", diagnostics.ToString());
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Start_QuietMode_ReportsOnlyAfterNoticeWasShown(bool noticeShown)
+	{
+		if (noticeShown)
+		{
+			Directory.CreateDirectory(_directory);
+			File.WriteAllText(Path.Combine(_directory, CliTelemetry.NoticeMarker), "");
+		}
+		using var diagnostics = new StringWriter();
+		var parse = CliTelemetryPolicyTests.CreateRoot().Parse("project check");
+		using var telemetry = CliTelemetry.Start(parse, _ => null,
+			"InstrumentationKey=00000000-0000-0000-0000-000000000001;IngestionEndpoint=https://telemetry.example.test/",
+			_directory, diagnostics, redirected: true);
+
+		Assert.Equal(noticeShown, telemetry is not null);
+		Assert.Equal("", diagnostics.ToString());
 	}
 
 	[Fact]

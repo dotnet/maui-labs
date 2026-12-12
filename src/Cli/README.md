@@ -506,8 +506,9 @@ is set, because the exporter would use them in place of the fixed values.
 
 Help, CLI-version queries, invalid command lines, and `--dry-run` do not report.
 JSON, CI, redirected, DevFlow, and Go invocations never display a telemetry notice;
-ordinary interactive commands show a one-time notice on stderr. These output
-settings do not themselves opt out of reporting.
+ordinary interactive commands show a one-time notice on stderr. Quiet invocations
+report only after an interactive command has shown that notice, so fresh CI
+machines never report.
 
 Pending telemetry uses the Azure exporter's offline storage under
 `~/.maui/cache/telemetry`; a later enabled invocation can deliver it. Shutdown

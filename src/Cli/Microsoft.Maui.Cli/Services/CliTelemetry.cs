@@ -74,6 +74,8 @@ internal sealed class CliTelemetry : IDisposable
 		{
 			if (CliTelemetryPolicy.ShouldShowNotice(parseResult, commandName, redirected, environment))
 				ShowNotice(storageDirectory, diagnostics);
+			else if (!File.Exists(Path.Combine(storageDirectory, NoticeMarker)))
+				return null;
 
 			ConfigureProcess(Environment.SetEnvironmentVariable);
 			provider = CreateProviderBuilder(source.Name)
@@ -126,9 +128,12 @@ internal sealed class CliTelemetry : IDisposable
 		options.Retry.NetworkTimeout = TimeSpan.FromSeconds(1);
 	}
 
+	// Quiet invocations report only after an interactive run has shown the notice.
+	internal const string NoticeMarker = "notice-v1";
+
 	internal static void ShowNotice(string storageDirectory, TextWriter diagnostics)
 	{
-		var noticePath = Path.Combine(storageDirectory, "notice-v1");
+		var noticePath = Path.Combine(storageDirectory, NoticeMarker);
 		if (File.Exists(noticePath))
 			return;
 
