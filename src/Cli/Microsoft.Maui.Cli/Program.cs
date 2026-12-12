@@ -57,6 +57,8 @@ public class Program
 		// verbosity they need before any command runs.
 		Providers.Apple.StandardErrorToolsLogger.DefaultVerbose = IsVerbose(parseResult);
 
+		using var telemetry = CliTelemetry.Start(parseResult);
+
 		try
 		{
 			var exitCode = await parseResult.InvokeAsync();
@@ -64,6 +66,7 @@ public class Program
 			// DevFlow command handlers swallow exceptions and signal failure via a flag
 			// instead of a non-zero return; translate that into a non-zero process exit.
 			exitCode = ResolveDevFlowExitCode(exitCode);
+			telemetry?.Complete(exitCode);
 
 			if (exitCode == 0 && CliUpdatePolicy.ShouldCheck(args,
 				parseResult.GetValue(GlobalOptions.JsonOption), IsCiMode(parseResult), IsDryRun(parseResult),
@@ -84,9 +87,11 @@ public class Program
 			var formatter = GetFormatter(parseResult);
 			var isCi = parseResult.GetValue(GlobalOptions.CiOption);
 			var exitCode = HandleCommandException(formatter, exception);
+			telemetry?.Complete(exitCode, exception);
 
 			if (isCi)
 			{
+				telemetry?.Dispose();
 				Environment.Exit(exitCode);
 			}
 
