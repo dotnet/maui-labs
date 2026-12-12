@@ -13,7 +13,7 @@ public sealed class WebViewTools
     public static Task<string> WebViewNavigate(
         McpAgentSession session,
         [Description("URL to navigate the WebView to (e.g., '/counter', 'https://example.com')")] string url,
-        [Description("WebView context ID (optional if only one WebView)")] string? contextId = null,
+        [Description("WebView ID from maui_cdp_webviews (optional if only one WebView)")] string? contextId = null,
         [Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
         => RunAsync(session, agentPort, async agent =>
         {
@@ -25,7 +25,7 @@ public sealed class WebViewTools
     public static Task<string> WebViewClick(
         McpAgentSession session,
         [Description("CSS selector of the element to click (e.g., 'button', '#submit-btn', '.nav-link')")] string selector,
-        [Description("WebView context ID (optional if only one WebView)")] string? contextId = null,
+        [Description("WebView ID from maui_cdp_webviews (optional if only one WebView)")] string? contextId = null,
         [Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
         => RunAsync(session, agentPort, async agent =>
         {
@@ -38,7 +38,7 @@ public sealed class WebViewTools
         McpAgentSession session,
         [Description("CSS selector of the input element to fill (e.g., 'input#email', 'textarea.comment')")] string selector,
         [Description("Text to fill into the element")] string text,
-        [Description("WebView context ID (optional if only one WebView)")] string? contextId = null,
+        [Description("WebView ID from maui_cdp_webviews (optional if only one WebView)")] string? contextId = null,
         [Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
         => RunAsync(session, agentPort, async agent =>
         {
@@ -50,7 +50,7 @@ public sealed class WebViewTools
     public static Task<string> WebViewType(
         McpAgentSession session,
         [Description("Text to type into the focused element")] string text,
-        [Description("WebView context ID (optional if only one WebView)")] string? contextId = null,
+        [Description("WebView ID from maui_cdp_webviews (optional if only one WebView)")] string? contextId = null,
         [Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
         => RunAsync(session, agentPort, async agent =>
         {
@@ -58,18 +58,18 @@ public sealed class WebViewTools
             return "Text typed into WebView.";
         });
 
-    [McpServerTool(Name = "maui_webview_dom_query"), Description("Query the WebView DOM by CSS selector. Returns matching elements with their index, tag name, id, class, and text.")]
+    [McpServerTool(Name = "maui_webview_dom_query"), Description("Query the HTML DOM inside a Blazor WebView by CSS selector (not the native MAUI visual tree). Returns matching elements with their index, tag name, id, class, and text.")]
     public static Task<string> WebViewDomQuery(
         McpAgentSession session,
         [Description("CSS selector to query (e.g., 'button', '.nav-link', '#main-content h1')")] string selector,
-        [Description("WebView context ID (optional if only one WebView)")] string? contextId = null,
+        [Description("WebView ID from maui_cdp_webviews (optional if only one WebView)")] string? contextId = null,
         [Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
         => RunAsync(session, agentPort, agent => agent.QueryWebViewDomAsync(selector, contextId));
 
     [McpServerTool(Name = "maui_webview_screenshot"), Description("Capture a screenshot of only the Blazor WebView content (not the native MAUI UI). Returns the image directly.")]
     public static Task<ContentBlock[]> WebViewScreenshot(
         McpAgentSession session,
-        [Description("WebView context ID (optional if only one WebView)")] string? contextId = null,
+        [Description("WebView ID from maui_cdp_webviews (optional if only one WebView)")] string? contextId = null,
         [Description("Agent HTTP port (optional if only one agent connected)")] int? agentPort = null)
         => RunAsync<ContentBlock[]>(session, agentPort, async agent =>
         {
@@ -87,7 +87,9 @@ public sealed class WebViewTools
         {
             return await action(agent);
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        // Lease and not-supported errors are left for McpServerHost's filter, which adds guidance.
+        catch (Exception ex) when (ex is (HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+            and not (MutationLeaseException or NotSupportedByAgentException))
         {
             throw new McpException(ex.Message);
         }

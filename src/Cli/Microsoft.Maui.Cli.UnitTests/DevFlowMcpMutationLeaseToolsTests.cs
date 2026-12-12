@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Maui.Cli.DevFlow.Mcp;
 using Microsoft.Maui.Cli.DevFlow.Mcp.Tools;
 using Microsoft.Maui.Cli.UnitTests.Fixtures;
+using Microsoft.Maui.DevFlow.Driver;
 using Xunit;
 
 namespace Microsoft.Maui.Cli.UnitTests;
@@ -123,5 +124,22 @@ public class DevFlowMcpMutationLeaseToolsTests
 
         Assert.Contains("nothing was released", result, StringComparison.Ordinal);
         Assert.DoesNotContain("force=true", result, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WebViewTool_WhenLeaseHeldByOther_LetsLeaseExceptionReachHostFilter()
+    {
+        await using var server = new MockAgentServer(
+            supportMutationLease: true,
+            mutationLeaseHeldByOther: true);
+        await server.StartAsync();
+        var session = new McpAgentSession
+        {
+            DefaultAgentHost = "127.0.0.1",
+            DefaultAgentPort = server.Port
+        };
+
+        await Assert.ThrowsAsync<MutationLeaseException>(
+            () => WebViewTools.WebViewClick(session, "button", agentPort: server.Port));
     }
 }
