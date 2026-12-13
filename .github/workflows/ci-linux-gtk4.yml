@@ -36,6 +36,19 @@ on:
       - 'NuGet.config'
 
 jobs:
+  appimage-desktop:
+    name: AppImage desktop-file line endings
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Generate desktop files from LF and CRLF targets
+        run: python3 eng/smoke-tests/appimage-desktop-smoke-test.py
+
   shell-navigation:
     name: Shell navigation runtime regression
     runs-on: ubuntu-24.04
