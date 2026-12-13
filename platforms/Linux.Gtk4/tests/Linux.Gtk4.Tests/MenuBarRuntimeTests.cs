@@ -111,7 +111,24 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 				window.Destroy();
 			}
 		}
-		output.WriteLine("Passed FlyoutPage and TabbedPage wrapping a NavigationPage at startup.");
+
+		var containerMenu = new MenuBarItem { Text = "Container menu" };
+		containerMenu.Add(new MenuFlyoutItem { Text = "Container item" });
+		var ownMenu = new NavigationPage(new ContentPage());
+		ownMenu.MenuBarItems.Add(containerMenu);
+		var ownHandler = new Window(ownMenu).ToHandler(context);
+		var ownWindow = Assert.IsType<Gtk.Window>(ownHandler.PlatformView, exactMatch: false);
+		try
+		{
+			Drain();
+			Assert.Contains("Container item", Labels(ownWindow));
+		}
+		finally
+		{
+			ownHandler.DisconnectHandler();
+			ownWindow.Destroy();
+		}
+		output.WriteLine("Passed FlyoutPage and TabbedPage wrapping a NavigationPage at startup, and a container's own menu.");
 	}
 
 	[GtkRuntimeFact]
@@ -175,7 +192,15 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 			Assert.Equal(2, clicks);
 			Assert.Same(bar, root.GetFirstChild());
 
+			var openPopover = Descendants(root).OfType<Gtk.Popover>().First();
+			openPopover.Popup();
+			Drain();
+			Assert.True(openPopover.GetMapped());
 			large.IsEnabled = false;
+			Drain();
+			Assert.Contains(openPopover, Descendants(root));
+			Assert.True(openPopover.GetMapped(), "Changing IsEnabled must not close an open menu.");
+			openPopover.Popdown();
 			Drain();
 			Assert.True(gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item1", IntPtr.Zero));
 			Assert.Equal(2, commands);

@@ -21,7 +21,8 @@ public static class GtkMenuBarManager
 	/// </summary>
 	public static void ApplyToWindow(Gtk.Window window, Page? page)
 	{
-		while (page is NavigationPage or FlyoutPage or TabbedPage)
+		// Containers that declare their own menu keep it; otherwise use the visible page's menu.
+		while (page is NavigationPage or FlyoutPage or TabbedPage && page.MenuBarItems.Count == 0)
 		{
 			page = page switch
 			{
@@ -56,8 +57,10 @@ public static class GtkMenuBarManager
 	{
 		readonly HashSet<INotifyPropertyChanged> _items = new();
 		readonly HashSet<INotifyCollectionChanged> _collections = new();
+		readonly List<(Gio.SimpleAction Action, MenuBarItem Menu, MenuFlyoutItem Item)> _actions = new();
 		Gtk.PopoverMenuBar? _menuBar;
 		bool _queued;
+		bool _enabledQueued;
 		bool _disposed;
 		int _revision;
 		public Gtk.Window Window => window;
@@ -65,6 +68,7 @@ public static class GtkMenuBarManager
 		public void Rebuild()
 		{
 			Unsubscribe();
+			_actions.Clear();
 			ObserveCollection(page.MenuBarItems);
 			var revision = ++_revision;
 			var actionGroup = Gio.SimpleActionGroup.New();
@@ -101,6 +105,7 @@ public static class GtkMenuBarManager
 						};
 
 						actionGroup.AddAction(action);
+						_actions.Add((action, menuBarItem, flyoutItem));
 						var target = currentSection ?? submenu;
 						target.Append(flyoutItem.Text, $"{ActionPrefix}.{actionName}");
 					}
@@ -150,8 +155,28 @@ public static class GtkMenuBarManager
 
 		void OnPropertyChanged(object? sender, PropertyChangedEventArgs args)
 		{
-			if (string.IsNullOrEmpty(args.PropertyName) || args.PropertyName is nameof(MenuFlyoutItem.Text) or nameof(MenuFlyoutItem.IsEnabled))
+			if (string.IsNullOrEmpty(args.PropertyName) || args.PropertyName == nameof(MenuFlyoutItem.Text))
 				QueueRebuild();
+			else if (args.PropertyName == nameof(MenuFlyoutItem.IsEnabled))
+				QueueEnabledUpdate();
+		}
+
+		// Updating actions in place keeps an open menu open; replacing the model would close it.
+		void QueueEnabledUpdate()
+		{
+			if (_enabledQueued || _disposed)
+				return;
+			_enabledQueued = true;
+			GLib.Functions.IdleAdd(0, () =>
+			{
+				_enabledQueued = false;
+				if (!_disposed)
+				{
+					foreach (var (action, menu, item) in _actions)
+						action.SetEnabled(menu.IsEnabled && item.IsEnabled);
+				}
+				return false;
+			});
 		}
 
 		void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs args)
@@ -203,6 +228,7 @@ public static class GtkMenuBarManager
 		{
 			_disposed = true;
 			Unsubscribe();
+			_actions.Clear();
 			PageOwners.Remove(page);
 			window.InsertActionGroup(ActionPrefix, null);
 			root.ClearMenuBar();
