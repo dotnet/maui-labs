@@ -66,6 +66,7 @@ public class BlazorLinkNavigationTests
 					Assert.Equal(new Uri(uri), Assert.Single(events).Url);
 			}
 			CheckEmbeddedContent(view, webView);
+			CheckScriptedNewWindows(view, webView);
 			CheckCallbackFailure(view, webView);
 			CheckInWebViewNavigation(view, webView);
 		}
@@ -85,6 +86,42 @@ public class BlazorLinkNavigationTests
 		Assert.Empty(launched);
 		Assert.Equal(GtkBlazorWebView.AppOriginUri.ToString(), webView.GetUri());
 		Assert.Equal("true", Evaluate(webView, "!!document.getElementById('frame').contentWindow"));
+	}
+
+	static void CheckScriptedNewWindows(GtkBlazorWebView view, WebKit.WebView webView)
+	{
+		var launched = new List<Uri>();
+		var events = new List<UrlLoadingEventArgs>();
+		var deferred = 0;
+		view.UrlLoading = events.Add;
+		view.OpenExternalUri = uri => { launched.Add(uri); return true; };
+		webView.GetSettings().JavascriptCanOpenWindowsAutomatically = true;
+		// decide-policy is RUN_LAST, so this runs only when GtkBlazorWebView returns false.
+		bool Observe(WebKit.WebView sender, GtkWebViewSignals.DecidePolicyArgs args)
+		{
+			using var signalArgs = args;
+			if (args.DecisionType == WebKit.PolicyDecisionType.NewWindowAction)
+				deferred++;
+			return false;
+		}
+		LoadPage(webView, "<form id='form' action='https://example.com/' target='_blank' method='get'></form>");
+		GtkWebViewSignals.DecidePolicy.Connect(webView, Observe, after: false);
+		try
+		{
+			// WebKitGTK sends window.open straight to the unhandled "create" signal; a scripted
+			// targeted form is a FormSubmitted new-window decision and must not launch either.
+			Evaluate(webView, "window.open('https://example.com/'); document.getElementById('form').submit(); 'submitted'");
+			Until(() => deferred > 0 || launched.Count > 0);
+			Assert.True(deferred > 0);
+			Assert.Empty(launched);
+			Assert.Empty(events);
+			Assert.Equal(GtkBlazorWebView.AppOriginUri.ToString(), webView.GetUri());
+			Assert.Equal("true", Evaluate(webView, "!!document.getElementById('app')"));
+		}
+		finally
+		{
+			GtkWebViewSignals.DecidePolicy.Disconnect(webView, Observe);
+		}
 	}
 
 	static void CheckCallbackFailure(GtkBlazorWebView view, WebKit.WebView webView)
@@ -172,8 +209,19 @@ public class BlazorLinkNavigationTests
 			GtkWebViewSignals.LoadChanged.Disconnect(webView, Loaded);
 		}
 		// A previous navigation's late Finished event can satisfy the wait above, so confirm the new document is live.
-		Until(() => Evaluate(webView,
-			$"document.readyState === 'complete' && !!document.getElementById('app') && location.href === '{GtkBlazorWebView.AppOriginUri}'") == "true");
+		// Evaluating while that navigation commits can fail transiently, so treat errors as not ready.
+		Until(() =>
+		{
+			try
+			{
+				return Evaluate(webView,
+					$"document.readyState === 'complete' && !!document.getElementById('app') && location.href === '{GtkBlazorWebView.AppOriginUri}'") == "true";
+			}
+			catch (InvalidOperationException)
+			{
+				return false;
+			}
+		});
 	}
 
 	static string? Evaluate(WebKit.WebView webView, string script)

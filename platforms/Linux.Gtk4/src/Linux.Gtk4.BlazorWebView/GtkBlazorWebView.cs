@@ -59,13 +59,27 @@ public sealed class GtkBlazorWebView : IDisposable
 	private string? _hostPage;
 	private static int _moduleInitialized;
 	// MAUI 10 and 11 expose UrlLoading but keep its event-args factory internal.
-	private static readonly Func<Uri, Uri, UrlLoadingEventArgs> CreateUrlLoadingArgs =
-		(typeof(UrlLoadingEventArgs).GetMethod(
-			"CreateWithDefaultLoadingStrategy",
-			BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
-			null, [typeof(Uri), typeof(Uri)], null)
-			?? throw new MissingMethodException(typeof(UrlLoadingEventArgs).FullName, "CreateWithDefaultLoadingStrategy"))
-		.CreateDelegate<Func<Uri, Uri, UrlLoadingEventArgs>>();
+	// Resolved lazily so a missing factory only affects link handling, not construction.
+	private static readonly Lazy<(Func<Uri, Uri, UrlLoadingEventArgs>? Factory, Exception? Error)> UrlLoadingArgsFactory =
+		new(ResolveUrlLoadingArgsFactory);
+	private static int _urlLoadingFactoryErrorLogged;
+
+	private static (Func<Uri, Uri, UrlLoadingEventArgs>?, Exception?) ResolveUrlLoadingArgsFactory()
+	{
+		try
+		{
+			var method = typeof(UrlLoadingEventArgs).GetMethod(
+				"CreateWithDefaultLoadingStrategy",
+				BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+				null, [typeof(Uri), typeof(Uri)], null)
+				?? throw new MissingMethodException(typeof(UrlLoadingEventArgs).FullName, "CreateWithDefaultLoadingStrategy");
+			return (method.CreateDelegate<Func<Uri, Uri, UrlLoadingEventArgs>>(), null);
+		}
+		catch (Exception ex)
+		{
+			return (null, ex);
+		}
+	}
 
 	/// <summary>
 	/// Ensures WebKitGTK native libraries are properly resolved and the sandbox
@@ -211,15 +225,16 @@ public sealed class GtkBlazorWebView : IDisposable
 			}
 
 			using var action = navigation.GetNavigationAction();
+			// Only intercept link clicks. NavigationAction also covers automatic iframe
+			// loads, reloads and scripted navigations; NewWindowAction also covers
+			// window.open and targeted form submissions, which must not launch apps.
+			if (action.GetNavigationType() != WebKit.NavigationType.LinkClicked)
+				return false;
+
 			using var request = action.GetRequest();
 			if (!Uri.TryCreate(request.GetUri(), UriKind.Absolute, out var uri))
 				throw new InvalidOperationException("WebKit supplied an invalid navigation URI.");
 
-			// NavigationAction also covers automatic iframe loads. Intercept links,
-			// not embedded content, reloads, or scripted navigations.
-			if (args.DecisionType == PolicyDecisionType.NavigationAction &&
-				action.GetNavigationType() != WebKit.NavigationType.LinkClicked)
-				return false;
 			var webOnlyScheme = uri.Scheme is "blob" or "data";
 			if (args.DecisionType == PolicyDecisionType.NewWindowAction && webOnlyScheme)
 				return false;
@@ -227,13 +242,7 @@ public sealed class GtkBlazorWebView : IDisposable
 			// MAUI opens new-window links externally without raising UrlLoading.
 			var strategy = UrlLoadingStrategy.OpenExternally;
 			if (args.DecisionType == PolicyDecisionType.NavigationAction)
-			{
-				var callbackArgs = CreateUrlLoadingArgs(uri, AppOriginUri);
-				if (webOnlyScheme)
-					callbackArgs.UrlLoadingStrategy = UrlLoadingStrategy.OpenInWebView;
-				UrlLoading?.Invoke(callbackArgs);
-				strategy = callbackArgs.UrlLoadingStrategy;
-			}
+				strategy = GetUrlLoadingStrategy(uri, webOnlyScheme);
 
 			if (strategy == UrlLoadingStrategy.OpenInWebView)
 			{
@@ -253,6 +262,26 @@ public sealed class GtkBlazorWebView : IDisposable
 			LogNavigationError(ex, "WebKit navigation");
 		}
 		return true;
+	}
+
+	private UrlLoadingStrategy GetUrlLoadingStrategy(Uri uri, bool webOnlyScheme)
+	{
+		var (factory, error) = UrlLoadingArgsFactory.Value;
+		if (factory is null)
+		{
+			// Without MAUI's factory UrlLoading cannot be raised; apply MAUI's default policy.
+			if (Interlocked.Exchange(ref _urlLoadingFactoryErrorLogged, 1) == 0)
+				LogNavigationError(error!, "UrlLoading callback unavailable");
+			return webOnlyScheme || AppOriginUri.IsBaseOf(uri)
+				? UrlLoadingStrategy.OpenInWebView
+				: UrlLoadingStrategy.OpenExternally;
+		}
+
+		var callbackArgs = factory(uri, AppOriginUri);
+		if (webOnlyScheme)
+			callbackArgs.UrlLoadingStrategy = UrlLoadingStrategy.OpenInWebView;
+		UrlLoading?.Invoke(callbackArgs);
+		return callbackArgs.UrlLoadingStrategy;
 	}
 
 	private void LogNavigationError(Exception exception, string uri)

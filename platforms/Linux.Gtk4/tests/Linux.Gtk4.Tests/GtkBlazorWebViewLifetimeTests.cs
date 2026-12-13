@@ -26,8 +26,10 @@ public class GtkBlazorWebViewLifetimeTests
 
 		view.Dispose();
 		Assert.False(GObject.Functions.SignalHasHandlerPending(manager, signal, detail, true));
+		Assert.False(GObject.Functions.SignalHasHandlerPending(webView, policy, 0, true));
 		view.Dispose();
 		Assert.False(GObject.Functions.SignalHasHandlerPending(manager, signal, detail, true));
+		Assert.False(GObject.Functions.SignalHasHandlerPending(webView, policy, 0, true));
 		GC.KeepAlive(manager);
 	}
 }
