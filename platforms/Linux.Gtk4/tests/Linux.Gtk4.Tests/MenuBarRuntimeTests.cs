@@ -1,0 +1,343 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platform;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Hosting;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
+using Xunit.Abstractions;
+
+namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
+
+[Collection("GTK runtime")]
+public class MenuBarRuntimeTests(ITestOutputHelper output)
+{
+	[GtkRuntimeFact]
+	public void WindowClose_CancelsPendingMenuUpdates()
+	{
+		var host = new ClosingHost();
+		host.Run([]);
+		Assert.Null(host.Failure);
+		Assert.True(host.Completed);
+		output.WriteLine("Passed native close-request cleanup with queued and subsequent menu changes.");
+	}
+
+	[GtkRuntimeFact]
+	public async Task MenuOwnership_TransfersBetweenWindowsAndDisconnectsWithHandler()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		var page = new ContentPage();
+		var item = new MenuFlyoutItem { Text = "Original" };
+		var menu = new MenuBarItem { Text = "First window" };
+		menu.Add(item);
+		page.MenuBarItems.Add(menu);
+		var navigation = new NavigationPage(page);
+		var mauiWindow = new Window(navigation);
+		var handler = mauiWindow.ToHandler(context);
+		var window = Assert.IsType<Gtk.Window>(handler.PlatformView, exactMatch: false);
+		var root = Assert.IsType<WindowRootViewContainer>(window.GetChild(), exactMatch: false);
+		using var otherWindow = Gtk.Window.New();
+		using var otherRoot = WindowRootViewContainer.NewWithProperties([]);
+		otherWindow.SetChild(otherRoot);
+		try
+		{
+			Assert.IsType<Gtk.PopoverMenuBar>(root.GetFirstChild());
+			await navigation.PushAsync(new ContentPage(), false);
+			Drain();
+			Assert.DoesNotContain(Descendants(root), widget => widget is Gtk.PopoverMenuBar);
+			item.Text = "Hidden page";
+			Drain();
+			Assert.DoesNotContain(Descendants(root), widget => widget is Gtk.PopoverMenuBar);
+			await navigation.PopAsync(false);
+			Drain();
+			Assert.IsType<Gtk.PopoverMenuBar>(root.GetFirstChild());
+			item.Text = "Pending transfer";
+			GtkMenuBarManager.ApplyToWindow(otherWindow, page);
+			Drain();
+			Assert.DoesNotContain(Descendants(root), widget => widget is Gtk.PopoverMenuBar);
+			Assert.Contains("Pending transfer", Labels(otherRoot));
+			item.Text = "Transferred";
+			Drain();
+			Assert.DoesNotContain(Descendants(root), widget => widget is Gtk.PopoverMenuBar);
+			Assert.Contains("Transferred", Labels(otherRoot));
+
+			GtkMenuBarManager.ApplyToWindow(window, page);
+			item.Text = "Pending disconnect";
+			handler.DisconnectHandler();
+			Drain();
+			Assert.DoesNotContain(Descendants(root), widget => widget is Gtk.PopoverMenuBar);
+			item.Text = "After disconnect";
+			Drain();
+			Assert.DoesNotContain(Descendants(root), widget => widget is Gtk.PopoverMenuBar);
+			output.WriteLine("Passed NavigationPage startup menu, cross-window transfer, queued refresh cancellation, and WindowHandler disconnect.");
+		}
+		finally
+		{
+			GtkMenuBarManager.ApplyToWindow(otherWindow, null);
+			handler.DisconnectHandler();
+			window.Destroy();
+			otherWindow.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void ContainerPages_KeepTheVisibleNavigationPagesMenu()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		foreach (bool flyout in new[] { true, false })
+		{
+			var page = new ContentPage { Title = "Detail" };
+			var menu = new MenuBarItem { Text = "Visible menu" };
+			menu.Add(new MenuFlyoutItem { Text = "Visible item" });
+			page.MenuBarItems.Add(menu);
+			Page container = flyout
+				? new FlyoutPage { Flyout = new ContentPage { Title = "Flyout" }, Detail = new NavigationPage(page) }
+				: new TabbedPage { Children = { new NavigationPage(page) } };
+			var handler = new Window(container).ToHandler(context);
+			var window = Assert.IsType<Gtk.Window>(handler.PlatformView, exactMatch: false);
+			try
+			{
+				Assert.Contains("Visible item", Labels(window));
+			}
+			finally
+			{
+				handler.DisconnectHandler();
+				window.Destroy();
+			}
+		}
+		output.WriteLine("Passed FlyoutPage and TabbedPage wrapping a NavigationPage at startup.");
+	}
+
+	[GtkRuntimeFact]
+	public void MenuActivation_UpdatesLabelsAndExecutesCommandOnce()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var window = Gtk.Window.New();
+		using var root = WindowRootViewContainer.NewWithProperties([]);
+		window.SetChild(root);
+		window.SetDefaultSize(400, 200);
+		var page = new ContentPage();
+		var small = new MenuFlyoutItem { Text = "\u2713 Small" };
+		int commands = 0, clicks = 0;
+		bool canExecute = true;
+		object? receivedParameter = null;
+		var command = new Command<object>(parameter => { commands++; receivedParameter = parameter; }, _ => canExecute);
+		var large = new MenuFlyoutItem { Text = "Large", Command = command, CommandParameter = "large" };
+		large.Clicked += (_, _) =>
+		{
+			clicks++;
+			small.Text = "Small";
+			large.Text = "\u2713 Large";
+		};
+		var size = new MenuBarItem { Text = "Size" };
+		size.Add(small);
+		size.Add(large);
+		page.MenuBarItems.Add(size);
+		GtkMenuBarManager.ApplyToWindow(window, page);
+		window.Present();
+		try
+		{
+			Capture("initial");
+			Assert.True(gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item1", IntPtr.Zero));
+			Capture("selected-large");
+			var labels = Labels(root).ToArray();
+			output.WriteLine($"commands={commands}, clicks={clicks}, managedSmall={small.Text}, managedLarge={large.Text}, nativeLabels={string.Join(" | ", labels)}");
+			Assert.Equal(1, commands);
+			Assert.Equal(1, clicks);
+			Assert.Equal("large", receivedParameter);
+			Assert.Contains("\u2713 Large", labels);
+			Assert.DoesNotContain("\u2713 Small", labels);
+			var bar = root.GetFirstChild();
+			var popover = Descendants(root).OfType<Gtk.Popover>().First();
+			popover.Popup();
+			Drain();
+			var label = Descendants(root).OfType<Gtk.Label>().Single(item => item.GetText() == "\u2713 Large");
+			var activated = false;
+			for (var widget = label.GetParent(); widget != null && widget != bar; widget = widget.GetParent())
+			{
+				if (widget.Activate())
+				{
+					output.WriteLine($"Rendered item activation: {widget.GetName()}");
+					activated = true;
+					break;
+				}
+			}
+			Assert.True(activated);
+			Drain();
+			Assert.Equal(2, commands);
+			Assert.Equal(2, clicks);
+			Assert.Same(bar, root.GetFirstChild());
+
+			large.IsEnabled = false;
+			Drain();
+			Assert.True(gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item1", IntPtr.Zero));
+			Assert.Equal(2, commands);
+			Assert.Equal(2, clicks);
+			large.IsEnabled = true;
+			Drain();
+			canExecute = false;
+			command.ChangeCanExecute();
+			Drain();
+			Assert.True(gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item1", IntPtr.Zero));
+			Assert.Equal(2, commands);
+			Assert.Equal(2, clicks);
+			canExecute = true;
+			command.ChangeCanExecute();
+			size.IsEnabled = false;
+			Drain();
+			Assert.True(gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item1", IntPtr.Zero));
+			Assert.Equal(2, commands);
+			Assert.Equal(2, clicks);
+			size.IsEnabled = true;
+			size.Text = "Scale";
+			var added = new MenuFlyoutItem { Text = "Added" };
+			size.Add(added);
+			Drain();
+			Assert.Contains("Scale", Labels(root));
+			Assert.Contains("Added", Labels(root));
+			size.Remove(added);
+			Drain();
+			Assert.DoesNotContain("Added", Labels(root));
+
+			page.MenuBarItems.Clear();
+			Drain();
+			Assert.Null(root.GetFirstChild());
+			page.MenuBarItems.Add(size);
+			Drain();
+			Assert.IsType<Gtk.PopoverMenuBar>(root.GetFirstChild());
+			large.Text = "Queued old page";
+			GtkMenuBarManager.ApplyToWindow(window, new ContentPage());
+			Drain();
+			Assert.Null(root.GetFirstChild());
+			large.Text = "Detached old page";
+			Drain();
+			Assert.Null(root.GetFirstChild());
+			output.WriteLine("Passed native widget activation, disabled action, heading text, child add/remove, top-level clear/add, and detached-page idle checks.");
+		}
+		finally
+		{
+			GtkMenuBarManager.ApplyToWindow(window, null);
+			window.Destroy();
+		}
+
+		void Capture(string phase)
+		{
+			Drain();
+			var bar = Assert.IsType<Gtk.PopoverMenuBar>(root.GetFirstChild());
+			var popover = Descendants(bar).OfType<Gtk.Popover>().First();
+			popover.Popup();
+			var timer = Stopwatch.StartNew();
+			while (timer.Elapsed < TimeSpan.FromSeconds(5))
+			{
+				g_main_context_iteration(IntPtr.Zero, false);
+				if (popover.GetMapped() && popover.GetWidth() > 0 && popover.GetHeight() > 0)
+				{
+					using var paintable = Gtk.WidgetPaintable.New(popover);
+					using var snapshot = Gtk.Snapshot.New();
+					paintable.Snapshot(snapshot, popover.GetWidth(), popover.GetHeight());
+					var node = snapshot.ToNode();
+					var renderer = popover.GetNative()?.GetRenderer();
+					if (node != null && renderer != null)
+					{
+						var bounds = Graphene.Rect.Alloc();
+						bounds.Init(0, 0, popover.GetWidth(), popover.GetHeight());
+						using var texture = renderer.RenderTexture(node, bounds);
+						var artifacts = Environment.GetEnvironmentVariable("GTK_TEST_ARTIFACTS");
+						if (!string.IsNullOrEmpty(artifacts))
+						{
+							Directory.CreateDirectory(artifacts);
+							Assert.True(texture.SaveToPng(Path.Combine(artifacts, $"menu-{phase}.png")));
+						}
+						output.WriteLine($"{phase}: popover={texture.GetWidth()}x{texture.GetHeight()}, labels={string.Join(" | ", Labels(bar))}");
+						popover.Popdown();
+						return;
+					}
+				}
+			}
+			Assert.Fail("Menu popover did not render.");
+		}
+	}
+
+	static IEnumerable<Gtk.Widget> Descendants(Gtk.Widget widget)
+	{
+		for (var child = widget.GetFirstChild(); child != null; child = child.GetNextSibling())
+		{
+			yield return child;
+			foreach (var descendant in Descendants(child))
+				yield return descendant;
+		}
+	}
+
+	static IEnumerable<string> Labels(Gtk.Widget widget) =>
+		Descendants(widget).OfType<Gtk.Label>().Select(label => label.GetText());
+
+	static void Drain()
+	{
+		var timer = Stopwatch.StartNew();
+		while (g_main_context_iteration(IntPtr.Zero, false))
+			Assert.True(timer.Elapsed < TimeSpan.FromSeconds(5), "GTK did not become idle.");
+	}
+
+	sealed class ClosingHost : GtkMauiApplication
+	{
+		public Exception? Failure { get; private set; }
+		public bool Completed { get; private set; }
+		protected override string ApplicationId => $"com.maui.tests.menuclose.p{Environment.ProcessId}";
+		protected override bool CreateDesktopEntry => false;
+		protected override MauiApp CreateMauiApp() =>
+			MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<ClosingApplication>().Build();
+
+		protected override void OnStarted()
+		{
+			GLib.Functions.IdleAdd(0, () =>
+			{
+				var page = ((ClosingApplication)Application).Windows[0].Page!;
+				var window = (Gtk.Window)page.Window.Handler!.PlatformView!;
+				var root = window.GetChild()!;
+				var item = (MenuFlyoutItem)page.MenuBarItems[0][0];
+				try
+				{
+					item.Text = "Queued at close";
+					window.Close();
+					item.Text = "Changed after close";
+					Drain();
+					Assert.DoesNotContain(Descendants(root), widget => widget is Gtk.PopoverMenuBar);
+					Completed = true;
+				}
+				catch (Exception exception)
+				{
+					Failure = exception;
+					window.Close();
+				}
+				return false;
+			});
+		}
+	}
+
+	sealed class ClosingApplication : Application
+	{
+		protected override Window CreateWindow(IActivationState? activationState)
+		{
+			var page = new ContentPage();
+			var menu = new MenuBarItem { Text = "Close test" };
+			menu.Add(new MenuFlyoutItem { Text = "Original" });
+			page.MenuBarItems.Add(menu);
+			return new Window(page);
+		}
+	}
+
+	[DllImport("libglib-2.0.so.0")]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	static extern bool g_main_context_iteration(IntPtr context, [MarshalAs(UnmanagedType.Bool)] bool mayBlock);
+
+	[DllImport("libgtk-4.so.1")]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	static extern bool gtk_widget_activate_action_variant(IntPtr widget, string name, IntPtr args);
+}

@@ -1,3 +1,6 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using Microsoft.Maui.Controls;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
@@ -9,6 +12,8 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 public static class GtkMenuBarManager
 {
 	private const string ActionPrefix = "menu";
+	private static readonly ConditionalWeakTable<Gtk.Window, MenuSubscription> Subscriptions = new();
+	private static readonly ConditionalWeakTable<Page, MenuSubscription> PageOwners = new();
 
 	/// <summary>
 	/// Applies menu bar and toolbar items from a page to a GTK window.
@@ -16,79 +21,192 @@ public static class GtkMenuBarManager
 	/// </summary>
 	public static void ApplyToWindow(Gtk.Window window, Page? page)
 	{
-		if (page == null)
-			return;
-
-		var rootContainer = window.GetChild() as WindowRootViewContainer;
-
-		// Apply MenuBar
-		if (page.MenuBarItems.Count > 0 && rootContainer != null)
+		while (page is NavigationPage or FlyoutPage or TabbedPage)
 		{
-			var menuBar = BuildMenuBar(window, page.MenuBarItems);
-			if (menuBar != null)
-				rootContainer.SetMenuBar(menuBar);
+			page = page switch
+			{
+				NavigationPage navigation => navigation.CurrentPage,
+				FlyoutPage flyout => flyout.Detail,
+				TabbedPage tabbed => tabbed.CurrentPage,
+				_ => page
+			};
+		}
+		if (page != null && PageOwners.TryGetValue(page, out var previous))
+			Disconnect(previous.Window);
+		Disconnect(window);
+		if (page != null && window.GetChild() is WindowRootViewContainer root)
+		{
+			var subscription = new MenuSubscription(window, root, page);
+			Subscriptions.Add(window, subscription);
+			PageOwners.Add(page, subscription);
+			subscription.Rebuild();
 		}
 	}
 
-	/// <summary>
-	/// Creates a Gtk.PopoverMenuBar from MAUI MenuBarItems with working actions.
-	/// </summary>
-	static Gtk.PopoverMenuBar? BuildMenuBar(Gtk.Window window, IList<MenuBarItem> menuBarItems)
+	internal static void Disconnect(Gtk.Window window)
 	{
-		if (menuBarItems.Count == 0)
-			return null;
-
-		// Clean up previously registered actions
-		var actionGroup = Gio.SimpleActionGroup.New();
-
-		var menuModel = Gio.Menu.New();
-		int actionIndex = 0;
-
-		foreach (var menuBarItem in menuBarItems)
+		if (Subscriptions.TryGetValue(window, out var subscription))
 		{
-			var submenu = Gio.Menu.New();
-			Gio.Menu? currentSection = null;
+			Subscriptions.Remove(window);
+			subscription.Dispose();
+		}
+	}
 
-			foreach (var element in menuBarItem)
+	sealed class MenuSubscription(Gtk.Window window, WindowRootViewContainer root, Page page) : IDisposable
+	{
+		readonly HashSet<INotifyPropertyChanged> _items = new();
+		readonly HashSet<INotifyCollectionChanged> _collections = new();
+		Gtk.PopoverMenuBar? _menuBar;
+		bool _queued;
+		bool _disposed;
+		int _revision;
+		public Gtk.Window Window => window;
+
+		public void Rebuild()
+		{
+			Unsubscribe();
+			ObserveCollection(page.MenuBarItems);
+			var revision = ++_revision;
+			var actionGroup = Gio.SimpleActionGroup.New();
+			var menuModel = Gio.Menu.New();
+			int actionIndex = 0;
+
+			foreach (var menuBarItem in page.MenuBarItems)
 			{
-				if (element is MenuFlyoutSeparator)
+				ObserveItem(menuBarItem);
+				var submenu = Gio.Menu.New();
+				Gio.Menu? currentSection = null;
+
+				foreach (var element in menuBarItem)
 				{
-					if (currentSection != null && currentSection.GetNItems() > 0)
+					if (element is MenuFlyoutSeparator)
 					{
-						submenu.AppendSection(null, currentSection);
+						if (currentSection != null && currentSection.GetNItems() > 0)
+							submenu.AppendSection(null, currentSection);
+						currentSection = Gio.Menu.New();
+						continue;
 					}
-					currentSection = Gio.Menu.New();
-					continue;
-				}
 
-				if (element is MenuFlyoutItem flyoutItem)
-				{
-					var actionName = $"item{actionIndex++}";
-					var action = Gio.SimpleAction.New(actionName, null);
-
-					var captured = flyoutItem;
-					action.OnActivate += (_, _) =>
+					if (element is MenuFlyoutItem flyoutItem)
 					{
-						if (captured.Command?.CanExecute(captured.CommandParameter) == true)
-							captured.Command.Execute(captured.CommandParameter);
-						((IMenuItemController)captured).Activate();
-					};
+						ObserveItem(flyoutItem);
+						var actionName = $"item{actionIndex++}";
+						var action = Gio.SimpleAction.New(actionName, null);
+						action.SetEnabled(menuBarItem.IsEnabled && flyoutItem.IsEnabled);
 
-					actionGroup.AddAction(action);
+						action.OnActivate += (_, _) =>
+						{
+							if (!_disposed && revision == _revision && menuBarItem.IsEnabled && flyoutItem.IsEnabled)
+								((IMenuItemController)flyoutItem).Activate();
+						};
 
-					var target = currentSection ?? submenu;
-					target.Append(flyoutItem.Text, $"{ActionPrefix}.{actionName}");
+						actionGroup.AddAction(action);
+						var target = currentSection ?? submenu;
+						target.Append(flyoutItem.Text, $"{ActionPrefix}.{actionName}");
+					}
 				}
+
+				if (currentSection != null && currentSection.GetNItems() > 0)
+					submenu.AppendSection(null, currentSection);
+
+				menuModel.AppendSubmenu(menuBarItem.Text, submenu);
 			}
 
-			// Flush last section
-			if (currentSection != null && currentSection.GetNItems() > 0)
-				submenu.AppendSection(null, currentSection);
-
-			menuModel.AppendSubmenu(menuBarItem.Text, submenu);
+			window.InsertActionGroup(ActionPrefix, actionGroup);
+			if (page.MenuBarItems.Count == 0)
+			{
+				root.ClearMenuBar();
+				_menuBar = null;
+			}
+			else if (_menuBar == null)
+			{
+				_menuBar = Gtk.PopoverMenuBar.NewFromModel(menuModel);
+				root.SetMenuBar(_menuBar);
+			}
+			else
+			{
+				_menuBar.SetMenuModel(menuModel);
+			}
 		}
 
-		window.InsertActionGroup(ActionPrefix, actionGroup);
-		return Gtk.PopoverMenuBar.NewFromModel(menuModel);
+		void ObserveItem(INotifyPropertyChanged item)
+		{
+			if (_items.Add(item))
+			{
+				item.PropertyChanged += OnPropertyChanged;
+				if (item is MenuBarItem menu)
+				{
+					menu.ChildAdded += OnChildrenChanged;
+					menu.ChildRemoved += OnChildrenChanged;
+				}
+			}
+		}
+
+		void ObserveCollection(object collection)
+		{
+			if (collection is INotifyCollectionChanged observable && _collections.Add(observable))
+				observable.CollectionChanged += OnCollectionChanged;
+		}
+
+		void OnPropertyChanged(object? sender, PropertyChangedEventArgs args)
+		{
+			if (string.IsNullOrEmpty(args.PropertyName) || args.PropertyName is nameof(MenuFlyoutItem.Text) or nameof(MenuFlyoutItem.IsEnabled))
+				QueueRebuild();
+		}
+
+		void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs args)
+		{
+			// Old actions must not target removed items while the idle rebuild is pending.
+			_revision++;
+			QueueRebuild();
+		}
+
+		void OnChildrenChanged(object? sender, ElementEventArgs args)
+		{
+			_revision++;
+			QueueRebuild();
+		}
+
+		void QueueRebuild()
+		{
+			if (_queued || _disposed)
+				return;
+			_queued = true;
+			// Activation can change several labels. Wait until GTK has finished that signal.
+			GLib.Functions.IdleAdd(0, () =>
+			{
+				_queued = false;
+				if (!_disposed)
+					Rebuild();
+				return false;
+			});
+		}
+
+		void Unsubscribe()
+		{
+			foreach (var item in _items)
+			{
+				item.PropertyChanged -= OnPropertyChanged;
+				if (item is MenuBarItem menu)
+				{
+					menu.ChildAdded -= OnChildrenChanged;
+					menu.ChildRemoved -= OnChildrenChanged;
+				}
+			}
+			foreach (var collection in _collections)
+				collection.CollectionChanged -= OnCollectionChanged;
+			_items.Clear();
+			_collections.Clear();
+		}
+
+		public void Dispose()
+		{
+			_disposed = true;
+			Unsubscribe();
+			PageOwners.Remove(page);
+			window.InsertActionGroup(ActionPrefix, null);
+			root.ClearMenuBar();
+			_menuBar = null;
+		}
 	}
 }

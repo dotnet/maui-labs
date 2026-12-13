@@ -291,24 +291,7 @@ public class NavigationPageHandler : GtkViewHandler<IStackNavigationView, Gtk.Bo
 
 	void UpdateMenuBar(Page? page)
 	{
-		// Get the active window from the Gtk.Application
-		var app = Gtk.Application.GetDefault();
-		if (app == null) return;
-
-		var gtkApp = (Gtk.Application)app;
-		var window = gtkApp.GetActiveWindow();
-		if (window == null) return;
-
-		if (page?.MenuBarItems != null && page.MenuBarItems.Count > 0)
-		{
+		if ((VirtualView as Page)?.Window?.Handler?.PlatformView is Gtk.Window window)
 			GtkMenuBarManager.ApplyToWindow(window, page);
-		}
-		else
-		{
-			// Clear menu bar when navigating to a page without menu items
-			var rootContainer = window.GetChild() as WindowRootViewContainer;
-			rootContainer?.ClearMenuBar();
-			window.InsertActionGroup("menu", null);
-		}
 	}
 }
