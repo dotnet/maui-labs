@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/ci-linux-gtk4.yml'
       - '.github/workflows/_build.yml'
+      - '.gitattributes'
       - 'src/DevFlow/**'
       - 'platforms/Linux.Gtk4/**'
       - 'platforms/Shared/Essentials*/**'
@@ -23,6 +24,7 @@ on:
     paths:
       - '.github/workflows/ci-linux-gtk4.yml'
       - '.github/workflows/_build.yml'
+      - '.gitattributes'
       - 'src/DevFlow/**'
       - 'platforms/Linux.Gtk4/**'
       - 'platforms/Shared/Essentials*/**'
@@ -36,8 +38,8 @@ on:
       - 'NuGet.config'
 
 jobs:
-  appimage-desktop:
-    name: AppImage desktop-file line endings
+  packaging-line-endings:
+    name: GTK4 packaging line endings
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -46,8 +48,8 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
-      - name: Generate desktop files from LF and CRLF targets
-        run: python3 eng/smoke-tests/appimage-desktop-smoke-test.py
+      - name: Generate AppImage, Deb and Flatpak files from LF and CRLF targets
+        run: python3 eng/smoke-tests/gtk4-packaging-line-endings-smoke-test.py
 
   shell-navigation:
     name: Shell navigation runtime regression

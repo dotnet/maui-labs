@@ -313,6 +313,7 @@ _APPRUN_EOF_" />
     &lt;/requires&gt;$(_WebKitRecommends)
 &lt;/component&gt;
 </_AppStreamContent>
+      <_AppStreamContent>$(_AppStreamContent.Replace('&#xD;', ''))</_AppStreamContent>
     </PropertyGroup>
 
     <WriteLinesToFile File="$(_AppDirMetainfoPath)/$(ApplicationId).appdata.xml"
