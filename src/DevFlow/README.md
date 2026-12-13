@@ -41,6 +41,11 @@ GTK and WPF backends also have their own minimums.
 
 ### WebView failures
 
+Blazor and GTK CDP commands receive only their matching reply, with the caller's
+request id preserved. Unsolicited CDP events and late replies from expired
+commands are not returned as command results. The bridge owns chobitsu's raw
+message callback; it is not an event subscription API.
+
 WebView HTTP and CDP failures are reported as errors, not successful evaluation
 results. JavaScript exceptions include their description; when a bridge returns
 only a stack, the agent reads the original error object's `message` property

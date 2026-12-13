@@ -522,6 +522,7 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
 
         private async Task<string> SendCdpCommandCoreAsync(string cdpJson, bool allowRecovery)
         {
+            int? pendingWireId = null;
             try
             {
                 if (!IsActive)
@@ -571,10 +572,17 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                         return "{\"error\":\"WebView not ready\"}";
                 }
 
-                var escaped = cdpJson.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "\\n").Replace("\r", "\\r");
+                var wireId = hasId ? System.Threading.Interlocked.Increment(ref _cdpIdCounter) : id;
+                if (wireId == 0)
+                    wireId = System.Threading.Interlocked.Increment(ref _cdpIdCounter);
+                pendingWireId = wireId;
+                var wireJson = CdpWireMessage.WithId(cdpJson, wireId);
+                var escaped = wireJson.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "\\n").Replace("\r", "\\r");
                 var sendScript = ScriptResources.Load("cdp-send-receive.js")
+                    .Replace("%CDP_ID%", wireId.ToString(System.Globalization.CultureInfo.InvariantCulture))
                     .Replace("%CDP_MESSAGE%", escaped);
-                var readScript = ScriptResources.Load("cdp-read-response.js");
+                var readScript = ScriptResources.Load("cdp-read-response.js")
+                    .Replace("%CDP_ID%", wireId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
                 var sendResult = await _owner.RunOnMainThreadAsync(async () =>
                 {
@@ -596,13 +604,18 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                     {
                         if (i >= 10)
                             _owner.Log($"[BlazorDevFlow] SendCdpCommand: method={method} responded after {i + 1} poll(s)");
-                        return unescaped;
+                        pendingWireId = null;
+                        return CdpWireMessage.RestoreId(unescaped, wireId, id);
                     }
 
                     await Task.Delay(50);
                 }
 
                 _owner.Log($"[BlazorDevFlow] SendCdpCommand: method={method} no response after polling (10s timeout)");
+                var cancelScript = CdpWireMessage.CreateCancelScript(wireId);
+                try { await _owner.RunOnMainThreadAsync(async () => await _evalJs(cancelScript)); }
+                catch (Exception ex) { _owner.LogError("[BlazorDevFlow] CDP cleanup failed", ex); }
+                pendingWireId = null;
                 if (allowRecovery)
                 {
                     _owner.Log("[BlazorDevFlow] CDP timeout; resetting and retrying injection once...");
@@ -619,6 +632,14 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
             {
                 _owner.LogError("[BlazorDevFlow] SendCdpCommandAsync failed", ex);
                 return $"{{\"error\":\"{EscapeJsonString(ex.Message)}\"}}";
+            }
+            finally
+            {
+                if (pendingWireId is int wireId)
+                {
+                    try { await _owner.RunOnMainThreadAsync(async () => await _evalJs(CdpWireMessage.CreateCancelScript(wireId))); }
+                    catch (Exception ex) { _owner.LogError("[BlazorDevFlow] CDP cleanup failed", ex); }
+                }
             }
         }
 

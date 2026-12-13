@@ -75,6 +75,7 @@
 
   <ItemGroup>
     <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\WebViewNavigation.cs" Link="WebViewNavigation.cs" />
+    <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\CdpWireMessage.cs" Link="CdpWireMessage.cs" />
     <Using Include="Xunit" />
   </ItemGroup>
 

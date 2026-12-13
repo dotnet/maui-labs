@@ -342,6 +342,7 @@ public class GtkBlazorWebViewDebugService : IDisposable
             if (!IsReady)
                 return "{\"error\":\"WebView not ready\"}";
 
+            int? pendingWireId = null;
             try
             {
                 cdpJson = EnsureCommandId(cdpJson, ref _cdpIdCounter);
@@ -360,10 +361,17 @@ public class GtkBlazorWebViewDebugService : IDisposable
                 if (method.StartsWith("Browser."))
                     return HandleBrowserMethod(method, id);
 
-                var escaped = cdpJson.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "\\n").Replace("\r", "\\r");
+                var wireId = Interlocked.Increment(ref _cdpIdCounter);
+                if (wireId == 0)
+                    wireId = Interlocked.Increment(ref _cdpIdCounter);
+                pendingWireId = wireId;
+                var wireJson = CdpWireMessage.WithId(cdpJson, wireId);
+                var escaped = wireJson.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "\\n").Replace("\r", "\\r");
                 var sendScript = ScriptResources.Load("cdp-send-receive.js")
+                    .Replace("%CDP_ID%", wireId.ToString(System.Globalization.CultureInfo.InvariantCulture))
                     .Replace("%CDP_MESSAGE%", escaped);
-                var readScript = ScriptResources.Load("cdp-read-response.js");
+                var readScript = ScriptResources.Load("cdp-read-response.js")
+                    .Replace("%CDP_ID%", wireId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
                 await EvaluateJavaScriptAsync(sendScript);
                 await Task.Delay(50);
@@ -372,8 +380,11 @@ public class GtkBlazorWebViewDebugService : IDisposable
                 {
                     var result = await EvaluateJavaScriptAsync(readScript);
                     var unescaped = UnescapeEvalResult(result);
-                    if (unescaped != null)
-                        return unescaped;
+                    if (!string.IsNullOrEmpty(unescaped) && unescaped != "null")
+                    {
+                        pendingWireId = null;
+                        return CdpWireMessage.RestoreId(unescaped, wireId, id);
+                    }
                     await Task.Delay(50);
                 }
 
@@ -382,6 +393,14 @@ public class GtkBlazorWebViewDebugService : IDisposable
             catch (Exception ex)
             {
                 return $"{{\"error\":\"{EscapeJsonString(ex.Message)}\"}}";
+            }
+            finally
+            {
+                if (pendingWireId is int wireId)
+                {
+                    try { await EvaluateJavaScriptAsync(CdpWireMessage.CreateCancelScript(wireId)); }
+                    catch (Exception ex) { _owner.Log($"[BlazorDevFlow.Gtk] CDP cleanup failed: {ex}"); }
+                }
             }
         }
 
