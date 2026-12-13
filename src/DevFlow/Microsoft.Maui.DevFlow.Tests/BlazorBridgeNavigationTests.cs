@@ -167,4 +167,62 @@ public class BlazorBridgeNavigationTests
 
         public override void ConfigureHandler() { }
     }
+
+    [Fact]
+    public void NavigationTracker_AttachedMidNavigation_ReinitializesEveryCompletionUntilAStartIsTracked()
+    {
+        var tracker = new BridgeNavigationTracker();
+
+        // start A, start B, attach, complete A, complete B: B owns the final document, so it must still reinitialize.
+        Assert.Equal(BridgeNavigationOutcome.RestartAndReinitialize, tracker.Completed(1));
+        Assert.Equal(BridgeNavigationOutcome.RestartAndReinitialize, tracker.Completed(2));
+
+        tracker.Started(3);
+        Assert.Equal(BridgeNavigationOutcome.Ignore, tracker.Completed(2));
+        Assert.Equal(BridgeNavigationOutcome.Reinitialize, tracker.Completed(3));
+    }
+
+    [Fact]
+    public void NavigationTracker_IgnoresCompletionOfSupersededNavigation()
+    {
+        var tracker = new BridgeNavigationTracker();
+        tracker.Started(1);
+        tracker.Started(2);
+
+        Assert.Equal(BridgeNavigationOutcome.Ignore, tracker.Completed(1));
+        Assert.Equal(BridgeNavigationOutcome.Reinitialize, tracker.Completed(2));
+    }
+
+    [Fact]
+    public void NavigationTracker_ReadinessFollowsTheDisplayedDocument()
+    {
+        var tracker = new BridgeNavigationTracker();
+
+        // Network failure: the browser error page replaces the document.
+        tracker.Started(3);
+        tracker.ContentLoading(isErrorPage: true);
+        Assert.Equal(BridgeNavigationOutcome.Unavailable, tracker.Completed(3));
+
+        // A cancelled navigation commits no content, so the error page is still displayed.
+        tracker.Started(4);
+        Assert.Equal(BridgeNavigationOutcome.Unavailable, tracker.Completed(4));
+
+        // An app-served page (even with an HTTP error status) is a real document.
+        tracker.Started(5);
+        tracker.ContentLoading(isErrorPage: false);
+        Assert.Equal(BridgeNavigationOutcome.Reinitialize, tracker.Completed(5));
+
+        // A cancelled navigation (e.g. an external link) keeps that usable document.
+        tracker.Started(6);
+        Assert.Equal(BridgeNavigationOutcome.Reinitialize, tracker.Completed(6));
+    }
+
+    [Fact]
+    public void NavigationTracker_ErrorPageWhileUntracked_IsUnavailable()
+    {
+        var tracker = new BridgeNavigationTracker();
+        tracker.ContentLoading(isErrorPage: true);
+
+        Assert.Equal(BridgeNavigationOutcome.Unavailable, tracker.Completed(1));
+    }
 }

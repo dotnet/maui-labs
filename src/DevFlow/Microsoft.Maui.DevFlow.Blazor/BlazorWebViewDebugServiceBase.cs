@@ -844,3 +844,45 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
         }
     }
 }
+
+internal enum BridgeNavigationOutcome
+{
+    /// <summary>The completion belongs to a superseded navigation.</summary>
+    Ignore,
+    /// <summary>The navigation began through a tracked start; reinitialize the loaded document.</summary>
+    Reinitialize,
+    /// <summary>No start was observed (attached mid-navigation); invalidate the old document, then reinitialize.</summary>
+    RestartAndReinitialize,
+    /// <summary>The navigation failed and the browser's error page replaced the document; keep the bridge unavailable until the next navigation.</summary>
+    Unavailable,
+}
+
+/// <summary>
+/// Matches native top-level navigation completions to their starts for platforms that expose navigation IDs.
+/// </summary>
+internal sealed class BridgeNavigationTracker
+{
+    private ulong? _navigationId;
+    private bool _displayingErrorPage;
+
+    public void Started(ulong navigationId) => _navigationId = navigationId;
+
+    /// <summary>Records that a navigation committed a new document; <paramref name="isErrorPage"/> marks the browser's own error page.</summary>
+    public void ContentLoading(bool isErrorPage) => _displayingErrorPage = isErrorPage;
+
+    public BridgeNavigationOutcome Completed(ulong navigationId)
+    {
+        // Without an observed start, the completion order of overlapping navigations is unknown,
+        // so every completion reinitializes until a start is tracked.
+        var untracked = _navigationId is null;
+        if (!untracked && _navigationId != navigationId)
+            return BridgeNavigationOutcome.Ignore;
+
+        // Failures that commit no content (e.g. a cancelled external link) keep the displayed document,
+        // so readiness follows that document rather than the completion status.
+        if (_displayingErrorPage)
+            return BridgeNavigationOutcome.Unavailable;
+
+        return untracked ? BridgeNavigationOutcome.RestartAndReinitialize : BridgeNavigationOutcome.Reinitialize;
+    }
+}
