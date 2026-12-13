@@ -834,9 +834,13 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
         public void Dispose()
         {
             Deactivate();
-            Interlocked.Exchange(ref _drainCts, null)?.Dispose();
-            _documentCts.Dispose();
-            _lifetimeCts.Dispose();
+            // Native navigation callbacks read these sources under _injectGate.
+            lock (_injectGate)
+            {
+                Interlocked.Exchange(ref _drainCts, null)?.Dispose();
+                _documentCts.Dispose();
+                _lifetimeCts.Dispose();
+            }
         }
     }
 }
