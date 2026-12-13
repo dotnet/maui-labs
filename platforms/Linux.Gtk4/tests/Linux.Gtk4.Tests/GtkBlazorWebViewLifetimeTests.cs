@@ -19,8 +19,10 @@ public class GtkBlazorWebViewLifetimeTests
 		var manager = webView.GetUserContentManager();
 		var signal = GObject.Functions.SignalLookup("script-message-received", WebKit.UserContentManager.GetGType());
 		var detail = GLib.Functions.QuarkFromString("mauilinuxinterop");
+		var policy = GObject.Functions.SignalLookup("decide-policy", WebKit.WebView.GetGType());
 		Assert.NotEqual(0u, signal);
 		Assert.True(GObject.Functions.SignalHasHandlerPending(manager, signal, detail, true));
+		Assert.True(GObject.Functions.SignalHasHandlerPending(webView, policy, 0, true));
 
 		view.Dispose();
 		Assert.False(GObject.Functions.SignalHasHandlerPending(manager, signal, detail, true));

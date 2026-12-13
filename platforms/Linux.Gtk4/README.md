@@ -178,6 +178,21 @@ Do not call its native `Free()` method after passing it to `Gsk.Transform.Transl
 the handle still owns the allocation and will free it again during finalization.
 This applies to layout-position points as well as anchor points.
 
+### Blazor link navigation
+
+BlazorWebView keeps `app://localhost/` navigation inside the app and opens external
+links (including `mailto:` and `tel:`) through the desktop's registered URI handler.
+Handle the MAUI `BlazorWebView.UrlLoading` event to select `CancelLoad` or
+`OpenInWebView` instead. As on MAUI's Apple backend, new-window links such as
+`target="_blank"` open externally without raising `UrlLoading`.
+If no desktop application can handle a URI, the failure is logged and the Blazor
+page remains loaded. GTK uses MAUI's internal event-args factory through a cached
+delegate because that factory is not public in MAUI 10 or 11.
+Automatic frame loads, reloads, scripted navigations, and web-only `blob:`/`data:`
+URLs retain WebKit's native behavior rather than launching desktop applications.
+`UrlLoading` applies to link activations, including links clicked inside embedded
+frames; `blob:`/`data:` links default to `OpenInWebView` and can still be overridden.
+
 ### Screenshot and WebKit signal ownership
 
 Screenshot capture uses `Gtk.Snapshot.ToNode()` and disposes the snapshot on the
@@ -185,7 +200,7 @@ GTK thread. Do not use `FreeToNode()` with a GirCore-owned snapshot: it consumes
 the native object while its managed handle still owns it, causing invalid
 toggle-ref removal or a native crash during subsequent collection.
 
-`GtkWebViewSignals` supplies disposable signal arguments for WebKit load and
+`GtkWebViewSignals` supplies disposable signal arguments for WebKit navigation, load and
 script-message notifications. Each connected callback must dispose its arguments
 before returning. GirCore 0.8.1 copies signal `GValue`s, including references to
 the sender and message; leaving those copies to finalization can destroy WebKit
@@ -632,6 +647,7 @@ From the repository root on Linux, use the shared class runner (PowerShell 7,
 ```bash
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass CollectionViewHandlerTests
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass GtkBlazorWebViewLifetimeTests
+pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass BlazorLinkNavigationTests
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass GtkSignalLifetimeTests
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass PickerSelectionTests
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass GtkSynchronizationContextTests
