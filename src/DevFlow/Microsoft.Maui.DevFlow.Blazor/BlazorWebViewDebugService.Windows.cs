@@ -14,6 +14,9 @@ namespace Microsoft.Maui.DevFlow.Blazor;
 /// </summary>
 public class BlazorWebViewDebugService : BlazorWebViewDebugServiceBase
 {
+    private readonly Dictionary<CoreWebView2, int> _webViewIndexes =
+        new(ReferenceEqualityComparer.Instance);
+
     public BlazorWebViewDebugService() { }
 
     /// <summary>
@@ -54,6 +57,26 @@ public class BlazorWebViewDebugService : BlazorWebViewDebugServiceBase
 
                 async Task CaptureWebView(CoreWebView2 coreWebView)
                 {
+                    if (_webViewIndexes.ContainsKey(coreWebView))
+                        return;
+
+                    var visualElement = handler.VirtualView as VisualElement;
+                    EventHandler<HandlerChangingEventArgs>? handlerChanging = null;
+                    global::Windows.Foundation.TypedEventHandler<CoreWebView2, CoreWebView2NavigationStartingEventArgs>? navigationStarting = null;
+                    global::Windows.Foundation.TypedEventHandler<CoreWebView2, CoreWebView2NavigationCompletedEventArgs>? navigationCompleted = null;
+                    ulong navigationId = 0;
+                    void CleanupBridge()
+                    {
+                        PostToMainThread(() =>
+                        {
+                            coreWebView.NavigationStarting -= navigationStarting;
+                            coreWebView.NavigationCompleted -= navigationCompleted;
+                            if (visualElement is not null && handlerChanging is not null)
+                                visualElement.HandlerChanging -= handlerChanging;
+                            _webViewIndexes.Remove(coreWebView);
+                        });
+                    }
+
                     var idx = AddWebViewBridge(
                         async (script) =>
                         {
@@ -65,7 +88,38 @@ public class BlazorWebViewDebugService : BlazorWebViewDebugServiceBase
                         },
                         () => MainThread.BeginInvokeOnMainThread(() => coreWebView.Reload()),
                         (url) => MainThread.BeginInvokeOnMainThread(() => coreWebView.Navigate(url)),
-                        automationId);
+                        automationId,
+                        CleanupBridge);
+                    _webViewIndexes.Add(coreWebView, idx);
+                    navigationStarting = (_, args) =>
+                    {
+                        navigationId = args.NavigationId;
+                        BeginBridgeNavigation(idx);
+                    };
+                    navigationCompleted = async (_, args) =>
+                    {
+                        if (args.NavigationId != navigationId)
+                            return;
+                        try
+                        {
+                            await CompleteBridgeNavigationAsync(idx);
+                        }
+                        catch (Exception ex)
+                        {
+                            LogError($"[BlazorDevFlow] Failed to reinitialize WebView2 bridge {idx}", ex);
+                        }
+                    };
+                    coreWebView.NavigationStarting += navigationStarting;
+                    coreWebView.NavigationCompleted += navigationCompleted;
+                    if (visualElement is not null)
+                    {
+                        handlerChanging = (_, args) =>
+                        {
+                            if (ReferenceEquals(args.OldHandler, handler))
+                                DeactivateWebViewBridge(idx);
+                        };
+                        visualElement.HandlerChanging += handlerChanging;
+                    }
                     Log($"[BlazorDevFlow] WebView2 captured as bridge {idx} (automationId={automationId})");
                     await InitializeBridgeAsync(idx);
                 }
@@ -76,8 +130,9 @@ public class BlazorWebViewDebugService : BlazorWebViewDebugServiceBase
                 }
                 else
                 {
-                    webView2.CoreWebView2Initialized += async (s, e) =>
+                    async void CoreInitialized(WinUIWebView sender, Microsoft.UI.Xaml.Controls.CoreWebView2InitializedEventArgs e)
                     {
+                        webView2.CoreWebView2Initialized -= CoreInitialized;
                         if (e.Exception != null)
                         {
                             Log($"[BlazorDevFlow] CoreWebView2 initialization failed: {e.Exception.Message}");
@@ -85,7 +140,8 @@ public class BlazorWebViewDebugService : BlazorWebViewDebugServiceBase
                         }
 
                         await CaptureWebView(webView2.CoreWebView2!);
-                    };
+                    }
+                    webView2.CoreWebView2Initialized += CoreInitialized;
                 }
             }
             else

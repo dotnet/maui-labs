@@ -75,6 +75,14 @@
 
   <ItemGroup>
     <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\WebViewNavigation.cs" Link="WebViewNavigation.cs" />
+    <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\BlazorWebViewDebugServiceBase.cs" Link="BlazorWebViewDebugServiceBase.cs" />
+    <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\ChobitsuDebugScript.cs" Link="ChobitsuDebugScript.cs" />
+    <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\ScriptResources.cs" Link="ScriptResources.cs" />
+    <EmbeddedResource Include="..\Microsoft.Maui.DevFlow.Blazor\Resources\Scripts\*.js"
+                      LogicalName="Microsoft.Maui.DevFlow.Blazor.Resources.Scripts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\Microsoft.Maui.DevFlow.Blazor\wwwroot\chobitsu.js"
+                      LogicalName="Microsoft.Maui.DevFlow.Blazor.chobitsu.js" />
+    <Using Include="Microsoft.Maui.ApplicationModel" />
     <Using Include="Xunit" />
   </ItemGroup>
 
