@@ -104,13 +104,37 @@ public class BlazorLinkNavigationTests
 				deferred++;
 			return false;
 		}
-		LoadPage(webView, "<form id='form' action='https://example.com/' target='_blank' method='get'></form>");
+		var created = new List<string?>();
+		Gtk.Widget Create(WebKit.WebView sender, WebKit.WebView.CreateSignalArgs args)
+		{
+			created.Add(args.NavigationAction.GetRequest().GetUri());
+			// Returning no view keeps WebKit's default: the popup is not created.
+			return null!;
+		}
 		GtkWebViewSignals.DecidePolicy.Connect(webView, Observe, after: false);
+		webView.OnCreate += Create;
 		try
 		{
-			// WebKitGTK sends window.open straight to the unhandled "create" signal; a scripted
-			// targeted form is a FormSubmitted new-window decision and must not launch either.
-			Evaluate(webView, "window.open('https://example.com/'); document.getElementById('form').submit(); 'submitted'");
+			// Scripted window.open, checked alone so no other navigation can satisfy the wait.
+			foreach (var uri in new[] { "https://example.com/open", "mailto:open@example.com" })
+			{
+				LoadPage(webView, "");
+				created.Clear();
+				deferred = 0;
+				Evaluate(webView, $"window.open('{uri}'); 'opened'");
+				Until(() => created.Count > 0 || launched.Count > 0);
+				Assert.Equal(uri, Assert.Single(created));
+				Assert.Empty(launched);
+				Assert.Empty(events);
+				Assert.Equal(GtkBlazorWebView.AppOriginUri.ToString(), webView.GetUri());
+				Assert.Equal("true", Evaluate(webView, "!!document.getElementById('app')"));
+			}
+
+			// Scripted targeted form: a FormSubmitted new-window decision that must not launch either.
+			LoadPage(webView, "<form id='form' action='https://example.com/' target='_blank' method='get'></form>");
+			created.Clear();
+			deferred = 0;
+			Evaluate(webView, "document.getElementById('form').submit(); 'submitted'");
 			Until(() => deferred > 0 || launched.Count > 0);
 			Assert.True(deferred > 0);
 			Assert.Empty(launched);
@@ -120,6 +144,7 @@ public class BlazorLinkNavigationTests
 		}
 		finally
 		{
+			webView.OnCreate -= Create;
 			GtkWebViewSignals.DecidePolicy.Disconnect(webView, Observe);
 		}
 	}
