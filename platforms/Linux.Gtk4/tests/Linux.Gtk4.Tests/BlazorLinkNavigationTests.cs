@@ -171,6 +171,9 @@ public class BlazorLinkNavigationTests
 		{
 			GtkWebViewSignals.LoadChanged.Disconnect(webView, Loaded);
 		}
+		// A previous navigation's late Finished event can satisfy the wait above, so confirm the new document is live.
+		Until(() => Evaluate(webView,
+			$"document.readyState === 'complete' && !!document.getElementById('app') && location.href === '{GtkBlazorWebView.AppOriginUri}'") == "true");
 	}
 
 	static string? Evaluate(WebKit.WebView webView, string script)
