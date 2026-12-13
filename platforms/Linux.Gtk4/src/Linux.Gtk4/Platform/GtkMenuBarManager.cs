@@ -21,27 +21,72 @@ public static class GtkMenuBarManager
 	/// </summary>
 	public static void ApplyToWindow(Gtk.Window window, Page? page)
 	{
-		// Containers that declare their own menu keep it; otherwise use the visible page's menu.
-		while (page is NavigationPage or FlyoutPage or TabbedPage && page.MenuBarItems.Count == 0)
+		var containers = new List<Page>();
+		Attach(window, ResolveVisible(page, containers), page, containers);
+	}
+
+	/// <summary>
+	/// Applies the menu after a NavigationPage's stack changed. Navigation inside the window's page tree
+	/// re-resolves the visible page from the root, so a NavigationPage in a hidden tab or detail cannot
+	/// replace the menu that is on screen.
+	/// </summary>
+	internal static void ApplyForNavigation(Gtk.Window window, NavigationPage navigation, Page? topPage)
+	{
+		var root = navigation.Window?.Page;
+		if (root == null || !IsWithin(navigation, root))
 		{
-			page = page switch
-			{
-				NavigationPage navigation => navigation.CurrentPage,
-				FlyoutPage flyout => flyout.Detail,
-				TabbedPage tabbed => tabbed.CurrentPage,
-				_ => page
-			};
+			ApplyToWindow(window, topPage);
+			return;
 		}
+		var containers = new List<Page>();
+		var page = ResolveVisible(root, containers, navigation, topPage);
+		if (containers.Contains(navigation))
+			Attach(window, page, root, containers);
+	}
+
+	static void Attach(Gtk.Window window, Page? page, Page? rootPage, List<Page> containers)
+	{
 		if (page != null && PageOwners.TryGetValue(page, out var previous))
 			Disconnect(previous.Window);
 		Disconnect(window);
-		if (page != null && window.GetChild() is WindowRootViewContainer root)
+		if (page != null && rootPage != null && window.GetChild() is WindowRootViewContainer root)
 		{
-			var subscription = new MenuSubscription(window, root, page);
+			var subscription = new MenuSubscription(window, root, page, rootPage, containers);
 			Subscriptions.Add(window, subscription);
 			PageOwners.Add(page, subscription);
 			subscription.Rebuild();
 		}
+	}
+
+	// Containers that declare their own menu keep it; otherwise use the visible page's menu.
+	// The navigation override supplies the new top page while a push or pop is still in progress.
+	static Page? ResolveVisible(Page? page, List<Page> containers, NavigationPage? navigation = null, Page? navigationTop = null)
+	{
+		while (IsContainer(page) && page!.MenuBarItems.Count == 0)
+		{
+			containers.Add(page);
+			page = page switch
+			{
+				NavigationPage current when ReferenceEquals(current, navigation) => navigationTop,
+				NavigationPage current => current.CurrentPage,
+				FlyoutPage flyout => flyout.Detail,
+				TabbedPage tabbed => tabbed.CurrentPage,
+				_ => null
+			};
+		}
+		return page;
+	}
+
+	static bool IsContainer(Page? page) => page is NavigationPage or FlyoutPage or TabbedPage;
+
+	static bool IsWithin(Element element, Page root)
+	{
+		for (Element? current = element; current != null; current = current.Parent)
+		{
+			if (ReferenceEquals(current, root))
+				return true;
+		}
+		return false;
 	}
 
 	internal static void Disconnect(Gtk.Window window)
@@ -53,14 +98,17 @@ public static class GtkMenuBarManager
 		}
 	}
 
-	sealed class MenuSubscription(Gtk.Window window, WindowRootViewContainer root, Page page) : IDisposable
+	sealed class MenuSubscription(Gtk.Window window, WindowRootViewContainer root, Page page, Page rootPage, List<Page> containers) : IDisposable
 	{
 		readonly HashSet<INotifyPropertyChanged> _items = new();
 		readonly HashSet<INotifyCollectionChanged> _collections = new();
+		readonly HashSet<INotifyCollectionChanged> _containerCollections = new();
+		readonly List<MenuBarItem> _headings = new();
 		readonly List<(Gio.SimpleAction Action, MenuBarItem Menu, MenuFlyoutItem Item)> _actions = new();
 		Gtk.PopoverMenuBar? _menuBar;
 		bool _queued;
 		bool _enabledQueued;
+		bool _reapplyQueued;
 		bool _disposed;
 		int _revision;
 		public Gtk.Window Window => window;
@@ -69,6 +117,9 @@ public static class GtkMenuBarManager
 		{
 			Unsubscribe();
 			_actions.Clear();
+			_headings.Clear();
+			foreach (var container in containers)
+				ObserveContainer(container);
 			ObserveCollection(page.MenuBarItems);
 			var revision = ++_revision;
 			var actionGroup = Gio.SimpleActionGroup.New();
@@ -78,6 +129,7 @@ public static class GtkMenuBarManager
 			foreach (var menuBarItem in page.MenuBarItems)
 			{
 				ObserveItem(menuBarItem);
+				_headings.Add(menuBarItem);
 				var submenu = Gio.Menu.New();
 				Gio.Menu? currentSection = null;
 
@@ -132,6 +184,55 @@ public static class GtkMenuBarManager
 			{
 				_menuBar.SetMenuModel(menuModel);
 			}
+			UpdateHeadingSensitivity();
+		}
+
+		// GTK binds only the heading label from the model, so a disabled MenuBarItem needs its
+		// native heading widget made insensitive to stop it from opening on click or hover.
+		void UpdateHeadingSensitivity()
+		{
+			var heading = _menuBar?.GetFirstChild();
+			foreach (var menuBarItem in _headings)
+			{
+				if (heading == null)
+					break;
+				heading.SetSensitive(menuBarItem.IsEnabled);
+				heading = heading.GetNextSibling();
+			}
+		}
+
+		void ObserveContainer(Page container)
+		{
+			if (_items.Add(container))
+				container.PropertyChanged += OnContainerPropertyChanged;
+			// A container that gains its own menu takes over from the visible page.
+			if (container.MenuBarItems is INotifyCollectionChanged menus && _containerCollections.Add(menus))
+				menus.CollectionChanged += OnContainerMenusChanged;
+		}
+
+		void OnContainerMenusChanged(object? sender, NotifyCollectionChangedEventArgs args) => QueueReapply();
+
+		// Tab switches and detail swaps change the visible page; NavigationPage stacks are handled by
+		// NavigationPageHandler, which knows the new top page before CurrentPage is updated.
+		void OnContainerPropertyChanged(object? sender, PropertyChangedEventArgs args)
+		{
+			if (sender is TabbedPage && args.PropertyName == nameof(TabbedPage.CurrentPage)
+				|| sender is FlyoutPage && args.PropertyName == nameof(FlyoutPage.Detail))
+				QueueReapply();
+		}
+
+		void QueueReapply()
+		{
+			if (_reapplyQueued || _disposed)
+				return;
+			_reapplyQueued = true;
+			GLib.Functions.IdleAdd(0, () =>
+			{
+				_reapplyQueued = false;
+				if (!_disposed)
+					ApplyToWindow(window, rootPage);
+				return false;
+			});
 		}
 
 		void ObserveItem(INotifyPropertyChanged item)
@@ -174,6 +275,7 @@ public static class GtkMenuBarManager
 				{
 					foreach (var (action, menu, item) in _actions)
 						action.SetEnabled(menu.IsEnabled && item.IsEnabled);
+					UpdateHeadingSensitivity();
 				}
 				return false;
 			});
@@ -183,7 +285,11 @@ public static class GtkMenuBarManager
 		{
 			// Old actions must not target removed items while the idle rebuild is pending.
 			_revision++;
-			QueueRebuild();
+			// A container whose own menu is cleared falls back to its visible page's menu.
+			if (IsContainer(page) && page.MenuBarItems.Count == 0)
+				QueueReapply();
+			else
+				QueueRebuild();
 		}
 
 		void OnChildrenChanged(object? sender, ElementEventArgs args)
@@ -212,6 +318,8 @@ public static class GtkMenuBarManager
 			foreach (var item in _items)
 			{
 				item.PropertyChanged -= OnPropertyChanged;
+				if (item is Page container)
+					container.PropertyChanged -= OnContainerPropertyChanged;
 				if (item is MenuBarItem menu)
 				{
 					menu.ChildAdded -= OnChildrenChanged;
@@ -220,6 +328,9 @@ public static class GtkMenuBarManager
 			}
 			foreach (var collection in _collections)
 				collection.CollectionChanged -= OnCollectionChanged;
+			foreach (var collection in _containerCollections)
+				collection.CollectionChanged -= OnContainerMenusChanged;
+			_containerCollections.Clear();
 			_items.Clear();
 			_collections.Clear();
 		}

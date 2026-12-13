@@ -291,7 +291,11 @@ public class NavigationPageHandler : GtkViewHandler<IStackNavigationView, Gtk.Bo
 
 	void UpdateMenuBar(Page? page)
 	{
-		if ((VirtualView as Page)?.Window?.Handler?.PlatformView is Gtk.Window window)
+		if ((VirtualView as Page)?.Window?.Handler?.PlatformView is not Gtk.Window window)
+			return;
+		if (VirtualView is NavigationPage navigation)
+			GtkMenuBarManager.ApplyForNavigation(window, navigation, page);
+		else
 			GtkMenuBarManager.ApplyToWindow(window, page);
 	}
 }

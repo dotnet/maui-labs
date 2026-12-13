@@ -132,6 +132,109 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 	}
 
 	[GtkRuntimeFact]
+	public async Task ContainerPages_FollowTabAndDetailChangesAndIgnoreHiddenNavigation()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		var menuCommands = 0;
+		var first = new NavigationPage(MenuPage("Tab A item")) { Title = "A" };
+		var second = new NavigationPage(MenuPage("Tab B item")) { Title = "B" };
+		var tabs = new TabbedPage { Children = { first, second } };
+		var handler = new Window(tabs).ToHandler(context);
+		var window = Assert.IsType<Gtk.Window>(handler.PlatformView, exactMatch: false);
+		try
+		{
+			Drain();
+			Assert.Contains("Tab A item", MenuLabels(window));
+			await second.PushAsync(MenuPage("Hidden push item"), false);
+			Drain();
+			var labels = MenuLabels(window).ToArray();
+			output.WriteLine($"after hidden-tab push: {string.Join(" | ", labels)}");
+			Assert.Contains("Tab A item", labels);
+			Assert.DoesNotContain("Hidden push item", labels);
+			tabs.CurrentPage = second;
+			Drain();
+			labels = MenuLabels(window).ToArray();
+			output.WriteLine($"after tab switch: {string.Join(" | ", labels)}");
+			Assert.Contains("Hidden push item", labels);
+			Assert.DoesNotContain("Tab A item", labels);
+			Assert.True(gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item0", IntPtr.Zero));
+			output.WriteLine($"after tab switch activation: commands={menuCommands}");
+			Assert.Equal(1, menuCommands);
+			await second.PopAsync(false);
+			Drain();
+			Assert.Contains("Tab B item", MenuLabels(window));
+			tabs.CurrentPage = first;
+			Drain();
+			Assert.Contains("Tab A item", MenuLabels(window));
+			Assert.DoesNotContain("Tab B item", MenuLabels(window));
+			var own = new MenuBarItem { Text = "Tabs" };
+			own.Add(new MenuFlyoutItem { Text = "Tabs item" });
+			tabs.MenuBarItems.Add(own);
+			Drain();
+			labels = MenuLabels(window).ToArray();
+			output.WriteLine($"after container gains menu: {string.Join(" | ", labels)}");
+			Assert.Contains("Tabs item", labels);
+			tabs.MenuBarItems.Clear();
+			Drain();
+			labels = MenuLabels(window).ToArray();
+			output.WriteLine($"after container clears menu: {string.Join(" | ", labels)}");
+			Assert.Contains("Tab A item", labels);
+			Assert.DoesNotContain("Tabs item", labels);
+			await first.PushAsync(MenuPage("Visible push item"), false);
+			Drain();
+			labels = MenuLabels(window).ToArray();
+			output.WriteLine($"after visible-tab push: {string.Join(" | ", labels)}");
+			Assert.Contains("Visible push item", labels);
+			Assert.DoesNotContain("Tab A item", labels);
+		}
+		finally
+		{
+			handler.DisconnectHandler();
+			window.Destroy();
+		}
+
+		var flyout = new FlyoutPage { Flyout = new ContentPage { Title = "Flyout" }, Detail = new NavigationPage(MenuPage("Detail one item")) };
+		var flyoutHandler = new Window(flyout).ToHandler(context);
+		var flyoutWindow = Assert.IsType<Gtk.Window>(flyoutHandler.PlatformView, exactMatch: false);
+		try
+		{
+			Drain();
+			Assert.Contains("Detail one item", MenuLabels(flyoutWindow));
+			var oldDetail = (NavigationPage)flyout.Detail;
+			flyout.Detail = new NavigationPage(MenuPage("Detail two item"));
+			Drain();
+			var labels = MenuLabels(flyoutWindow).ToArray();
+			output.WriteLine($"after detail swap: {string.Join(" | ", labels)}");
+			Assert.Contains("Detail two item", labels);
+			Assert.DoesNotContain("Detail one item", labels);
+			await oldDetail.PushAsync(MenuPage("Detached push item"), false);
+			Drain();
+			labels = MenuLabels(flyoutWindow).ToArray();
+			output.WriteLine($"after push on detached detail: {string.Join(" | ", labels)}");
+			Assert.Contains("Detail two item", labels);
+			Assert.DoesNotContain("Detached push item", labels);
+		}
+		finally
+		{
+			flyoutHandler.DisconnectHandler();
+			flyoutWindow.Destroy();
+		}
+		output.WriteLine("Passed TabbedPage switch, hidden-tab push/pop, and FlyoutPage detail swap.");
+
+		ContentPage MenuPage(string itemText)
+		{
+			var page = new ContentPage { Title = "Page" };
+			var menu = new MenuBarItem { Text = "Menu" };
+			menu.Add(new MenuFlyoutItem { Text = itemText, Command = new Command(() => menuCommands++) });
+			page.MenuBarItems.Add(menu);
+			return page;
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void MenuActivation_UpdatesLabelsAndExecutesCommandOnce()
 	{
 		Gtk.Module.Initialize();
@@ -157,6 +260,9 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 		size.Add(small);
 		size.Add(large);
 		page.MenuBarItems.Add(size);
+		var view = new MenuBarItem { Text = "View" };
+		view.Add(new MenuFlyoutItem { Text = "Zoom" });
+		page.MenuBarItems.Add(view);
 		GtkMenuBarManager.ApplyToWindow(window, page);
 		window.Present();
 		try
@@ -217,10 +323,18 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 			command.ChangeCanExecute();
 			size.IsEnabled = false;
 			Drain();
+			var heading = Assert.IsAssignableFrom<Gtk.Widget>(root.GetFirstChild()?.GetFirstChild());
+			var otherHeading = Assert.IsAssignableFrom<Gtk.Widget>(heading.GetNextSibling());
+			output.WriteLine($"disabled heading: sensitive={heading.GetSensitive()}, other heading: sensitive={otherHeading.GetSensitive()}");
+			Assert.False(heading.GetSensitive(), "A disabled MenuBarItem heading must not open its menu.");
+			Assert.True(otherHeading.GetSensitive());
 			Assert.True(gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item1", IntPtr.Zero));
 			Assert.Equal(2, commands);
 			Assert.Equal(2, clicks);
 			size.IsEnabled = true;
+			Drain();
+			Assert.Same(heading, root.GetFirstChild()?.GetFirstChild());
+			Assert.True(heading.GetSensitive(), "Re-enabling must update the existing heading in place.");
 			size.Text = "Scale";
 			var added = new MenuFlyoutItem { Text = "Added" };
 			size.Add(added);
@@ -299,6 +413,9 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 				yield return descendant;
 		}
 	}
+
+	static IEnumerable<string> MenuLabels(Gtk.Widget widget) =>
+		Descendants(widget).OfType<Gtk.PopoverMenuBar>().SelectMany(Labels);
 
 	static IEnumerable<string> Labels(Gtk.Widget widget) =>
 		Descendants(widget).OfType<Gtk.Label>().Select(label => label.GetText());
