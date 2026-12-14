@@ -32,4 +32,13 @@ public enum GoMessageType : byte
 
 	/// <summary>Server → Client: Restart required (unsupported edit).</summary>
 	RestartRequired = 8,
+
+	/// <summary>Client → Server: Plaintext handshake carrying the client nonce.</summary>
+	ClientHandshake = 9,
+
+	/// <summary>Server → Client: Plaintext handshake carrying the server nonce.</summary>
+	ServerHandshake = 10,
+
+	/// <summary>Either direction: AES-GCM sealed frame wrapping any other message (see <see cref="GoSessionChannel"/>).</summary>
+	Sealed = 11,
 }

@@ -8,6 +8,7 @@ using System.Net.WebSockets;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Runtime.Loader;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Maui.Go;
@@ -21,10 +22,16 @@ namespace Microsoft.Maui.Go.CompanionApp;
 /// </summary>
 public sealed class GoClient : IDisposable
 {
+	const int MaxHandshakeMessageBytes = 16 * 1024;
+	const int MaxServerMessageBytes = 256 * 1024 * 1024;
+	static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
+
 	ClientWebSocket? _ws;
+	GoSessionChannel? _channel;
 	readonly CancellationTokenSource _cts = new();
 	Assembly? _userAssembly;
-	string _serverUrl = "";
+	Uri? _connectUri;
+	byte[]? _sessionKey;
 	bool _autoReconnect = true;
 
 	static readonly TimeSpan[] BackoffDelays = [
@@ -43,15 +50,24 @@ public sealed class GoClient : IDisposable
 	public event Action? Disconnected;
 	public event Action<string>? RestartRequired;
 
-	public bool IsConnected => _ws?.State == WebSocketState.Open;
+	public bool IsConnected => _channel is not null && _ws?.State == WebSocketState.Open;
 
 	/// <summary>
 	/// Connect to the dev server and start receiving updates.
-	/// Will auto-reconnect if the connection drops.
+	/// The URL must carry the dev server's session key in its fragment (<c>#key=...</c>),
+	/// as printed and QR-encoded by the server. Will auto-reconnect if the connection drops.
 	/// </summary>
 	public async Task ConnectAsync(string serverUrl)
 	{
-		_serverUrl = serverUrl;
+		if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var uri))
+			throw new ArgumentException($"\"{serverUrl}\" is not a valid URL.", nameof(serverUrl));
+
+		var (connectUri, sessionKey) = GoSessionChannel.ParseConnectUrl(uri);
+		if (sessionKey is null)
+			throw new ArgumentException("The server URL is missing its session key (#key=...). Scan the QR code or copy the full URL printed by the dev server.", nameof(serverUrl));
+
+		_connectUri = connectUri;
+		_sessionKey = sessionKey;
 		_autoReconnect = true;
 		await ConnectOnceAsync();
 	}
@@ -59,28 +75,15 @@ public sealed class GoClient : IDisposable
 	async Task ConnectOnceAsync()
 	{
 		StatusChanged?.Invoke("Connecting...");
-		Console.WriteLine($"[GoClient] Connecting to {_serverUrl}...");
+		Console.WriteLine($"[GoClient] Connecting to {_connectUri}...");
 
 		try
 		{
-			_ws?.Dispose();
-			_ws = new ClientWebSocket();
-
-			await _ws.ConnectAsync(new Uri(_serverUrl), _cts.Token);
-
-			// Send Hello
-			var hello = GoProtocol.EncodeJson(GoMessageType.Hello, new HelloMessage
-			{
-				DeviceId = Guid.NewGuid().ToString("N")[..8],
-				DeviceName = Microsoft.Maui.Devices.DeviceInfo.Name,
-				Platform = Microsoft.Maui.Devices.DeviceInfo.Platform.ToString(),
-				RuntimeVersion = Environment.Version.ToString(),
-				SupportsMetadataUpdate = MetadataUpdater.IsSupported,
-			});
-			await _ws.SendAsync(hello, WebSocketMessageType.Binary, true, _cts.Token);
+			var welcome = await ConnectAndHandshakeAsync();
 
 			StatusChanged?.Invoke("Connected — waiting for project...");
 			Connected?.Invoke();
+			StatusChanged?.Invoke($"Project: {welcome.ProjectName}");
 
 			_ = ReceiveLoopAsync();
 		}
@@ -89,6 +92,86 @@ public sealed class GoClient : IDisposable
 			Console.WriteLine($"[GoClient] Connection failed: {ex.Message}");
 			StatusChanged?.Invoke($"Connection failed — will retry...");
 			_ = ReconnectLoopAsync();
+		}
+	}
+
+	/// <summary>
+	/// Opens the WebSocket and runs the Comet Go handshake. The server is authenticated by the
+	/// first sealed frame it sends; nothing it sends is trusted before that frame verifies.
+	/// </summary>
+	async Task<WelcomeMessage> ConnectAndHandshakeAsync()
+	{
+		_channel?.Dispose();
+		_channel = null;
+		_ws?.Dispose();
+		var lifetimeToken = _cts.Token;
+		using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
+		handshakeCts.CancelAfter(HandshakeTimeout);
+		var ct = handshakeCts.Token;
+		var ws = new ClientWebSocket();
+		_ws = ws;
+		GoSessionChannel? channel = null;
+		var connected = false;
+
+		try
+		{
+			await ws.ConnectAsync(_connectUri!, ct);
+
+			var clientNonce = GoSessionChannel.GenerateNonce();
+			var handshake = GoProtocol.EncodeJson(GoMessageType.ClientHandshake, new ClientHandshakeMessage
+			{
+				ProtocolVersion = GoSessionChannel.ProtocolVersion,
+				ClientNonce = Convert.ToBase64String(clientNonce),
+			});
+			await ws.SendAsync(handshake, WebSocketMessageType.Binary, true, ct);
+
+			var reply = await GoSessionChannel.ReceiveMessageAsync(ws, MaxHandshakeMessageBytes, ct)
+				?? throw new InvalidDataException("Server closed the connection during the handshake.");
+			var (type, payload) = GoProtocol.ParseFrame(reply);
+			if (type != GoMessageType.ServerHandshake)
+				throw new InvalidDataException("Unexpected handshake response from server.");
+
+			var serverHandshake = GoProtocol.DecodeJson<ServerHandshakeMessage>(payload.Span);
+			if (serverHandshake is null || serverHandshake.ProtocolVersion != GoSessionChannel.ProtocolVersion)
+				throw new InvalidDataException("Unsupported Comet Go server protocol version. Update the dev server and companion app.");
+
+			var serverNonce = Convert.FromBase64String(serverHandshake.ServerNonce);
+			channel = GoSessionChannel.CreateClient(_sessionKey!, clientNonce, serverNonce);
+
+			var hello = GoProtocol.EncodeJson(GoMessageType.Hello, new HelloMessage
+			{
+				DeviceId = Guid.NewGuid().ToString("N")[..8],
+				DeviceName = Microsoft.Maui.Devices.DeviceInfo.Name,
+				Platform = Microsoft.Maui.Devices.DeviceInfo.Platform.ToString(),
+				RuntimeVersion = Environment.Version.ToString(),
+				SupportsMetadataUpdate = MetadataUpdater.IsSupported,
+			});
+			await ws.SendAsync(channel.Seal(hello), WebSocketMessageType.Binary, true, ct);
+
+			var welcomeFrame = await GoSessionChannel.ReceiveMessageAsync(ws, MaxHandshakeMessageBytes, ct)
+				?? throw new InvalidDataException("Server closed the connection before sending a welcome message.");
+			var (welcomeType, welcomePayload) = GoProtocol.ParseFrame(channel.Open(welcomeFrame));
+			if (welcomeType != GoMessageType.Welcome)
+				throw new InvalidDataException("Expected a welcome message from the dev server.");
+
+			var welcome = GoProtocol.DecodeJson<WelcomeMessage>(welcomePayload.Span)
+				?? throw new InvalidDataException("Server sent an empty welcome message.");
+			ct.ThrowIfCancellationRequested();
+			_channel = channel;
+			connected = true;
+			return welcome;
+		}
+		catch (OperationCanceledException ex) when (ct.IsCancellationRequested && !lifetimeToken.IsCancellationRequested)
+		{
+			throw new TimeoutException("Timed out waiting for the Comet Go session to connect.", ex);
+		}
+		finally
+		{
+			if (!connected)
+			{
+				channel?.Dispose();
+				ws.Dispose();
+			}
 		}
 	}
 
@@ -107,24 +190,12 @@ public sealed class GoClient : IDisposable
 
 			try
 			{
-				_ws?.Dispose();
-				_ws = new ClientWebSocket();
-				await _ws.ConnectAsync(new Uri(_serverUrl), _cts.Token);
-
-				// Re-send Hello
-				var hello = GoProtocol.EncodeJson(GoMessageType.Hello, new HelloMessage
-				{
-					DeviceId = Guid.NewGuid().ToString("N")[..8],
-					DeviceName = Microsoft.Maui.Devices.DeviceInfo.Name,
-					Platform = Microsoft.Maui.Devices.DeviceInfo.Platform.ToString(),
-					RuntimeVersion = Environment.Version.ToString(),
-					SupportsMetadataUpdate = MetadataUpdater.IsSupported,
-				});
-				await _ws.SendAsync(hello, WebSocketMessageType.Binary, true, _cts.Token);
+				var welcome = await ConnectAndHandshakeAsync();
 
 				Console.WriteLine($"[GoClient] Reconnected successfully");
 				StatusChanged?.Invoke("Reconnected");
 				Connected?.Invoke();
+				StatusChanged?.Invoke($"Project: {welcome.ProjectName}");
 
 				_ = ReceiveLoopAsync();
 				return; // Success — exit reconnect loop
@@ -142,40 +213,24 @@ public sealed class GoClient : IDisposable
 
 	async Task ReceiveLoopAsync()
 	{
-		var buffer = new byte[1024 * 1024]; // 1MB buffer for assembly payloads
+		var ws = _ws;
+		var channel = _channel;
 
 		try
 		{
-			while (_ws?.State == WebSocketState.Open && !_cts.IsCancellationRequested)
+			while (ws?.State == WebSocketState.Open && channel is not null && !_cts.IsCancellationRequested)
 			{
-				var segment = new ArraySegment<byte>(buffer);
-				var result = await _ws.ReceiveAsync(segment, _cts.Token);
-
-				if (result.MessageType == WebSocketMessageType.Close)
+				var message = await GoSessionChannel.ReceiveMessageAsync(ws, MaxServerMessageBytes, _cts.Token);
+				if (message is null)
 					break;
 
-				if (result.MessageType != WebSocketMessageType.Binary || result.Count < GoProtocol.HeaderSize)
-					continue;
-
-				// Collect full message (may span multiple frames)
-				var totalBytes = result.Count;
-				while (!result.EndOfMessage)
-				{
-					var remaining = new ArraySegment<byte>(buffer, totalBytes, buffer.Length - totalBytes);
-					result = await _ws.ReceiveAsync(remaining, _cts.Token);
-					totalBytes += result.Count;
-				}
-
-				var frame = buffer.AsMemory(0, totalBytes);
+				// Every server message must authenticate under this connection's session keys
+				// before anything in it is acted on — in particular before any code is loaded.
+				var frame = channel.Open(message);
 				var (type, payload) = GoProtocol.ParseFrame(frame);
 
 				switch (type)
 				{
-					case GoMessageType.Welcome:
-						var welcome = GoProtocol.DecodeJson<WelcomeMessage>(payload.Span);
-						StatusChanged?.Invoke($"Project: {welcome.ProjectName}");
-						break;
-
 					case GoMessageType.InitialAssembly:
 						HandleInitialAssembly(payload.Span);
 						break;
@@ -198,14 +253,20 @@ public sealed class GoClient : IDisposable
 						break;
 
 					case GoMessageType.Ping:
-						var pong = GoProtocol.EncodePingPong(GoMessageType.Pong);
-						await _ws.SendAsync(pong, WebSocketMessageType.Binary, true, _cts.Token);
+						var pong = channel.Seal(GoProtocol.EncodePingPong(GoMessageType.Pong));
+						await ws.SendAsync(pong, WebSocketMessageType.Binary, true, _cts.Token);
 						break;
 				}
 			}
 		}
 		catch (WebSocketException ex) { Console.WriteLine($"[GoClient] WS error: {ex.Message}"); }
 		catch (OperationCanceledException) { return; }
+		catch (CryptographicException)
+		{
+			Console.WriteLine("[GoClient] Rejected a message that failed authentication; dropping connection.");
+			ErrorReceived?.Invoke("Rejected data that did not come from your dev server (authentication failed).");
+			try { ws?.Abort(); } catch { }
+		}
 		catch (Exception ex) { Console.WriteLine($"[GoClient] Receive error: {ex.Message}"); }
 
 		// Connection lost — attempt reconnect
@@ -220,7 +281,6 @@ public sealed class GoClient : IDisposable
 			Disconnected?.Invoke();
 		}
 	}
-
 	void HandleInitialAssembly(ReadOnlySpan<byte> payload)
 	{
 		try
@@ -289,6 +349,7 @@ public sealed class GoClient : IDisposable
 		_autoReconnect = false;
 		_cts.Cancel();
 		_ws?.Dispose();
+		_channel?.Dispose();
 		_cts.Dispose();
 	}
 }
