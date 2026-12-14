@@ -24,6 +24,7 @@ public sealed class GoClient : IDisposable
 {
 	const int MaxHandshakeMessageBytes = 16 * 1024;
 	const int MaxServerMessageBytes = 256 * 1024 * 1024;
+	static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
 
 	ClientWebSocket? _ws;
 	GoSessionChannel? _channel;
@@ -49,7 +50,7 @@ public sealed class GoClient : IDisposable
 	public event Action? Disconnected;
 	public event Action<string>? RestartRequired;
 
-	public bool IsConnected => _ws?.State == WebSocketState.Open;
+	public bool IsConnected => _channel is not null && _ws?.State == WebSocketState.Open;
 
 	/// <summary>
 	/// Connect to the dev server and start receiving updates.
@@ -78,10 +79,11 @@ public sealed class GoClient : IDisposable
 
 		try
 		{
-			await ConnectAndHandshakeAsync();
+			var welcome = await ConnectAndHandshakeAsync();
 
 			StatusChanged?.Invoke("Connected — waiting for project...");
 			Connected?.Invoke();
+			StatusChanged?.Invoke($"Project: {welcome.ProjectName}");
 
 			_ = ReceiveLoopAsync();
 		}
@@ -97,45 +99,80 @@ public sealed class GoClient : IDisposable
 	/// Opens the WebSocket and runs the Comet Go handshake. The server is authenticated by the
 	/// first sealed frame it sends; nothing it sends is trusted before that frame verifies.
 	/// </summary>
-	async Task ConnectAndHandshakeAsync()
+	async Task<WelcomeMessage> ConnectAndHandshakeAsync()
 	{
 		_channel?.Dispose();
 		_channel = null;
 		_ws?.Dispose();
-		_ws = new ClientWebSocket();
+		var lifetimeToken = _cts.Token;
+		using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
+		handshakeCts.CancelAfter(HandshakeTimeout);
+		var ct = handshakeCts.Token;
+		var ws = new ClientWebSocket();
+		_ws = ws;
+		GoSessionChannel? channel = null;
+		var connected = false;
 
-		await _ws.ConnectAsync(_connectUri!, _cts.Token);
-
-		var clientNonce = GoSessionChannel.GenerateNonce();
-		var handshake = GoProtocol.EncodeJson(GoMessageType.ClientHandshake, new ClientHandshakeMessage
+		try
 		{
-			ProtocolVersion = GoSessionChannel.ProtocolVersion,
-			ClientNonce = Convert.ToBase64String(clientNonce),
-		});
-		await _ws.SendAsync(handshake, WebSocketMessageType.Binary, true, _cts.Token);
+			await ws.ConnectAsync(_connectUri!, ct);
 
-		var reply = await GoSessionChannel.ReceiveMessageAsync(_ws, MaxHandshakeMessageBytes, _cts.Token)
-			?? throw new InvalidDataException("Server closed the connection during the handshake.");
-		var (type, payload) = GoProtocol.ParseFrame(reply);
-		if (type != GoMessageType.ServerHandshake)
-			throw new InvalidDataException("Unexpected handshake response from server.");
+			var clientNonce = GoSessionChannel.GenerateNonce();
+			var handshake = GoProtocol.EncodeJson(GoMessageType.ClientHandshake, new ClientHandshakeMessage
+			{
+				ProtocolVersion = GoSessionChannel.ProtocolVersion,
+				ClientNonce = Convert.ToBase64String(clientNonce),
+			});
+			await ws.SendAsync(handshake, WebSocketMessageType.Binary, true, ct);
 
-		var serverHandshake = GoProtocol.DecodeJson<ServerHandshakeMessage>(payload.Span);
-		if (serverHandshake is null || serverHandshake.ProtocolVersion != GoSessionChannel.ProtocolVersion)
-			throw new InvalidDataException("Unsupported Comet Go server protocol version. Update the dev server and companion app.");
+			var reply = await GoSessionChannel.ReceiveMessageAsync(ws, MaxHandshakeMessageBytes, ct)
+				?? throw new InvalidDataException("Server closed the connection during the handshake.");
+			var (type, payload) = GoProtocol.ParseFrame(reply);
+			if (type != GoMessageType.ServerHandshake)
+				throw new InvalidDataException("Unexpected handshake response from server.");
 
-		var serverNonce = Convert.FromBase64String(serverHandshake.ServerNonce);
-		_channel = GoSessionChannel.CreateClient(_sessionKey!, clientNonce, serverNonce);
+			var serverHandshake = GoProtocol.DecodeJson<ServerHandshakeMessage>(payload.Span);
+			if (serverHandshake is null || serverHandshake.ProtocolVersion != GoSessionChannel.ProtocolVersion)
+				throw new InvalidDataException("Unsupported Comet Go server protocol version. Update the dev server and companion app.");
 
-		var hello = GoProtocol.EncodeJson(GoMessageType.Hello, new HelloMessage
+			var serverNonce = Convert.FromBase64String(serverHandshake.ServerNonce);
+			channel = GoSessionChannel.CreateClient(_sessionKey!, clientNonce, serverNonce);
+
+			var hello = GoProtocol.EncodeJson(GoMessageType.Hello, new HelloMessage
+			{
+				DeviceId = Guid.NewGuid().ToString("N")[..8],
+				DeviceName = Microsoft.Maui.Devices.DeviceInfo.Name,
+				Platform = Microsoft.Maui.Devices.DeviceInfo.Platform.ToString(),
+				RuntimeVersion = Environment.Version.ToString(),
+				SupportsMetadataUpdate = MetadataUpdater.IsSupported,
+			});
+			await ws.SendAsync(channel.Seal(hello), WebSocketMessageType.Binary, true, ct);
+
+			var welcomeFrame = await GoSessionChannel.ReceiveMessageAsync(ws, MaxHandshakeMessageBytes, ct)
+				?? throw new InvalidDataException("Server closed the connection before sending a welcome message.");
+			var (welcomeType, welcomePayload) = GoProtocol.ParseFrame(channel.Open(welcomeFrame));
+			if (welcomeType != GoMessageType.Welcome)
+				throw new InvalidDataException("Expected a welcome message from the dev server.");
+
+			var welcome = GoProtocol.DecodeJson<WelcomeMessage>(welcomePayload.Span)
+				?? throw new InvalidDataException("Server sent an empty welcome message.");
+			ct.ThrowIfCancellationRequested();
+			_channel = channel;
+			connected = true;
+			return welcome;
+		}
+		catch (OperationCanceledException ex) when (ct.IsCancellationRequested && !lifetimeToken.IsCancellationRequested)
 		{
-			DeviceId = Guid.NewGuid().ToString("N")[..8],
-			DeviceName = Microsoft.Maui.Devices.DeviceInfo.Name,
-			Platform = Microsoft.Maui.Devices.DeviceInfo.Platform.ToString(),
-			RuntimeVersion = Environment.Version.ToString(),
-			SupportsMetadataUpdate = MetadataUpdater.IsSupported,
-		});
-		await _ws.SendAsync(_channel.Seal(hello), WebSocketMessageType.Binary, true, _cts.Token);
+			throw new TimeoutException("Timed out waiting for the Comet Go session to connect.", ex);
+		}
+		finally
+		{
+			if (!connected)
+			{
+				channel?.Dispose();
+				ws.Dispose();
+			}
+		}
 	}
 
 	async Task ReconnectLoopAsync()
@@ -153,11 +190,12 @@ public sealed class GoClient : IDisposable
 
 			try
 			{
-				await ConnectAndHandshakeAsync();
+				var welcome = await ConnectAndHandshakeAsync();
 
 				Console.WriteLine($"[GoClient] Reconnected successfully");
 				StatusChanged?.Invoke("Reconnected");
 				Connected?.Invoke();
+				StatusChanged?.Invoke($"Project: {welcome.ProjectName}");
 
 				_ = ReceiveLoopAsync();
 				return; // Success — exit reconnect loop
@@ -193,11 +231,6 @@ public sealed class GoClient : IDisposable
 
 				switch (type)
 				{
-					case GoMessageType.Welcome:
-						var welcome = GoProtocol.DecodeJson<WelcomeMessage>(payload.Span);
-						StatusChanged?.Invoke($"Project: {welcome.ProjectName}");
-						break;
-
 					case GoMessageType.InitialAssembly:
 						HandleInitialAssembly(payload.Span);
 						break;
