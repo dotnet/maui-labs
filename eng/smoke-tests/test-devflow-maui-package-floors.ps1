@@ -111,6 +111,33 @@ foreach ($id in $PackageIds) {
     Write-Host "PASS: $id has the expected MAUI dependency floors."
 }
 
+# Transitive pinning writes central versions into nuspecs; net10 assets must not require .NET 11 packages.
+$compatVersions = @{
+    'System.Text.Json' = $versions.SelectSingleNode('//SystemTextJsonCompatibilityVersion').InnerText
+    'Microsoft.Extensions.' = $versions.SelectSingleNode('//MicrosoftExtensionsCompatibilityVersion').InnerText
+}
+foreach ($package in Get-ChildItem -LiteralPath $PackageDirectory -Filter 'Microsoft.Maui.DevFlow.*.nupkg' | Where-Object { $_.Name -notlike '*.symbols.nupkg' }) {
+    $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
+    try {
+        $reader = [IO.StreamReader]::new(@($archive.Entries | Where-Object { $_.FullName -like '*.nuspec' })[0].Open())
+        try {
+            [xml] $nuspec = $reader.ReadToEnd()
+        } finally {
+            $reader.Dispose()
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    foreach ($dependency in $nuspec.SelectNodes("//*[local-name()='group' and starts-with(@targetFramework, 'net10.0')]/*[local-name()='dependency']")) {
+        foreach ($prefix in $compatVersions.Keys) {
+            if ($dependency.id.StartsWith($prefix) -and $dependency.version -ne $compatVersions[$prefix]) {
+                throw "$($package.Name) declares $($dependency.id) $($dependency.version) for $($dependency.ParentNode.targetFramework); expected $($compatVersions[$prefix])."
+            }
+        }
+    }
+}
+Write-Host 'PASS: DevFlow net10 dependency groups use the .NET 10 compatibility versions.'
+
 if ($ConsumerFramework) {
     $agent = 'Microsoft.Maui.DevFlow.Agent'
     $blazor = 'Microsoft.Maui.DevFlow.Blazor'

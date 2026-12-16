@@ -63,9 +63,18 @@
     <MicrosoftExtensionsConfigurationJsonVersion>11.0.0</MicrosoftExtensionsConfigurationJsonVersion>
     <MicrosoftExtensionsConfigurationUserSecretsVersion>11.0.0</MicrosoftExtensionsConfigurationUserSecretsVersion>
     <SystemTextJsonVersion>11.0.1</SystemTextJsonVersion>
-    <!-- The CLI and portable DevFlow client retain older TFMs and need a compatible BCL graph. -->
+    <!-- The CLI, portable DevFlow client and net10 package assets need a .NET 10-compatible BCL graph. -->
     <MicrosoftExtensionsCompatibilityVersion>10.0.5</MicrosoftExtensionsCompatibilityVersion>
     <SystemTextJsonCompatibilityVersion>10.0.16</SystemTextJsonCompatibilityVersion>
+  </PropertyGroup>
+  <!-- Transitive pinning writes these into net10 nuspecs; .NET 10 consumers must not require .NET 11 packages. -->
+  <PropertyGroup Condition="$(TargetFramework.StartsWith('net10.0'))">
+    <MicrosoftExtensionsDependencyInjectionVersion>$(MicrosoftExtensionsCompatibilityVersion)</MicrosoftExtensionsDependencyInjectionVersion>
+    <MicrosoftExtensionsConfigurationVersion>$(MicrosoftExtensionsCompatibilityVersion)</MicrosoftExtensionsConfigurationVersion>
+    <MicrosoftExtensionsHttpVersion>$(MicrosoftExtensionsCompatibilityVersion)</MicrosoftExtensionsHttpVersion>
+    <MicrosoftExtensionsHostingVersion>$(MicrosoftExtensionsCompatibilityVersion)</MicrosoftExtensionsHostingVersion>
+    <MicrosoftExtensionsLoggingAbstractionsVersion>$(MicrosoftExtensionsCompatibilityVersion)</MicrosoftExtensionsLoggingAbstractionsVersion>
+    <SystemTextJsonVersion>$(SystemTextJsonCompatibilityVersion)</SystemTextJsonVersion>
   </PropertyGroup>
   <PropertyGroup Label="AI">
     <MicrosoftExtensionsAIVersion>10.4.1</MicrosoftExtensionsAIVersion>
