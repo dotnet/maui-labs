@@ -1,0 +1,43 @@
+name: CI - Browser
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ci-browser.yml'
+      - '.github/workflows/_build.yml'
+      - 'platforms/Browser/**'
+      - 'eng/**'
+      - 'Directory.Build.props'
+      - 'Directory.Build.targets'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - 'NuGet.config'
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+    paths:
+      - '.github/workflows/ci-browser.yml'
+      - '.github/workflows/_build.yml'
+      - 'platforms/Browser/**'
+      - 'eng/**'
+      - 'Directory.Build.props'
+      - 'Directory.Build.targets'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - 'NuGet.config'
+
+jobs:
+  build:
+    uses: ./.github/workflows/_build.yml
+    with:
+      project-path: platforms/Browser/Browser.slnx
+      project-name: browser
+      # The test host targets .NET 10; Arcade uses the repository-pinned .NET 11 SDK.
+      additional-dotnet-version: 10.0.403
+      isolated-dotnet: true
+      # Playwright 1.52 cannot install Chromium on Ubuntu 26.04.
+      os: '["ubuntu-24.04", "windows-latest"]'
+      install-workloads: false
+      run-tests: true
+      pack: true
