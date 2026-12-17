@@ -91,13 +91,10 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Require(!_shell.FlyoutIsPresented && IsClosed(),
             "Flyout starts with FlyoutIsPresented=false and a collapsed sidebar");
         Require(toggle.Action?.Name == "toggleSidebar:", "the toggle item sends toggleSidebar:");
-        // With the window itself as first responder, a toolbar click has the shortest responder chain to walk.
         // The View menu's sidebar command follows the key (or main) window, so the app must be active.
-        NSApplication.SharedApplication.Activate();
-        _window.MakeKeyAndOrderFront(null);
+        Require(await MakeKeyAsync(_window), $"the window becomes key in the active app ({KeyState()})");
+        // Clicks start at the first responder; the window itself is the shortest chain to the split view controller.
         _window.MakeFirstResponder(null);
-        Require(await WaitFor(() => _window.IsKeyWindow) && ReferenceEquals(_window.FirstResponder, _window),
-            "the window is key and itself the first responder");
         Require(IsLeading(toggle), "the toggle item leads the toolbar, ahead of the sidebar tracking separator");
         Require(Validate(toggle), "the toggle item is enabled for a collapsible sidebar");
         Require(_sidebar.CanCollapse, "a Flyout sidebar can be collapsed by the user");
@@ -327,11 +324,9 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         var otherSidebar = ((NSSplitViewController)otherWindow.ContentViewController!).SplitViewItems[0];
         using var panel = new NSPanel(new CoreGraphics.CGRect(80, 80, 240, 120),
             NSWindowStyle.Titled | NSWindowStyle.Utility, NSBackingStore.Buffered, false) { Title = "Utility panel" };
-        NSApplication.SharedApplication.Activate();
-        otherWindow.MakeKeyAndOrderFront(null);
-        panel.MakeKeyAndOrderFront(null);
-        Require(await WaitFor(() => panel.IsKeyWindow && otherWindow.IsMainWindow),
-            $"a utility panel is key while the second Shell window is main (panel key {panel.IsKeyWindow}, main {NSApplication.SharedApplication.MainWindow?.Title})");
+        await MakeKeyAsync(otherWindow);
+        Require(await MakeKeyAsync(panel) && otherWindow.IsMainWindow,
+            $"a utility panel is key while the second Shell window is main ({KeyState()})");
         await Task.Delay(100);
         await Settle();
         var command = SidebarCommands().SingleOrDefault();
@@ -396,6 +391,45 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
             Content = new ContentPage { Title = behavior.ToString(), Content = new Label { Text = $"{behavior} Shell" } },
         });
         return shell;
+    }
+
+    // A CI runner launches the host in the background, where the cooperative NSApplication.Activate() is only a
+    // request that is not granted. Bring the window forward as the backend's Application.ActivateWindow does
+    // (window-reopen asserts that it leaves the window key on CI). If that is still not enough, hide the app first,
+    // as window-reopen's activate-inactive step does, so the next activation brings it forward from hidden.
+    async Task<bool> MakeKeyAsync(NSWindow window)
+    {
+        var app = NSApplication.SharedApplication;
+        var hideAt = DateTime.UtcNow.AddSeconds(2);
+        var deadline = DateTime.UtcNow.AddSeconds(8);
+        var hidden = false;
+        while (true)
+        {
+#pragma warning disable CA1422 // The only activation that is not a request on macOS 14 and later.
+            app.ActivateIgnoringOtherApps(true);
+#pragma warning restore CA1422
+            window.MakeKeyAndOrderFront(null);
+            await Task.Delay(50);
+            await RuntimeTestContext.FlushMainQueueAsync();
+            if (window.IsKeyWindow || DateTime.UtcNow > deadline)
+                break;
+            if (!hidden && DateTime.UtcNow > hideAt)
+            {
+                hidden = true;
+                app.Hide(app);
+                await Task.Delay(200);
+                await RuntimeTestContext.FlushMainQueueAsync();
+            }
+        }
+        await Settle();
+        _context.AppendJson("activation.jsonl", new { window = window.Title, hidden, state = KeyState() });
+        return window.IsKeyWindow;
+    }
+
+    static string KeyState()
+    {
+        var app = NSApplication.SharedApplication;
+        return $"active {app.Active}, key '{app.KeyWindow?.Title}', main '{app.MainWindow?.Title}'";
     }
 
     NSToolbarItem? FindToggle() =>
