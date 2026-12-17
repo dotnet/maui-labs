@@ -189,6 +189,109 @@ public class SwipeViewHandlerTests
 		}
 	}
 
+	[GtkRuntimeFact]
+	public void SwipeItemView_ReleaseInvokesOnceAndHonorsCloseBehavior()
+	{
+		var commands = 0;
+		var invoked = 0;
+		var action = new SwipeItemView
+		{
+			Content = new Label { Text = "Archive", WidthRequest = 80 },
+			Command = new Command(() => commands++),
+		};
+		action.Invoked += (_, _) => invoked++;
+
+		var items = new SwipeItems([action]) { SwipeBehaviorOnInvoked = SwipeBehaviorOnInvoked.RemainOpen };
+		var swipe = new SwipeView { Content = new Label { Text = "Inbox" }, LeftItems = items };
+		WithSwipeView(swipe, _ =>
+		{
+			var widget = Assert.IsAssignableFrom<Gtk.Widget>(action.Handler?.PlatformView);
+			var clicks = Controllers<Gtk.GestureClick>(widget);
+			swipe.Open(OpenSwipeItem.LeftItems);
+			Release();
+			Assert.Equal(1, commands);
+			Assert.Equal(1, invoked);
+			Assert.True(((ISwipeView)swipe).IsOpen);
+
+			items.SwipeBehaviorOnInvoked = SwipeBehaviorOnInvoked.Close;
+			clicks = Controllers<Gtk.GestureClick>(Assert.IsAssignableFrom<Gtk.Widget>(action.Handler?.PlatformView));
+			swipe.Open(OpenSwipeItem.LeftItems);
+			Release();
+			Assert.Equal(2, commands);
+			Assert.Equal(2, invoked);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+
+			swipe.LeftItems = new SwipeItems();
+			Assert.All(clicks, gesture => Assert.Null(gesture.GetWidget()));
+
+			void Release()
+			{
+				foreach (var gesture in clicks)
+					GtkSignalAssertions.EmitPointerSignal(gesture, Gtk.GestureClick.GetGType(), "released", 15, 15, pressCount: 1);
+			}
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void Drag_StartsOnlyAfterHorizontalSlopAndKeepsTheAxis()
+	{
+		var swipe = new SwipeView
+		{
+			Content = new Label { Text = "Inbox" },
+			LeftItems = [new SwipeItem { Text = "Archive" }],
+		};
+		var events = new List<string>();
+		swipe.SwipeStarted += (_, _) => events.Add("Started");
+		swipe.SwipeChanging += (_, _) => events.Add("Changing");
+		swipe.SwipeEnded += (_, _) => events.Add("Ended");
+
+		WithSwipeView(swipe, widget =>
+		{
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			foreach (var (x, y) in new[] { (7.0, 0.0), (65.0, 90.0), (55.0, 55.0) })
+			{
+				Emit("drag-begin", 0, 0);
+				Emit("drag-update", x, y);
+				Emit("drag-end", x, y);
+				Assert.Empty(events);
+				Assert.False(((ISwipeView)swipe).IsOpen);
+			}
+
+			Emit("drag-begin", 0, 0);
+			Emit("drag-update", 18, 3);
+			Emit("drag-update", 65, 80);
+			Emit("drag-end", 65, 80);
+			Assert.Equal(new[] { "Started", "Changing", "Changing", "Ended" }, events);
+			Assert.True(((ISwipeView)swipe).IsOpen);
+
+			void Emit(string signal, double x, double y) =>
+				GtkSignalAssertions.EmitPointerSignal(drag, Gtk.GestureDrag.GetGType(), signal, x, y);
+		});
+	}
+
+	static void WithSwipeView(SwipeView swipe, Action<Gtk.Widget> test)
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var widget = (Gtk.Widget)swipe.ToPlatform(new GtkMauiContext(app.Services));
+		try
+		{
+			test(widget);
+		}
+		finally
+		{
+			swipe.DisconnectHandlers();
+		}
+	}
+
+	static T[] Controllers<T>(Gtk.Widget widget)
+	{
+		using var controllers = widget.ObserveControllers();
+		return Enumerable.Range(0, (int)controllers.GetNItems())
+			.Select(i => controllers.GetObject((uint)i)).OfType<T>().ToArray();
+	}
+
 	static void WaitUntil(Func<bool> condition, Func<string>? failureMessage = null)
 	{
 		var timeout = Stopwatch.StartNew();
