@@ -404,7 +404,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         // A Flyout Shell sidebar can be collapsed, so it needs AppKit's toggle-sidebar button to reopen it,
         // unless the page already places one in an explicit layout.
         bool hasSidebarToggle = _splitView != null
-            && _shell is { FlyoutBehavior: FlyoutBehavior.Flyout }
+            && _shell is IFlyoutView { FlyoutBehavior: FlyoutBehavior.Flyout }
             && !HasSystemItem(explicitSidebarLayout, SystemItemKind.ToggleSidebar)
             && !HasSystemItem(explicitContentLayout, SystemItemKind.ToggleSidebar);
 

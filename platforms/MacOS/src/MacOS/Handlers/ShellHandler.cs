@@ -47,6 +47,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	NSObject? _sidebarFrameChangedObserver;
 	IDisposable? _sidebarCollapsedObserver;
 	bool _updatingSidebarCollapse;
+	FlyoutBehavior? _flyoutBehavior;
 	View? _flyoutContent;
 	View? _flyoutHeader;
 	View? _flyoutFooter;
@@ -914,9 +915,16 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	}
 
 	// The mappers run while the handler rebinds, before _shell follows VirtualView, so they use their Shell.
+	// Shell also maps FlyoutBehavior on navigation and on page-level overrides; refresh the chrome only when
+	// the effective behavior changes.
 	public static void MapFlyoutBehavior(ShellHandler handler, Shell shell)
 	{
+		var behavior = ((IFlyoutView)shell).FlyoutBehavior;
+		var changed = behavior != handler._flyoutBehavior;
+		handler._flyoutBehavior = behavior;
 		handler.UpdateSidebarPresentation(shell);
+		if (!changed)
+			return;
 		if (shell.Window?.Handler is WindowHandler windowHandler)
 			windowHandler.RefreshToolbar();
 		MenuBarRefresh.Request();
@@ -945,7 +953,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		if (_sidebarSplitItem == null)
 			return;
 
-		var behavior = shell.FlyoutBehavior;
+		// IFlyoutView.FlyoutBehavior is the effective value, including a Shell.FlyoutBehavior set on the page.
+		var behavior = ((IFlyoutView)shell).FlyoutBehavior;
 		var collapsed = behavior switch
 		{
 			FlyoutBehavior.Disabled => true,
@@ -998,7 +1007,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	{
 		// AppKit only lets the user collapse a Flyout sidebar (CanCollapse), so other changes are our own.
 		var shell = VirtualView;
-		if (_updatingSidebarCollapse || _sidebarSplitItem == null || shell?.FlyoutBehavior != FlyoutBehavior.Flyout)
+		if (_updatingSidebarCollapse || _sidebarSplitItem == null || shell == null ||
+			((IFlyoutView)shell).FlyoutBehavior != FlyoutBehavior.Flyout)
 			return;
 
 		var presented = !_sidebarSplitItem.Collapsed;

@@ -504,7 +504,7 @@ public static class MenuBarManager
         {
             var mauiWindow = Application.Current?.Windows.FirstOrDefault(
                 candidate => ReferenceEquals(candidate.Handler?.PlatformView, window));
-            return mauiWindow?.Page is Shell { FlyoutBehavior: FlyoutBehavior.Flyout } &&
+            return mauiWindow?.Page is Shell and IFlyoutView { FlyoutBehavior: FlyoutBehavior.Flyout } &&
                 window.ContentViewController is NSSplitViewController splitViewController
                 ? splitViewController
                 : null;

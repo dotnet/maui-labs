@@ -10,9 +10,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 8,
+        new("shell-flyout", ExpectedCases: 9,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 65));
+            ExpectedAssertions: 70));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -225,8 +225,32 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _context.Capture(_window, "flyout-again.png");
         _context.Pass("live-behavior-changes");
 
+        await VerifyPageOverride();
         await VerifyKeyWindowTarget((Application)window.Parent!);
         await VerifyRebind(split);
+    }
+
+    // Shell.FlyoutBehavior set on the displayed page overrides the Shell's, as IFlyoutView.FlyoutBehavior reports.
+    async Task VerifyPageOverride()
+    {
+        _shell.FlyoutIsPresented = false;
+        Require(await WaitFor(IsClosed), "the Flyout sidebar is collapsed before the page override");
+        var page = _shell.CurrentPage;
+        Shell.SetFlyoutBehavior(page, FlyoutBehavior.Locked);
+        await Settle();
+        Record("page-locked");
+        Require(((IFlyoutView)_shell).FlyoutBehavior == FlyoutBehavior.Locked && IsOpen() && !_sidebar.CanCollapse,
+            "a page-level Locked override opens the sidebar and makes it non-collapsible");
+        Require(FindToggle() == null && SidebarCommands().Count == 0,
+            "a page-level Locked override removes the toggle item and View > Show Sidebar");
+        page.ClearValue(Shell.FlyoutBehaviorProperty);
+        await Settle();
+        Record("page-cleared");
+        Require(_sidebar.CanCollapse && FindToggle() != null && SidebarCommands().Count == 1,
+            "clearing the override restores the Shell's Flyout toggle and command");
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen), "the restored Flyout sidebar follows FlyoutIsPresented");
+        _context.Pass("page-override");
     }
 
     // A utility panel is key while a second Shell window is main; the command must act on the main window,
