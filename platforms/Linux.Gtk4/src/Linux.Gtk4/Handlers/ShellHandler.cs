@@ -743,6 +743,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 				: null,
 		};
 		handler.UpdateCss(handler._flyoutBox, css);
+		// The themed list is opaque; let the flyout background show through it. Its rows keep their hover and selection style.
+		handler.UpdateCss(handler._flyoutListBox, css == null ? null : "background: none;", "FlyoutListBackground");
 	}
 
 	public static void MapFlyoutBehavior(ShellHandler handler, Shell shell)

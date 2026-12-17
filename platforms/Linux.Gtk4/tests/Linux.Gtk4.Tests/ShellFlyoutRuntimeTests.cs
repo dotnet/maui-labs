@@ -121,6 +121,24 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				Shell.SetFlyoutItemIsVisible(about, true);
 				await WaitUntil(() => RowTitles(list()!).SequenceEqual(["Cats", "Dogs", "About", "Help"]), "list-item-shown", flyoutBox, page, root);
 
+				// The list shows the flyout background, the current row keeps its selection style, and clearing restores the list.
+				(byte, byte, byte) red = (200, 30, 30), blue = (30, 30, 200);
+				var listPixel = () => Render(flyoutBox()!, FlyoutWidth / 2, flyoutBox()!.GetAllocatedHeight() - 10);
+				var selectedRowPixel = () => Render(flyoutBox()!, FlyoutWidth - 20, (int)Y(list()!.GetSelectedRow()!, flyoutBox()!) + list()!.GetSelectedRow()!.GetAllocatedHeight() / 2);
+				shell.FlyoutBackgroundColor = null;
+				// Rendered on its own, the flyout has no background left, so only an opaque list fills this point.
+				await WaitUntil(() => RenderPixel(flyoutBox()!, FlyoutWidth / 2, flyoutBox()!.GetAllocatedHeight() - 10) is { A: 255 }, "list-unstyled", flyoutBox, page, root);
+				var themedList = listPixel();
+				shell.FlyoutBackground = new SolidColorBrush(Color.FromRgb(red.Item1, red.Item2, red.Item3));
+				await WaitUntil(() => listPixel() == red, "list-flyout-background", flyoutBox, page, root);
+				output.WriteLine($"themed list {themedList}, selected row {selectedRowPixel()}");
+				Assert.NotEqual(red, selectedRowPixel());
+				shell.FlyoutBackground = null;
+				await WaitUntil(() => listPixel() == themedList
+					&& RenderPixel(flyoutBox()!, FlyoutWidth / 2, flyoutBox()!.GetAllocatedHeight() - 10) is { A: 255 }, "list-background-cleared", flyoutBox, page, root);
+				shell.FlyoutBackgroundColor = Color.FromRgb(blue.Item1, blue.Item2, blue.Item3);
+				await WaitUntil(() => listPixel() == blue, "list-flyout-background-color", flyoutBox, page, root);
+
 				// Flyout: activating a row closes the flyout, also for the current destination and for a menu item.
 				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
 				shell.FlyoutIsPresented = true;
@@ -249,7 +267,10 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		return null;
 	}
 
-	static (byte R, byte G, byte B)? Render(Gtk.Widget widget, int x, int y)
+	static (byte R, byte G, byte B)? Render(Gtk.Widget widget, int x, int y) =>
+		RenderPixel(widget, x, y) is { } pixel ? (pixel.R, pixel.G, pixel.B) : null;
+
+	static (byte R, byte G, byte B, byte A)? RenderPixel(Gtk.Widget widget, int x, int y)
 	{
 		int width = widget.GetAllocatedWidth(), height = widget.GetAllocatedHeight();
 		var renderer = widget.GetNative()?.GetRenderer();
@@ -267,7 +288,7 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		var pixels = new byte[width * height * 4];
 		gdk_texture_download(texture.Handle.DangerousGetHandle(), pixels, (nuint)(width * 4));
 		var offset = (y * width + x) * 4;
-		return (pixels[offset + 2], pixels[offset + 1], pixels[offset]);
+		return (pixels[offset + 2], pixels[offset + 1], pixels[offset], pixels[offset + 3]);
 	}
 
 	static void EmitClicked(Gtk.Button button)
