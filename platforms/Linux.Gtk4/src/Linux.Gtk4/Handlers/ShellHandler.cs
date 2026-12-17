@@ -550,9 +550,10 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (VirtualView == null || MauiContext == null) return;
 
 		var controller = (IShellController)VirtualView;
-		AttachFlyoutPart(ref _flyoutHeaderView, _flyoutHeaderHost, controller.FlyoutHeader);
-		AttachFlyoutPart(ref _flyoutContentView, _flyoutContentHost, controller.FlyoutContent);
-		AttachFlyoutPart(ref _flyoutFooterView, _flyoutFooterHost, controller.FlyoutFooter);
+		AttachFlyoutPart(ref _flyoutHeaderView, _flyoutHeaderHost, controller, static c => c.FlyoutHeader);
+		AttachFlyoutPart(ref _flyoutContentView, _flyoutContentHost, controller, static c => c.FlyoutContent);
+		AttachFlyoutPart(ref _flyoutFooterView, _flyoutFooterHost, controller, static c => c.FlyoutFooter);
+		if (!IsCurrentShell(controller)) return;
 		_flyoutListBox?.SetVisible(_flyoutContentView == null);
 
 		var headerText = _flyoutHeaderView == null ? VirtualView.FlyoutHeader?.ToString() : null;
@@ -573,11 +574,18 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		ScheduleFlyoutPartsMeasure();
 	}
 
-	void AttachFlyoutPart(ref View? current, Gtk.Box? host, View? next)
-	{
-		if (host == null) return;
+	bool IsCurrentShell(IShellController controller) => ReferenceEquals(((IElementHandler)this).VirtualView, controller);
 
+	void AttachFlyoutPart(ref View? current, Gtk.Box? host, IShellController controller, Func<IShellController, View?> part)
+	{
+		if (host == null || !IsCurrentShell(controller)) return;
+
+		var next = part(controller);
 		var native = next == null ? null : (Gtk.Widget)next.ToPlatform(MauiContext!);
+		// Creating the handler runs app code, which can replace the part (and attach the new one) or
+		// disconnect this handler; the superseded attach must not touch the host.
+		if (!IsCurrentShell(controller) || !ReferenceEquals(part(controller), next))
+			return;
 		if (ReferenceEquals(current, next) && (native == null || native.GetParent() == host))
 			return;
 
