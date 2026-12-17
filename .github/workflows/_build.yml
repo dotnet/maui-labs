@@ -439,7 +439,7 @@ jobs:
         shell: pwsh
         env:
           DEVFLOW_FLOOR_FRAMEWORK: ${{ runner.os == 'Windows' && 'net11.0-windows10.0.19041.0' || '' }}
-        run: ./eng/smoke-tests/test-devflow-maui-package-floors.ps1 -PackageDirectory artifacts/packages/Release/Shipping -ConsumerFramework $env:DEVFLOW_FLOOR_FRAMEWORK
+        run: ./eng/smoke-tests/test-devflow-maui-package-floors.ps1 -PackageDirectory artifacts/packages/Release/Shipping -ConsumerFramework $env:DEVFLOW_FLOOR_FRAMEWORK -CheckNet10JsonRuntime
 
       - name: Upload packages
         if: inputs.pack
