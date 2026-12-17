@@ -103,7 +103,7 @@ public static class MenuBarManager
         }
         var items = sources.SelectMany(source => source.MenuBarItems)
             .OrderBy(item => item.Priority).ToList();
-        UpdateMenuBar(items, mergeDefaults: true, GetCollapsibleSidebar(current));
+        UpdateMenuBar(items, mergeDefaults: true, _options.IncludeDefaultMenus ? GetCollapsibleSidebar(current) : null);
     }
 
     // Only a Flyout Shell's sidebar can be collapsed, so only it gets View > Show Sidebar.
@@ -234,7 +234,7 @@ public static class MenuBarManager
         var menus = (menuBarItems ?? [])
             .GroupBy(item => IsNamed(item.Text, "Edit", editTitle) ? "\0Edit"
                 : IsNamed(item.Text, "Window", windowTitle) ? "\0Window"
-                : IsNamed(item.Text, "View", viewTitle) ? "\0View"
+                : collapsibleSidebar != null && IsNamed(item.Text, "View", viewTitle) ? "\0View"
                 : IsNamed(item.Text, "File", fileTitle) ? "\0File"
                 : item.Text ?? string.Empty, StringComparer.OrdinalIgnoreCase)
             .Select(group => (Title: group.First().Text, Submenu: CreateSubmenu(group.ToList()),
@@ -290,8 +290,8 @@ public static class MenuBarManager
             bool isEdit = IsNamed(title, "Edit", editTitle);
             bool isWindow = IsNamed(title, "Window", windowTitle);
             bool isView = collapsibleSidebar != null && IsNamed(title, "View", viewTitle);
-            if (mergeDefaults && (isView || _options.IncludeDefaultMenus &&
-                (isEdit && _options.IncludeDefaultEditMenu || isWindow && _options.IncludeDefaultWindowMenu)))
+            if (mergeDefaults && _options.IncludeDefaultMenus &&
+                (isEdit && _options.IncludeDefaultEditMenu || isWindow && _options.IncludeDefaultWindowMenu || isView))
             {
                 var standard = AddStandardMenu(isEdit, isView);
                 mainMenu.RemoveItem(mainMenu.ItemAt((nint)mainMenu.Count - 1)!);
