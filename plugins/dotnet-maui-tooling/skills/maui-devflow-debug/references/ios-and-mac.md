@@ -198,6 +198,21 @@ The `-t:Run` target keeps the process alive while the app runs — it **blocks u
 Always run in an async/background shell, then poll `maui devflow ui status` to detect when the
 app is ready. Do NOT wait for the process to finish.
 
+### iOS Physical Device (USB)
+The agent on a physical iPhone/iPad can only dial its own loopback, so it never reaches the Mac
+broker by itself. After deploying a Debug build, attach the USB-connected device so the broker
+bridges to the agent's device port over usbmux (macOS only, Mac loopback only):
+
+```bash
+maui device list --platform ios --json                     # find the UDID
+maui devflow ios attach --device <UDID> --project App.csproj --tfm net11.0-ios
+maui devflow list                                          # the app appears once its agent runs
+maui devflow ios detach --device <UDID>                    # stop bridging
+```
+
+The broker keeps retrying until the app's agent answers, and removes it when the app exits.
+Use `--device-port` if the app sets a custom agent port.
+
 ### Determining the correct TFM
 Check the project file for `<TargetFrameworks>`:
 ```bash

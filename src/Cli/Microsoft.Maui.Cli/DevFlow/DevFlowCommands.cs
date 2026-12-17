@@ -71,7 +71,7 @@ public partial class DevFlowCommands
         // ambiguity/refusal sentinel (issue #343) must be skipped when targeting a remote host.
         var agentHostOption = new Option<string>("--agent-host", "-ah") { Description = "Agent HTTP host", DefaultValueFactory = _ => "localhost" };
         var agentPortOption = new Option<int>("--agent-port", "-ap") { Description = "Agent HTTP port (auto-discovered via broker, .mauidevflow, or default 9223)", DefaultValueFactory = ar => ResolveAgentPort(ar.GetValue(agentHostOption)) };
-        var deviceOption = new Option<string?>("--device") { Description = "Android serial for forwarding or recording, or iOS/tvOS simulator UDID for recording" };
+        var deviceOption = new Option<string?>("--device") { Description = "Android serial for forwarding or recording, iOS/tvOS simulator UDID for recording, or physical iOS device UDID for 'ios attach'" };
         var platformOption = new Option<string>("--platform", "-p") { Description = "Target platform (maccatalyst, android, ios, tvos, windows)", DefaultValueFactory = _ => "maccatalyst" };
         var noJsonOption = new Option<bool>("--no-json") { Description = "Force human-readable output even when piped", DefaultValueFactory = _ => false };
 
@@ -1664,6 +1664,35 @@ public partial class DevFlowCommands
         brokerCommand.Add(brokerLogCmd);
 
         devflowCommand.Add(brokerCommand);
+
+        // ===== ios commands (physical device bridging) =====
+        var iosCommand = new Command("ios", "Connect DevFlow agents on physical iOS devices (USB) to the broker");
+        var iosDevicePortOption = new Option<int>("--device-port") { Description = "Agent port on the device", DefaultValueFactory = _ => 9223 };
+        var iosProjectOption = new Option<string?>("--project") { Description = "App project (csproj) used to match the agent to its project" };
+        var iosTfmOption = new Option<string?>("--tfm") { Description = "App target framework, e.g. net11.0-ios" };
+        var iosAttachCmd = new Command("attach", "Bridge a USB-connected iPhone/iPad's agent to the broker. Requires --device <UDID>.")
+        {
+            iosDevicePortOption, iosProjectOption, iosTfmOption
+        };
+        iosAttachCmd.SetAction(async (ctx, ct) =>
+        {
+            var project = ctx.GetValue(iosProjectOption);
+            await IosDeviceCommandAsync("attach", ctx.GetValue(deviceOption), new JsonObject
+            {
+                ["agentPort"] = ctx.GetValue(iosDevicePortOption),
+                ["project"] = project is null ? null : Path.GetFullPath(project),
+                ["tfm"] = ctx.GetValue(iosTfmOption)
+            }, output.ResolveJsonMode(ctx.GetValue(jsonOption), ctx.GetValue(noJsonOption)));
+        });
+        iosCommand.Add(iosAttachCmd);
+
+        var iosDetachCmd = new Command("detach", "Stop bridging a device attached with 'ios attach'. Requires --device <UDID>.");
+        iosDetachCmd.SetAction(async (ctx, ct) =>
+            await IosDeviceCommandAsync("detach", ctx.GetValue(deviceOption), new JsonObject(),
+                output.ResolveJsonMode(ctx.GetValue(jsonOption), ctx.GetValue(noJsonOption))));
+        iosCommand.Add(iosDetachCmd);
+
+        devflowCommand.Add(iosCommand);
 
         // ===== list command (agent discovery) =====
         var listCmd = new Command("list", "List all connected agents");
@@ -4671,6 +4700,39 @@ public partial class DevFlowCommands
             Console.Error.WriteLine(errorMessage);
             throw new InvalidOperationException(errorMessage);
         }
+    }
+
+    private static async Task IosDeviceCommandAsync(string action, string? udid, JsonObject request, bool json)
+    {
+        if (string.IsNullOrWhiteSpace(udid))
+        {
+            Output.WriteError("Specify the device with --device <UDID> (see 'maui device list').", json, "InvalidArgument");
+            _errorOccurred = true;
+            return;
+        }
+
+        var brokerPort = action == "attach"
+            ? await Broker.BrokerClient.EnsureBrokerRunningAsync()
+            : await Broker.BrokerClient.GetRunningBrokerPortAsync();
+        if (brokerPort is null)
+        {
+            Output.WriteError("The DevFlow broker is not running.", json);
+            _errorOccurred = true;
+            return;
+        }
+
+        request["udid"] = udid;
+        var (ok, body) = await Broker.BrokerClient.PostIosDeviceAsync(brokerPort.Value, action, request);
+        if (!ok)
+        {
+            Output.WriteError(body["error"]?.GetValue<string>() ?? $"iOS {action} failed.", json);
+            _errorOccurred = true;
+            return;
+        }
+
+        Output.WriteResult(body, json, _ => Console.WriteLine(action == "attach"
+            ? $"Attached {udid}: device port {body["agentPort"]} is bridged to 127.0.0.1:{body["localPort"]}. The app appears in 'maui devflow list' once its agent is running."
+            : $"Detached {udid}"));
     }
 
     private static async Task BrokerStopAsync()

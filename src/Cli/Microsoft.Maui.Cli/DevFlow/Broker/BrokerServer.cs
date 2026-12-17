@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Web;
+using Microsoft.Maui.Cli.DevFlow.Apple;
 using Microsoft.Maui.Cli.DevFlow.Inspector;
 
 namespace Microsoft.Maui.Cli.DevFlow.Broker;
@@ -27,6 +28,7 @@ public class BrokerServer : IDisposable
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
     private readonly ConcurrentDictionary<string, AgentConnection> _agents = new();
+    private readonly ConcurrentDictionary<string, IosDeviceBridge> _iosBridges = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, AgentLifetimeGate> _agentRouteGates = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _agentStateGates = new(StringComparer.Ordinal);
     private readonly MutationLeaseRegistry _mutationLeases;
@@ -200,6 +202,11 @@ public class BrokerServer : IDisposable
             if (path.StartsWith("/api/recordings/", StringComparison.OrdinalIgnoreCase))
             {
                 await HandleRecordingRoute(context, method, path);
+                return;
+            }
+            if (method == "POST" && path is "/api/ios/attach" or "/api/ios/detach")
+            {
+                await HandleIosDeviceRoute(context, path);
                 return;
             }
 
@@ -517,7 +524,7 @@ public class BrokerServer : IDisposable
 
     private void CheckIdle()
     {
-        if (_agents.Count > 0) return;
+        if (_agents.Count > 0 || !_iosBridges.IsEmpty) return;
         if (DateTime.UtcNow - _lastActivity < _idleTimeout) return;
 
         Log("Idle timeout reached, shutting down");
@@ -527,6 +534,10 @@ public class BrokerServer : IDisposable
     private void Shutdown()
     {
         _idleTimer?.Dispose();
+
+        foreach (var bridge in _iosBridges.Values)
+            bridge.Dispose();
+        _iosBridges.Clear();
 
         // Close all agent WebSockets
         foreach (var agent in _agents.Values)
@@ -677,6 +688,66 @@ public class BrokerServer : IDisposable
             ["label"] = status.Label,
             ["expiresInMs"] = status.ExpiresInMs,
             ["authority"] = "broker"
+        });
+    }
+
+    // A physical iOS device's agent can only reach its own loopback, so the broker bridges to it over USB.
+    // Attaching is explicit and per device; the bridge listens on Mac loopback only.
+    private async Task HandleIosDeviceRoute(HttpListenerContext context, string path)
+    {
+        JsonObject body;
+        try
+        {
+            var text = await ReadBoundedBodyAsync(context.Request.InputStream, context.Request.ContentEncoding ?? Encoding.UTF8, 64 * 1024);
+            body = JsonNode.Parse(text)?.AsObject() ?? new JsonObject();
+        }
+        catch
+        {
+            await WriteJsonResponseAsync(context, 400, new JsonObject { ["error"] = "Invalid JSON body" });
+            return;
+        }
+
+        var udid = body["udid"]?.GetValue<string>()?.Trim();
+        if (string.IsNullOrEmpty(udid) || !udid.All(static c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+        {
+            await WriteJsonResponseAsync(context, 400, new JsonObject { ["error"] = "A device UDID is required" });
+            return;
+        }
+
+        if (path == "/api/ios/detach")
+        {
+            var detached = _iosBridges.TryRemove(udid, out var removed);
+            removed?.Dispose();
+            if (detached)
+                Log($"iOS device {udid} detached");
+            await WriteJsonResponseAsync(context, 200, new JsonObject { ["udid"] = udid, ["detached"] = detached });
+            return;
+        }
+
+        if (!UsbMux.IsAvailable)
+        {
+            await WriteJsonResponseAsync(context, 501, new JsonObject { ["error"] = $"Physical iOS devices require usbmuxd ({UsbMux.SocketPath}), which is available on macOS." });
+            return;
+        }
+
+        if (await UsbMux.FindUsbDeviceIdAsync(udid, _cts?.Token ?? CancellationToken.None) is null)
+        {
+            await WriteJsonResponseAsync(context, 404, new JsonObject { ["error"] = $"iOS device {udid} is not connected over USB." });
+            return;
+        }
+
+        var agentPort = body["agentPort"]?.GetValue<int>() ?? 9223;
+        var bridge = new IosDeviceBridge(udid, agentPort, _port, body["project"]?.GetValue<string>(), body["tfm"]?.GetValue<string>(), _log);
+        if (_iosBridges.TryRemove(udid, out var previous))
+            previous.Dispose();
+        _iosBridges[udid] = bridge;
+        Log($"iOS device {udid} attached: 127.0.0.1:{bridge.LocalPort} -> device port {agentPort}");
+
+        await WriteJsonResponseAsync(context, 200, new JsonObject
+        {
+            ["udid"] = udid,
+            ["agentPort"] = agentPort,
+            ["localPort"] = bridge.LocalPort
         });
     }
 
