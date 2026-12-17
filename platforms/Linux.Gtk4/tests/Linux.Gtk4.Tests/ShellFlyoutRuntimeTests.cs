@@ -76,8 +76,9 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				await WaitUntil(() => !IsShown(sidebar()) && toggle() is { } t && t.GetMapped(), "flyout-closed", sidebar, page, root);
 				// Activating a button emits "clicked" once its press animation ends.
 				toggle()!.Activate();
+				// Nothing in this flyout can take the focus, so the flyout itself takes it.
 				await WaitUntil(() => shell.FlyoutIsPresented && IsShown(sidebar()) && sidebar()!.GetAllocatedWidth() == FlyoutWidth && X(sidebar()!, root()) == 0
-					&& FillsWidth(page()!, root()), "flyout-open", sidebar, page, root);
+					&& FillsWidth(page()!, root()) && FocusWithin(window, sidebar()!.GetParent()!.GetParent()), "flyout-open", sidebar, page, root);
 				shell.FlyoutIsPresented = false;
 				await WaitUntil(() => !IsShown(sidebar()), "flyout-dismissed", sidebar, page, root);
 
@@ -170,6 +171,42 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				Row(list()!, "Help").Activate();
 				await WaitUntil(() => !shell.FlyoutIsPresented && helpClicks == 1 && SelectedTitle(list()!) == "Dogs", "list-menu-item", flyoutBox, page, root);
 
+				// Keyboard: the open flyout takes the focus and keeps keys (Tab, typing, back) from the page behind it;
+				// Escape closes it before the page sees it, and the focus goes back to the page.
+				var gtkWindow = (Gtk.Window)window.Handler!.PlatformView!;
+				var focusIn = (Gtk.Widget? ancestor) => FocusWithin(window, ancestor);
+				var entry = new Entry();
+				await shell.Navigation.PushAsync(new ContentPage { Content = entry });
+				var entryWidget = () => (Gtk.Widget?)entry.Handler?.PlatformView;
+				await WaitUntil(() => IsShown(entryWidget()) && IsShown(page()), "detail-pushed", flyoutBox, page, root);
+				var pageKeys = 0;
+				var pageKeyController = Gtk.EventControllerKey.New();
+				pageKeyController.SetPropagationPhase(Gtk.PropagationPhase.Capture);
+				pageKeyController.OnKeyPressed += (_, _) => { pageKeys++; return false; };
+				page()!.AddController(pageKeyController);
+				entryWidget()!.GrabFocus();
+				await WaitUntil(() => focusIn(entryWidget()), "page-focused", flyoutBox, page, root);
+
+				shell.FlyoutIsPresented = true;
+				await WaitUntil(() => IsShown(flyoutBox()) && focusIn(flyoutBox()), "flyout-focused", flyoutBox, page, root);
+				for (var i = 0; i < 12; i++)
+				{
+					gtkWindow.ChildFocus(Gtk.DirectionType.TabForward);
+					Assert.False(focusIn(page()), "Tab moved the focus to the page behind the open flyout.");
+				}
+				FakeKeys(gtkWindow, XK_x);
+				FakeKeys(gtkWindow, XK_Alt_L, XK_Left);
+				FakeKeys(gtkWindow, XK_Escape);
+				await WaitUntil(() => !shell.FlyoutIsPresented && !IsShown(flyoutBox()) && focusIn(entryWidget()), "escape-closed", flyoutBox, page, root);
+				Assert.Equal(0, pageKeys);
+				Assert.True(string.IsNullOrEmpty(entry.Text), $"Typing reached the page behind the open flyout: '{entry.Text}'.");
+				Assert.Equal(2, shell.Navigation.NavigationStack.Count);
+
+				// With the flyout closed, keys go to the page again.
+				FakeKeys(gtkWindow, XK_Escape);
+				await WaitUntil(() => pageKeys == 1, "escape-to-page", flyoutBox, page, root);
+				await shell.Navigation.PopAsync();
+
 				// A disconnected handler no longer reacts to its menu button.
 				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
 				shell.FlyoutIsPresented = false;
@@ -252,6 +289,9 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 
 	static Gtk.ListBoxRow Row(Gtk.ListBox list, string title) => Rows(list).First(row => RowTitle(row) == title);
 
+	static bool FocusWithin(Window window, Gtk.Widget? ancestor) =>
+		ancestor != null && ((Gtk.Window)window.Handler!.PlatformView!).GetFocus() is { } focus && (focus == ancestor || focus.IsAncestor(ancestor));
+
 	static bool IsShown(Gtk.Widget? widget) =>
 		widget != null && widget.GetMapped() && widget.GetAllocatedWidth() > 0 && widget.GetAllocatedHeight() > 0;
 
@@ -307,6 +347,45 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		var offset = (y * width + x) * 4;
 		return (pixels[offset + 2], pixels[offset + 1], pixels[offset], pixels[offset + 3]);
 	}
+
+	const uint XK_x = 0x78, XK_Escape = 0xff1b, XK_Left = 0xff51, XK_Alt_L = 0xffe9;
+
+	/// <summary>
+	/// Presses and releases the keys (in order, released in reverse) through the X server's XTest extension, so
+	/// GTK delivers them like real input: to the focus widget, through the capture and bubble phases.
+	/// </summary>
+	static void FakeKeys(Gtk.Window window, params uint[] keysyms)
+	{
+		var gdkDisplay = Gdk.Display.GetDefault()!;
+		Assert.True(gdkDisplay.GetName().StartsWith(':'), "Keyboard input needs the X11 backend (GDK_BACKEND=x11).");
+		var display = gdk_x11_display_get_xdisplay(gdkDisplay.Handle.DangerousGetHandle());
+		var surface = window.GetNative()!.GetSurface()!;
+		XSetInputFocus(display, gdk_x11_surface_get_xid(surface.Handle.DangerousGetHandle()), 2 /* RevertToParent */, 0);
+		var keycodes = keysyms.Select(keysym => XKeysymToKeycode(display, keysym)).ToArray();
+		foreach (var keycode in keycodes)
+			XTestFakeKeyEvent(display, keycode, true, 0);
+		foreach (var keycode in keycodes.Reverse())
+			XTestFakeKeyEvent(display, keycode, false, 0);
+		XFlush(display);
+	}
+
+	[DllImport("libgtk-4.so.1")]
+	static extern IntPtr gdk_x11_display_get_xdisplay(IntPtr display);
+
+	[DllImport("libgtk-4.so.1")]
+	static extern nuint gdk_x11_surface_get_xid(IntPtr surface);
+
+	[DllImport("libX11.so.6")]
+	static extern int XSetInputFocus(IntPtr display, nuint window, int revertTo, nuint time);
+
+	[DllImport("libX11.so.6")]
+	static extern byte XKeysymToKeycode(IntPtr display, nuint keysym);
+
+	[DllImport("libX11.so.6")]
+	static extern int XFlush(IntPtr display);
+
+	[DllImport("libXtst.so.6")]
+	static extern int XTestFakeKeyEvent(IntPtr display, uint keycode, [MarshalAs(UnmanagedType.Bool)] bool isPress, nuint delay);
 
 	static void EmitClicked(Gtk.Button button)
 	{
