@@ -69,14 +69,20 @@ internal sealed class IosDeviceBridge : IDisposable
     {
         using (client)
         {
-            Stream device;
-            try { device = await _connectToAgent(ct).ConfigureAwait(false); }
-            catch { return; }
-
-            await using (device)
+            try
             {
+                await using var device = await _connectToAgent(ct).ConfigureAwait(false);
                 var local = client.GetStream();
-                await Task.WhenAny(local.CopyToAsync(device, ct), device.CopyToAsync(local, ct)).ConfigureAwait(false);
+                // Either side closing ends the tunnel, like iproxy; the other copy then fails on the disposed stream.
+                var upload = local.CopyToAsync(device, ct);
+                var download = device.CopyToAsync(local, ct);
+                await Task.WhenAny(upload, download).ConfigureAwait(false);
+                _ = upload.ContinueWith(static t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                _ = download.ContinueWith(static t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            }
+            catch
+            {
+                // Device unplugged, agent not listening, or bridge disposed: the local client just sees a closed socket.
             }
         }
     }
@@ -90,8 +96,10 @@ internal sealed class IosDeviceBridge : IDisposable
                 if (await GetAgentStatusAsync(ct).ConfigureAwait(false) is { } status)
                     await RegisterWhileAliveAsync(status, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+            catch (Exception ex)
             {
+                if (ct.IsCancellationRequested)
+                    return;
                 _log?.Invoke($"iOS device {Udid}: registration failed: {ex.Message}");
             }
 
@@ -132,6 +140,8 @@ internal sealed class IosDeviceBridge : IDisposable
         while (!brokerClosed.IsCompleted)
         {
             await Task.WhenAny(brokerClosed, Task.Delay(PollInterval, ct)).ConfigureAwait(false);
+            if (brokerClosed.IsCompleted)
+                break;
             var current = await GetAgentStatusAsync(ct).ConfigureAwait(false);
             if (current is null || ProcessId(current.Value) != processId)
                 break;

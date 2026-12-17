@@ -1680,7 +1680,7 @@ public partial class DevFlowCommands
             await IosDeviceCommandAsync("attach", ctx.GetValue(deviceOption), new JsonObject
             {
                 ["agentPort"] = ctx.GetValue(iosDevicePortOption),
-                ["project"] = project is null ? null : Path.GetFullPath(project),
+                ["project"] = string.IsNullOrWhiteSpace(project) ? null : Path.GetFullPath(project),
                 ["tfm"] = ctx.GetValue(iosTfmOption)
             }, output.ResolveJsonMode(ctx.GetValue(jsonOption), ctx.GetValue(noJsonOption)));
         });
@@ -4722,7 +4722,19 @@ public partial class DevFlowCommands
         }
 
         request["udid"] = udid;
-        var (ok, body) = await Broker.BrokerClient.PostIosDeviceAsync(brokerPort.Value, action, request);
+        bool ok;
+        JsonObject body;
+        try
+        {
+            (ok, body) = await Broker.BrokerClient.PostIosDeviceAsync(brokerPort.Value, action, request);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            Output.WriteError($"The DevFlow broker did not complete 'ios {action}': {ex.Message}", json);
+            _errorOccurred = true;
+            return;
+        }
+
         if (!ok)
         {
             Output.WriteError(body["error"]?.GetValue<string>() ?? $"iOS {action} failed.", json);

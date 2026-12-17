@@ -13,14 +13,17 @@ namespace Microsoft.Maui.Cli.DevFlow.Apple;
 internal static class UsbMux
 {
     internal const string SocketPath = "/var/run/usbmuxd";
+    static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(5);
 
     public static bool IsAvailable => File.Exists(SocketPath);
 
     /// <summary>Returns the usbmux device ID for a USB-connected device, or null when it is not attached over USB.</summary>
     public static async Task<long?> FindUsbDeviceIdAsync(string udid, CancellationToken cancellationToken)
     {
-        using var socket = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        var response = await SendAsync(socket, Request("ListDevices"), cancellationToken).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(HandshakeTimeout);
+        using var socket = await OpenAsync(timeout.Token).ConfigureAwait(false);
+        var response = await SendAsync(socket, Request("ListDevices"), timeout.Token).ConfigureAwait(false);
         return FindUsbDeviceId(response, udid);
     }
 
@@ -29,13 +32,15 @@ internal static class UsbMux
         var deviceId = await FindUsbDeviceIdAsync(udid, cancellationToken).ConfigureAwait(false)
             ?? throw new IOException($"iOS device {udid} is not connected over USB.");
 
-        var socket = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(HandshakeTimeout);
+        var socket = await OpenAsync(timeout.Token).ConfigureAwait(false);
         try
         {
             // usbmuxd expects the port in network byte order.
             var request = Request("Connect",
-                $"<key>DeviceID</key><integer>{deviceId}</integer><key>PortNumber</key><integer>{BinaryPrimitives.ReverseEndianness((ushort)port)}</integer>");
-            var response = await SendAsync(socket, request, cancellationToken).ConfigureAwait(false);
+                $"<key>DeviceID</key><integer>{deviceId}</integer><key>PortNumber</key><integer>{BinaryPrimitives.ReverseEndianness(checked((ushort)port))}</integer>");
+            var response = await SendAsync(socket, request, timeout.Token).ConfigureAwait(false);
             var result = response.Element("dict") is { } dict ? Value(dict, "Number") : null;
             if (result != "0")
                 throw new IOException($"usbmuxd could not connect to port {port} on {udid} (result {result ?? "unknown"}).");

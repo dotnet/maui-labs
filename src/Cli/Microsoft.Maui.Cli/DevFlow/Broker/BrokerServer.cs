@@ -29,6 +29,8 @@ public class BrokerServer : IDisposable
     private CancellationTokenSource? _cts;
     private readonly ConcurrentDictionary<string, AgentConnection> _agents = new();
     private readonly ConcurrentDictionary<string, IosDeviceBridge> _iosBridges = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _iosBridgeGate = new();
+    private bool _iosBridgesClosed;
     private readonly ConcurrentDictionary<string, AgentLifetimeGate> _agentRouteGates = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _agentStateGates = new(StringComparer.Ordinal);
     private readonly MutationLeaseRegistry _mutationLeases;
@@ -535,9 +537,15 @@ public class BrokerServer : IDisposable
     {
         _idleTimer?.Dispose();
 
-        foreach (var bridge in _iosBridges.Values)
+        IosDeviceBridge[] bridges;
+        lock (_iosBridgeGate)
+        {
+            _iosBridgesClosed = true;
+            bridges = _iosBridges.Values.ToArray();
+            _iosBridges.Clear();
+        }
+        foreach (var bridge in bridges)
             bridge.Dispose();
-        _iosBridges.Clear();
 
         // Close all agent WebSockets
         foreach (var agent in _agents.Values)
@@ -695,11 +703,16 @@ public class BrokerServer : IDisposable
     // Attaching is explicit and per device; the bridge listens on Mac loopback only.
     private async Task HandleIosDeviceRoute(HttpListenerContext context, string path)
     {
-        JsonObject body;
+        string? udid, project, tfm;
+        int agentPort;
         try
         {
             var text = await ReadBoundedBodyAsync(context.Request.InputStream, context.Request.ContentEncoding ?? Encoding.UTF8, 64 * 1024);
-            body = JsonNode.Parse(text)?.AsObject() ?? new JsonObject();
+            var body = JsonNode.Parse(text)?.AsObject() ?? new JsonObject();
+            udid = body["udid"]?.GetValue<string>()?.Trim();
+            agentPort = body["agentPort"]?.GetValue<int>() ?? 9223;
+            project = body["project"]?.GetValue<string>();
+            tfm = body["tfm"]?.GetValue<string>();
         }
         catch
         {
@@ -707,7 +720,6 @@ public class BrokerServer : IDisposable
             return;
         }
 
-        var udid = body["udid"]?.GetValue<string>()?.Trim();
         if (string.IsNullOrEmpty(udid) || !udid.All(static c => char.IsAsciiLetterOrDigit(c) || c == '-'))
         {
             await WriteJsonResponseAsync(context, 400, new JsonObject { ["error"] = "A device UDID is required" });
@@ -716,11 +728,19 @@ public class BrokerServer : IDisposable
 
         if (path == "/api/ios/detach")
         {
-            var detached = _iosBridges.TryRemove(udid, out var removed);
+            IosDeviceBridge? removed;
+            lock (_iosBridgeGate)
+                _iosBridges.TryRemove(udid, out removed);
             removed?.Dispose();
-            if (detached)
+            if (removed is not null)
                 Log($"iOS device {udid} detached");
-            await WriteJsonResponseAsync(context, 200, new JsonObject { ["udid"] = udid, ["detached"] = detached });
+            await WriteJsonResponseAsync(context, 200, new JsonObject { ["udid"] = udid, ["detached"] = removed is not null });
+            return;
+        }
+
+        if (agentPort is < 1 or > 65535)
+        {
+            await WriteJsonResponseAsync(context, 400, new JsonObject { ["error"] = "agentPort must be between 1 and 65535" });
             return;
         }
 
@@ -730,17 +750,40 @@ public class BrokerServer : IDisposable
             return;
         }
 
-        if (await UsbMux.FindUsbDeviceIdAsync(udid, _cts?.Token ?? CancellationToken.None) is null)
+        long? usbDeviceId;
+        try
+        {
+            usbDeviceId = await UsbMux.FindUsbDeviceIdAsync(udid, _cts?.Token ?? CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or System.Xml.XmlException)
+        {
+            await WriteJsonResponseAsync(context, 503, new JsonObject { ["error"] = $"usbmuxd did not respond: {ex.Message}" });
+            return;
+        }
+
+        if (usbDeviceId is null)
         {
             await WriteJsonResponseAsync(context, 404, new JsonObject { ["error"] = $"iOS device {udid} is not connected over USB." });
             return;
         }
 
-        var agentPort = body["agentPort"]?.GetValue<int>() ?? 9223;
-        var bridge = new IosDeviceBridge(udid, agentPort, _port, body["project"]?.GetValue<string>(), body["tfm"]?.GetValue<string>(), _log);
-        if (_iosBridges.TryRemove(udid, out var previous))
-            previous.Dispose();
-        _iosBridges[udid] = bridge;
+        IosDeviceBridge? bridge = null;
+        IosDeviceBridge? previous = null;
+        lock (_iosBridgeGate)
+        {
+            if (!_iosBridgesClosed)
+            {
+                _iosBridges.TryRemove(udid, out previous);
+                bridge = new IosDeviceBridge(udid, agentPort, _port, project, tfm, _log);
+                _iosBridges[udid] = bridge;
+            }
+        }
+        previous?.Dispose();
+        if (bridge is null)
+        {
+            await WriteJsonResponseAsync(context, 503, new JsonObject { ["error"] = "The broker is shutting down." });
+            return;
+        }
         Log($"iOS device {udid} attached: 127.0.0.1:{bridge.LocalPort} -> device port {agentPort}");
 
         await WriteJsonResponseAsync(context, 200, new JsonObject
