@@ -33,6 +33,9 @@ namespace Microsoft.Maui.Go;
 /// CompilationError payload: JSON UTF-8 (CompilationErrorMessage)
 /// RestartRequired payload: JSON UTF-8 (RestartRequiredMessage)
 /// Ping/Pong: empty payload
+///
+/// Only ClientHandshake/ServerHandshake are sent in plaintext. Every other frame travels
+/// inside a Sealed frame produced by <see cref="GoSessionChannel"/>.
 /// </summary>
 public static class GoProtocol
 {
@@ -220,7 +223,11 @@ public static class GoProtocol
 	public static (GoMessageType Type, ReadOnlyMemory<byte> Payload) ParseFrame(ReadOnlyMemory<byte> frame)
 	{
 		var span = frame.Span;
+		if (span.Length < HeaderSize)
+			throw new InvalidDataException("Comet Go frame is shorter than its header.");
 		var totalLen = BinaryPrimitives.ReadInt32BigEndian(span);
+		if (totalLen < 1 || totalLen - 1 > span.Length - HeaderSize)
+			throw new InvalidDataException("Comet Go frame length is invalid.");
 		var type = (GoMessageType)span[4];
 		var payload = frame.Slice(HeaderSize, totalLen - 1);
 		return (type, payload);

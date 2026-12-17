@@ -31,14 +31,9 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 					GoToState(virtualView, "Normal");
 			};
 
-			platformView.GotFocus += (s, e) => GoToState(virtualView, "Focused");
-			platformView.LostFocus += (s, e) =>
-			{
-				if (platformView.IsMouseOver)
-					GoToState(virtualView, "PointerOver");
-				else
-					GoToState(virtualView, "Normal");
-			};
+			// Focused/unfocused visual states are driven by IView.IsFocused (see FocusTracker), which
+			// VisualElement turns into ChangeVisualState(); hooking bubbling GotFocus here would also
+			// put every ancestor layout into the Focused state.
 
 			platformView.IsEnabledChanged += (s, e) =>
 			{

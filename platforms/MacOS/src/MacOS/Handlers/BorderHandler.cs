@@ -311,7 +311,7 @@ public partial class BorderHandler : MacOSViewHandler<IBorderView, BorderNSView>
     public static void MapShadow(BorderHandler handler, IBorderView border)
     {
         if (handler.PlatformView is { } platformView)
-            MacOSViewShadow.Set(platformView, border.Shadow);
+            MacOSViewShadow.Set(platformView, border.Shadow, handler);
     }
 
     public static void MapStrokeShape(BorderHandler handler, IBorderView border) => handler.UpdateBorder();

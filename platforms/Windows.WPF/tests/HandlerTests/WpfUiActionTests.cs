@@ -9,6 +9,7 @@ using Microsoft.Maui.Controls.Hosting.WPF;
 using Microsoft.Maui.DevFlow.Agent.WPF;
 using Microsoft.Maui.Handlers.WPF;
 using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platform;
 using Microsoft.Maui.Platforms.Windows.WPF;
 using Microsoft.Maui.WPF;
 using DataTemplate = Microsoft.Maui.Controls.DataTemplate;
@@ -25,6 +26,163 @@ public sealed class WpfUiActionCollection;
 [Collection("WPF UI actions")]
 public class WpfUiActionTests
 {
+	[Fact]
+	public void Focus_Editor_CompletesRequestAndSynchronizesNativeFocus()
+	{
+		Run(context =>
+		{
+			var editor = new Editor();
+			var handler = new EditorHandler();
+			handler.SetMauiContext(context);
+			handler.SetVirtualView(editor);
+			var other = new TextBox();
+			var panel = new StackPanel();
+			panel.Children.Add(handler.PlatformView);
+			panel.Children.Add(other);
+			var window = CreateWindow(panel, activate: true);
+			try
+			{
+				window.Show();
+				Assert.True(window.Activate(), "Native keyboard-focus tests require foreground access.");
+				Layout(window);
+				Assert.True(other.Focus());
+				var focused = 0;
+				var unfocused = 0;
+				editor.Focused += (_, _) => focused++;
+				editor.Unfocused += (_, _) => unfocused++;
+
+				Assert.True(editor.Focus());
+				Assert.Same(handler.PlatformView, WKeyboard.FocusedElement);
+				Assert.True(editor.IsFocused);
+				Assert.Equal(1, focused);
+
+				Assert.True(other.Focus());
+				Assert.False(editor.IsFocused);
+				Assert.Equal(1, unfocused);
+			}
+			finally
+			{
+				window.Content = null;
+				window.Close();
+				((IElementHandler)handler).DisconnectHandler();
+			}
+		});
+	}
+
+	// #964: Focus() threw "No result value was set." and IsFocused/Focused/Unfocused never updated
+	// for any control except Entry.
+	[Fact]
+	public void Focus_AllInputControls_CompleteRequestAndRaisePairedFocusEvents()
+	{
+		Run(context =>
+		{
+			var views = new Microsoft.Maui.Controls.View[]
+			{
+				new Entry(),
+				new Editor(),
+				new SearchBar(),
+				new Picker { ItemsSource = new[] { "One" } },
+				new Microsoft.Maui.Controls.DatePicker(),
+				new Microsoft.Maui.Controls.CheckBox(),
+				new Switch(),
+				new Microsoft.Maui.Controls.Button { Text = "Button" },
+				new Microsoft.Maui.Controls.Slider(),
+			};
+			var layout = new VerticalStackLayout();
+			foreach (var view in views)
+				layout.Add(view);
+			var events = new List<string>();
+			foreach (var view in views)
+			{
+				var name = view.GetType().Name;
+				view.Focused += (_, _) => events.Add(name + ".Focused");
+				view.Unfocused += (_, _) => events.Add(name + ".Unfocused");
+			}
+			var layoutFocusChanges = 0;
+			layout.Focused += (_, _) => layoutFocusChanges++;
+			layout.Unfocused += (_, _) => layoutFocusChanges++;
+
+			var platformLayout = (FrameworkElement)layout.ToPlatform(context);
+			var window = CreateWindow(platformLayout, activate: true);
+			window.Height = 600;
+			try
+			{
+				window.Show();
+				Assert.True(window.Activate(), "Native keyboard-focus tests require foreground access.");
+				Layout(window);
+
+				Microsoft.Maui.Controls.View? previous = null;
+				foreach (var view in views)
+				{
+					events.Clear();
+					Assert.True(view.Focus(), $"{view.GetType().Name}.Focus() returned false");
+					Assert.True(view.IsFocused, $"{view.GetType().Name}.IsFocused");
+					Assert.True(((UIElement)view.Handler!.PlatformView!).IsKeyboardFocusWithin, $"{view.GetType().Name} has no native focus");
+					var expected = previous == null
+						? new[] { view.GetType().Name + ".Focused" }
+						: new[] { previous.GetType().Name + ".Unfocused", view.GetType().Name + ".Focused" };
+					Assert.Equal(expected, events);
+					Assert.Single(views, v => v.IsFocused);
+					previous = view;
+				}
+
+				Assert.False(layout.IsFocused);
+				Assert.Equal(0, layoutFocusChanges);
+
+				events.Clear();
+				previous!.Unfocus();
+				Assert.False(previous.IsFocused);
+				Assert.Equal(new[] { previous.GetType().Name + ".Unfocused" }, events);
+			}
+			finally
+			{
+				window.Content = null;
+				window.Close();
+			}
+		});
+	}
+
+	[Fact]
+	public void Focus_NativeFocusOnTemplatePart_FocusesOwningViewWithoutToggling()
+	{
+		Run(context =>
+		{
+			var datePicker = new Microsoft.Maui.Controls.DatePicker();
+			var searchBar = new SearchBar();
+			var layout = new VerticalStackLayout { datePicker, searchBar };
+			var events = new List<string>();
+			datePicker.Focused += (_, _) => events.Add("DatePicker.Focused");
+			datePicker.Unfocused += (_, _) => events.Add("DatePicker.Unfocused");
+			searchBar.Focused += (_, _) => events.Add("SearchBar.Focused");
+			searchBar.Unfocused += (_, _) => events.Add("SearchBar.Unfocused");
+
+			var window = CreateWindow(layout.ToPlatform(context), activate: true);
+			try
+			{
+				window.Show();
+				Assert.True(window.Activate(), "Native keyboard-focus tests require foreground access.");
+				Layout(window);
+
+				// DatePicker forwards focus to its inner DatePickerTextBox.
+				((UIElement)datePicker.Handler!.PlatformView!).Focus();
+				Assert.True(datePicker.IsFocused);
+				Assert.Equal(new[] { "DatePicker.Focused" }, events);
+
+				events.Clear();
+				var searchText = Descendants((DependencyObject)searchBar.Handler!.PlatformView!).OfType<TextBox>().First();
+				Assert.True(searchText.Focus());
+				Assert.True(searchBar.IsFocused);
+				Assert.False(datePicker.IsFocused);
+				Assert.Equal(new[] { "DatePicker.Unfocused", "SearchBar.Focused" }, events);
+			}
+			finally
+			{
+				window.Content = null;
+				window.Close();
+			}
+		});
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
@@ -41,7 +199,7 @@ public class WpfUiActionTests
 			panel.Children.Add(handler.PlatformView);
 			panel.Children.Add(other);
 			handler.UpdateValue(nameof(IEntry.IsPassword));
-			var target = password ? (UIElement)panel.Children.OfType<PasswordBox>().Single() : handler.PlatformView;
+			var target = password ? (UIElement)Descendants(handler.PlatformView).OfType<PasswordBox>().Single() : handler.PlatformView;
 			var window = CreateWindow(panel, activate: true);
 			try
 			{
@@ -65,8 +223,12 @@ public class WpfUiActionTests
 				Assert.False(entry.IsFocused);
 				Assert.Equal(1, unfocused);
 
+				var platformView = handler.PlatformView;
 				((IElementHandler)handler).DisconnectHandler();
-				Assert.True(target.Focus());
+				// Teardown removes the PasswordBox, so the retired TextBox is the remaining native target.
+				if (password)
+					Assert.Empty(Descendants(platformView).OfType<PasswordBox>());
+				Assert.True(platformView.Focus());
 				Assert.False(entry.IsFocused);
 				Assert.Equal(1, focused);
 			}
@@ -95,7 +257,7 @@ public class WpfUiActionTests
 			panel.Children.Add(handler.PlatformView);
 			panel.Children.Add(other);
 			handler.UpdateValue(nameof(IEntry.IsPassword));
-			var passwordBox = panel.Children.OfType<PasswordBox>().Single();
+			var passwordBox = Descendants(handler.PlatformView).OfType<PasswordBox>().Single();
 			Assert.Equal(initiallyEnabled, handler.PlatformView.IsEnabled);
 			Assert.Equal(initiallyEnabled, passwordBox.IsEnabled);
 			var window = CreateWindow(panel, activate: true);
@@ -120,7 +282,7 @@ public class WpfUiActionTests
 				AssertDisabledFocus(handler.PlatformView);
 				entry.IsPassword = true;
 				Layout(window);
-				Assert.Same(passwordBox, panel.Children.OfType<PasswordBox>().Single());
+				Assert.Same(passwordBox, Descendants(handler.PlatformView).OfType<PasswordBox>().Single());
 				AssertDisabledFocus(passwordBox);
 
 				entry.IsEnabled = true;

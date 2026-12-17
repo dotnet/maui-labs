@@ -42,22 +42,67 @@ The `CFBundleIconFile` entry is automatically injected into `Info.plist`.
 
 - A relative `Source` such as `webapp/index.html`, or a `file:` URL inside the package, loads with its query and fragment.
   The page can load the package's other files (style sheets, images, scripts, linked pages).
-- A path is resolved with symbolic links and `..` followed, and has to stay inside the package. A `file:` URL outside it,
+- A path is resolved with symbolic links and `..` followed, and has to stay inside the package. A `file:` URL elsewhere,
   for example in `FileSystem.CacheDirectory` or `FileSystem.AppDataDirectory`, reports `Navigated` with
-  `WebNavigationResult.Failure`. The backend only gives pages read access to the package: a page needs its folder for
-  its own links and style sheets, and even read access to just the page let a page in the app's caches folder load the
-  files next to it. To show such content, pass it as an `HtmlWebViewSource`.
+  `WebNavigationResult.Failure` unless its directory was added as a read access directory (see below). WebKit gives a
+  page read access to at least the folder of its file, so loading any file would expose the files next to it.
 - An `HtmlWebViewSource` without a `BaseUrl` resolves relative links against the package, the macOS counterpart of the
-  bundle root MAUI's iOS WebView uses. A relative or `file:` `BaseUrl` must resolve inside the package; otherwise the page
-  is based at `about:blank`.
+  bundle root MAUI's iOS WebView uses. A relative `BaseUrl` must resolve inside the package, and a `file:` `BaseUrl` inside
+  the package or a read access directory; otherwise the page is based at `about:blank`.
+
+### Loading files from other directories
+
+To show HTML the app writes at run time, write it to a directory of the app's own and add that directory in
+`MauiProgram.cs`:
+
+```csharp
+var web = Path.Combine(FileSystem.CacheDirectory, "MyApp", "web");
+builder.ConfigureMacOSWebView(options => options.AddReadAccessDirectory(web));
+```
+
+```csharp
+Directory.CreateDirectory(web);
+File.WriteAllText(Path.Combine(web, "report.html"), html);
+webView.Source = new Uri(Path.Combine(web, "report.html")).AbsoluteUri;
+```
+
+- An absolute `file:` URL to a file inside the directory, or a subfolder, loads with read access to the **whole
+  directory**: the page can load every file in it, so keep only content the app trusts there, and use separate
+  directories for content that must not see each other. Files outside it still fail, also through a symbolic link.
+- `ConfigureMacOSWebView` calls add to each other, and the directories are fixed once the app is built. The directory
+  does not need to exist yet; it is resolved again, following symbolic links, each time a page loads.
+  `ConfigureMacOSWebView` throws `InvalidOperationException` if `MacOSWebViewOptions` is registered in the services by
+  type or factory, since the WebView would then not use the configured options.
+- `AddReadAccessDirectory` throws `ArgumentException` for a relative path, or for a folder shared with other apps or
+  users: the file system root, `/Applications`, `/Library`, `/Users/Shared`, `/Volumes`, the home folder, `~/Library`,
+  the Caches or Application Support folder, the temporary folders, or any folder that contains one of them, however it
+  is spelled (through a symbolic link or the `/System/Volumes/Data` firmlink path). A folder of the app's own inside one
+  of them, such as `/Volumes/Backup/MyApp`, is accepted.
+  Outside the App Sandbox, `FileSystem.CacheDirectory` is `~/Library/Caches` and `FileSystem.AppDataDirectory` is
+  `~/Library`, which other apps share, so add a folder of your own inside them. A directory whose symbolic link is later
+  pointed at one of these folders is ignored.
+- Relative `Source` paths still only resolve in the package.
+- An `HtmlWebViewSource` with a `BaseUrl` in a read access directory keeps it as its base, but the page is not given read
+  access to the directory, so its relative style sheets, images and scripts do not load. Write the HTML to a file in
+  the directory and load that file instead.
+- WebKit hands a page's read access on to the next `file:` page that brings none of its own, and its history items
+  record it. So while the app has read access directories, an `HtmlWebViewSource` with a `file:` base (including the
+  default package base) is loaded after a blank page of the backend's own, kept in a `Microsoft.Maui.Platforms.MacOS.WebView`
+  folder of the app's Caches. The blank page drops any access to a read access directory, so markup shown after a page
+  from one, or reached again through back and forward, cannot read it. Back and forward pass over the blank page,
+  `CanGoBack` and `CanGoForward` ignore it, and `Navigating` and `Navigated` are not raised for it.
+
+MAUI's iOS and Mac Catalyst WebView load an absolute `file:` URL with `WKWebView.LoadRequest`, which lets the page read
+any file the app can; in a sandboxed iOS app that is the app's container, but in a macOS app outside the App Sandbox it
+is the user's files. This backend never does that, hence the explicit list.
 
 > [!IMPORTANT]
 > A page from an `HtmlWebViewSource` without a `BaseUrl` is not isolated: it has a `file:` origin in the package. WebKit
 > gives every `file:` URL its own origin, so the page's script cannot read package files with `fetch`,
 > `XMLHttpRequest` or a frame. It can still load any package file as a style sheet, image or script (a script runs in
-> the page, exposing what it defines), tell which files exist, and send what it learns to a server. For untrusted markup,
-> such as email bodies or HTML from a server, set `BaseUrl = "about:blank"`: the page then cannot load package files,
-> by relative or absolute URL. Don't ship secrets in the app package either way.
+> the page, exposing what it defines), tell which files exist, and send what it learns to a server. For untrusted
+> markup, such as email bodies or HTML from a server, set `BaseUrl = "about:blank"`: the page then cannot load package
+> files, by relative or absolute URL. Don't ship secrets in the app package either way.
 
 ## Modal Pages
 

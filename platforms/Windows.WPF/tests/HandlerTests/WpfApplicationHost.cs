@@ -6,12 +6,13 @@ internal static class WpfApplicationHost
 {
 	static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 	static readonly Lazy<Task<WApplication>> Application = new(StartApplication);
-	static bool _timedOut;
+	static string? _timedOutOperation;
 
 	public static void Run(Action<WApplication> test)
 	{
-		if (Volatile.Read(ref _timedOut))
-			throw new InvalidOperationException("The shared WPF dispatcher timed out in a previous test.");
+		if (Volatile.Read(ref _timedOutOperation) is { } timedOutOperation)
+			throw new InvalidOperationException(
+				$"The shared WPF dispatcher timed out in a previous test ({timedOutOperation}); see that test's failure for the root cause.");
 		var application = Application.Value.WaitAsync(Timeout).GetAwaiter().GetResult();
 		var operation = application.Dispatcher.InvokeAsync(() =>
 		{
@@ -33,7 +34,7 @@ internal static class WpfApplicationHost
 		}
 		catch (TimeoutException) when (!operation.Task.IsCompleted)
 		{
-			Volatile.Write(ref _timedOut, true);
+			Interlocked.CompareExchange(ref _timedOutOperation, $"{test.Method.DeclaringType?.FullName}.{test.Method.Name}", null);
 			operation.Abort();
 			throw;
 		}

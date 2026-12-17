@@ -19,13 +19,15 @@ namespace HandlerTests;
 [Collection("Window title")]
 public class EntryPasswordPlaceholderTests
 {
-	[Fact]
-	public void PasswordEntry_ShowsPlaceholderOverThePasswordBoxUntilTyped()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void PasswordEntry_ShowsPlaceholderOverThePasswordBoxUntilTyped(bool initiallyPassword)
 	{
 		WpfApplicationHost.Run(_ =>
 		{
 			using var mauiApp = FontTests.CreateApp();
-			var entry = new Entry { Placeholder = "Secret" };
+			var entry = new Entry { Placeholder = "Secret", IsPassword = initiallyPassword };
 			var handler = new WpfHandlers.EntryHandler();
 			handler.SetMauiContext(new WPFMauiContext(mauiApp.Services));
 			handler.SetVirtualView(entry);
@@ -35,14 +37,17 @@ public class EntryPasswordPlaceholderTests
 			try
 			{
 				nativeWindow.Show();
-				PumpUntil(() => VisiblePlaceholder(textBox) != null);
-				Assert.NotNull(VisiblePlaceholder(textBox));
-
-				entry.IsPassword = true;
-				var passwordBox = Assert.IsType<WPasswordBox>(Assert.Single(host.Children.OfType<WPasswordBox>()));
+				if (!initiallyPassword)
+				{
+					PumpUntil(() => VisiblePlaceholder(textBox) != null);
+					Assert.NotNull(VisiblePlaceholder(textBox));
+					entry.IsPassword = true;
+				}
+				var passwordBox = Assert.Single(Descendants(textBox).OfType<WPasswordBox>());
 				PumpUntil(() => VisiblePlaceholder(passwordBox) != null);
 				Assert.True(passwordBox.IsVisible);
-				Assert.False(textBox.IsVisible);
+				Assert.True(textBox.IsVisible);
+				Assert.Null(AdornerOn(textBox));
 				var hint = VisiblePlaceholder(passwordBox);
 				Assert.NotNull(hint);
 				Assert.Equal("Secret", hint!.Text);
@@ -57,6 +62,17 @@ public class EntryPasswordPlaceholderTests
 				PumpUntil(() => VisiblePlaceholder(textBox) != null);
 				Assert.Null(AdornerOn(passwordBox));
 				Assert.NotNull(VisiblePlaceholder(textBox));
+
+				textBox.Text = "plain";
+				Assert.Null(VisiblePlaceholder(textBox));
+				textBox.Text = "";
+				Assert.NotNull(VisiblePlaceholder(textBox));
+
+				entry.IsPassword = true;
+				PumpUntil(() => VisiblePlaceholder(passwordBox) != null);
+				Assert.Same(passwordBox, Assert.Single(Descendants(textBox).OfType<WPasswordBox>()));
+				Assert.NotNull(VisiblePlaceholder(passwordBox));
+				Assert.Null(AdornerOn(textBox));
 			}
 			finally
 			{
@@ -65,6 +81,18 @@ public class EntryPasswordPlaceholderTests
 			}
 		});
 	}
+
+	static IEnumerable<System.Windows.DependencyObject> Descendants(System.Windows.DependencyObject root)
+	{
+		for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+		{
+			var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+			yield return child;
+			foreach (var descendant in Descendants(child))
+				yield return descendant;
+		}
+	}
+
 	static WpfHandlers.PlaceholderAdorner? AdornerOn(System.Windows.UIElement element)
 		=> AdornerLayer.GetAdornerLayer(element)?.GetAdorners(element)?.OfType<WpfHandlers.PlaceholderAdorner>().SingleOrDefault();
 
