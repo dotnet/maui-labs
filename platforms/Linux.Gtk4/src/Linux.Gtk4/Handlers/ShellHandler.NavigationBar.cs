@@ -612,6 +612,9 @@ public partial class ShellHandler
 
 	bool OnBackKeyPressed(Gtk.EventControllerKey sender, Gtk.EventControllerKey.KeyPressedSignalArgs args)
 	{
+		// The content behind the open flyout doesn't take keyboard input.
+		if (_flyoutModal)
+			return false;
 		var alt = (args.State & Gdk.ModifierType.AltMask) != 0;
 		var otherModifiers = (args.State & (Gdk.ModifierType.ControlMask | Gdk.ModifierType.ShiftMask | Gdk.ModifierType.SuperMask)) != 0;
 		var isBackKey = (alt && !otherModifiers && (args.Keyval == Gdk.Constants.KEY_Left || args.Keyval == Gdk.Constants.KEY_KP_Left))

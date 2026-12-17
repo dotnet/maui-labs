@@ -280,7 +280,7 @@ jobs:
         with:
           global-json-file: global.json
       - name: Install GTK and isolated display
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-1 libwebkitgtk-6.0-4 xvfb dbus-x11 xdotool
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-1 libwebkitgtk-6.0-4 libxtst6 xvfb dbus-x11 xdotool
       - name: Run native regression tests
         shell: pwsh
         env:

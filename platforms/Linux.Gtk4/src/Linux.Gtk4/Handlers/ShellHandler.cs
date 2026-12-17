@@ -27,6 +27,9 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	Gtk.Box? _flyoutBox;
 	Gtk.Box? _flyoutScrim;
 	Gtk.GestureClick? _flyoutScrimClick;
+	Gtk.EventControllerKey? _flyoutKeyController;
+	bool _flyoutModal;
+	Gtk.Widget? _focusBeforeFlyout;
 	Gtk.Box? _flyoutHeaderHost;
 	Gtk.Box? _flyoutContentHost;
 	Gtk.Box? _flyoutFooterHost;
@@ -213,6 +216,12 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			}
 		}
 
+		// Capture phase: Escape closes the open flyout before the content's own key handling sees it.
+		_flyoutKeyController = Gtk.EventControllerKey.New();
+		_flyoutKeyController.SetPropagationPhase(Gtk.PropagationPhase.Capture);
+		_flyoutKeyController.OnKeyPressed += OnFlyoutKeyPressed;
+		platformView.AddController(_flyoutKeyController);
+
 		ConnectTabBarAppearance();
 
 		if (VirtualView != null)
@@ -237,6 +246,13 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		DetachFlyoutPart(ref _flyoutFooterView, _flyoutFooterHost);
 		if (_flyoutScrimClick != null)
 			_flyoutScrimClick.OnPressed -= OnFlyoutScrimPressed;
+		if (_flyoutKeyController != null)
+		{
+			_flyoutKeyController.OnKeyPressed -= OnFlyoutKeyPressed;
+			platformView.RemoveController(_flyoutKeyController);
+			_flyoutKeyController = null;
+		}
+		SetFlyoutModal(false);
 		if (_flyoutListBox != null)
 		{
 			_flyoutListBox.OnRowSelected -= OnFlyoutRowSelected;
@@ -551,6 +567,16 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 
 		var behavior = ((IFlyoutView)VirtualView).FlyoutBehavior;
 		var overlaid = behavior == FlyoutBehavior.Flyout;
+		var visible = behavior switch
+		{
+			FlyoutBehavior.Locked => true,
+			FlyoutBehavior.Flyout => VirtualView.FlyoutIsPresented,
+			_ => false,
+		};
+		// Focus goes back before the flyout is hidden or moved, and into it once it is shown.
+		if (!(overlaid && visible))
+			SetFlyoutModal(false);
+
 		var parent = _flyoutBox.GetParent();
 		if (overlaid && parent != _overlay)
 		{
@@ -566,15 +592,53 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			_paned.SetStartChild(_flyoutBox);
 		}
 
-		var visible = behavior switch
-		{
-			FlyoutBehavior.Locked => true,
-			FlyoutBehavior.Flyout => VirtualView.FlyoutIsPresented,
-			_ => false,
-		};
 		_flyoutBox.SetVisible(visible);
 		_flyoutScrim?.SetVisible(overlaid && visible);
 		_paned.SetPosition(visible && !overlaid ? _flyoutWidth : 0);
+		if (overlaid && visible)
+			SetFlyoutModal(true);
+	}
+
+	/// <summary>
+	/// Like a modal drawer on the other platforms, the open Flyout behavior's flyout takes the keyboard focus and keeps
+	/// it from the content behind it (the scrim takes the pointer); closing it gives the focus back.
+	/// </summary>
+	void SetFlyoutModal(bool modal)
+	{
+		if (_flyoutModal == modal || _flyoutBox == null || _paned == null) return;
+
+		_flyoutModal = modal;
+		var root = _flyoutBox.GetRoot();
+		if (modal)
+		{
+			_focusBeforeFlyout = root?.GetFocus();
+			if (!_flyoutBox.ChildFocus(Gtk.DirectionType.TabForward))
+			{
+				// Nothing focusable in the flyout: focus the flyout itself so keys don't go to the content.
+				_flyoutBox.SetFocusable(true);
+				_flyoutBox.GrabFocus();
+			}
+			// No focus can enter the content (Tab included) while the flyout is open.
+			_paned.SetCanFocus(false);
+			return;
+		}
+
+		_paned.SetCanFocus(true);
+		var focus = root?.GetFocus();
+		var restore = _focusBeforeFlyout;
+		_focusBeforeFlyout = null;
+		if (restore != null && (focus == null || focus == _flyoutBox || focus.IsAncestor(_flyoutBox)))
+			restore.GrabFocus();
+		_flyoutBox.SetFocusable(false);
+	}
+
+	bool OnFlyoutKeyPressed(Gtk.EventControllerKey sender, Gtk.EventControllerKey.KeyPressedSignalArgs args)
+	{
+		if (!_flyoutModal || args.Keyval != Gdk.Constants.KEY_Escape || ((IElementHandler)this).VirtualView is not Shell shell)
+			return false;
+
+		shell.FlyoutIsPresented = false;
+		return true;
 	}
 
 	/// <summary>
