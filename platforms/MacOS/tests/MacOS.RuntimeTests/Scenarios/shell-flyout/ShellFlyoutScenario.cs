@@ -10,9 +10,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 7,
+        new("shell-flyout", ExpectedCases: 8,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 59));
+            ExpectedAssertions: 65));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -226,6 +226,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _context.Pass("live-behavior-changes");
 
         await VerifyKeyWindowTarget((Application)window.Parent!);
+        await VerifyRebind(split);
     }
 
     // A utility panel is key while a second Shell window is main; the command must act on the main window,
@@ -279,6 +280,48 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _window.MakeKeyAndOrderFront(null);
         await Settle();
         _context.Pass("key-window-target");
+    }
+
+    // Rebinding the handler to another Shell applies that Shell's behavior and follows it natively.
+    async Task VerifyRebind(NSSplitViewController split)
+    {
+        var handler = (Microsoft.Maui.Platforms.MacOS.Handlers.ShellHandler)_shell.Handler!;
+        var disabled = CreateShell(FlyoutBehavior.Disabled);
+        var locked = CreateShell(FlyoutBehavior.Locked);
+        var flyout = CreateShell(FlyoutBehavior.Flyout);
+        Require(IsOpen(), "the window's Shell sidebar is open before rebinding");
+        handler.SetVirtualView(disabled);
+        await Settle();
+        Record("rebind-disabled");
+        Require(IsClosed() && !_sidebar.CanCollapse, "rebinding to a Disabled Shell hides the sidebar");
+        handler.SetVirtualView(locked);
+        await Settle();
+        Record("rebind-locked");
+        Require(IsOpen() && !_sidebar.CanCollapse, "rebinding from Disabled to a Locked Shell opens the sidebar");
+        handler.SetVirtualView(flyout);
+        await Settle();
+        Record("rebind-flyout");
+        Require(IsClosed() && _sidebar.CanCollapse, "rebinding from Locked to an unpresented Flyout Shell collapses it");
+        split.ToggleSidebar(split);
+        Require(await WaitFor(IsOpen) && flyout.FlyoutIsPresented && _shell.FlyoutIsPresented,
+            "a native toggle after rebinding updates the bound Shell only");
+        handler.SetVirtualView(_shell);
+        await Settle();
+        _shell.FlyoutIsPresented = false;
+        Require(await WaitFor(IsClosed), "rebinding back follows the window's Shell again");
+        _context.Pass("rebind");
+    }
+
+    static Shell CreateShell(FlyoutBehavior behavior)
+    {
+        var shell = new Shell { FlyoutBehavior = behavior };
+        MacOSShell.SetUseNativeSidebar(shell, true);
+        shell.Items.Add(new ShellContent
+        {
+            Title = behavior.ToString(),
+            Content = new ContentPage { Title = behavior.ToString(), Content = new Label { Text = $"{behavior} Shell" } },
+        });
+        return shell;
     }
 
     NSToolbarItem? FindToggle() =>

@@ -913,16 +913,18 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		handler.BuildSidebar();
 	}
 
+	// The mappers run while the handler rebinds, before _shell follows VirtualView, so they use their Shell.
 	public static void MapFlyoutBehavior(ShellHandler handler, Shell shell)
 	{
-		handler.UpdateSidebarPresentation();
-		handler.NotifyToolbarRefresh();
+		handler.UpdateSidebarPresentation(shell);
+		if (shell.Window?.Handler is WindowHandler windowHandler)
+			windowHandler.RefreshToolbar();
 		MenuBarRefresh.Request();
 	}
 
 	public static void MapIsPresented(ShellHandler handler, Shell shell)
 	{
-		handler.UpdateSidebarPresentation();
+		handler.UpdateSidebarPresentation(shell);
 	}
 
 	public static void MapFlyoutWidth(ShellHandler handler, Shell shell)
@@ -938,17 +940,17 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	/// Locked keeps the sidebar open and Disabled keeps it closed; only Flyout lets the user collapse it,
 	/// and then FlyoutIsPresented decides whether it is open.
 	/// </summary>
-	void UpdateSidebarPresentation()
+	void UpdateSidebarPresentation(Shell shell)
 	{
-		if (_sidebarSplitItem == null || _shell == null)
+		if (_sidebarSplitItem == null)
 			return;
 
-		var behavior = _shell.FlyoutBehavior;
+		var behavior = shell.FlyoutBehavior;
 		var collapsed = behavior switch
 		{
 			FlyoutBehavior.Disabled => true,
 			FlyoutBehavior.Locked => false,
-			_ => !_shell.FlyoutIsPresented,
+			_ => !shell.FlyoutIsPresented,
 		};
 
 		_updatingSidebarCollapse = true;
@@ -995,12 +997,13 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	void OnSidebarCollapsedChanged()
 	{
 		// AppKit only lets the user collapse a Flyout sidebar (CanCollapse), so other changes are our own.
-		if (_updatingSidebarCollapse || _sidebarSplitItem == null || _shell?.FlyoutBehavior != FlyoutBehavior.Flyout)
+		var shell = VirtualView;
+		if (_updatingSidebarCollapse || _sidebarSplitItem == null || shell?.FlyoutBehavior != FlyoutBehavior.Flyout)
 			return;
 
 		var presented = !_sidebarSplitItem.Collapsed;
-		if (_shell.FlyoutIsPresented != presented)
-			_shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, presented);
+		if (shell.FlyoutIsPresented != presented)
+			shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, presented);
 	}
 
 	/// <summary>
