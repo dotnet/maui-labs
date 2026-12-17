@@ -8,8 +8,8 @@ The platform automatically creates standard macOS menus:
 
 - **App menu** — About, Hide, Hide Others, Show All, Quit (with ⌘Q)
 - **Edit menu** — Undo, Redo, Cut, Copy, Paste, Delete, Select All
-- **View menu** — Show Sidebar / Hide Sidebar (⌃⌘S), only while the key window's Shell has a
-  collapsible (`FlyoutBehavior.Flyout`) sidebar. A page or Shell `View` menu keeps its items
+- **View menu** — Show Sidebar / Hide Sidebar (⌃⌘S), only while the key window (or its owner, or
+  the main window) shows a Shell with a collapsible (`FlyoutBehavior.Flyout`) sidebar. A page or Shell `View` menu keeps its items
   after the command.
 - **Window menu** — Minimize, Zoom, Full Screen
 
@@ -63,8 +63,7 @@ To override a default or add another language, include a `BundleResource` named
 Supported keys are `AboutApp`, `HideApp`, `HideOthers`, `ShowAll`, `QuitApp`, `Edit`,
 `Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `Delete`, `SelectAll`, `Window`, `Minimize`,
 `Zoom`, `EnterFullScreen`, `File` (matched to detect a custom File menu), `Close`, `More`
-(the toolbar overflow menu), `View` and `ShowSidebar` (AppKit retitles the command Hide Sidebar
-while the sidebar is open). `{0}` inserts the localized application display name
+(the toolbar overflow menu), `View`, `ShowSidebar` and `HideSidebar`. `{0}` inserts the localized application display name
 (`CFBundleDisplayName`, falling back to `CFBundleName` and the process name).
 Unspecified keys retain the backend's translations. AppKit can update native command
 titles during validation, so an override is not a way to disable system menu behavior.
