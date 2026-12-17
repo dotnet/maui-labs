@@ -4722,11 +4722,11 @@ public partial class DevFlowCommands
         }
 
         request["udid"] = udid;
-        bool ok;
+        System.Net.HttpStatusCode status;
         JsonObject body;
         try
         {
-            (ok, body) = await Broker.BrokerClient.PostIosDeviceAsync(brokerPort.Value, action, request);
+            (status, body) = await Broker.BrokerClient.PostIosDeviceAsync(brokerPort.Value, action, request);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
@@ -4735,9 +4735,21 @@ public partial class DevFlowCommands
             return;
         }
 
-        if (!ok)
+        var error = body["error"]?.GetValue<string>();
+        if (status == System.Net.HttpStatusCode.NotFound && error == "Not found")
         {
-            Output.WriteError(body["error"]?.GetValue<string>() ?? $"iOS {action} failed.", json);
+            // The broker's generic route-not-found answer: it was started by a CLI without this command.
+            // It may be serving other apps, so ask instead of stopping it.
+            Output.WriteError(
+                $"The running DevFlow broker doesn't support 'ios {action}'. Stop it with 'maui devflow broker stop' (this disconnects its apps), then run 'maui devflow ios attach' again.",
+                json, "BrokerOutdated");
+            _errorOccurred = true;
+            return;
+        }
+
+        if ((int)status is < 200 or > 299)
+        {
+            Output.WriteError(error ?? $"iOS {action} failed.", json);
             _errorOccurred = true;
             return;
         }

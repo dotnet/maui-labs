@@ -154,12 +154,12 @@ public static class BrokerClient
     /// <summary>
     /// Asks the broker to attach (bridge over USB) or detach a physical iOS device.
     /// </summary>
-    internal static async Task<(bool Ok, JsonObject Body)> PostIosDeviceAsync(int brokerPort, string action, JsonObject request)
+    internal static async Task<(HttpStatusCode Status, JsonObject Body)> PostIosDeviceAsync(int brokerPort, string action, JsonObject request)
     {
         using var content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
         using var response = await _http.PostAsync($"http://localhost:{brokerPort}/api/ios/{action}", content);
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())?.AsObject() ?? new JsonObject();
-        return (response.IsSuccessStatusCode, body);
+        return (response.StatusCode, body);
     }
 
     /// <summary>

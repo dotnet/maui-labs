@@ -15,6 +15,7 @@ namespace Microsoft.Maui.Cli.DevFlow.Apple;
 internal sealed class IosDeviceBridge : IDisposable
 {
     static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
+    const int UnreachableLimit = 2;
 
     readonly Func<CancellationToken, Task<Stream>> _connectToAgent;
     readonly int _brokerPort;
@@ -23,7 +24,11 @@ internal sealed class IosDeviceBridge : IDisposable
     readonly Action<string>? _log;
     readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     readonly CancellationTokenSource _cts = new();
-    readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(3) };
+    // The device controls these responses, so never follow redirects or use a proxy: requests stay on the bridge.
+    readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })
+    {
+        Timeout = TimeSpan.FromSeconds(3)
+    };
 
     public IosDeviceBridge(
         string udid,
@@ -93,7 +98,8 @@ internal sealed class IosDeviceBridge : IDisposable
         {
             try
             {
-                if (await GetAgentStatusAsync(ct).ConfigureAwait(false) is { } status)
+                var (probe, status) = await ProbeAgentAsync(ct).ConfigureAwait(false);
+                if (probe == AgentProbe.Reachable)
                     await RegisterWhileAliveAsync(status, ct).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -108,11 +114,12 @@ internal sealed class IosDeviceBridge : IDisposable
         }
     }
 
-    // Holds a broker registration for as long as the same agent process keeps answering through the bridge.
-    // Closing the socket lets the broker's normal cleanup remove the agent.
+    // Holds a broker registration while the same agent process stays reachable through the bridge.
+    // A status timeout keeps it: the agent answers status on the UI thread, which a breakpoint or busy
+    // UI stalls. Only refused/reset connections (app exited, device unplugged) remove it.
     async Task RegisterWhileAliveAsync(JsonElement status, CancellationToken ct)
     {
-        var processId = ProcessId(status);
+        var identity = Identity(status);
         var registration = new JsonObject
         {
             ["type"] = "register",
@@ -124,10 +131,12 @@ internal sealed class IosDeviceBridge : IDisposable
             ["uiFramework"] = Text(status, "agent", "uiFramework"),
             ["version"] = Text(status, "agent", "version"),
             ["sessionId"] = Text(status, "agent", "sessionId"),
-            ["processId"] = processId,
+            ["processId"] = ProcessId(status),
+            ["deviceId"] = Udid,
             ["currentPort"] = LocalPort
         };
 
+        // Disposing the socket (no close handshake) lets the broker's normal disconnect cleanup remove the agent.
         using var ws = new ClientWebSocket();
         await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{_brokerPort}/ws/agent"), ct).ConfigureAwait(false);
         await ws.SendAsync(Encoding.UTF8.GetBytes(registration.ToJsonString()), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
@@ -135,21 +144,45 @@ internal sealed class IosDeviceBridge : IDisposable
         await ws.ReceiveAsync(buffer, ct).ConfigureAwait(false);
         _log?.Invoke($"iOS device {Udid}: agent registered on 127.0.0.1:{LocalPort} (device port {AgentPort})");
 
-        // Completes when the broker closes the socket, so a restarted broker gets a fresh registration.
         var brokerClosed = ws.ReceiveAsync(buffer, ct);
-        while (!brokerClosed.IsCompleted)
+        var unreachable = 0;
+        while (unreachable < UnreachableLimit)
         {
             await Task.WhenAny(brokerClosed, Task.Delay(PollInterval, ct)).ConfigureAwait(false);
             if (brokerClosed.IsCompleted)
                 break;
-            var current = await GetAgentStatusAsync(ct).ConfigureAwait(false);
-            if (current is null || ProcessId(current.Value) != processId)
+
+            var (probe, current) = await ProbeAgentAsync(ct).ConfigureAwait(false);
+            if (probe == AgentProbe.Reachable && Identity(current) != identity)
                 break;
+            unreachable = probe == AgentProbe.Unreachable ? unreachable + 1 : 0;
         }
 
-        _log?.Invoke($"iOS device {Udid}: agent unreachable or broker closed; unregistering");
-        try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Agent unreachable", CancellationToken.None).ConfigureAwait(false); }
-        catch { }
+        _ = brokerClosed.ContinueWith(static t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        _log?.Invoke($"iOS device {Udid}: agent exited, changed, or broker closed; unregistering");
+    }
+
+    enum AgentProbe { Reachable, Busy, Unreachable }
+
+    async Task<(AgentProbe Probe, JsonElement Status)> ProbeAgentAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var response = await _http.GetAsync($"http://127.0.0.1:{LocalPort}/api/v1/agent/status", ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return (AgentProbe.Unreachable, default);
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            return (AgentProbe.Reachable, doc.RootElement.Clone());
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Connected through USB but no answer in time.
+            return (AgentProbe.Busy, default);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
+        {
+            return (AgentProbe.Unreachable, default);
+        }
     }
 
     static int? ProcessId(JsonElement status) =>
@@ -158,21 +191,8 @@ internal sealed class IosDeviceBridge : IDisposable
     static string? Text(JsonElement status, string section, string name) =>
         status.TryGetProperty(section, out var s) && s.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    async Task<JsonElement?> GetAgentStatusAsync(CancellationToken ct)
-    {
-        try
-        {
-            using var response = await _http.GetAsync($"http://127.0.0.1:{LocalPort}/api/v1/agent/status", ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                return null;
-            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-            return doc.RootElement.Clone();
-        }
-        catch when (!ct.IsCancellationRequested)
-        {
-            return null;
-        }
-    }
+    static (int?, string?, string?) Identity(JsonElement status) =>
+        (ProcessId(status), Text(status, "agent", "sessionId"), Text(status, "app", "packageId"));
 
     public void Dispose()
     {

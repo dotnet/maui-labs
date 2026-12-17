@@ -22,8 +22,8 @@ internal static class UsbMux
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(HandshakeTimeout);
-        using var socket = await OpenAsync(timeout.Token).ConfigureAwait(false);
-        var response = await SendAsync(socket, Request("ListDevices"), timeout.Token).ConfigureAwait(false);
+        await using var stream = await OpenAsync(timeout.Token).ConfigureAwait(false);
+        var response = await SendAsync(stream, Request("ListDevices"), timeout.Token).ConfigureAwait(false);
         return FindUsbDeviceId(response, udid);
     }
 
@@ -34,22 +34,23 @@ internal static class UsbMux
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(HandshakeTimeout);
-        var socket = await OpenAsync(timeout.Token).ConfigureAwait(false);
+        var stream = await OpenAsync(timeout.Token).ConfigureAwait(false);
         try
         {
             // usbmuxd expects the port in network byte order.
             var request = Request("Connect",
                 $"<key>DeviceID</key><integer>{deviceId}</integer><key>PortNumber</key><integer>{BinaryPrimitives.ReverseEndianness(checked((ushort)port))}</integer>");
-            var response = await SendAsync(socket, request, timeout.Token).ConfigureAwait(false);
+            var response = await SendAsync(stream, request, timeout.Token).ConfigureAwait(false);
             var result = response.Element("dict") is { } dict ? Value(dict, "Number") : null;
             if (result != "0")
                 throw new IOException($"usbmuxd could not connect to port {port} on {udid} (result {result ?? "unknown"}).");
 
-            return new NetworkStream(socket, ownsSocket: true);
+            // After a successful Connect the same socket carries the raw TCP stream to the device port.
+            return stream;
         }
         catch
         {
-            socket.Dispose();
+            await stream.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
@@ -80,13 +81,13 @@ internal static class UsbMux
         "<key>ClientVersionString</key><string>maui-devflow</string><key>ProgName</key><string>maui</string>" +
         extra + "</dict></plist>";
 
-    static async Task<Socket> OpenAsync(CancellationToken cancellationToken)
+    static async Task<NetworkStream> OpenAsync(CancellationToken cancellationToken)
     {
         var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try
         {
             await socket.ConnectAsync(new UnixDomainSocketEndPoint(SocketPath), cancellationToken).ConfigureAwait(false);
-            return socket;
+            return new NetworkStream(socket, ownsSocket: true);
         }
         catch
         {
@@ -96,7 +97,7 @@ internal static class UsbMux
     }
 
     // Each message is a 16-byte little-endian header (length, version 1, type 8 = plist, tag) and an XML plist.
-    static async Task<XElement> SendAsync(Socket socket, string plist, CancellationToken cancellationToken)
+    static async Task<XElement> SendAsync(NetworkStream stream, string plist, CancellationToken cancellationToken)
     {
         var body = Encoding.UTF8.GetBytes(plist);
         var message = new byte[16 + body.Length];
@@ -105,28 +106,17 @@ internal static class UsbMux
         BinaryPrimitives.WriteInt32LittleEndian(message.AsSpan(8), 8);
         BinaryPrimitives.WriteInt32LittleEndian(message.AsSpan(12), 1);
         body.CopyTo(message, 16);
-        await socket.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(message, cancellationToken).ConfigureAwait(false);
 
         var header = new byte[16];
-        await ReceiveExactlyAsync(socket, header, cancellationToken).ConfigureAwait(false);
+        await stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
         var length = BinaryPrimitives.ReadInt32LittleEndian(header);
         if (length < 16 || length > 1024 * 1024)
             throw new IOException($"Invalid usbmuxd response length {length}.");
 
         var response = new byte[length - 16];
-        await ReceiveExactlyAsync(socket, response, cancellationToken).ConfigureAwait(false);
+        await stream.ReadExactlyAsync(response, cancellationToken).ConfigureAwait(false);
         return XElement.Parse(Encoding.UTF8.GetString(response));
-    }
-
-    static async Task ReceiveExactlyAsync(Socket socket, Memory<byte> buffer, CancellationToken cancellationToken)
-    {
-        while (buffer.Length > 0)
-        {
-            var read = await socket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
-            if (read == 0)
-                throw new IOException("usbmuxd closed the connection.");
-            buffer = buffer[read..];
-        }
     }
 
     static XElement? ValueElement(XElement dict, string key) =>
