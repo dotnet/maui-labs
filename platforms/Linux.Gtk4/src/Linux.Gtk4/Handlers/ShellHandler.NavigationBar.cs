@@ -73,7 +73,6 @@ public partial class ShellHandler
 		_drawerToggleButton.SetTooltipText(DrawerToggleLabel);
 		if (GtkAccessibilityExtensions.SupportsPropertyUpdates)
 			_drawerToggleButton.SetAccessibleText(Gtk.AccessibleProperty.Label, DrawerToggleLabel);
-		_drawerToggleButton.OnClicked += OnDrawerToggleClicked;
 		_navBar.Append(_drawerToggleButton);
 
 		_backButton = Gtk.Button.New();
@@ -130,6 +129,8 @@ public partial class ShellHandler
 		_navBarGeneration++;
 		UpdateCss(_navBar, "padding: 4px 8px; min-height: 38px;", "NavBarLayout");
 		UpdateCss(_titleLabel, "font-weight: bold;", "NavBarTitleFont");
+		if (_drawerToggleButton != null)
+			_drawerToggleButton.OnClicked += OnDrawerToggleClicked;
 
 		_backKeyController = Gtk.EventControllerKey.New();
 		_backKeyController.OnKeyPressed += OnBackKeyPressed;
@@ -152,6 +153,8 @@ public partial class ShellHandler
 		_navBarGeneration++;
 		_navBarRefreshQueued = false;
 		ObserveNavigationState(null, null, null);
+		if (_drawerToggleButton != null)
+			_drawerToggleButton.OnClicked -= OnDrawerToggleClicked;
 
 		if (_backKeyController != null)
 		{
