@@ -15,6 +15,89 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class CollectionViewHandlerTests(ITestOutputHelper output)
 {
 	[GtkRuntimeFact]
+	public void Background_DarkAdwaita_ShowsParentOrCollectionBrush_WithoutHidingTemplateBackground()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		var settings = Gtk.Settings.GetDefault()!;
+		var theme = settings.GtkThemeName;
+		var dark = settings.GtkApplicationPreferDarkTheme;
+		settings.GtkThemeName = "Adwaita";
+		settings.GtkApplicationPreferDarkTheme = true;
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var collection = new CollectionView { ItemsSource = new[] { "Item" } };
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var root = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
+		using var css = Gtk.CssProvider.New();
+		css.LoadFromString("box { background: rgb(255,0,0); }");
+		root.GetStyleContext().AddProvider(css, Gtk.Constants.STYLE_PROVIDER_PRIORITY_APPLICATION);
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			root.Append(handler.PlatformView);
+			window.SetChild(root);
+			window.SetDefaultSize(300, 200);
+			window.Present();
+			WaitUntil(() => handler.PlatformView.GetAllocatedHeight() == 200);
+			AssertPixel("parent", 240, 150, 255, 0, 0);
+			AssertPixel("unselected-row", 240, 20, 255, 0, 0);
+			collection.BackgroundColor = Colors.Blue;
+			AssertPixel("background-color", 240, 150, 0, 0, 255);
+			collection.BackgroundColor = null;
+			collection.Background = new SolidColorBrush(Colors.Lime);
+			AssertPixel("background-brush", 240, 150, 0, 255, 0);
+			collection.Background = null;
+			collection.ItemTemplate = new DataTemplate(() => new Grid { HeightRequest = 40, BackgroundColor = Colors.Blue });
+			AssertPixel("rebuilt-list", 240, 150, 255, 0, 0);
+			AssertPixel("template", 240, 20, 0, 0, 255);
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+			settings.GtkThemeName = theme;
+			settings.GtkApplicationPreferDarkTheme = dark;
+		}
+
+		void AssertPixel(string phase, int x, int y, byte red, byte green, byte blue)
+		{
+			using var paintable = Gtk.WidgetPaintable.New(root);
+			var bounds = Graphene.Rect.Alloc();
+			bounds.Init(0, 0, 300, 200);
+			byte[] pixels = new byte[300 * 200 * 4];
+			var timer = Stopwatch.StartNew();
+			var matches = false;
+			while (!matches && timer.Elapsed < TimeSpan.FromSeconds(5))
+			{
+				GLib.MainContext.Default().Iteration(false);
+				using var snapshot = Gtk.Snapshot.New();
+				paintable.Snapshot(snapshot, 300, 200);
+				var node = snapshot.ToNode();
+				if (node != null && root.GetNative()?.GetRenderer() is { } renderer)
+				{
+					using var texture = renderer.RenderTexture(node, bounds);
+					gdk_texture_download(texture.Handle.DangerousGetHandle(), pixels, 300 * 4);
+					var offset = (y * 300 + x) * 4;
+					matches = pixels[offset] == blue && pixels[offset + 1] == green && pixels[offset + 2] == red;
+					if (matches && Environment.GetEnvironmentVariable("GTK_TEST_ARTIFACTS") is { } artifacts)
+					{
+						Directory.CreateDirectory(artifacts);
+						texture.SaveToPng(Path.Combine(artifacts, $"collection-background-{phase}.png"));
+					}
+				}
+				Thread.Sleep(1);
+			}
+			Assert.True(matches, $"{phase}: BGRA={Convert.ToHexString(pixels.AsSpan((y * 300 + x) * 4, 4))}");
+		}
+	}
+
+	[System.Runtime.InteropServices.DllImport("libgtk-4.so.1")]
+	static extern void gdk_texture_download(nint texture, byte[] data, nuint stride);
+
+	[GtkRuntimeFact]
 	public void ScrollTo_GroupIndexTargetsItemInRequestedGroup()
 	{
 		Gtk.Module.Initialize();

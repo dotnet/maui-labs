@@ -118,6 +118,9 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			_selectionModel = Gtk.NoSelection.New(_model);
 
 		var newListView = Gtk.ListView.New(_selectionModel, _factory);
+		// The native list background must not cover the CollectionView brush or
+		// its parent. This provider styles only the list, not its selected rows.
+		UpdateCss(newListView, "background-color: transparent; background-image: none;");
 		if (collectionView?.ItemTemplate == null && collectionView?.GroupHeaderTemplate == null)
 			newListView.AddCssClass("navigation-sidebar");
 		newListView.SetVexpand(true);
@@ -1150,8 +1153,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	public static void MapBackgroundColor(CollectionViewHandler handler, IView view)
 	{
-		handler.UpdateCss(handler.PlatformView,
-			view is CollectionView { BackgroundColor: not null } cv ? $"background-color: {ToGtkColor(cv.BackgroundColor)};" : null);
+		ViewMapper.UpdateProperty(handler, view, nameof(IView.Background));
 	}
 
 	public static void MapItemTemplate(CollectionViewHandler handler, IView view)
