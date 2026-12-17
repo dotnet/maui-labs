@@ -91,6 +91,15 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				var replacementWidget = () => (Gtk.Widget?)replacement.Handler?.PlatformView;
 				await WaitUntil(() => IsShown(replacementWidget()) && replacementWidget()!.GetAllocatedWidth() == FlyoutWidth, "replaced", replacementWidget, page, root);
 				Assert.Null(previous.GetParent());
+
+				// A disconnected handler no longer reacts to its menu button.
+				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+				shell.FlyoutIsPresented = false;
+				await WaitUntil(() => toggle() is { } t && t.GetMapped(), "toggle-before-disconnect", sidebar, page, root);
+				var disconnectedToggle = toggle()!;
+				((IElementHandler)shell.Handler!).DisconnectHandler();
+				EmitClicked(disconnectedToggle);
+				Assert.False(shell.FlyoutIsPresented, "The menu button of a disconnected handler still toggles the flyout.");
 				Completed = true;
 			}
 			catch (Exception ex)
@@ -173,6 +182,42 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		var offset = (y * width + x) * 4;
 		return (pixels[offset + 2], pixels[offset + 1], pixels[offset]);
 	}
+
+	static void EmitClicked(Gtk.Button button)
+	{
+		var type = gtk_button_get_type();
+		var values = new GValue[1];
+		g_value_init(ref values[0], type);
+		g_value_set_object(ref values[0], button.Handle.DangerousGetHandle());
+		g_signal_emitv(values, g_signal_lookup("clicked", type), 0, IntPtr.Zero);
+		g_value_unset(ref values[0]);
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	struct GValue
+	{
+		public nuint Type;
+		public ulong Data0;
+		public ulong Data1;
+	}
+
+	[DllImport("libgtk-4.so.1")]
+	static extern nuint gtk_button_get_type();
+
+	[DllImport("libgobject-2.0.so.0")]
+	static extern IntPtr g_value_init(ref GValue value, nuint type);
+
+	[DllImport("libgobject-2.0.so.0")]
+	static extern void g_value_set_object(ref GValue value, IntPtr instance);
+
+	[DllImport("libgobject-2.0.so.0")]
+	static extern void g_value_unset(ref GValue value);
+
+	[DllImport("libgobject-2.0.so.0")]
+	static extern uint g_signal_lookup(string name, nuint type);
+
+	[DllImport("libgobject-2.0.so.0")]
+	static extern void g_signal_emitv([In] GValue[] instanceAndParams, uint signalId, uint detail, IntPtr returnValue);
 
 	[DllImport("libgtk-4.so.1")]
 	static extern void gdk_texture_download(IntPtr texture, [Out] byte[] data, nuint stride);
