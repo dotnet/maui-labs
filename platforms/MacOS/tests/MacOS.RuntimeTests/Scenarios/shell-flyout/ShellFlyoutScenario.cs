@@ -10,9 +10,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 6,
+        new("shell-flyout", ExpectedCases: 7,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 53));
+            ExpectedAssertions: 59));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -26,6 +26,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
     NSSplitViewItem _sidebar = null!;
     NSView _content = null!;
     NSOutlineView _outline = null!;
+    Window? _nextWindow;
 
     protected override void Prepare(RuntimeTestContext context)
     {
@@ -49,8 +50,15 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         };
     }
 
-    public override Window CreateWindow(IActivationState? activationState) =>
-        new(_shell) { Width = 900, Height = 600, Title = "Shell flyout sidebar" };
+    public override Window CreateWindow(IActivationState? activationState)
+    {
+        if (_nextWindow is { } next)
+        {
+            _nextWindow = null;
+            return next;
+        }
+        return new(_shell) { Width = 900, Height = 600, Title = "Shell flyout sidebar" };
+    }
 
     public override async Task RunAsync(RuntimeTestContext context, Window window)
     {
@@ -82,10 +90,12 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
             "Flyout starts with FlyoutIsPresented=false and a collapsed sidebar");
         Require(toggle.Action?.Name == "toggleSidebar:", "the toggle item sends toggleSidebar:");
         // With the window itself as first responder, a toolbar click has the shortest responder chain to walk.
+        // The View menu's sidebar command follows the key (or main) window, so the app must be active.
+        NSApplication.SharedApplication.Activate();
         _window.MakeKeyAndOrderFront(null);
         _window.MakeFirstResponder(null);
-        await Settle();
-        Require(ReferenceEquals(_window.FirstResponder, _window), "the window itself is the first responder");
+        Require(await WaitFor(() => _window.IsKeyWindow) && ReferenceEquals(_window.FirstResponder, _window),
+            "the window is key and itself the first responder");
         Require(IsLeading(toggle), "the toggle item leads the toolbar, ahead of the sidebar tracking separator");
         Require(Validate(toggle), "the toggle item is enabled for a collapsible sidebar");
         Require(_sidebar.CanCollapse, "a Flyout sidebar can be collapsed by the user");
@@ -214,6 +224,61 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
             command.Menu?.Count == 1, "the default View menu holds only the sidebar command");
         _context.Capture(_window, "flyout-again.png");
         _context.Pass("live-behavior-changes");
+
+        await VerifyKeyWindowTarget((Application)window.Parent!);
+    }
+
+    // A utility panel is key while a second Shell window is main; the command must act on the main window,
+    // not on the first MAUI window, and is disabled once no eligible window remains.
+    async Task VerifyKeyWindowTarget(Application application)
+    {
+        var otherShell = new Shell { FlyoutBehavior = FlyoutBehavior.Flyout };
+        MacOSShell.SetUseNativeSidebar(otherShell, true);
+        otherShell.Items.Add(new ShellContent
+        {
+            Title = "Other",
+            Content = new ContentPage { Title = "Other", Content = new Label { Text = "Other window" } },
+        });
+        var other = new Window(otherShell) { Width = 700, Height = 500, Title = "Second Shell window" };
+        _nextWindow = other;
+        application.OpenWindow(other);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (other.Handler?.PlatformView is not NSWindow && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+            await RuntimeTestContext.FlushMainQueueAsync();
+        }
+        var otherWindow = (NSWindow)other.Handler!.PlatformView!;
+        var otherSidebar = ((NSSplitViewController)otherWindow.ContentViewController!).SplitViewItems[0];
+        using var panel = new NSPanel(new CoreGraphics.CGRect(80, 80, 240, 120),
+            NSWindowStyle.Titled | NSWindowStyle.Utility, NSBackingStore.Buffered, false) { Title = "Utility panel" };
+        NSApplication.SharedApplication.Activate();
+        otherWindow.MakeKeyAndOrderFront(null);
+        panel.MakeKeyAndOrderFront(null);
+        Require(await WaitFor(() => panel.IsKeyWindow && otherWindow.IsMainWindow),
+            $"a utility panel is key while the second Shell window is main (panel key {panel.IsKeyWindow}, main {NSApplication.SharedApplication.MainWindow?.Title})");
+        await Task.Delay(100);
+        await Settle();
+        var command = SidebarCommands().SingleOrDefault();
+        Require(command != null && otherSidebar.Collapsed && !_sidebar.Collapsed,
+            "the sidebar command is offered while the first window's sidebar is open and the main window's is collapsed");
+        NSApplication.SharedApplication.SendAction(command!.Action!, command.Target, command);
+        Require(await WaitFor(() => !otherSidebar.Collapsed) && otherShell.FlyoutIsPresented,
+            $"Control-Command-S opens the main window's sidebar (first window collapsed {_sidebar.Collapsed})");
+        Require(!_sidebar.Collapsed && _shell.FlyoutIsPresented, "the first MAUI window's sidebar is not toggled");
+        command.Menu!.Update();
+        Require(command.Enabled && command.Title == "Hide Sidebar",
+            $"the command validates against the main window's open sidebar (actual '{command.Title}', enabled {command.Enabled})");
+
+        // Without an eligible key, owner or main window the command is disabled, even before the menu is rebuilt.
+        otherShell.FlyoutBehavior = FlyoutBehavior.Locked;
+        command.Menu!.Update();
+        Require(!command.Enabled, "the command is disabled when the main window's Shell is Locked");
+        panel.Close();
+        application.CloseWindow(other);
+        _window.MakeKeyAndOrderFront(null);
+        await Settle();
+        _context.Pass("key-window-target");
     }
 
     NSToolbarItem? FindToggle() =>
