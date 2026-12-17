@@ -45,6 +45,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	bool _switchingPage;
 	bool _syncSectionPending;
 	readonly List<Gtk.Widget> _registeredFlyoutElements = new();
+	readonly List<Element> _flyoutRowElements = new();
 	readonly List<Gtk.Widget> _registeredTabElements = new();
 	readonly List<ShellSectionNavigationObserver> _sectionObservers = new();
 	readonly List<Gtk.Box> _sectionContainers = new();
@@ -137,6 +138,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_flyoutListBox.SetSelectionMode(Gtk.SelectionMode.Single);
 		_flyoutListBox.AddCssClass("navigation-sidebar");
 		_flyoutListBox.OnRowSelected += OnFlyoutRowSelected;
+		_flyoutListBox.OnRowActivated += OnFlyoutRowActivated;
 		_flyoutBox.Append(_flyoutListBox);
 
 		_flyoutContentHost = CreateFlyoutPartHost(expand: true);
@@ -235,7 +237,10 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (_flyoutScrimClick != null)
 			_flyoutScrimClick.OnPressed -= OnFlyoutScrimPressed;
 		if (_flyoutListBox != null)
+		{
 			_flyoutListBox.OnRowSelected -= OnFlyoutRowSelected;
+			_flyoutListBox.OnRowActivated -= OnFlyoutRowActivated;
+		}
 		if (_notebook != null)
 			_notebook.OnSwitchPage -= OnNotebookPageSwitched;
 		if (_displayCssProvider != null)
@@ -250,29 +255,29 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		base.DisconnectHandler(platformView);
 	}
 
+	// The selection only shows the current destination; a click or Enter activates the row.
 	void OnFlyoutRowSelected(Gtk.ListBox sender, Gtk.ListBox.RowSelectedSignalArgs args)
 	{
-		if (_updatingSelection || VirtualView == null) return;
+		if (!_updatingSelection)
+			UpdateFlyoutSelection();
+	}
 
-		var row = args.Row;
-		if (row == null) return;
+	void OnFlyoutRowActivated(Gtk.ListBox sender, Gtk.ListBox.RowActivatedSignalArgs args)
+	{
+		if (((IElementHandler)this).VirtualView is not Shell shell)
+			return;
 
-		int index = row.GetIndex();
-		var items = VirtualView.Items;
-		if (index >= 0 && index < items.Count)
-		{
-			_updatingSelection = true;
-			try
-			{
-				VirtualView.CurrentItem = items[index];
-				if (((IFlyoutView)VirtualView).FlyoutBehavior == FlyoutBehavior.Flyout)
-					VirtualView.FlyoutIsPresented = false;
-			}
-			finally
-			{
-				_updatingSelection = false;
-			}
-		}
+		var index = args.Row.GetIndex();
+		if (index < 0 || index >= _flyoutRowElements.Count)
+			return;
+
+		// Shell navigates (or activates a menu item) and closes a non-locked flyout for items it navigates to.
+		((IShellController)shell).OnFlyoutItemSelected(_flyoutRowElements[index]);
+		if (!IsCurrentShell(shell))
+			return;
+		if (((IFlyoutView)shell).FlyoutBehavior == FlyoutBehavior.Flyout)
+			shell.FlyoutIsPresented = false;
+		UpdateFlyoutSelection();
 	}
 
 	void OnFlyoutScrimPressed(Gtk.GestureClick sender, Gtk.GestureClick.PressedSignalArgs args)
@@ -312,39 +317,66 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		// Clear existing rows
 		while (_flyoutListBox.GetFirstChild() is Gtk.Widget child)
 			_flyoutListBox.Remove(child);
+		_flyoutRowElements.Clear();
 
-		int selectedIdx = -1;
-		int idx = 0;
-		foreach (var item in VirtualView.Items)
+		// Shell's flyout grouping applies FlyoutDisplayOptions and FlyoutItemIsVisible and adds menu items.
+		foreach (var group in ((IShellController)VirtualView).GenerateFlyoutGrouping())
 		{
-			var label = Gtk.Label.New(item.Title ?? $"Item {idx + 1}");
-			label.SetXalign(0);
-			label.SetMarginStart(12);
-			label.SetMarginEnd(12);
-			label.SetMarginTop(8);
-			label.SetMarginBottom(8);
+			foreach (var element in group)
+			{
+				var title = element switch
+				{
+					BaseShellItem item => item.Title,
+					MenuItem menuItem => menuItem.Text,
+					_ => null,
+				};
+				var label = Gtk.Label.New(title ?? $"Item {_flyoutRowElements.Count + 1}");
+				label.SetXalign(0);
+				label.SetMarginStart(12);
+				label.SetMarginEnd(12);
+				label.SetMarginTop(8);
+				label.SetMarginBottom(8);
 
-			_flyoutListBox.Append(label);
-			var row = _flyoutListBox.GetRowAtIndex(idx);
-			if (row != null)
-				RegisterNativeElement(item, row, "ShellFlyout", _registeredFlyoutElements);
-
-			if (item == VirtualView.CurrentItem)
-				selectedIdx = idx;
-			idx++;
+				_flyoutListBox.Append(label);
+				var row = _flyoutListBox.GetRowAtIndex(_flyoutRowElements.Count);
+				_flyoutRowElements.Add(element);
+				if (row != null)
+					RegisterNativeElement(element, row, "ShellFlyout", _registeredFlyoutElements);
+			}
 		}
 
-		// Select current item
-		if (selectedIdx >= 0)
-		{
-			_updatingSelection = true;
-			var row = _flyoutListBox.GetRowAtIndex(selectedIdx);
-			if (row != null)
-				_flyoutListBox.SelectRow(row);
-			_updatingSelection = false;
-		}
-
+		UpdateFlyoutSelection();
 		UpdateFlyoutVisibility();
+	}
+
+	/// <summary>Selects the row of the current destination: its ShellContent, ShellSection or ShellItem.</summary>
+	void UpdateFlyoutSelection()
+	{
+		if (_flyoutListBox == null || ((IElementHandler)this).VirtualView is not Shell shell) return;
+
+		var item = shell.CurrentItem;
+		var section = item?.CurrentItem;
+		var content = section?.CurrentItem;
+		var index = -1;
+		foreach (var destination in new Element?[] { content, section, item })
+		{
+			if (destination != null && (index = _flyoutRowElements.IndexOf(destination)) >= 0)
+				break;
+		}
+
+		var wasUpdatingSelection = _updatingSelection;
+		_updatingSelection = true;
+		try
+		{
+			if (index >= 0 && _flyoutListBox.GetRowAtIndex(index) is { } row)
+				_flyoutListBox.SelectRow(row);
+			else
+				_flyoutListBox.UnselectAll();
+		}
+		finally
+		{
+			_updatingSelection = wasUpdatingSelection;
+		}
 	}
 
 	void RebuildTabs()
@@ -433,6 +465,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			observer.Refresh();
 		SyncCurrentSection();
 		UpdateTabBarVisibility();
+		UpdateFlyoutSelection();
 		ScheduleNavigationBarRefresh();
 	}
 
@@ -665,20 +698,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	{
 		handler.RebuildTabs();
 		handler.ScheduleNavigationBarRefresh();
-
-		// Update flyout selection
-		if (handler._flyoutListBox != null && shell.CurrentItem != null)
-		{
-			int idx = shell.Items.IndexOf(shell.CurrentItem);
-			if (idx >= 0)
-			{
-				handler._updatingSelection = true;
-				var row = handler._flyoutListBox.GetRowAtIndex(idx);
-				if (row != null)
-					handler._flyoutListBox.SelectRow(row);
-				handler._updatingSelection = false;
-			}
-		}
+		handler.UpdateFlyoutSelection();
 	}
 
 	public static void MapItems(ShellHandler handler, Shell shell)
