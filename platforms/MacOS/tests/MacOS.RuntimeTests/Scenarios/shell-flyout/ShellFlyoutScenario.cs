@@ -76,8 +76,10 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         var toggle = FindToggle();
         if (toggle == null)
         {
-            _context.Assert(_sidebar.Collapsed && !_shell.FlyoutIsPresented,
-                "The unpresented Flyout Shell's sidebar is collapsed.");
+            // The pre-fix handler also reopens the collapsed sidebar when it maps FlyoutWidth, so only the
+            // missing toggle is the regression sentinel.
+            _context.Assert(_shell.FlyoutBehavior == FlyoutBehavior.Flyout && !_shell.FlyoutIsPresented,
+                "The Flyout Shell is not presented.");
             _context.Assert(_window.Toolbar?.Items.All(item => item.Identifier != ToggleSidebarId) != false,
                 "The toolbar has no toggle-sidebar item, so a collapsed sidebar cannot be reopened.");
             _context.BaselineFailure("shell-flyout.toggle-missing",
