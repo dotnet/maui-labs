@@ -70,6 +70,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			[nameof(Shell.FlyoutIsPresented)] = MapFlyoutIsPresented,
 			[nameof(Shell.FlyoutWidth)] = MapFlyoutWidth,
 			[nameof(Shell.FlyoutIcon)] = MapFlyoutIcon,
+			[nameof(IView.FlowDirection)] = MapFlowDirection,
 		};
 
 	public static CommandMapper<Shell, ShellHandler> CommandMapper =
@@ -764,6 +765,28 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		handler._flyoutBox?.SetSizeRequest(handler._flyoutWidth, -1);
 		handler.UpdateFlyoutVisibility();
 		handler.ScheduleFlyoutPartsMeasure();
+	}
+
+	// Also raised when the inherited (effective) direction changes.
+	static void MapFlowDirection(ShellHandler handler, Shell shell)
+	{
+		ViewMapper.UpdateProperty(handler, shell, nameof(IView.FlowDirection));
+		handler.UpdateFlyoutDirection();
+	}
+
+	/// <summary>
+	/// GTK widgets don't inherit their parent's direction, so the paned (the side the docked flyout is on) and the flyout
+	/// (the edge it's aligned to over the content) get the Shell's effective direction.
+	/// </summary>
+	void UpdateFlyoutDirection()
+	{
+		if (((IElementHandler)this).VirtualView is not Shell shell) return;
+
+		var direction = ((IVisualElementController)shell).EffectiveFlowDirection.HasFlag(EffectiveFlowDirection.RightToLeft)
+			? Gtk.TextDirection.Rtl
+			: Gtk.TextDirection.Ltr;
+		_paned?.SetDirection(direction);
+		_flyoutBox?.SetDirection(direction);
 	}
 
 	public static void MapFlyoutIcon(ShellHandler handler, Shell shell)
