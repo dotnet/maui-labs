@@ -47,6 +47,7 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 			var app = (TestApplication)Application;
 			var window = app.Windows[0];
 			var shell = (Shell)window.Page!;
+			// The closures below follow the Shell that is shown.
 			try
 			{
 				var root = () => (Gtk.Widget)shell.Handler!.PlatformView!;
@@ -107,6 +108,35 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				await WaitUntil(() => IsShown(finalWidget()) && finalWidget()!.GetAllocatedWidth() == 300, "reentrant-replaced", finalWidget, page, root);
 				Assert.Null(((Gtk.Widget?)superseded.Handler?.PlatformView)?.GetParent());
 
+				// Without FlyoutContent the list shows Shell's flyout items: FlyoutDisplayOptions, FlyoutItemIsVisible, menu items.
+				var helpClicks = 0;
+				shell = CreateListShell(() => helpClicks++, out var about);
+				window.Page = shell;
+				var list = () => (Gtk.ListBox?)Find(root(), w => w is Gtk.ListBox l && l.HasCssClass("navigation-sidebar"));
+				var flyoutBox = () => list()?.GetParent();
+				await WaitUntil(() => IsShown(list()) && IsShown(page()) && RowTitles(list()!).SequenceEqual(["Cats", "Dogs", "About", "Help"])
+					&& SelectedTitle(list()!) == "Cats", "list", flyoutBox, page, root);
+				Shell.SetFlyoutItemIsVisible(about, false);
+				await WaitUntil(() => RowTitles(list()!).SequenceEqual(["Cats", "Dogs", "Help"]), "list-item-hidden", flyoutBox, page, root);
+				Shell.SetFlyoutItemIsVisible(about, true);
+				await WaitUntil(() => RowTitles(list()!).SequenceEqual(["Cats", "Dogs", "About", "Help"]), "list-item-shown", flyoutBox, page, root);
+
+				// Flyout: activating a row closes the flyout, also for the current destination and for a menu item.
+				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+				shell.FlyoutIsPresented = true;
+				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()), "list-open", flyoutBox, page, root);
+				Row(list()!, "Dogs").Activate();
+				await WaitUntil(() => !shell.FlyoutIsPresented && shell.CurrentItem?.CurrentItem?.Title == "Dogs" && SelectedTitle(list()!) == "Dogs",
+					"list-dogs", flyoutBox, page, root);
+				shell.FlyoutIsPresented = true;
+				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()), "list-reopened", flyoutBox, page, root);
+				Row(list()!, "Dogs").Activate();
+				await WaitUntil(() => !shell.FlyoutIsPresented && !IsShown(list()), "list-current-again", flyoutBox, page, root);
+				shell.FlyoutIsPresented = true;
+				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()), "list-reopened-again", flyoutBox, page, root);
+				Row(list()!, "Help").Activate();
+				await WaitUntil(() => !shell.FlyoutIsPresented && helpClicks == 1 && SelectedTitle(list()!) == "Dogs", "list-menu-item", flyoutBox, page, root);
+
 				// A disconnected handler no longer reacts to its menu button.
 				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
 				shell.FlyoutIsPresented = false;
@@ -146,6 +176,48 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		static string Describe(Gtk.Widget? widget, Gtk.Widget root) => widget == null ? "none"
 			: $"mapped={widget.GetMapped()} at {X(widget, root)},{Y(widget, root)} size={widget.GetAllocatedWidth()}x{widget.GetAllocatedHeight()}";
 	}
+
+	static Shell CreateListShell(Action help, out ShellContent about)
+	{
+		var animals = new FlyoutItem { Title = "Animals", Route = "animals", FlyoutDisplayOptions = FlyoutDisplayOptions.AsMultipleItems };
+		animals.Items.Add(CreateTab("Cats"));
+		animals.Items.Add(CreateTab("Dogs"));
+		about = new ShellContent { Title = "About", Route = "about", Content = new ContentPage { Content = new Label { Text = "About" } } };
+		var hidden = new FlyoutItem { Title = "Hidden", Route = "hidden" };
+		hidden.Items.Add(CreateTab("Secret"));
+		Shell.SetFlyoutItemIsVisible(hidden, false);
+
+		var shell = new Shell { FlyoutBehavior = FlyoutBehavior.Locked, FlyoutWidth = FlyoutWidth };
+		shell.Items.Add(animals);
+		shell.Items.Add(about);
+		shell.Items.Add(hidden);
+		shell.Items.Add(new MenuItem { Text = "Help", Command = new Command(help) });
+		return shell;
+	}
+
+	static Tab CreateTab(string title)
+	{
+		var tab = new Tab { Title = title, Route = title.ToLowerInvariant() };
+		tab.Items.Add(new ShellContent { Content = new ContentPage { Content = new Label { Text = title } } });
+		return tab;
+	}
+
+	static IEnumerable<Gtk.ListBoxRow> Rows(Gtk.ListBox list)
+	{
+		for (var child = list.GetFirstChild(); child != null; child = child.GetNextSibling())
+		{
+			if (child is Gtk.ListBoxRow row)
+				yield return row;
+		}
+	}
+
+	static string? RowTitle(Gtk.ListBoxRow row) => (row.GetChild() as Gtk.Label)?.GetText();
+
+	static string?[] RowTitles(Gtk.ListBox list) => Rows(list).Select(RowTitle).ToArray();
+
+	static string? SelectedTitle(Gtk.ListBox list) => list.GetSelectedRow() is { } row ? RowTitle(row) : null;
+
+	static Gtk.ListBoxRow Row(Gtk.ListBox list, string title) => Rows(list).First(row => RowTitle(row) == title);
 
 	static bool IsShown(Gtk.Widget? widget) =>
 		widget != null && widget.GetMapped() && widget.GetAllocatedWidth() > 0 && widget.GetAllocatedHeight() > 0;
