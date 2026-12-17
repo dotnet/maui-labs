@@ -15,6 +15,8 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 /// </summary>
 public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 {
+	const double MinimumSwipeVelocity = 50;
+
 	Gtk.Stack? _stack;
 	Gtk.GestureSwipe? _swipeGesture;
 	readonly List<string> _childNames = new();
@@ -95,7 +97,13 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		if (_childNames.Count == 0 || VirtualView is not CarouselView cv || !cv.IsSwipeEnabled)
 			return;
 
-		bool forward = _isVertical ? args.VelocityY < 0 : args.VelocityX < 0;
+		double velocity = _isVertical ? args.VelocityY : args.VelocityX;
+		double crossAxisVelocity = _isVertical ? args.VelocityX : args.VelocityY;
+		double speed = Math.Abs(velocity);
+		if (speed <= MinimumSwipeVelocity || speed <= Math.Abs(crossAxisVelocity))
+			return;
+
+		bool forward = velocity < 0;
 		int newPos = forward ? _currentPosition + 1 : _currentPosition - 1;
 
 		if (cv.Loop)
@@ -191,7 +199,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		if (handler._updatingCurrentItem || view is not CarouselView cv) return;
 		if (cv.CurrentItem == null || handler._dataItems.Count == 0) return;
 
-		int idx = handler._dataItems.IndexOf(cv.CurrentItem);
+		int idx = handler.FindNearestItemIndex(cv.CurrentItem, cv.Position);
 		if (idx < 0 || idx == handler._currentPosition)
 			return;
 
@@ -347,7 +355,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			return;
 		}
 
-		var selectedIndex = cv.CurrentItem == null ? -1 : _dataItems.IndexOf(cv.CurrentItem);
+		var selectedIndex = cv.CurrentItem == null ? -1 : FindNearestItemIndex(cv.CurrentItem, cv.Position);
 		_currentPosition = selectedIndex >= 0 ? selectedIndex : Math.Clamp(cv.Position, 0, _childNames.Count - 1);
 		if (cv.Position != _currentPosition)
 		{
@@ -363,6 +371,26 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 		ShowCurrentPage();
 		SyncCurrentItem(cv, _currentPosition);
+	}
+
+	int FindNearestItemIndex(object item, int position)
+	{
+		position = Math.Clamp(position, 0, _dataItems.Count - 1);
+		if (Equals(_dataItems[position], item))
+			return position;
+
+		int nearest = -1;
+		int nearestDistance = int.MaxValue;
+		for (int i = 0; i < _dataItems.Count; i++)
+		{
+			int distance = Math.Abs(i - position);
+			if (distance < nearestDistance && Equals(_dataItems[i], item))
+			{
+				nearest = i;
+				nearestDistance = distance;
+			}
+		}
+		return nearest;
 	}
 
 	Gtk.Widget CreateRealizedPageWidget(View mauiView)

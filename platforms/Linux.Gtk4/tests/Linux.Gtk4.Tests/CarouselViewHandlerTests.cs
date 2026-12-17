@@ -257,6 +257,91 @@ public class CarouselViewHandlerTests
 		}
 	}
 
+	[GtkRuntimeFact]
+	public void Swipe_RequiresSpeedAndDominanceOnTheCarouselAxis()
+	{
+		WithCarousel(new[] { "A", "B", "C" }, (carousel, widget) =>
+		{
+			using var controllers = widget.ObserveControllers();
+			var gesture = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
+				.Select(i => controllers.GetObject((uint)i)).OfType<Gtk.GestureSwipe>());
+
+			EmitSwipe(0, 0);
+			EmitSwipe(-35, 0);
+			EmitSwipe(-150, 300);
+			EmitSwipe(-200, 200);
+			EmitSwipe(-200, 90, expected: 2);
+
+			carousel.Position = 1;
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical);
+			EmitSwipe(250, -145);
+			EmitSwipe(80, 200, expected: 0);
+
+			void EmitSwipe(double x, double y, int expected = 1)
+			{
+				GtkSignalAssertions.EmitPointerSignal(gesture, Gtk.GestureSwipe.GetGType(), "swipe", x, y);
+				Assert.Equal(expected, carousel.Position);
+			}
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_PreserveTheSelectedDuplicateOrMoveToItsNearestMatch()
+	{
+		var items = new ObservableCollection<CarouselTestItem>
+		{
+			new("A"), new("B"), new("A"), new("C"),
+		};
+		WithCarousel(items, (carousel, _) =>
+		{
+			carousel.Position = 2;
+			items.Add(new("D"));
+			Assert.Equal(2, carousel.Position);
+
+			items.Insert(1, new("Inserted"));
+			Assert.Equal(3, carousel.Position);
+
+			items.RemoveAt(1);
+			Assert.Equal(2, carousel.Position);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CurrentItemMapping_PrefersTheCurrentOrNearestEqualItem()
+	{
+		var items = new[]
+		{
+			new CarouselTestItem("A"), new("B"), new("A"), new("C"),
+		};
+		WithCarousel(items, (carousel, _) =>
+		{
+			carousel.Position = 2;
+			carousel.Handler!.UpdateValue(nameof(CarouselView.CurrentItem));
+			Assert.Equal(2, carousel.Position);
+
+			carousel.Position = 3;
+			carousel.CurrentItem = items[0];
+			Assert.Equal(2, carousel.Position);
+		});
+	}
+
+	static void WithCarousel<T>(IEnumerable<T> items, Action<CarouselView, Gtk.Widget> test)
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var carousel = new CarouselView { ItemsSource = items, Position = 1 };
+		var widget = (Gtk.Widget)carousel.ToPlatform(new GtkMauiContext(app.Services));
+		try
+		{
+			test(carousel, widget);
+		}
+		finally
+		{
+			carousel.DisconnectHandlers();
+		}
+	}
+
 	static void WaitUntil(Func<bool> condition, Func<string>? failureMessage = null)
 	{
 		var timeout = Stopwatch.StartNew();
