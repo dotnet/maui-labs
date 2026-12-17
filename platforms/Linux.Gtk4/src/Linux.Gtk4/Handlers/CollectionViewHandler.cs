@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Handlers;
@@ -10,14 +11,17 @@ using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
 /// <summary>
-/// Basic CollectionView handler using Gtk.ListView and GTK selection models.
+/// CollectionView handler using Gtk.ListView/Gtk.GridView and GTK selection models.
 /// Supports ItemsSource, selection mode/selection state, EmptyView, Header/Footer,
-/// scrollbar visibility, ItemTemplate, and basic ItemsLayout orientation.
+/// scrollbar visibility, ItemTemplate, and linear/grid ItemsLayout orientation and span.
 /// </summary>
 public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 {
 	static Gtk.CssProvider? _surfaceCssProvider;
 	Gtk.ListView? _listView;
+	Gtk.GridView? _gridView;
+	INotifyPropertyChanged? _observedLayout;
+	Gtk.Widget? ItemsWidget => (Gtk.Widget?)_gridView ?? _listView;
 	Gtk.SignalListItemFactory? _factory;
 	Gtk.StringList? _model;
 	Gtk.SelectionModel? _selectionModel;
@@ -27,7 +31,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	// The enumerated ItemsSource, so a Header, Footer or EmptyView change can rebuild the rows
 	// without enumerating the source again.
 	readonly List<(object? Item, bool IsGroupHeader, string Text)> _dataRows = [];
-	// Header, footer and EmptyView are rows of the list itself: the ListView has to stay the
+	// Header, footer and EmptyView are rows of the items view itself: it has to stay the
 	// ScrolledWindow's direct child to keep virtualization, so they can't be widgets around it.
 	int _headerRowCount;
 	// The views shown in the Header, Footer and EmptyView rows, whether the app passed them in or
@@ -96,18 +100,20 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 		RebuildListView();
 
-		// ListView is the direct child of ScrolledWindow for proper virtualization
-		scrolled.SetChild(_listView!);
+		// The scrollable items view is the direct child for proper virtualization.
+		scrolled.SetChild(ItemsWidget!);
 
 		return scrolled;
 	}
 
 	void RebuildListView()
 	{
-		if (_listView != null)
+		var hadView = ItemsWidget != null;
+		if (hadView)
 		{
-			_listView.SetModel(null);
-			_listView.SetFactory(null);
+			SetItemsModel(null);
+			_listView?.SetFactory(null);
+			_gridView?.SetFactory(null);
 			ClearRealizedViews();
 		}
 		DisconnectFactory();
@@ -120,19 +126,55 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (_selectionModel == null)
 			_selectionModel = Gtk.NoSelection.New(_model);
 
-		var newListView = Gtk.ListView.New(_selectionModel, _factory);
+		_listView = null;
+		_gridView = null;
+		if (collectionView?.ItemsLayout is GridItemsLayout grid)
+		{
+			_gridView = Gtk.GridView.New(_selectionModel, _factory);
+			ConfigureGrid(grid);
+		}
+		else
+		{
+			_listView = Gtk.ListView.New(_selectionModel, _factory);
+			_listView.SetOrientation(IsHorizontal ? Gtk.Orientation.Horizontal : Gtk.Orientation.Vertical);
+			if (collectionView?.ItemTemplate == null && collectionView?.GroupHeaderTemplate == null)
+				_listView.AddCssClass("navigation-sidebar");
+		}
 		EnsureSurfaceCss();
-		newListView.AddCssClass("maui-collectionview-surface");
-		newListView.SetOrientation(IsHorizontal ? Gtk.Orientation.Horizontal : Gtk.Orientation.Vertical);
-		if (collectionView?.ItemTemplate == null && collectionView?.GroupHeaderTemplate == null)
-			newListView.AddCssClass("navigation-sidebar");
-		newListView.SetVexpand(true);
+		ItemsWidget!.AddCssClass("maui-collectionview-surface");
+		ItemsWidget!.SetVexpand(true);
+		ItemsWidget.SetHexpand(true);
 
 		// Replace in the ScrolledWindow directly
-		if (_listView != null)
-			PlatformView?.SetChild(newListView);
+		if (hadView)
+			PlatformView?.SetChild(ItemsWidget);
+	}
 
-		_listView = newListView;
+	void SetItemsModel(Gtk.SelectionModel? model)
+	{
+		_listView?.SetModel(model);
+		_gridView?.SetModel(model);
+	}
+
+	void ConfigureGrid(GridItemsLayout layout)
+	{
+		if (_gridView == null)
+			return;
+		var span = (uint)Math.Max(layout.Span, 1);
+		_gridView.SetMinColumns(1);
+		_gridView.SetMaxColumns(span);
+		_gridView.SetMinColumns(span);
+		var orientation = layout.Orientation == ItemsLayoutOrientation.Horizontal
+			? Gtk.Orientation.Horizontal : Gtk.Orientation.Vertical;
+		if (_gridView.GetOrientation() != orientation)
+		{
+			_gridView.SetOrientation(orientation);
+			foreach (var entry in _realizedViews.Values.ToArray())
+				SizeRowView(entry.View);
+			foreach (var (row, entry) in _specialViews)
+				if (row != EmptyRow && entry.Item != null)
+					SizeRowView(entry.View);
+		}
 	}
 
 	static void EnsureSurfaceCss()
@@ -490,7 +532,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		// Valign place the EmptyView (Start, Center, End or Fill) within the viewport-tall row.
 		nativeWidget.SetVexpand(true);
 
-		var initialWidth = _listView?.GetAllocatedWidth() ?? 400;
+		var initialWidth = ItemsWidget?.GetAllocatedWidth() ?? 400;
 		if (initialWidth <= 0) initialWidth = 400;
 		var initial = ((IView)view).Measure(initialWidth, double.PositiveInfinity);
 		nativeWidget.SetSizeRequest(fillWidth ? -1 : (int)Math.Ceiling(initial.Width), Math.Max((int)Math.Ceiling(initial.Height), 1));
@@ -528,7 +570,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (IsHorizontal)
 			return Math.Max(height, 0);
 		if (width <= 0)
-			width = _listView?.GetAllocatedWidth() ?? 400;
+			width = ItemsWidget?.GetAllocatedWidth() ?? 400;
 		if (width <= 0)
 			width = 400;
 
@@ -684,7 +726,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void ReloadRows(CollectionView collectionView)
 	{
-		if (_listView == null)
+		if (ItemsWidget == null)
 			return;
 		if (_usesTemplateFactory != NeedsTemplateFactory(collectionView))
 		{
@@ -740,7 +782,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (MauiContext == null)
 			throw new InvalidOperationException("MauiContext not set.");
 
-		var widthConstraint = _listView?.GetAllocatedWidth() ?? 400;
+		var widthConstraint = ItemsWidget?.GetAllocatedWidth() ?? 400;
 		if (widthConstraint <= 0) widthConstraint = 400;
 
 		// Use the standard MAUI handler pipeline to create native widget. A Header, Footer or
@@ -753,6 +795,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		// so LayoutHandler's idle/tick callbacks don't override our sizing
 		Platform.GtkLayoutPanel.MarkExternallyManaged(nativeWidget);
 
+		if (VirtualView is CollectionView { ItemsLayout: GridItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal } grid })
+			return SizeHorizontalRowView(mauiView, nativeWidget, grid.Span);
 		if (IsHorizontal)
 			return SizeHorizontalRowView(mauiView, nativeWidget);
 
@@ -788,11 +832,11 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		return (nativeWidget, height);
 	}
 
-	bool IsHorizontal => VirtualView is CollectionView { ItemsLayout: LinearItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal } };
+	bool IsHorizontal => VirtualView is CollectionView { ItemsLayout: ItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal } };
 
-	(Gtk.Widget widget, int height) SizeHorizontalRowView(View mauiView, Gtk.Widget nativeWidget)
+	(Gtk.Widget widget, int height) SizeHorizontalRowView(View mauiView, Gtk.Widget nativeWidget, int span = 1)
 	{
-		var viewportHeight = PlatformView?.GetAllocatedHeight() ?? 0;
+		var viewportHeight = (PlatformView?.GetAllocatedHeight() ?? 0) / Math.Max(span, 1);
 		var desired = ((IView)mauiView).Measure(double.PositiveInfinity,
 			viewportHeight > 0 ? viewportHeight : double.PositiveInfinity);
 		var itemWidth = Math.Max((int)Math.Ceiling(desired.Width), 20);
@@ -874,9 +918,13 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_verticalAdjustment = null;
 		_emptyRowBox = null;
 		UnhookCollectionChanged();
+		if (_observedLayout != null)
+			_observedLayout.PropertyChanged -= OnItemsLayoutChanged;
+		_observedLayout = null;
 		UnhookSelectionChanged();
-		_listView?.SetModel(null);
+		SetItemsModel(null);
 		_listView?.SetFactory(null);
+		_gridView?.SetFactory(null);
 		ClearRealizedViews();
 		DisconnectFactory();
 		ReleaseSpecialViews();
@@ -887,7 +935,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void OnScrollToRequested(object? sender, ScrollToRequestEventArgs e)
 	{
-		if (_listView == null)
+		if (ItemsWidget == null)
 			return;
 
 		int index = -1;
@@ -929,7 +977,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (index < 0 || index >= _items.Count)
 			return;
 
-		_listView.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
+		_listView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
+		_gridView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
 	}
 
 	public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
@@ -1115,7 +1164,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		UnhookSelectionChanged();
 		_model = Gtk.StringList.New(strings.ToArray());
 		_selectionModel = CreateSelectionModel(collectionView.SelectionMode, _model);
-		_listView?.SetModel(_selectionModel);
+		SetItemsModel(_selectionModel);
 		HookSelectionChanged();
 
 		MapSelectedItem(this, collectionView);
@@ -1160,12 +1209,12 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	public static void MapSelectionMode(CollectionViewHandler handler, IView view)
 	{
-		if (view is not CollectionView collectionView || handler._model == null || handler._listView == null)
+		if (view is not CollectionView collectionView || handler._model == null || handler.ItemsWidget == null)
 			return;
 
 		handler.UnhookSelectionChanged();
 		handler._selectionModel = CreateSelectionModel(collectionView.SelectionMode, handler._model);
-		handler._listView.SetModel(handler._selectionModel);
+		handler.SetItemsModel(handler._selectionModel);
 		handler.HookSelectionChanged();
 		MapSelectedItem(handler, view);
 	}
@@ -1261,14 +1310,32 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	public static void MapItemsLayout(CollectionViewHandler handler, IView view)
 	{
-		if (view is not CollectionView collectionView || handler._listView == null)
+		if (view is not CollectionView collectionView || handler.ItemsWidget == null)
 			return;
 
+		if (!ReferenceEquals(handler._observedLayout, collectionView.ItemsLayout))
+		{
+			if (handler._observedLayout != null)
+				handler._observedLayout.PropertyChanged -= handler.OnItemsLayoutChanged;
+			handler._observedLayout = collectionView.ItemsLayout as INotifyPropertyChanged;
+			if (handler._observedLayout != null)
+				handler._observedLayout.PropertyChanged += handler.OnItemsLayoutChanged;
+		}
+		if ((collectionView.ItemsLayout is GridItemsLayout) != (handler._gridView != null))
+		{
+			handler.RebuildListView();
+			MapAccessibility(handler, view);
+		}
+		if (collectionView.ItemsLayout is GridItemsLayout grid)
+		{
+			handler.ConfigureGrid(grid);
+			return;
+		}
+
 		var orientation = handler.IsHorizontal ? Gtk.Orientation.Horizontal : Gtk.Orientation.Vertical;
-		if (handler._listView.GetOrientation() != orientation)
+		if (handler._listView!.GetOrientation() != orientation)
 		{
 			handler._listView.SetOrientation(orientation);
-			// Replace existing requests/observers for the new scrolling axis.
 			foreach (var entry in handler._realizedViews.Values.ToArray())
 				handler.SizeRowView(entry.View);
 			foreach (var (row, entry) in handler._specialViews)
@@ -1284,6 +1351,12 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		}
 	}
 
+	void OnItemsLayoutChanged(object? sender, PropertyChangedEventArgs args)
+	{
+		if (VirtualView is CollectionView collectionView)
+			MapItemsLayout(this, collectionView);
+	}
+
 	public static void MapBackgroundColor(CollectionViewHandler handler, IView view)
 	{
 		ViewMapper.UpdateProperty(handler, view, nameof(IView.Background));
@@ -1291,7 +1364,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	public static void MapItemTemplate(CollectionViewHandler handler, IView view)
 	{
-		// Rebuild the ListView with the appropriate factory (string vs template)
+		// Rebuild the items view with the appropriate factory (string vs template).
 		handler.RebuildListView();
 		MapItemsLayout(handler, view);
 		MapAccessibility(handler, view);
@@ -1307,7 +1380,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	public static void MapCanReorderItems(CollectionViewHandler handler, IView view) { }
 	public static void MapAccessibility(CollectionViewHandler handler, IView view)
 	{
-		if (handler.PlatformView is null || handler._listView is null || view is not BindableObject bindable)
+		if (handler.PlatformView is null || handler.ItemsWidget is null || view is not BindableObject bindable)
 			return;
 
 		var excluded = AutomationProperties.GetExcludedWithChildren(bindable);
@@ -1321,7 +1394,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			var description = SemanticProperties.GetDescription(collectionView);
 			var hint = SemanticProperties.GetHint(collectionView);
 			var isHeading = SemanticProperties.GetHeadingLevel(collectionView) != SemanticHeadingLevel.None;
-			foreach (var widget in new Gtk.Widget[] { handler.PlatformView, handler._listView })
+			foreach (var widget in new Gtk.Widget[] { handler.PlatformView, handler.ItemsWidget })
 			{
 				widget.SetAccessibleText(Gtk.AccessibleProperty.Description, description);
 				widget.SetAccessibleText(Gtk.AccessibleProperty.HelpText, hint);

@@ -15,6 +15,86 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class CollectionViewHandlerTests(ITestOutputHelper output)
 {
 	[GtkRuntimeFact]
+	public void GridTemplates_AllocateRequestedSpan_InBothOrientations_AndTrackSpanChanges()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var roots = new List<Grid>();
+		var layout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+		var collection = new CollectionView
+		{
+			ItemsLayout = layout,
+			SelectionMode = SelectionMode.Single,
+			ItemsSource = Enumerable.Range(0, 6).ToArray(),
+			ItemTemplate = new DataTemplate(() =>
+			{
+				var label = new Label { WidthRequest = 80, HeightRequest = 36 };
+				label.SetBinding(Label.TextProperty, ".");
+				var root = new Grid { Padding = 10, Children = { label } };
+				roots.Add(root);
+				return root;
+			}),
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(600, 400);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			AssertSpan(horizontal: false, span: 2);
+			layout.Span = 3;
+			AssertSpan(horizontal: false, span: 3);
+			layout.Span = 1;
+			AssertSpan(horizontal: false, span: 1);
+			collection.SelectedItem = 2;
+			layout = new GridItemsLayout(2, ItemsLayoutOrientation.Horizontal);
+			collection.ItemsLayout = layout;
+			AssertSpan(horizontal: true, span: 2);
+			Assert.Equal(2, collection.SelectedItem);
+			Assert.True(((Gtk.GridView)handler.PlatformView.GetChild()!).GetModel()!.IsSelected(2));
+			layout.Span = 3;
+			AssertSpan(horizontal: true, span: 3);
+			collection.ItemsLayout = LinearItemsLayout.Vertical;
+			AssertSpan(horizontal: false, span: 1);
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		void AssertSpan(bool horizontal, int span)
+		{
+			var point = Graphene.Point.Alloc();
+			point.Init(0, 0);
+			var positions = new List<(float X, float Y, int Width, int Height)>();
+			WaitUntil(() =>
+			{
+				positions.Clear();
+				foreach (var root in roots.Where(root => root.Parent == collection).OrderBy(root => (int)root.BindingContext))
+					if (root.Handler?.PlatformView is Gtk.Widget widget && widget.GetMapped() &&
+						widget.GetAllocatedWidth() > 0 && widget.ComputePoint(handler.PlatformView, point, out var origin))
+						positions.Add((origin.X, origin.Y, widget.GetAllocatedWidth(), widget.GetAllocatedHeight()));
+				if (positions.Count != 6)
+					return false;
+				var firstLine = positions.Take(span).ToArray();
+				return firstLine.Select(p => horizontal ? p.Y : p.X).Distinct().Count() == span &&
+					firstLine.Select(p => horizontal ? p.X : p.Y).Distinct().Count() == 1 &&
+					(horizontal ? positions[span].X > positions[0].X : positions[span].Y > positions[0].Y);
+			}, () => $"Expected {(horizontal ? "rows" : "columns")}={span}; allocations={string.Join(", ", positions)}");
+			output.WriteLine($"horizontal={horizontal}, span={span}: {string.Join(", ", positions)}");
+			for (var i = 1; i < span; i++)
+				Assert.True(horizontal ? positions[i].Y >= positions[i - 1].Y + positions[i - 1].Height
+					: positions[i].X >= positions[i - 1].X + positions[i - 1].Width);
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void HorizontalGroupHeaderTemplate_PreservesMeasuredWidthAndHeight()
 	{
 		Gtk.Module.Initialize();
