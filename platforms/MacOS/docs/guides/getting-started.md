@@ -202,6 +202,9 @@ public class MacOSApp : Application
         // Enable native macOS sidebar
         MacOSShell.SetUseNativeSidebar(shell, true);
 
+        // Keep the sidebar open; with Flyout (the default) the user can collapse it
+        shell.FlyoutBehavior = FlyoutBehavior.Locked;
+
         // Add shell items
         var main = new ShellContent
         {

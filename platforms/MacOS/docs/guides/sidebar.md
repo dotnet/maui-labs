@@ -61,6 +61,32 @@ By default the sidebar can be resized by dragging. To lock it:
 MacOSShell.SetIsSidebarResizable(shell, false);
 ```
 
+### Collapsing the Sidebar
+
+`Shell.FlyoutBehavior` decides whether the sidebar can be collapsed, as on iOS and Mac Catalyst:
+
+| `FlyoutBehavior` | Sidebar | Toggle button and menu command |
+|------------------|---------|--------------------------------|
+| `Flyout` (default) | Open while `FlyoutIsPresented` is `true`, collapsed otherwise | Yes |
+| `Locked` | Always open, cannot be collapsed | No |
+| `Disabled` | Hidden | No |
+
+```csharp
+shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+shell.FlyoutIsPresented = true;  // open the sidebar; false collapses it
+```
+
+With `Flyout`, the window toolbar leads with AppKit's standard toggle-sidebar button, which stays
+beside the traffic lights while the sidebar is collapsed, and the View menu gains Show Sidebar /
+Hide Sidebar (⌃⌘S). Your own `View` menu keeps its items after the command; without one, a View
+menu is added after Edit (unless `IncludeDefaultMenus` is `false`). Collapsing or reopening the
+sidebar with the button, the menu command or by dragging the divider closed updates
+`FlyoutIsPresented`, so a binding to it stays two-way. `FlyoutBehavior` can change at any time.
+
+Because `FlyoutIsPresented` defaults to `false`, a `Flyout` Shell starts with the sidebar collapsed.
+Use `Locked` for a sidebar that is always open. To place the toggle yourself, add
+`MacOSToolbarLayoutItem.ToggleSidebar` to an explicit toolbar layout; the automatic one is then omitted.
+
 ### Sidebar Width
 
 Set the sidebar width via `Shell.FlyoutWidth`:
