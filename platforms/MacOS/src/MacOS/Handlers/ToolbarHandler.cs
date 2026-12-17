@@ -407,6 +407,8 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
             && _shell is IFlyoutView { FlyoutBehavior: FlyoutBehavior.Flyout }
             && !HasSystemItem(explicitSidebarLayout, SystemItemKind.ToggleSidebar)
             && !HasSystemItem(explicitContentLayout, SystemItemKind.ToggleSidebar);
+        // A Locked or Disabled Shell sidebar can't be collapsed or reopened, so it shows no toggle at all.
+        bool hidesSidebarToggle = _shell is IFlyoutView { FlyoutBehavior: not FlyoutBehavior.Flyout };
 
         if (toolbarItems != null)
         {
@@ -549,7 +551,8 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                 }
                 else if (entry is SystemItemLayoutItem sysItem)
                 {
-                    _itemIdentifiers.Add(SystemItemIdentifier(sysItem.Kind));
+                    if (sysItem.Kind != SystemItemKind.ToggleSidebar || !hidesSidebarToggle)
+                        _itemIdentifiers.Add(SystemItemIdentifier(sysItem.Kind));
                 }
                 else if (entry is SpacerLayoutItem spacer)
                 {
@@ -666,7 +669,8 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                 }
                 else if (entry is SystemItemLayoutItem sysItem)
                 {
-                    _itemIdentifiers.Add(SystemItemIdentifier(sysItem.Kind));
+                    if (sysItem.Kind != SystemItemKind.ToggleSidebar || !hidesSidebarToggle)
+                        _itemIdentifiers.Add(SystemItemIdentifier(sysItem.Kind));
                 }
                 else if (entry is SpacerLayoutItem spacer)
                 {

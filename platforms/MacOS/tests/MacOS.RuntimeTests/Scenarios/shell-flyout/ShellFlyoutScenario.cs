@@ -10,9 +10,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 10,
+        new("shell-flyout", ExpectedCases: 11,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 75));
+            ExpectedAssertions: 80));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -227,6 +227,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
 
         await VerifyPageOverride();
         await VerifyBehaviorRoundTrips();
+        await VerifyExplicitToggle();
         await VerifyKeyWindowTarget((Application)window.Parent!);
         await VerifyRebind(split);
     }
@@ -274,6 +275,30 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Record("closed-locked-flyout");
         Require(IsOpen() && _shell.FlyoutIsPresented, "back to Flyout from Locked, the flyout stays open");
         _context.Pass("behavior-round-trips");
+    }
+
+    // An explicitly placed toggle follows the Shell behavior like the automatic one.
+    async Task VerifyExplicitToggle()
+    {
+        var page = _shell.CurrentPage;
+        MacOSToolbar.SetSidebarLayout(page, new List<MacOSToolbarLayoutItem> { MacOSToolbarLayoutItem.ToggleSidebar });
+        await Settle();
+        Require(FindToggle() is { } placed && IsLeading(placed),
+            "an explicitly placed toggle replaces the automatic one under Flyout");
+        _shell.FlyoutBehavior = FlyoutBehavior.Locked;
+        await Settle();
+        Record("explicit-locked");
+        Require(FindToggle() == null, "Locked hides an explicitly placed toggle");
+        _shell.FlyoutBehavior = FlyoutBehavior.Disabled;
+        await Settle();
+        Require(FindToggle() == null, "Disabled hides an explicitly placed toggle");
+        _shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+        await Settle();
+        Require(FindToggle() != null, "back to Flyout the explicitly placed toggle returns");
+        page.ClearValue(MacOSToolbar.SidebarLayoutProperty);
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen) && FindToggle() != null, "without the layout the automatic toggle remains");
+        _context.Pass("explicit-toggle");
     }
 
     // A utility panel is key while a second Shell window is main; the command must act on the main window,
