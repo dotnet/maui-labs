@@ -92,6 +92,13 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				await WaitUntil(() => IsShown(replacementWidget()) && replacementWidget()!.GetAllocatedWidth() == FlyoutWidth, "replaced", replacementWidget, page, root);
 				Assert.Null(previous.GetParent());
 
+				// Clearing FlyoutWidth goes back to the backend default; a new width applies again.
+				shell.ClearValue(Shell.FlyoutWidthProperty);
+				await WaitUntil(() => replacementWidget()!.GetAllocatedWidth() == Handlers.ShellHandler.DefaultFlyoutWidth
+					&& X(page()!, root()) >= Handlers.ShellHandler.DefaultFlyoutWidth, "width-cleared", replacementWidget, page, root);
+				shell.FlyoutWidth = 300;
+				await WaitUntil(() => replacementWidget()!.GetAllocatedWidth() == 300 && X(page()!, root()) >= 300, "width-300", replacementWidget, page, root);
+
 				// A disconnected handler no longer reacts to its menu button.
 				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
 				shell.FlyoutIsPresented = false;
