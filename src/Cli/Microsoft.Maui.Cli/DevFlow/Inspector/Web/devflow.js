@@ -2102,9 +2102,14 @@ import { createViewportController } from './inspector-viewport-controller.js';
         await sendPointerCancelRequest(session, 'end-failed').catch(() => {});
         setStatus(`Pointer interaction did not finish cleanly — ${result?.error || result?.reason || `HTTP ${response.status}`}.`);
       } else {
-        if (screenDistance <= 12 && activePointerSession === session && !session.cancelled && !session.completed)
-          setStatus('Pointer interaction sent to the app.');
+        // An acknowledged end can change the app even after the browser cancels its session.
         scheduleRefresh(300, REFRESH_INTENT_MUTATION);
+        if (activePointerSession !== session || session.cancelled || session.completed) {
+          suppressPointerClick(session);
+          return;
+        }
+        if (screenDistance <= 12)
+          setStatus('Pointer interaction sent to the app.');
         if (recordingId) {
           if (screenDistance <= 12 && session.target)
             await recordStep('tap', session.target);
