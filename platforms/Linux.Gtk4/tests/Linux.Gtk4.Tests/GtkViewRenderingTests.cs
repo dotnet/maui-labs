@@ -170,6 +170,69 @@ public class GtkViewRenderingTests(ITestOutputHelper output)
 		}
 	}
 
+	[GtkRuntimeFact]
+	public void Button_DefaultPadding_MatchesPlainGtkButton_AndExplicitPaddingReplacesIt()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		var plain = Gtk.Button.NewWithLabel("Click me");
+		var button = new Button { Text = "Click me" };
+		var padded = new Button { Text = "Click me", Padding = new Thickness(20, 10, 30, 12) };
+		try
+		{
+			var buttonWidget = (Gtk.Button)button.ToPlatform(context);
+			var paddedWidget = (Gtk.Button)padded.ToPlatform(context);
+
+			// What a plain GTK button gets from the theme: label size plus border and padding.
+			// MAUI's default 14px font makes the label slightly larger, so the vertical
+			// inset can differ by a pixel while the button height (theme min-height) matches.
+			var plainInsets = Insets(plain);
+			var insets = Insets(buttonWidget);
+			output.WriteLine($"plain insets={plainInsets} maui insets={insets} Padding=({button.Padding.Left},{button.Padding.Top})");
+			Assert.True(plainInsets.Horizontal > 0 && plainInsets.Vertical > 0);
+			Assert.Equal(plainInsets.Horizontal, insets.Horizontal);
+			Assert.Equal(NaturalSize(plain).Height, NaturalSize(buttonWidget).Height);
+			var measured = ((IView)button).Measure(double.PositiveInfinity, double.PositiveInfinity);
+			Assert.Equal(NaturalSize(buttonWidget).Width, measured.Width, 1);
+			Assert.Equal(NaturalSize(buttonWidget).Height, measured.Height, 1);
+
+			// An explicit Padding replaces the theme padding, and Measure includes it.
+			padded.Padding = new Thickness(0);
+			var zero = NaturalSize(paddedWidget);
+			padded.Padding = new Thickness(20, 10, 30, 12);
+			var explicitSize = NaturalSize(paddedWidget);
+			output.WriteLine($"zero={zero} explicit={explicitSize}");
+			Assert.Equal(zero.Width + 50, explicitSize.Width);
+			Assert.Equal(zero.Height + 22, explicitSize.Height);
+			Assert.True(zero.Width < NaturalSize(buttonWidget).Width);
+			var paddedSize = ((IView)padded).Measure(double.PositiveInfinity, double.PositiveInfinity);
+			Assert.Equal(explicitSize.Width, paddedSize.Width, 1);
+			Assert.Equal(explicitSize.Height, paddedSize.Height, 1);
+		}
+		finally
+		{
+			button.Handler?.DisconnectHandler();
+			padded.Handler?.DisconnectHandler();
+		}
+	}
+
+	static (int Width, int Height) NaturalSize(Gtk.Widget widget)
+	{
+		widget.Measure(Gtk.Orientation.Horizontal, -1, out _, out var width, out _, out _);
+		widget.Measure(Gtk.Orientation.Vertical, -1, out _, out var height, out _, out _);
+		return (width, height);
+	}
+
+	// Space the button adds around its label (border + padding), from the natural sizes.
+	static (int Horizontal, int Vertical) Insets(Gtk.Button button)
+	{
+		var size = NaturalSize(button);
+		var label = NaturalSize(button.GetChild()!);
+		return (size.Width - label.Width, size.Height - label.Height);
+	}
+
 	static void SaveArtifact(Gdk.Texture texture, string fileName)
 	{
 		var artifacts = Environment.GetEnvironmentVariable("GTK_TEST_ARTIFACTS");
