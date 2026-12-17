@@ -1090,6 +1090,29 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
     }
 
     [InspectorBrowserFixtureFact]
+    public async Task PointerTap_SuccessReplacesPreviousFrameRejection()
+    {
+        await ReloadWithPointerStreamAsync();
+        await Page.RouteAsync("**/api/pointer/start", route => route.FulfillAsync(new()
+        {
+            Status = 409,
+            ContentType = "application/json",
+            Body = """{"ok":false,"error":"frame-superseded","retryable":true}"""
+        }), new() { Times = 1 });
+
+        var button = Page.Locator(".devflow-element[data-id='fixture-button']");
+        var status = Page.Locator("#df-status");
+        await button.ClickAsync();
+        await WaitForPointerIdleAsync();
+        await Expect(status).ToContainTextAsync("frame-superseded");
+
+        await button.ClickAsync();
+        await WaitForPointerEventAsync("end:");
+        await WaitForPointerIdleAsync();
+        await Expect(status).ToHaveTextAsync("Pointer interaction sent to the app.");
+    }
+
+    [InspectorBrowserFixtureFact]
     public async Task PointerStream_CoalescesMovesSingleFlight_AndDrainsBeforeEnd()
     {
         await ReloadWithPointerStreamAsync();

@@ -2102,6 +2102,8 @@ import { createViewportController } from './inspector-viewport-controller.js';
         await sendPointerCancelRequest(session, 'end-failed').catch(() => {});
         setStatus(`Pointer interaction did not finish cleanly — ${result?.error || result?.reason || `HTTP ${response.status}`}.`);
       } else {
+        if (screenDistance <= 12)
+          setStatus('Pointer interaction sent to the app.');
         scheduleRefresh(300, REFRESH_INTENT_MUTATION);
         if (recordingId) {
           if (screenDistance <= 12 && session.target)
