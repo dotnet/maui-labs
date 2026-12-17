@@ -45,6 +45,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	NSView? _contentView;
 	NSObject? _contentFrameChangedObserver;
 	NSObject? _sidebarFrameChangedObserver;
+	IDisposable? _sidebarCollapsedObserver;
+	bool _updatingSidebarCollapse;
 	View? _flyoutContent;
 	View? _flyoutHeader;
 	View? _flyoutFooter;
@@ -219,6 +221,10 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		// Set initial sidebar width
 		_splitViewController?.SplitView?.SetPositionOfDivider(_flyoutWidth, 0);
 
+		// The toggle-sidebar command, its menu item and dragging the divider closed collapse the item natively.
+		_sidebarCollapsedObserver ??= _sidebarSplitItem?.AddObserver(
+			"collapsed", NSKeyValueObservingOptions.New, _ => OnSidebarCollapsedChanged());
+
 		BuildSidebar();
 	}
 
@@ -228,6 +234,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		if (_shell != null)
 			ShellSidebarChromeRefresh.Unregister(_shell, this);
 		DisconnectShellEvents();
+		_sidebarCollapsedObserver?.Dispose();
+		_sidebarCollapsedObserver = null;
 		if (_contentFrameChangedObserver != null)
 		{
 			NSNotificationCenter.DefaultCenter.RemoveObserver(_contentFrameChangedObserver);
@@ -904,22 +912,14 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	public static void MapFlyoutBehavior(ShellHandler handler, Shell shell)
 	{
-		if (handler._sidebarSplitItem == null)
-			return;
-
-		handler._sidebarSplitItem.Collapsed = shell.FlyoutBehavior == FlyoutBehavior.Disabled;
+		handler.UpdateSidebarPresentation();
+		handler.NotifyToolbarRefresh();
+		MenuBarRefresh.Request();
 	}
 
 	public static void MapIsPresented(ShellHandler handler, Shell shell)
 	{
-		if (handler._sidebarSplitItem == null)
-			return;
-
-		// When FlyoutBehavior is Locked, sidebar is always visible
-		if (shell.FlyoutBehavior == FlyoutBehavior.Locked)
-			return;
-
-		handler._sidebarSplitItem.Collapsed = !shell.FlyoutIsPresented;
+		handler.UpdateSidebarPresentation();
 	}
 
 	public static void MapFlyoutWidth(ShellHandler handler, Shell shell)
@@ -927,8 +927,51 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		if (shell.FlyoutWidth > 0)
 		{
 			handler._flyoutWidth = (nfloat)shell.FlyoutWidth;
-			handler._splitViewController?.SplitView?.SetPositionOfDivider(handler._flyoutWidth, 0);
+			// Positioning the divider would reopen a collapsed sidebar.
+			if (handler._sidebarSplitItem?.Collapsed != true)
+				handler._splitViewController?.SplitView?.SetPositionOfDivider(handler._flyoutWidth, 0);
 		}
+	}
+
+	/// <summary>
+	/// Locked keeps the sidebar open and Disabled keeps it closed; only Flyout lets the user collapse it,
+	/// and then FlyoutIsPresented decides whether it is open.
+	/// </summary>
+	void UpdateSidebarPresentation()
+	{
+		if (_sidebarSplitItem == null || _shell == null)
+			return;
+
+		var behavior = _shell.FlyoutBehavior;
+		var collapsed = behavior switch
+		{
+			FlyoutBehavior.Disabled => true,
+			FlyoutBehavior.Locked => false,
+			_ => !_shell.FlyoutIsPresented,
+		};
+
+		_updatingSidebarCollapse = true;
+		try
+		{
+			_sidebarSplitItem.CanCollapse = behavior == FlyoutBehavior.Flyout;
+			if (_sidebarSplitItem.Collapsed != collapsed)
+				_sidebarSplitItem.Collapsed = collapsed;
+		}
+		finally
+		{
+			_updatingSidebarCollapse = false;
+		}
+	}
+
+	void OnSidebarCollapsedChanged()
+	{
+		// AppKit only lets the user collapse a Flyout sidebar (CanCollapse), so other changes are our own.
+		if (_updatingSidebarCollapse || _sidebarSplitItem == null || _shell?.FlyoutBehavior != FlyoutBehavior.Flyout)
+			return;
+
+		var presented = !_sidebarSplitItem.Collapsed;
+		if (_shell.FlyoutIsPresented != presented)
+			_shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, presented);
 	}
 
 	/// <summary>

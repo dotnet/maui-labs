@@ -103,8 +103,15 @@ public static class MenuBarManager
         }
         var items = sources.SelectMany(source => source.MenuBarItems)
             .OrderBy(item => item.Priority).ToList();
-        UpdateMenuBar(items, mergeDefaults: true);
+        UpdateMenuBar(items, mergeDefaults: true, GetCollapsibleSidebar(current));
     }
+
+    // Only a Flyout Shell's sidebar can be collapsed, so only it gets View > Show Sidebar.
+    static NSSplitViewController? GetCollapsibleSidebar(Window window)
+        => window.Page is Shell { FlyoutBehavior: FlyoutBehavior.Flyout } &&
+            window.Handler?.PlatformView is NSWindow { ContentViewController: NSSplitViewController splitViewController }
+            ? splitViewController
+            : null;
 
     static void CollectPages(Page page, List<Page> sources)
     {
@@ -198,7 +205,8 @@ public static class MenuBarManager
             ScheduleRefresh();
     }
 
-    static void UpdateMenuBar(IList<MenuBarItem>? menuBarItems, bool mergeDefaults)
+    static void UpdateMenuBar(IList<MenuBarItem>? menuBarItems, bool mergeDefaults,
+        NSSplitViewController? collapsibleSidebar = null)
     {
         var mainMenu = NSApplication.SharedApplication.MainMenu;
         if (mainMenu == null)
@@ -220,11 +228,13 @@ public static class MenuBarManager
         var editTitle = Localize("Edit");
         var windowTitle = Localize("Window");
         var fileTitle = Localize("File");
+        var viewTitle = Localize("View");
 
         // AppKit can't show two top-level menus with the same title, so Shell and page menus coalesce.
         var menus = (menuBarItems ?? [])
             .GroupBy(item => IsNamed(item.Text, "Edit", editTitle) ? "\0Edit"
                 : IsNamed(item.Text, "Window", windowTitle) ? "\0Window"
+                : IsNamed(item.Text, "View", viewTitle) ? "\0View"
                 : IsNamed(item.Text, "File", fileTitle) ? "\0File"
                 : item.Text ?? string.Empty, StringComparer.OrdinalIgnoreCase)
             .Select(group => (Title: group.First().Text, Submenu: CreateSubmenu(group.ToList()),
@@ -246,6 +256,8 @@ public static class MenuBarManager
         {
             AddDefaultEditMenu(defaults);
             AddDefaultWindowMenu(defaults, register: false);
+            if (collapsibleSidebar != null)
+                AddDefaultViewMenu(defaults, collapsibleSidebar);
             var appSubmenu = mainMenu.ItemAt(0)?.Submenu;
             foreach (var item in AllItems(defaults).Concat(appSubmenu is null ? [] : AllItems(appSubmenu)))
                 if (item.KeyEquivalent.Length > 0)
@@ -258,9 +270,10 @@ public static class MenuBarManager
                 reserved.Contains((item.KeyEquivalent, item.KeyEquivalentModifierMask)))
                 item.KeyEquivalent = string.Empty;
 
-        NSMenu AddStandardMenu(bool edit)
+        NSMenu AddStandardMenu(bool edit, bool view = false)
         {
-            if (edit) AddDefaultEditMenu(mainMenu);
+            if (view) AddDefaultViewMenu(mainMenu, collapsibleSidebar!);
+            else if (edit) AddDefaultEditMenu(mainMenu);
             else AddDefaultWindowMenu(mainMenu, register: false);
             var standard = mainMenu.ItemAt((nint)mainMenu.Count - 1)!.Submenu!;
             foreach (var item in standard.Items)
@@ -276,10 +289,11 @@ public static class MenuBarManager
             var submenu = custom;
             bool isEdit = IsNamed(title, "Edit", editTitle);
             bool isWindow = IsNamed(title, "Window", windowTitle);
-            if (mergeDefaults && _options.IncludeDefaultMenus &&
-                (isEdit && _options.IncludeDefaultEditMenu || isWindow && _options.IncludeDefaultWindowMenu))
+            bool isView = collapsibleSidebar != null && IsNamed(title, "View", viewTitle);
+            if (mergeDefaults && (isView || _options.IncludeDefaultMenus &&
+                (isEdit && _options.IncludeDefaultEditMenu || isWindow && _options.IncludeDefaultWindowMenu)))
             {
-                var standard = AddStandardMenu(isEdit);
+                var standard = AddStandardMenu(isEdit, isView);
                 mainMenu.RemoveItem(mainMenu.ItemAt((nint)mainMenu.Count - 1)!);
                 if (custom.Count > 0) standard.AddItem(NSMenuItem.SeparatorItem);
                 foreach (var child in custom.Items.ToArray())
@@ -297,6 +311,13 @@ public static class MenuBarManager
                 NSApplication.SharedApplication.WindowsMenu = submenu;
             if (title != null)
                 customTitles.Add(title);
+        }
+
+        var addedViewMenu = false;
+        if (collapsibleSidebar != null && !customTitles.Contains("View") && !customTitles.Contains(viewTitle))
+        {
+            AddStandardMenu(edit: false, view: true);
+            addedViewMenu = true;
         }
 
         // Re-append default Edit/Window menus unless overridden by custom items
@@ -326,6 +347,15 @@ public static class MenuBarManager
             {
                 custom.Remove(edit);
                 custom.Insert(custom.FindIndex(item => IsNamed(item.Title, "File", fileTitle)) + 1, edit);
+            }
+            // The View menu follows Edit (or File), as in other Mac apps.
+            if (addedViewMenu && custom.FirstOrDefault(item => IsNamed(item.Title, "View", viewTitle)) is { } view)
+            {
+                custom.Remove(view);
+                var anchor = custom.FindIndex(item => ReferenceEquals(item, edit));
+                if (anchor < 0)
+                    anchor = custom.FindIndex(item => IsNamed(item.Title, "File", fileTitle));
+                custom.Insert(anchor + 1, view);
             }
             if (window != null)
             {
@@ -435,6 +465,23 @@ public static class MenuBarManager
 
         editMenuItem.Submenu = editMenu;
         mainMenu.AddItem(editMenuItem);
+    }
+
+    // NSSplitViewController retitles this item Show Sidebar or Hide Sidebar when it validates it.
+    static void AddDefaultViewMenu(NSMenu mainMenu, NSSplitViewController splitViewController)
+    {
+        var viewMenuItem = new NSMenuItem(Localize("View"));
+        var viewMenu = new NSMenu(Localize("View"));
+
+        viewMenu.AddItem(new NSMenuItem(Localize("ShowSidebar"), new ObjCRuntime.Selector("toggleSidebar:"), "s")
+        {
+            KeyEquivalentModifierMask = NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask,
+            // The menu is rebuilt when another window becomes key, so it always targets the key window's sidebar.
+            Target = splitViewController,
+        });
+
+        viewMenuItem.Submenu = viewMenu;
+        mainMenu.AddItem(viewMenuItem);
     }
 
     static void AddDefaultWindowMenu(NSMenu mainMenu, bool register = true)

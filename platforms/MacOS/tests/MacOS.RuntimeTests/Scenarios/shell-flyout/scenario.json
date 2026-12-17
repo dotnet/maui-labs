@@ -1,0 +1,27 @@
+{
+  "name": "shell-flyout",
+  "expectedCases": 6,
+  "expectedAssertions": 45,
+  "evidence": ["assertions.txt", "states.jsonl", "initial.png"],
+  "fixedEvidence": ["toolbar-opened.png", "toolbar-closed.png", "locked.png", "flyout-again.png"],
+  "baseline": {
+    "overlays": [
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/ShellHandler.cs",
+        "commit": "4f188c68a0651792cafda795e82d3c8db0164b55"
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/ToolbarHandler.cs",
+        "commit": "4f188c68a0651792cafda795e82d3c8db0164b55"
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/MenuBarManager.cs",
+        "commit": "4f188c68a0651792cafda795e82d3c8db0164b55"
+      }
+    ],
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "shell-flyout.toggle-missing",
+    "message": "BASELINE_SIDEBAR_TOGGLE: a Flyout Shell has no toggle-sidebar toolbar item."
+  }
+}

@@ -1,0 +1,288 @@
+using AppKit;
+using System.Runtime.CompilerServices;
+using Microsoft.Maui;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Platforms.MacOS.Platform;
+
+namespace MacOS.RuntimeTests.Scenarios.ShellFlyout;
+
+static class ShellFlyoutRegistration
+{
+    [ModuleInitializer]
+    public static void Register() => ScenarioRegistry.Register(
+        new("shell-flyout", ExpectedCases: 6,
+            CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
+            ExpectedAssertions: 45));
+}
+
+sealed class ShellFlyoutScenario : MauiRuntimeScenario
+{
+    static readonly string ToggleSidebarId = NSToolbar.NSToolbarToggleSidebarItemIdentifier;
+    readonly Shell _shell = new() { FlyoutBehavior = FlyoutBehavior.Flyout };
+    readonly MenuBarItem _viewMenu = new() { Text = "View" };
+    readonly List<bool> _presentedChanges = new();
+    RuntimeTestContext _context = null!;
+    NSWindow _window = null!;
+    NSSplitViewItem _sidebar = null!;
+    NSView _content = null!;
+    NSOutlineView _outline = null!;
+
+    protected override void Prepare(RuntimeTestContext context)
+    {
+        MacOSShell.SetUseNativeSidebar(_shell, true);
+        var item = new FlyoutItem { Title = "Library" };
+        foreach (var title in new[] { "Inbox", "Archive" })
+            item.Items.Add(new ShellContent
+            {
+                Title = title,
+                Content = new ContentPage { Title = title, Content = new Label { Text = $"{title} page", FontSize = 28 } },
+            });
+        _shell.Items.Add(item);
+        _viewMenu.Add(new MenuFlyoutItem { Text = "Zoom In" });
+        _shell.MenuBarItems.Add(_viewMenu);
+        _shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(Shell.FlyoutIsPresented))
+                _presentedChanges.Add(_shell.FlyoutIsPresented);
+        };
+    }
+
+    public override Window CreateWindow(IActivationState? activationState) =>
+        new(_shell) { Width = 900, Height = 600, Title = "Shell flyout sidebar" };
+
+    public override async Task RunAsync(RuntimeTestContext context, Window window)
+    {
+        _context = context;
+        _window = (NSWindow)window.Handler!.PlatformView!;
+        await Settle();
+        var split = _window.ContentViewController as NSSplitViewController
+            ?? throw new InvalidOperationException("Shell is not the window's split view controller.");
+        _sidebar = split.SplitViewItems[0];
+        _content = split.SplitViewItems[1].ViewController.View;
+        _outline = Descendants(_sidebar.ViewController.View).OfType<NSOutlineView>().Single();
+        Record("initial");
+        _context.Capture(_window, "initial.png");
+
+        var toggle = FindToggle();
+        if (toggle == null)
+        {
+            _context.Assert(_sidebar.Collapsed && !_shell.FlyoutIsPresented,
+                "The unpresented Flyout Shell's sidebar is collapsed.");
+            _context.Assert(_window.Toolbar?.Items.All(item => item.Identifier != ToggleSidebarId) != false,
+                "The toolbar has no toggle-sidebar item, so a collapsed sidebar cannot be reopened.");
+            _context.BaselineFailure("shell-flyout.toggle-missing",
+                "BASELINE_SIDEBAR_TOGGLE: a Flyout Shell has no toggle-sidebar toolbar item.");
+            return;
+        }
+
+        // Flyout starts closed, as on iOS and Mac Catalyst, and the toolbar offers AppKit's toggle-sidebar button.
+        Require(!_shell.FlyoutIsPresented && IsClosed(),
+            "Flyout starts with FlyoutIsPresented=false and a collapsed sidebar");
+        Require(toggle.Action?.Name == "toggleSidebar:", "the toggle item sends toggleSidebar:");
+        // With the window itself as first responder, a toolbar click has the shortest responder chain to walk.
+        _window.MakeKeyAndOrderFront(null);
+        _window.MakeFirstResponder(null);
+        await Settle();
+        Require(ReferenceEquals(_window.FirstResponder, _window), "the window itself is the first responder");
+        Require(IsLeading(toggle), "the toggle item leads the toolbar, ahead of the sidebar tracking separator");
+        Require(Validate(toggle), "the toggle item is enabled for a collapsible sidebar");
+        Require(_sidebar.CanCollapse, "a Flyout sidebar can be collapsed by the user");
+        _context.Pass("flyout-starts-closed");
+
+        await Click(toggle);
+        Require(await WaitFor(IsOpen), "clicking the toggle item expands the sidebar");
+        Require(_shell.FlyoutIsPresented, "expanding from the toolbar sets FlyoutIsPresented=true");
+        Require(SidebarWidth() >= 150 && IsShown(_outline), "the expanded sidebar shows its source list");
+        Require(FindToggle() is { } shown && IsLeading(shown), "the toggle item stays in the toolbar while expanded");
+        Record("toolbar-opened");
+        _context.Capture(_window, "toolbar-opened.png");
+
+        await Click(FindToggle()!);
+        Require(await WaitFor(IsClosed), "clicking the toggle item again collapses the sidebar");
+        Require(!_shell.FlyoutIsPresented, "collapsing from the toolbar sets FlyoutIsPresented=false");
+        Require(_presentedChanges.SequenceEqual(new[] { true, false }),
+            $"FlyoutIsPresented follows each native toggle once (actual {string.Join(",", _presentedChanges)})");
+        Record("toolbar-closed");
+        _context.Capture(_window, "toolbar-closed.png");
+        _context.Pass("toolbar-toggle");
+
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen), "FlyoutIsPresented=true expands the sidebar");
+        Require(SidebarWidth() >= 150 && IsShown(_outline), "the presented sidebar shows its source list");
+        _shell.FlyoutIsPresented = false;
+        Require(await WaitFor(IsClosed), "FlyoutIsPresented=false collapses the sidebar");
+        Require(FindToggle() != null, "the toggle item stays available after a programmatic collapse");
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen), "FlyoutIsPresented=true reopens the collapsed sidebar");
+        Record("property");
+
+        // Dragging the divider past the sidebar's minimum width collapses it like the toggle does.
+        split.SplitView.SetPositionOfDivider(0, 0);
+        Require(await WaitFor(IsClosed), "dragging the divider closed collapses the sidebar");
+        Require(await WaitFor(() => !_shell.FlyoutIsPresented),
+            "dragging the divider closed sets FlyoutIsPresented=false");
+        Record("divider-closed");
+        _context.Pass("flyout-is-presented");
+
+        var main = NSApplication.SharedApplication.MainMenu!;
+        var viewMenus = main.Items.Where(item => item.Title == "View").ToList();
+        Require(viewMenus.Count == 1, "the Shell's View menu and the sidebar command share one View menu");
+        var viewMenu = viewMenus[0].Submenu!;
+        var showSidebar = viewMenu.Items.SingleOrDefault(item => item.Action?.Name == "toggleSidebar:");
+        Require(showSidebar is { KeyEquivalent: "s" } && showSidebar.KeyEquivalentModifierMask ==
+            (NSEventModifierMask.CommandKeyMask | NSEventModifierMask.ControlKeyMask),
+            "View has a toggleSidebar: item with Control-Command-S");
+        Require(viewMenu.Items.Any(item => item.Title == "Zoom In"), "the app's own View items are kept");
+        viewMenu.Update();
+        Require(showSidebar!.Enabled && showSidebar.Title == "Show Sidebar",
+            $"the collapsed sidebar's command reads Show Sidebar (actual '{showSidebar.Title}')");
+        NSApplication.SharedApplication.SendAction(showSidebar.Action!, showSidebar.Target, showSidebar);
+        Require(await WaitFor(IsOpen), "View > Show Sidebar expands the sidebar");
+        Require(_shell.FlyoutIsPresented, "the menu command sets FlyoutIsPresented=true");
+        viewMenu.Update();
+        Require(showSidebar.Title == "Hide Sidebar",
+            $"the expanded sidebar's command reads Hide Sidebar (actual '{showSidebar.Title}')");
+        _context.Pass("view-menu");
+
+        _shell.FlyoutBehavior = FlyoutBehavior.Locked;
+        _shell.FlyoutIsPresented = false;
+        await Settle();
+        Record("locked");
+        Require(IsOpen(), "Locked keeps the sidebar open even when not presented");
+        Require(!_sidebar.CanCollapse, "a Locked sidebar cannot be collapsed by the user");
+        Require(FindToggle() == null, "Locked shows no toggle-sidebar item");
+        Require(_window.Toolbar?.Items.Any(item => item.Identifier == "MauiTrackingSeparator") == true,
+            "Locked keeps the sidebar tracking separator");
+        Require(SidebarCommands().Count == 0, "Locked removes View > Show Sidebar");
+        NSApplication.SharedApplication.SendAction(new ObjCRuntime.Selector("toggleSidebar:"), split, _window);
+        await Task.Delay(700);
+        await Settle();
+        Require(IsOpen(), "toggleSidebar: does not collapse a Locked sidebar");
+        split.SplitView.SetPositionOfDivider(0, 0);
+        await Task.Delay(300);
+        await Settle();
+        Require(IsOpen(), "dragging the divider cannot collapse a Locked sidebar");
+        Require(!_shell.FlyoutIsPresented, "native attempts leave FlyoutIsPresented unchanged when Locked");
+        Record("locked-after-attempts");
+        _context.Capture(_window, "locked.png");
+        _context.Pass("locked");
+
+        _shell.FlyoutBehavior = FlyoutBehavior.Disabled;
+        await Settle();
+        Record("disabled");
+        Require(IsClosed(), "Disabled hides the sidebar");
+        Require(FindToggle() == null, "Disabled shows no toggle-sidebar item");
+        Require(SidebarCommands().Count == 0, "Disabled has no View > Show Sidebar");
+
+        _shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+        await Settle();
+        Record("flyout-again");
+        Require(IsClosed() && FindToggle() is { } again && IsLeading(again),
+            "switching back to Flyout keeps the unpresented sidebar collapsed and restores the toggle");
+        Require(SidebarCommands().Count == 1, "switching back to Flyout restores View > Show Sidebar");
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen), "a live Flyout switch still follows FlyoutIsPresented");
+
+        // Without an app View menu the backend adds one after Edit, as other Mac apps have.
+        _shell.MenuBarItems.Remove(_viewMenu);
+        await Settle();
+        var titles = NSApplication.SharedApplication.MainMenu!.Items.Select(item => item.Title).ToList();
+        Require(titles.Count(title => title == "View") == 1 && titles.IndexOf("View") == titles.IndexOf("Edit") + 1,
+            $"a default View menu follows Edit (actual {string.Join(", ", titles)})");
+        Require(SidebarCommands() is [{ Title: "Hide Sidebar" or "Show Sidebar" } command] &&
+            command.Menu?.Count == 1, "the default View menu holds only the sidebar command");
+        _context.Capture(_window, "flyout-again.png");
+        _context.Pass("live-behavior-changes");
+    }
+
+    NSToolbarItem? FindToggle() =>
+        _window.Toolbar?.Items.SingleOrDefault(item => item.Identifier == ToggleSidebarId);
+
+    bool IsLeading(NSToolbarItem item) => ReferenceEquals(_window.Toolbar!.Items.FirstOrDefault(), item);
+
+    bool Validate(NSToolbarItem item)
+    {
+        _window.Toolbar!.ValidateVisibleItems();
+        return item.Enabled;
+    }
+
+    static List<NSMenuItem> SidebarCommands() =>
+        NSApplication.SharedApplication.MainMenu!.Items
+            .SelectMany(item => item.Submenu?.Items ?? [])
+            .Where(item => item.Action?.Name == "toggleSidebar:").ToList();
+
+    // The content area spans the window from its leading edge only while the sidebar is collapsed.
+    bool IsClosed() => _sidebar.Collapsed && ContentLeading() < 1;
+
+    bool IsOpen() => !_sidebar.Collapsed && ContentLeading() >= 150 && SidebarWidth() >= 150;
+
+    double ContentLeading() => (double)_content.ConvertRectToView(_content.Bounds, null).X;
+
+    double SidebarWidth()
+    {
+        var view = _sidebar.ViewController.View;
+        return view.Window == null || view.Hidden ? 0 : (double)view.Frame.Width;
+    }
+
+    static bool IsShown(NSView view)
+    {
+        for (NSView? current = view; current != null; current = current.Superview)
+            if (current.Hidden)
+                return false;
+        return view.Window != null && view.VisibleRect().Width > 0;
+    }
+
+    // A click sends the item's action up the window's responder chain; activation-independent, unlike SendAction.
+    async Task Click(NSToolbarItem item)
+    {
+        Require((_window.FirstResponder ?? _window).TryToPerformwith(item.Action!, item),
+            $"the window's responder chain handles {item.Action?.Name}");
+        await Settle();
+    }
+
+    async Task<bool> WaitFor(Func<bool> condition, int milliseconds = 3000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(milliseconds);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+                return false;
+            await Task.Delay(20);
+            await RuntimeTestContext.FlushMainQueueAsync();
+        }
+        // Let an animated collapse or expansion finish before measuring the sidebar.
+        await Task.Delay(400);
+        await Settle();
+        return condition();
+    }
+
+    async Task Settle()
+    {
+        await RuntimeTestContext.FlushMainQueueAsync();
+        _window.ContentView?.LayoutSubtreeIfNeeded();
+        await RuntimeTestContext.FlushMainQueueAsync();
+    }
+
+    void Record(string step) => _context.AppendJson("states.jsonl", new
+    {
+        step,
+        behavior = _shell.FlyoutBehavior.ToString(),
+        presented = _shell.FlyoutIsPresented,
+        collapsed = _sidebar.Collapsed,
+        canCollapse = _sidebar.CanCollapse,
+        contentLeading = ContentLeading(),
+        sidebarWidth = SidebarWidth(),
+        toolbar = _window.Toolbar?.Items.Select(item => item.Identifier).ToArray(),
+        sidebarCommands = SidebarCommands().Select(item => item.Title).ToArray(),
+    });
+
+    void Require(bool condition, string message) => _context.Assert(condition, message);
+
+    static IEnumerable<NSView> Descendants(NSView view)
+    {
+        yield return view;
+        foreach (var child in view.Subviews)
+            foreach (var descendant in Descendants(child))
+                yield return descendant;
+    }
+}
