@@ -37,7 +37,10 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	Gtk.Notebook? _notebook;
 	Gtk.Label? _flyoutHeaderLabel;
 	Gtk.Label? _flyoutFooterLabel;
-	int _flyoutWidth = 250;
+	// Used while Shell.FlyoutWidth is unset (-1).
+	internal const int DefaultFlyoutWidth = 250;
+
+	int _flyoutWidth = DefaultFlyoutWidth;
 	bool _updatingSelection;
 	bool _switchingPage;
 	bool _syncSectionPending;
@@ -631,9 +634,9 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	/// </summary>
 	void MeasureFlyoutParts()
 	{
-		var width = _flyoutBox?.GetAllocatedWidth() is > 0 and var allocated ? allocated : _flyoutWidth;
-		MeasureFlyoutPart(_flyoutHeaderView, _flyoutHeaderHost, width);
-		MeasureFlyoutPart(_flyoutFooterView, _flyoutFooterHost, width);
+		// The current width, not the allocation, which lags behind a FlyoutWidth change.
+		MeasureFlyoutPart(_flyoutHeaderView, _flyoutHeaderHost, _flyoutWidth);
+		MeasureFlyoutPart(_flyoutFooterView, _flyoutFooterHost, _flyoutWidth);
 	}
 
 	static void MeasureFlyoutPart(View? view, Gtk.Box? host, double width)
@@ -725,13 +728,10 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 
 	public static void MapFlyoutWidth(ShellHandler handler, Shell shell)
 	{
-		if (shell.FlyoutWidth > 0)
-		{
-			handler._flyoutWidth = (int)shell.FlyoutWidth;
-			handler._flyoutBox?.SetSizeRequest(handler._flyoutWidth, -1);
-			handler.UpdateFlyoutVisibility();
-			handler.ScheduleFlyoutPartsMeasure();
-		}
+		handler._flyoutWidth = shell.FlyoutWidth > 0 ? (int)shell.FlyoutWidth : DefaultFlyoutWidth;
+		handler._flyoutBox?.SetSizeRequest(handler._flyoutWidth, -1);
+		handler.UpdateFlyoutVisibility();
+		handler.ScheduleFlyoutPartsMeasure();
 	}
 
 	public static void MapFlyoutIcon(ShellHandler handler, Shell shell)
