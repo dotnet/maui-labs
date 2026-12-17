@@ -15,6 +15,84 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class CollectionViewHandlerTests(ITestOutputHelper output)
 {
 	[GtkRuntimeFact]
+	public void HorizontalTemplates_UseDesiredWidth_WithoutOverlap_AfterLayoutChanges()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var roots = new List<Grid>();
+		var collection = new CollectionView
+		{
+			ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal),
+			ItemsSource = new[] { "First", "Second", "Third" },
+			ItemTemplate = new DataTemplate(() =>
+			{
+				var label = new Label { WidthRequest = 100, HeightRequest = 36 };
+				label.SetBinding(Label.TextProperty, ".");
+				var root = new Grid { Padding = 10, Children = { label } };
+				roots.Add(root);
+				return root;
+			}),
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(500, 140);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			AssertHorizontal();
+			collection.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical);
+			WaitUntil(() => roots.Where(root => root.Parent == collection).All(root => root.Width >= 490));
+			collection.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal);
+			AssertHorizontal();
+			collection.ItemsSource = new[] { "Replacement", "Second", "Third" };
+			AssertHorizontal();
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		void AssertHorizontal()
+		{
+			var point = Graphene.Point.Alloc();
+			point.Init(0, 0);
+			bool IsMapped(Grid root) => root.Parent == collection &&
+				root.Handler?.PlatformView is Gtk.Widget widget && widget.GetMapped() &&
+				widget.GetAllocatedHeight() > 0 && widget.ComputePoint(handler.PlatformView, point, out _);
+			WaitUntil(() => roots.Count(IsMapped) == 3);
+			var current = roots.Where(IsMapped).ToArray();
+			foreach (var root in current)
+			{
+				((Gtk.Widget)root.Handler!.PlatformView!).GetSizeRequest(out var width, out _);
+				Assert.True(width >= 120, "GTK must receive the MAUI template's measured width.");
+			}
+			WaitUntil(() => current.All(root =>
+			{
+				var widget = (Gtk.Widget)root.Handler!.PlatformView!;
+				widget.GetSizeRequest(out var width, out _);
+				return widget.GetAllocatedWidth() == width && root.Width >= 120;
+			}));
+			float right = 0;
+			foreach (var root in current)
+			{
+				var widget = (Gtk.Widget)root.Handler!.PlatformView!;
+				Assert.True(widget.ComputePoint(handler.PlatformView, point, out var origin));
+				output.WriteLine($"{root.BindingContext}: x={origin.X}, width={widget.GetAllocatedWidth()}, MAUI={root.Bounds}");
+				Assert.True(widget.GetAllocatedWidth() >= 120, "GTK must allocate the MAUI template's measured width.");
+				Assert.True(origin.X >= right, $"Horizontal items overlap: x={origin.X}, previous right={right}.");
+				right = origin.X + widget.GetAllocatedWidth();
+			}
+			WaitUntil(() => current.All(root => root.Width >= 120));
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void Background_DarkAdwaita_ShowsParentOrCollectionBrush_WithoutHidingTemplateBackground()
 	{
 		Gtk.Module.Initialize();

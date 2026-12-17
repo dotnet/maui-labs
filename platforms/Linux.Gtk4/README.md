@@ -91,6 +91,9 @@ the parent, and `BackgroundColor` / `Background` brushes paint behind the items.
 Item templates retain their own backgrounds and GTK retains its selection styling.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.
+Horizontal linear CollectionView templates are measured without a width bound
+and publish that width to GTK, so cards do not overlap. Changing orientation
+remeasures the templates along the new scrolling axis.
 
 The existing native sizing host covers initial sizing, minimum sizes, nested
 layouts, scrolling, NavigationPage/Shell frames and events, independent windows,
@@ -705,7 +708,8 @@ realizes them.
 The native CI job also builds the DevFlow-enabled sample and runs
 `tests/devflow_collectionview_smoke.py` under dbus/Xvfb. It verifies the owned
 process identity before mutation, checks a CollectionView background pixel through
-the native list, and asserts both command outcomes, then uploads
+the native list, asserts both command outcomes and checks that horizontal contact
+cards do not overlap, then uploads
 the application log, query/tap JSON, tree and screenshot as
 `gtk-collectionview-devflow-evidence`.
 

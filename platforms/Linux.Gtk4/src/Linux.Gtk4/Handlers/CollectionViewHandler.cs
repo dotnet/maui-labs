@@ -121,6 +121,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		var newListView = Gtk.ListView.New(_selectionModel, _factory);
 		EnsureSurfaceCss();
 		newListView.AddCssClass("maui-collectionview-surface");
+		newListView.SetOrientation(IsHorizontal ? Gtk.Orientation.Horizontal : Gtk.Orientation.Vertical);
 		if (collectionView?.ItemTemplate == null && collectionView?.GroupHeaderTemplate == null)
 			newListView.AddCssClass("navigation-sidebar");
 		newListView.SetVexpand(true);
@@ -689,6 +690,9 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		// so LayoutHandler's idle/tick callbacks don't override our sizing
 		Platform.GtkLayoutPanel.MarkExternallyManaged(nativeWidget);
 
+		if (IsHorizontal)
+			return SizeHorizontalRowView(mauiView, nativeWidget);
+
 		// Measure through MAUI's cross-platform layout to get desired size
 		var desiredSize = mauiView.Measure(widthConstraint, double.PositiveInfinity);
 		var height = Math.Max((int)desiredSize.Height, 20);
@@ -719,6 +723,40 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			Microsoft.Extensions.Logging.ILoggerFactory factory ? factory.CreateLogger(GetType().FullName!) : null);
 
 		return (nativeWidget, height);
+	}
+
+	bool IsHorizontal => VirtualView is CollectionView { ItemsLayout: LinearItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal } };
+
+	(Gtk.Widget widget, int height) SizeHorizontalRowView(View mauiView, Gtk.Widget nativeWidget)
+	{
+		var viewportHeight = PlatformView?.GetAllocatedHeight() ?? 0;
+		var desired = ((IView)mauiView).Measure(double.PositiveInfinity,
+			viewportHeight > 0 ? viewportHeight : double.PositiveInfinity);
+		var itemWidth = Math.Max((int)Math.Ceiling(desired.Width), 20);
+		DisableVexpandRecursive(nativeWidget);
+		nativeWidget.SetHexpand(false);
+		nativeWidget.SetVexpand(true);
+		// GtkLayoutPanel is externally arranged; GTK cannot infer its natural
+		// width. Publish MAUI's measured extent on the scrolling axis.
+		nativeWidget.SetSizeRequest(itemWidth, -1);
+		if (_templateAllocations.Remove(nativeWidget, out var previousObserver))
+			previousObserver.Dispose();
+		_templateAllocations[nativeWidget] = new GtkAllocationObserver(nativeWidget, (_, height) =>
+		{
+			var generation = LayoutGeneration;
+			mauiView.InvalidateMeasure();
+			if (generation != LayoutGeneration || !_templateAllocations.ContainsKey(nativeWidget))
+				return;
+			var view = (IView)mauiView;
+			var measured = view.Measure(double.PositiveInfinity, height);
+			if (generation != LayoutGeneration || !_templateAllocations.ContainsKey(nativeWidget))
+				return;
+			var width = Math.Max((int)Math.Ceiling(measured.Width), 20);
+			view.Arrange(new Rect(0, 0, width, height));
+			if (generation == LayoutGeneration && _templateAllocations.ContainsKey(nativeWidget))
+				nativeWidget.SetSizeRequest(width, -1);
+		}, null);
+		return (nativeWidget, Math.Max((int)Math.Ceiling(desired.Height), 20));
 	}
 
 	void ClearTemplateAllocations()
@@ -1152,15 +1190,16 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (view is not CollectionView collectionView || handler._listView == null)
 			return;
 
-		// GTK ListView is always vertical; orientation awareness is a best-effort hint.
-		if (collectionView.ItemsLayout is LinearItemsLayout linear &&
-			linear.Orientation == ItemsLayoutOrientation.Horizontal)
+		var orientation = handler.IsHorizontal ? Gtk.Orientation.Horizontal : Gtk.Orientation.Vertical;
+		if (handler._listView.GetOrientation() != orientation)
 		{
-			handler._listView.SetOrientation(Gtk.Orientation.Horizontal);
-		}
-		else
-		{
-			handler._listView.SetOrientation(Gtk.Orientation.Vertical);
+			handler._listView.SetOrientation(orientation);
+			// Replace existing requests/observers for the new scrolling axis.
+			foreach (var entry in handler._realizedViews.Values.ToArray())
+				handler.SizeRowView(entry.View);
+			foreach (var (row, entry) in handler._specialViews)
+				if (row != EmptyRow && entry.Item != null)
+					handler.SizeRowView(entry.View);
 		}
 	}
 
