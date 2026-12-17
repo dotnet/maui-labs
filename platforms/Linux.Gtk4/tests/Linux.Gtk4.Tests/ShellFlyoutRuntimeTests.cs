@@ -99,6 +99,14 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				shell.FlyoutWidth = 300;
 				await WaitUntil(() => replacementWidget()!.GetAllocatedWidth() == 300 && X(page()!, root()) >= 300, "width-300", replacementWidget, page, root);
 
+				// Content whose handler creation sets FlyoutContentTemplate: the templated view stays, the superseded one isn't mounted.
+				var final = new Label { Text = "Final sidebar" };
+				var superseded = new ReplacingView(() => shell.FlyoutContentTemplate = new DataTemplate(() => final)) { Content = new Label { Text = "Superseded sidebar" } };
+				shell.FlyoutContent = superseded;
+				var finalWidget = () => (Gtk.Widget?)final.Handler?.PlatformView;
+				await WaitUntil(() => IsShown(finalWidget()) && finalWidget()!.GetAllocatedWidth() == 300, "reentrant-replaced", finalWidget, page, root);
+				Assert.Null(((Gtk.Widget?)superseded.Handler?.PlatformView)?.GetParent());
+
 				// A disconnected handler no longer reacts to its menu button.
 				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
 				shell.FlyoutIsPresented = false;
@@ -233,6 +241,21 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	{
 		public override void Post(SendOrPostCallback callback, object? state) =>
 			GLib.Functions.IdleAdd(0, () => { callback(state); return false; });
+	}
+
+	sealed class ReplacingView(Action replace) : ContentView
+	{
+		bool _replaced;
+
+		protected override void OnHandlerChanged()
+		{
+			base.OnHandlerChanged();
+			if (Handler != null && !_replaced)
+			{
+				_replaced = true;
+				replace();
+			}
+		}
 	}
 
 	public sealed class TestApplication : Application
