@@ -62,19 +62,20 @@ public class ShapeViewHandler : GtkViewHandler<IShapeView, Gtk.DrawingArea>
 		// Build the shape path
 		BuildShapePath(cr, width, height, halfStroke);
 
-		// Fill
-		if (VirtualView.Fill is SolidPaint fillPaint && fillPaint.Color != null)
-		{
-			var c = fillPaint.Color;
-			cr.SetSourceRgba(c.Red, c.Green, c.Blue, c.Alpha);
+		var bounds = new RectF(0, 0, width, height);
+		if (TrySetSource(cr, VirtualView.Fill, bounds))
 			cr.FillPreserve();
+
+		var stroke = VirtualView.Stroke;
+		if (stroke is GradientPaint && strokeThickness > 0)
+		{
+			// ShapeDrawable maps stroke gradients to the path, not the widget allocation.
+			cr.PathExtents(out var x1, out var y1, out var x2, out var y2);
+			bounds = new RectF((float)x1, (float)y1, (float)(x2 - x1), (float)(y2 - y1));
 		}
 
-		// Stroke
-		if (VirtualView.Stroke is SolidPaint strokePaint && strokePaint.Color != null)
+		if (strokeThickness > 0 && TrySetSource(cr, stroke, bounds))
 		{
-			var c = strokePaint.Color;
-			cr.SetSourceRgba(c.Red, c.Green, c.Blue, c.Alpha);
 			cr.LineWidth = strokeThickness;
 			cr.Stroke();
 		}
@@ -82,6 +83,49 @@ public class ShapeViewHandler : GtkViewHandler<IShapeView, Gtk.DrawingArea>
 		{
 			cr.NewPath();
 		}
+	}
+
+	static bool TrySetSource(Cairo.Context cr, Paint? paint, RectF bounds)
+	{
+		if (paint is SolidPaint { Color: { } color })
+		{
+			cr.SetSourceRgba(color.Red, color.Green, color.Blue, color.Alpha);
+			return true;
+		}
+
+		if (paint is not GradientPaint { GradientStops: { Length: > 0 } stops })
+			return false;
+
+		using Cairo.Gradient? pattern = paint switch
+		{
+			LinearGradientPaint linear => new Cairo.LinearGradient(
+				bounds.X + linear.StartPoint.X * bounds.Width, bounds.Y + linear.StartPoint.Y * bounds.Height,
+				bounds.X + linear.EndPoint.X * bounds.Width, bounds.Y + linear.EndPoint.Y * bounds.Height),
+			RadialGradientPaint radial => CreateRadialPattern(radial, bounds),
+			_ => null,
+		};
+		if (pattern == null)
+			return false;
+
+		pattern.Extend = Cairo.Extend.Pad;
+		foreach (var stop in stops)
+		{
+			var c = stop.Color;
+			pattern.AddColorStopRgba(stop.Offset, c.Red, c.Green, c.Blue, c.Alpha);
+		}
+		cr.SetSource(pattern);
+		return true;
+	}
+
+	static Cairo.RadialGradient? CreateRadialPattern(RadialGradientPaint paint, RectF bounds)
+	{
+		double cx = bounds.X + paint.Center.X * bounds.Width;
+		double cy = bounds.Y + paint.Center.Y * bounds.Height;
+		double radius = paint.Radius * Math.Max(bounds.Width, bounds.Height);
+		if (radius == 0)
+			radius = Math.Sqrt((double)bounds.Width * bounds.Width + (double)bounds.Height * bounds.Height);
+
+		return radius > 0 && double.IsFinite(radius) ? new Cairo.RadialGradient(cx, cy, 0, cx, cy, radius) : null;
 	}
 
 	void ApplyStrokeSettings(Cairo.Context cr)
