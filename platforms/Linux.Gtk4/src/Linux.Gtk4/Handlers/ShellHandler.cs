@@ -610,12 +610,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (modal)
 		{
 			_focusBeforeFlyout = root?.GetFocus();
-			if (!_flyoutBox.ChildFocus(Gtk.DirectionType.TabForward))
-			{
-				// Nothing focusable in the flyout: focus the flyout itself so keys don't go to the content.
-				_flyoutBox.SetFocusable(true);
-				_flyoutBox.GrabFocus();
-			}
+			FocusFlyout();
 			// No focus can enter the content (Tab included) while the flyout is open.
 			_paned.SetCanFocus(false);
 			return;
@@ -628,6 +623,32 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (restore != null && (focus == null || focus == _flyoutBox || focus.IsAncestor(_flyoutBox)))
 			restore.GrabFocus();
 		_flyoutBox.SetFocusable(false);
+	}
+
+	void FocusFlyout()
+	{
+		if (_flyoutBox == null) return;
+
+		_flyoutBox.SetFocusable(false);
+		if (!_flyoutBox.ChildFocus(Gtk.DirectionType.TabForward))
+		{
+			// Nothing focusable in the flyout: focus the flyout itself so keys (Escape) still reach the Shell.
+			_flyoutBox.SetFocusable(true);
+			_flyoutBox.GrabFocus();
+		}
+	}
+
+	/// <summary>
+	/// A replaced or removed flyout part can take the focus with it, and the content can't take it while the flyout is
+	/// open, so the focus goes back into the flyout (from the flyout itself too, once something in it can take it).
+	/// </summary>
+	void KeepFocusInFlyout()
+	{
+		if (!_flyoutModal || _flyoutBox == null) return;
+
+		var focus = _flyoutBox.GetRoot()?.GetFocus();
+		if (focus != null && focus != _flyoutBox && focus.IsAncestor(_flyoutBox)) return;
+		FocusFlyout();
 	}
 
 	bool OnFlyoutKeyPressed(Gtk.EventControllerKey sender, Gtk.EventControllerKey.KeyPressedSignalArgs args)
@@ -670,6 +691,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		}
 
 		ScheduleFlyoutPartsMeasure();
+		KeepFocusInFlyout();
 	}
 
 	bool IsCurrentShell(IShellController controller) => ReferenceEquals(((IElementHandler)this).VirtualView, controller);

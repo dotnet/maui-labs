@@ -205,6 +205,19 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				// With the flyout closed, keys go to the page again.
 				FakeKeys(gtkWindow, XK_Escape);
 				await WaitUntil(() => pageKeys == 1, "escape-to-page", flyoutBox, page, root);
+
+				// The focus stays in the open flyout when its content is replaced or removed, so Escape still closes it.
+				var flyoutEntry = new Entry();
+				shell.FlyoutContent = new ContentView { Content = flyoutEntry };
+				shell.FlyoutIsPresented = true;
+				var flyoutEntryWidget = () => (Gtk.Widget?)flyoutEntry.Handler?.PlatformView;
+				await WaitUntil(() => IsShown(flyoutBox()) && focusIn(flyoutEntryWidget()), "content-entry-focused", flyoutBox, page, root);
+				shell.FlyoutContent = new Label { Text = "Nothing to focus" };
+				await WaitUntil(() => focusIn(flyoutBox()), "content-replaced-focus", flyoutBox, page, root);
+				shell.FlyoutContent = null;
+				await WaitUntil(() => IsShown(list()) && focusIn(list()), "content-removed-focus", flyoutBox, page, root);
+				FakeKeys(gtkWindow, XK_Escape);
+				await WaitUntil(() => !shell.FlyoutIsPresented && !IsShown(flyoutBox()) && focusIn(entryWidget()), "content-changed-escape", flyoutBox, page, root);
 				await shell.Navigation.PopAsync();
 
 				// A disconnected handler no longer reacts to its menu button.
