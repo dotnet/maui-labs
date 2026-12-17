@@ -8,7 +8,7 @@ internal sealed class GtkContextFlyout : IDisposable
 	readonly Gtk.Widget _widget;
 	readonly MenuFlyout _flyout;
 	readonly Gtk.GestureClick _gesture;
-	readonly List<(Gio.SimpleAction Action, GObject.SignalHandler<Gio.SimpleAction, Gio.SimpleAction.ActivateSignalArgs>? Handler)> _actions = [];
+	readonly List<Action> _releaseActions = [];
 	Gtk.PopoverMenu? _popover;
 
 	public GtkContextFlyout(Gtk.Widget widget, MenuFlyout flyout)
@@ -83,21 +83,43 @@ internal sealed class GtkContextFlyout : IDisposable
 
 	string AddAction(Gio.SimpleActionGroup group, MenuFlyoutItem item, bool activate)
 	{
-		var name = $"item{_actions.Count}";
+		var name = $"item{_releaseActions.Count}";
 		var action = Gio.SimpleAction.New(name, null);
 		action.SetEnabled(item.IsEnabled);
-		GObject.SignalHandler<Gio.SimpleAction, Gio.SimpleAction.ActivateSignalArgs>? handler = null;
+		GObject.SignalHandler<Gio.SimpleAction, Gio.SimpleAction.ActivateSignalArgs>? activated = null;
 		if (activate)
 		{
-			handler = (_, _) =>
+			activated = (_, _) =>
 			{
 				if (item.IsEnabled)
 					((IMenuItemController)item).Activate();
 			};
-			action.OnActivate += handler;
+			action.OnActivate += activated;
 		}
+
+		// Keep the row's sensitivity in sync while the menu is open.
+		void UpdateEnabled() => action.SetEnabled(item.IsEnabled);
+		void OnItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+		{
+			if (e.PropertyName == MenuItem.IsEnabledProperty.PropertyName)
+				UpdateEnabled();
+		}
+		void OnCanExecuteChanged(object? sender, EventArgs e) => UpdateEnabled();
+		var command = item.Command;
+		item.PropertyChanged += OnItemPropertyChanged;
+		if (command != null)
+			command.CanExecuteChanged += OnCanExecuteChanged;
+
 		group.AddAction(action);
-		_actions.Add((action, handler));
+		_releaseActions.Add(() =>
+		{
+			item.PropertyChanged -= OnItemPropertyChanged;
+			if (command != null)
+				command.CanExecuteChanged -= OnCanExecuteChanged;
+			if (activated != null)
+				action.OnActivate -= activated;
+			action.Dispose();
+		});
 		return $"{ActionGroup}.{name}";
 	}
 
@@ -126,13 +148,9 @@ internal sealed class GtkContextFlyout : IDisposable
 		}
 		popover.InsertActionGroup(ActionGroup, null);
 		popover.Dispose();
-		foreach (var (action, handler) in _actions)
-		{
-			if (handler != null)
-				action.OnActivate -= handler;
-			action.Dispose();
-		}
-		_actions.Clear();
+		foreach (var release in _releaseActions)
+			release();
+		_releaseActions.Clear();
 	}
 
 	public void Dispose()

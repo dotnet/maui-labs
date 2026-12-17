@@ -58,7 +58,9 @@ public class ContextFlyoutRuntimeTests
 		var moved = new List<object?>();
 		var open = new MenuFlyoutItem { Text = "Open", Command = new Command(() => openCommands++) };
 		open.Clicked += (_, _) => openClicks++;
-		var delete = new MenuFlyoutItem { Text = "Delete", IsEnabled = false };
+		var canDelete = false;
+		var deleteCommand = new Command(() => { }, () => canDelete);
+		var delete = new MenuFlyoutItem { Text = "Delete", Command = deleteCommand };
 		var move = new Command<string>(moved.Add);
 		var moveTo = new MenuFlyoutSubItem { Text = "Move To" };
 		moveTo.Add(new MenuFlyoutItem { Text = "Documents", Command = move, CommandParameter = "Documents" });
@@ -86,6 +88,15 @@ public class ContextFlyoutRuntimeTests
 			Assert.Equal([true, true, false], items.Select(item => item.GetSensitive()));
 			Assert.Equal([2, 1], items.GroupBy(Section).Select(section => section.Count()));
 			Assert.Equal(["Documents", "Archive"], ModelButtons(popover, includeSubmenus: true).Except(items).Select(Text));
+
+			// Enabled state follows the items while the menu is open.
+			canDelete = true;
+			deleteCommand.ChangeCanExecute();
+			PumpUntil(items[2].GetSensitive, "Command.CanExecuteChanged did not enable the open menu's item.");
+			open.IsEnabled = false;
+			PumpUntil(() => !items[0].GetSensitive(), "IsEnabled = false did not disable the open menu's item.");
+			open.IsEnabled = true;
+			PumpUntil(items[0].GetSensitive, "IsEnabled = true did not enable the open menu's item.");
 
 			Click(items[0]);
 			PumpUntil(() => !HasPopover(widget), "Choosing an item did not close the context menu.");
