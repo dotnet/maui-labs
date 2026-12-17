@@ -12,7 +12,7 @@ static class ShellFlyoutRegistration
     public static void Register() => ScenarioRegistry.Register(
         new("shell-flyout", ExpectedCases: 6,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 45));
+            ExpectedAssertions: 53));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -30,6 +30,8 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
     protected override void Prepare(RuntimeTestContext context)
     {
         MacOSShell.SetUseNativeSidebar(_shell, true);
+        // Set while the default Flyout sidebar is still collapsed.
+        _shell.FlyoutWidth = 360;
         var item = new FlyoutItem { Title = "Library" };
         foreach (var title in new[] { "Inbox", "Archive" })
             item.Items.Add(new ShellContent
@@ -92,7 +94,9 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         await Click(toggle);
         Require(await WaitFor(IsOpen), "clicking the toggle item expands the sidebar");
         Require(_shell.FlyoutIsPresented, "expanding from the toolbar sets FlyoutIsPresented=true");
-        Require(SidebarWidth() >= 150 && IsShown(_outline), "the expanded sidebar shows its source list");
+        Require(IsShown(_outline), "the expanded sidebar shows its source list");
+        Require(Math.Abs(SidebarWidth() - 360) < 1,
+            $"the sidebar reopens at the FlyoutWidth set while it was collapsed (actual {SidebarWidth()})");
         Require(FindToggle() is { } shown && IsLeading(shown), "the toggle item stays in the toolbar while expanded");
         Record("toolbar-opened");
         _context.Capture(_window, "toolbar-opened.png");
@@ -104,11 +108,28 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
             $"FlyoutIsPresented follows each native toggle once (actual {string.Join(",", _presentedChanges)})");
         Record("toolbar-closed");
         _context.Capture(_window, "toolbar-closed.png");
+        _shell.FlyoutWidth = 340;
+        await Settle();
+        Require(IsClosed(), "changing FlyoutWidth keeps a collapsed sidebar collapsed");
+        await Click(FindToggle()!);
+        Require(await WaitFor(IsOpen) && Math.Abs(SidebarWidth() - 340) < 1,
+            $"the toggle item reopens the sidebar at a FlyoutWidth set while collapsed (actual {SidebarWidth()})");
+        await Click(FindToggle()!);
+        Require(await WaitFor(IsClosed) && !_shell.FlyoutIsPresented, "the toggle item collapses it again");
         _context.Pass("toolbar-toggle");
 
+        _shell.FlyoutWidth = 320;
         _shell.FlyoutIsPresented = true;
         Require(await WaitFor(IsOpen), "FlyoutIsPresented=true expands the sidebar");
-        Require(SidebarWidth() >= 150 && IsShown(_outline), "the presented sidebar shows its source list");
+        Require(IsShown(_outline) && Math.Abs(SidebarWidth() - 320) < 1,
+            $"the presented sidebar shows its source list at the FlyoutWidth set while collapsed (actual {SidebarWidth()})");
+        split.SplitView.SetPositionOfDivider(250, 0);
+        await Settle();
+        _shell.FlyoutIsPresented = false;
+        Require(await WaitFor(IsClosed), "FlyoutIsPresented=false collapses a resized sidebar");
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen) && Math.Abs(SidebarWidth() - 250) < 1,
+            $"reopening keeps the width the user dragged to (actual {SidebarWidth()})");
         _shell.FlyoutIsPresented = false;
         Require(await WaitFor(IsClosed), "FlyoutIsPresented=false collapses the sidebar");
         Require(FindToggle() != null, "the toggle item stays available after a programmatic collapse");

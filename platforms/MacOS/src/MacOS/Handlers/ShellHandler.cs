@@ -189,7 +189,10 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		_sidebarSplitItem.AllowsFullHeightLayout = true;
 		_sidebarSplitItem.TitlebarSeparatorStyle = NSTitlebarSeparatorStyle.None;
 
-		// Set initial sidebar width via a width constraint on the sidebar view
+		// Set initial sidebar width via a width constraint on the sidebar view. A Flyout sidebar collapses
+		// before it is first laid out, and later reopens at this width.
+		if (VirtualView is Shell { FlyoutWidth: > 0 } initialShell)
+			_flyoutWidth = (nfloat)initialShell.FlyoutWidth;
 		_sidebarView.SetFrameSize(new CoreGraphics.CGSize(_flyoutWidth, _sidebarView.Frame.Height));
 		var widthConstraint = _sidebarView.WidthAnchor.ConstraintEqualTo(_flyoutWidth);
 		widthConstraint.Priority = 200; // low priority so user can still resize
@@ -927,9 +930,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		if (shell.FlyoutWidth > 0)
 		{
 			handler._flyoutWidth = (nfloat)shell.FlyoutWidth;
-			// Positioning the divider would reopen a collapsed sidebar.
-			if (handler._sidebarSplitItem?.Collapsed != true)
-				handler._splitViewController?.SplitView?.SetPositionOfDivider(handler._flyoutWidth, 0);
+			handler.SetSidebarWidth(handler._flyoutWidth);
 		}
 	}
 
@@ -956,6 +957,34 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			_sidebarSplitItem.CanCollapse = behavior == FlyoutBehavior.Flyout;
 			if (_sidebarSplitItem.Collapsed != collapsed)
 				_sidebarSplitItem.Collapsed = collapsed;
+		}
+		finally
+		{
+			_updatingSidebarCollapse = false;
+		}
+	}
+
+	// AppKit reopens a collapsed sidebar at the thickness it had when it collapsed, so a width set while
+	// collapsed is applied to an invisible expansion; a width the user drags to later is left alone.
+	void SetSidebarWidth(nfloat width)
+	{
+		var splitView = _splitViewController?.SplitView;
+		if (splitView == null || _sidebarSplitItem == null)
+			return;
+		if (!_sidebarSplitItem.Collapsed)
+		{
+			splitView.SetPositionOfDivider(width, 0);
+			return;
+		}
+
+		_updatingSidebarCollapse = true;
+		try
+		{
+			_sidebarSplitItem.Collapsed = false;
+			splitView.LayoutSubtreeIfNeeded();
+			splitView.SetPositionOfDivider(width, 0);
+			splitView.LayoutSubtreeIfNeeded();
+			_sidebarSplitItem.Collapsed = true;
 		}
 		finally
 		{
