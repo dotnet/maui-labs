@@ -89,6 +89,8 @@ Vertical `CollectionView` templates reflow at their allocated row width.
 CollectionView has a transparent native list surface: an unset background shows
 the parent, and `BackgroundColor` / `Background` brushes paint behind the items.
 Item templates retain their own backgrounds and GTK retains its selection styling.
+The surface rule uses one shared display-level CSS provider, so rebuilding a
+CollectionView does not retain retired widget style contexts.
 
 The existing native sizing host covers initial sizing, minimum sizes, nested
 layouts, scrolling, NavigationPage/Shell frames and events, independent windows,

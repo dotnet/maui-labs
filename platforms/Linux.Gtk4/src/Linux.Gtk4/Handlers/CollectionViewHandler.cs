@@ -16,6 +16,7 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 /// </summary>
 public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 {
+	static Gtk.CssProvider? _surfaceCssProvider;
 	Gtk.ListView? _listView;
 	Gtk.SignalListItemFactory? _factory;
 	Gtk.StringList? _model;
@@ -118,9 +119,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			_selectionModel = Gtk.NoSelection.New(_model);
 
 		var newListView = Gtk.ListView.New(_selectionModel, _factory);
-		// The native list background must not cover the CollectionView brush or
-		// its parent. This provider styles only the list, not its selected rows.
-		UpdateCss(newListView, "background-color: transparent; background-image: none;");
+		EnsureSurfaceCss();
+		newListView.AddCssClass("maui-collectionview-surface");
 		if (collectionView?.ItemTemplate == null && collectionView?.GroupHeaderTemplate == null)
 			newListView.AddCssClass("navigation-sidebar");
 		newListView.SetVexpand(true);
@@ -130,6 +130,19 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			PlatformView?.SetChild(newListView);
 
 		_listView = newListView;
+	}
+
+	static void EnsureSurfaceCss()
+	{
+		if (_surfaceCssProvider != null || Gdk.Display.GetDefault() is not { } display)
+			return;
+
+		var provider = Gtk.CssProvider.New();
+		// A display-level rule avoids retaining retired list StyleContexts and
+		// cannot confuse a recycled widget address with a previously styled list.
+		provider.LoadFromString("listview.maui-collectionview-surface, gridview.maui-collectionview-surface { background: none; }");
+		Gtk.StyleContext.AddProviderForDisplay(display, provider, Gtk.Constants.STYLE_PROVIDER_PRIORITY_APPLICATION);
+		_surfaceCssProvider = provider;
 	}
 
 	Gtk.SignalListItemFactory BuildStringFactory()

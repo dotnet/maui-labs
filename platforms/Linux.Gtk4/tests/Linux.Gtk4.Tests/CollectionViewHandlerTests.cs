@@ -52,6 +52,21 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 			collection.ItemTemplate = new DataTemplate(() => new Grid { HeightRequest = 40, BackgroundColor = Colors.Blue });
 			AssertPixel("rebuilt-list", 240, 150, 255, 0, 0);
 			AssertPixel("template", 240, 20, 0, 0, 255);
+
+			var providers = (System.Collections.IDictionary)typeof(GtkViewHandler<IView, Gtk.ScrolledWindow>)
+				.GetField("_cssProviders", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+				.GetValue(handler)!;
+			var providerCount = providers.Count;
+			for (var i = 0; i < 8; i++)
+			{
+				GC.Collect();
+				GC.WaitForPendingFinalizers();
+				collection.ItemTemplate = i % 2 == 0 ? null
+					: new DataTemplate(() => new Grid { HeightRequest = 40, BackgroundColor = Colors.Blue });
+				AssertPixel($"gc-rebuild-{i}", 240, 150, 255, 0, 0);
+				Assert.True(providers.Count <= providerCount,
+					$"Rebuilding the list retained retired widget CSS providers: before={providerCount}, after={providers.Count}.");
+			}
 		}
 		finally
 		{
