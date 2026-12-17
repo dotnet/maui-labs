@@ -16,10 +16,13 @@ public partial class ShellHandler
 {
 	const string BackIconName = "go-previous-symbolic";
 	const string BackLabel = "Back";
+	const string DrawerToggleIconName = "open-menu-symbolic";
+	const string DrawerToggleLabel = "Open navigation";
 
 	Gtk.Box? _navBar;
 	Gtk.Separator? _navBarSeparator;
 	Gtk.Button? _backButton;
+	Gtk.Button? _drawerToggleButton;
 	Gtk.Box? _titleHost;
 	Gtk.Label? _titleLabel;
 	Gtk.Box? _toolbarItemsBox;
@@ -61,6 +64,17 @@ public partial class ShellHandler
 		_navBar.SetVisible(false);
 		// MAUI layout panels expand vertically; keep that from propagating so the bar keeps its own height.
 		_navBar.SetVexpand(false);
+
+		// Opens and closes the Flyout behavior's flyout, like the hamburger button on the other platforms.
+		_drawerToggleButton = Gtk.Button.NewFromIconName(DrawerToggleIconName);
+		_drawerToggleButton.AddCssClass("flat");
+		_drawerToggleButton.SetVisible(false);
+		_drawerToggleButton.SetValign(Gtk.Align.Center);
+		_drawerToggleButton.SetTooltipText(DrawerToggleLabel);
+		if (GtkAccessibilityExtensions.SupportsPropertyUpdates)
+			_drawerToggleButton.SetAccessibleText(Gtk.AccessibleProperty.Label, DrawerToggleLabel);
+		_drawerToggleButton.OnClicked += OnDrawerToggleClicked;
+		_navBar.Append(_drawerToggleButton);
 
 		_backButton = Gtk.Button.New();
 		_backButton.AddCssClass("flat");
@@ -201,6 +215,7 @@ public partial class ShellHandler
 
 		UpdateBarColors(toolbar);
 		UpdateBackButton(toolbar, page);
+		UpdateDrawerToggle(toolbar);
 		UpdateTitle(toolbar, page);
 		UpdateToolbarItems(toolbar);
 	}
@@ -341,6 +356,7 @@ public partial class ShellHandler
 		var iconCss = GetIconColorCss(toolbar);
 		UpdateCss(_backButton, iconCss, "NavBarTextColor");
 		UpdateCss(_overflowButton, iconCss, "NavBarTextColor");
+		UpdateCss(_drawerToggleButton, iconCss, "NavBarTextColor");
 	}
 
 	static string? GetIconColorCss(Toolbar? toolbar)
@@ -377,6 +393,24 @@ public partial class ShellHandler
 
 		if (visible)
 			RegisterNativeElement((object?)page ?? VirtualView, _backButton, "ShellBackButton", _registeredNavBarElements);
+	}
+
+	void UpdateDrawerToggle(Toolbar? toolbar)
+	{
+		if (_drawerToggleButton == null || VirtualView == null)
+			return;
+
+		// ShellToolbar shows the toggle for FlyoutBehavior.Flyout unless the back button takes its place.
+		var visible = toolbar?.DrawerToggleVisible == true;
+		_drawerToggleButton.SetVisible(visible);
+		if (visible)
+			RegisterNativeElement(VirtualView, _drawerToggleButton, "ShellFlyoutToggle", _registeredNavBarElements);
+	}
+
+	void OnDrawerToggleClicked(Gtk.Button sender, EventArgs args)
+	{
+		if (VirtualView != null)
+			VirtualView.FlyoutIsPresented = !VirtualView.FlyoutIsPresented;
 	}
 
 	void SetBackButtonContent(ImageSource? icon, string? text)
