@@ -67,6 +67,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **Brushes & Gradients** — SolidColorBrush, LinearGradientBrush, RadialGradientBrush via CSS gradients.
 - **MenuBar** — `MenuBarItem` / `MenuFlyoutItem` via `Gtk.PopoverMenuBar`, integrated into Window and NavigationPage handlers via `GtkMenuBarManager` (not a standalone handler). Item text, enabled state, and menu collections refresh on the next GTK main-loop turn; commands execute once per activation.
 - **Tooltips & Context Menus** — `ToolTipProperties.Text` and native right-click `MenuFlyout` menus via `Gtk.PopoverMenu`, with disabled items, separators, and submenus.
+- **Shell flyout** — Follows `FlyoutBehavior` for any number of items: `Locked` docks the flyout beside the content, `Flyout` adds a menu button to the navigation bar and shows the flyout over the content while `FlyoutIsPresented` is true (a click outside closes it), and `Disabled` hides it. `FlyoutContent`/`FlyoutContentTemplate` replace the item list; `FlyoutHeader`, `FlyoutFooter`, `FlyoutWidth` and `FlyoutBackground` apply.
 - **Theming** — Automatic light/dark theme detection via `GtkThemeManager`.
 - **Lifecycle Events** — `ConfigureLifecycleEvents().AddGtk()` hooks for `OnWindowCreated` and `OnMauiApplicationCreated`.
 - **Desktop integration** — App icons via hicolor icon theme, `.desktop` file generation, `MauiImage`/`MauiFont`/`MauiAsset` resource processing.
@@ -159,6 +160,11 @@ The test uses a process-specific GTK application ID so concurrent net10/net11
 test hosts cannot forward activation to each other on the shared D-Bus session.
 It asserts that its own application completes with exactly one activation and
 does not require a DevFlow broker.
+
+`ShellFlyoutRuntimeTests` checks that a single-item Shell shows its `FlyoutContent`
+(with header and footer) docked for `Locked`, hides it for `Disabled`, and shows it
+over the page for `Flyout` once the navigation bar's menu button is clicked. It runs
+with `RUN_GTK_RUNTIME_TESTS=1` and `--filter FullyQualifiedName~ShellFlyoutRuntimeTests`.
 
 ### Handler styling
 

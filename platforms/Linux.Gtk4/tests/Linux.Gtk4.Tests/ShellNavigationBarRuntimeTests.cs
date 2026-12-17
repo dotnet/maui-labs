@@ -352,13 +352,15 @@ public class ShellNavigationBarRuntimeTests
 			get
 			{
 				var root = (Gtk.Box)shell.Handler!.PlatformView!;
-				var paned = (Gtk.Paned)root.GetFirstChild()!;
+				var overlay = (Gtk.Overlay)root.GetFirstChild()!;
+				var paned = (Gtk.Paned)overlay.GetChild()!;
 				var content = (Gtk.Box)paned.GetEndChild()!;
 				return (Gtk.Box)content.GetFirstChild()!;
 			}
 		}
 
-		Gtk.Button BackButton => (Gtk.Button)Bar.GetFirstChild()!;
+		// The flyout toggle comes first, then the back button.
+		Gtk.Button BackButton => (Gtk.Button)Bar.GetFirstChild()!.GetNextSibling()!;
 		Gtk.Box TitleHost => (Gtk.Box)BackButton.GetNextSibling()!;
 		Gtk.Label TitleLabel => (Gtk.Label)TitleHost.GetFirstChild()!;
 		Gtk.Box ItemsBox => (Gtk.Box)TitleHost.GetNextSibling()!;

@@ -11,18 +11,29 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
 /// <summary>
 /// ShellHandler for GTK4. Implements Shell navigation using:
-/// - Gtk.Paned for flyout sidebar | content split
-/// - Gtk.ListBox for flyout menu items
+/// - Gtk.Paned for the docked (Locked) flyout sidebar | content split
+/// - Gtk.Overlay for the Flyout behavior's flyout, shown over the content with a scrim
+/// - Gtk.ListBox for flyout menu items, replaced by FlyoutContent when it is set
 /// - Gtk.Notebook for section tabs
 /// - A navigation bar (back button, title, toolbar items) above the tabs
 /// - A stable Gtk.Box per section for its current navigation page
 /// </summary>
 public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 {
+	Gtk.Overlay? _overlay;
 	Gtk.Paned? _paned;
 	Gtk.CssProvider? _displayCssProvider;
 	Gtk.ListBox? _flyoutListBox;
 	Gtk.Box? _flyoutBox;
+	Gtk.Box? _flyoutScrim;
+	Gtk.GestureClick? _flyoutScrimClick;
+	Gtk.Box? _flyoutHeaderHost;
+	Gtk.Box? _flyoutContentHost;
+	Gtk.Box? _flyoutFooterHost;
+	View? _flyoutHeaderView;
+	View? _flyoutContentView;
+	View? _flyoutFooterView;
+	bool _flyoutPartsMeasureQueued;
 	Gtk.Notebook? _notebook;
 	Gtk.Label? _flyoutHeaderLabel;
 	Gtk.Label? _flyoutFooterLabel;
@@ -47,6 +58,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			[nameof(Shell.FlyoutHeaderTemplate)] = MapFlyoutHeader,
 			[nameof(Shell.FlyoutFooter)] = MapFlyoutFooter,
 			[nameof(Shell.FlyoutFooterTemplate)] = MapFlyoutFooter,
+			[nameof(Shell.FlyoutContent)] = MapFlyoutContent,
+			[nameof(Shell.FlyoutContentTemplate)] = MapFlyoutContent,
 			[nameof(Shell.FlyoutBackground)] = MapFlyoutBackground,
 			[nameof(Shell.FlyoutBackgroundColor)] = MapFlyoutBackground,
 			[nameof(Shell.FlyoutBehavior)] = MapFlyoutBehavior,
@@ -99,10 +112,14 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_paned.SetResizeEndChild(true);
 		_paned.SetShrinkEndChild(false);
 
-		// Flyout sidebar
+		// Flyout sidebar: docked in the paned (Locked) or shown over the content (Flyout)
 		_flyoutBox = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
 		_flyoutBox.SetVexpand(true);
 		_flyoutBox.SetSizeRequest(_flyoutWidth, -1);
+		_flyoutBox.AddCssClass("maui-shell-flyout");
+
+		_flyoutHeaderHost = CreateFlyoutPartHost(expand: false);
+		_flyoutBox.Append(_flyoutHeaderHost);
 
 		_flyoutHeaderLabel = Gtk.Label.New("");
 		_flyoutHeaderLabel.SetVisible(false);
@@ -118,6 +135,12 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_flyoutListBox.AddCssClass("navigation-sidebar");
 		_flyoutListBox.OnRowSelected += OnFlyoutRowSelected;
 		_flyoutBox.Append(_flyoutListBox);
+
+		_flyoutContentHost = CreateFlyoutPartHost(expand: true);
+		_flyoutBox.Append(_flyoutContentHost);
+
+		_flyoutFooterHost = CreateFlyoutPartHost(expand: false);
+		_flyoutBox.Append(_flyoutFooterHost);
 
 		_flyoutFooterLabel = Gtk.Label.New("");
 		_flyoutFooterLabel.SetVisible(false);
@@ -137,8 +160,31 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_notebook.OnSwitchPage += OnNotebookPageSwitched;
 		_paned.SetEndChild(CreateNavigationBarArea(_notebook));
 
-		root.Append(_paned);
+		_overlay = Gtk.Overlay.New();
+		_overlay.SetVexpand(true);
+		_overlay.SetHexpand(true);
+		_overlay.SetChild(_paned);
+
+		// Covers the content while the Flyout behavior's flyout is open; a click closes it.
+		_flyoutScrim = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
+		_flyoutScrim.AddCssClass("maui-shell-flyout-scrim");
+		_flyoutScrim.SetVisible(false);
+		_flyoutScrimClick = Gtk.GestureClick.New();
+		_flyoutScrimClick.OnPressed += OnFlyoutScrimPressed;
+		_flyoutScrim.AddController(_flyoutScrimClick);
+		_overlay.AddOverlay(_flyoutScrim);
+
+		root.Append(_overlay);
 		return root;
+	}
+
+	static Gtk.Box CreateFlyoutPartHost(bool expand)
+	{
+		var host = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
+		// Set explicitly so an expanding child (MAUI layout panels expand) doesn't make the header or footer grow.
+		host.SetVexpand(expand);
+		host.SetVisible(false);
+		return host;
 	}
 
 	protected override void ConnectHandler(Gtk.Box platformView)
@@ -154,7 +200,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			{
 				_displayCssProvider = Gtk.CssProvider.New();
 				_displayCssProvider.LoadFromString(
-					"paned.maui-shell-paned > * { background: none; background-image: none; }");
+					"paned.maui-shell-paned > *:not(.maui-shell-flyout) { background: none; background-image: none; }\n" +
+					".maui-shell-flyout-scrim { background-color: alpha(black, 0.32); }");
 				Gtk.StyleContext.AddProviderForDisplay(display, _displayCssProvider,
 					Gtk.Constants.STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 			}
@@ -178,6 +225,12 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		ClearSectionObservers();
 		UnregisterNativeElements(_registeredFlyoutElements);
 		UnregisterNativeElements(_registeredTabElements);
+		_flyoutPartsMeasureQueued = false;
+		DetachFlyoutPart(ref _flyoutHeaderView, _flyoutHeaderHost);
+		DetachFlyoutPart(ref _flyoutContentView, _flyoutContentHost);
+		DetachFlyoutPart(ref _flyoutFooterView, _flyoutFooterHost);
+		if (_flyoutScrimClick != null)
+			_flyoutScrimClick.OnPressed -= OnFlyoutScrimPressed;
 		if (_flyoutListBox != null)
 			_flyoutListBox.OnRowSelected -= OnFlyoutRowSelected;
 		if (_notebook != null)
@@ -209,12 +262,21 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			try
 			{
 				VirtualView.CurrentItem = items[index];
+				if (((IFlyoutView)VirtualView).FlyoutBehavior == FlyoutBehavior.Flyout)
+					VirtualView.FlyoutIsPresented = false;
 			}
 			finally
 			{
 				_updatingSelection = false;
 			}
 		}
+	}
+
+	void OnFlyoutScrimPressed(Gtk.GestureClick sender, Gtk.GestureClick.PressedSignalArgs args)
+	{
+		sender.SetState(Gtk.EventSequenceState.Claimed);
+		if (VirtualView != null && ((IFlyoutView)VirtualView).FlyoutBehavior == FlyoutBehavior.Flyout)
+			VirtualView.FlyoutIsPresented = false;
 	}
 
 	void OnNotebookPageSwitched(Gtk.Notebook sender, Gtk.Notebook.SwitchPageSignalArgs args)
@@ -279,7 +341,6 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			_updatingSelection = false;
 		}
 
-		// Hide flyout if only one item (or FlyoutBehavior says so)
 		UpdateFlyoutVisibility();
 	}
 
@@ -443,25 +504,148 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		registrations.Clear();
 	}
 
+	/// <summary>
+	/// Shows the flyout like Shell on the other platforms: Disabled hides it, Locked docks it beside the content,
+	/// and Flyout shows it over the content while <see cref="Shell.FlyoutIsPresented"/> is true.
+	/// </summary>
 	void UpdateFlyoutVisibility()
 	{
-		if (_flyoutBox == null || _paned == null || VirtualView == null) return;
+		if (_flyoutBox == null || _paned == null || _overlay == null || VirtualView == null) return;
 
-		bool showFlyout = VirtualView.FlyoutBehavior != FlyoutBehavior.Disabled
-			&& VirtualView.Items.Count > 1;
-
-		// On desktop GTK, always present the flyout as a sidebar when enabled.
-		// FlyoutIsPresented defaults to false (mobile pattern), but desktop
-		// should show the sidebar by default.
-		if (showFlyout && !VirtualView.FlyoutIsPresented
-			&& VirtualView.FlyoutBehavior != FlyoutBehavior.Disabled)
+		var behavior = ((IFlyoutView)VirtualView).FlyoutBehavior;
+		var overlaid = behavior == FlyoutBehavior.Flyout;
+		var parent = _flyoutBox.GetParent();
+		if (overlaid && parent != _overlay)
 		{
-			VirtualView.FlyoutIsPresented = true;
+			_paned.SetStartChild(null);
+			_flyoutBox.SetHalign(Gtk.Align.Start);
+			_overlay.AddOverlay(_flyoutBox);
+		}
+		else if (!overlaid && parent != _paned)
+		{
+			if (parent == _overlay)
+				_overlay.RemoveOverlay(_flyoutBox);
+			_flyoutBox.SetHalign(Gtk.Align.Fill);
+			_paned.SetStartChild(_flyoutBox);
 		}
 
-		bool visible = showFlyout && VirtualView.FlyoutIsPresented;
+		var visible = behavior switch
+		{
+			FlyoutBehavior.Locked => true,
+			FlyoutBehavior.Flyout => VirtualView.FlyoutIsPresented,
+			_ => false,
+		};
 		_flyoutBox.SetVisible(visible);
-		_paned.SetPosition(visible ? _flyoutWidth : 0);
+		_flyoutScrim?.SetVisible(overlaid && visible);
+		_paned.SetPosition(visible && !overlaid ? _flyoutWidth : 0);
+	}
+
+	/// <summary>
+	/// Shows the views Shell creates for FlyoutHeader, FlyoutContent and FlyoutFooter (or their templates).
+	/// FlyoutContent replaces the item list. Header or footer data that isn't a view, without a template, shows as text.
+	/// </summary>
+	void UpdateFlyoutParts()
+	{
+		if (VirtualView == null || MauiContext == null) return;
+
+		var controller = (IShellController)VirtualView;
+		AttachFlyoutPart(ref _flyoutHeaderView, _flyoutHeaderHost, controller.FlyoutHeader);
+		AttachFlyoutPart(ref _flyoutContentView, _flyoutContentHost, controller.FlyoutContent);
+		AttachFlyoutPart(ref _flyoutFooterView, _flyoutFooterHost, controller.FlyoutFooter);
+		_flyoutListBox?.SetVisible(_flyoutContentView == null);
+
+		var headerText = _flyoutHeaderView == null ? VirtualView.FlyoutHeader?.ToString() : null;
+		if (_flyoutHeaderLabel != null)
+		{
+			_flyoutHeaderLabel.SetText(headerText ?? string.Empty);
+			_flyoutHeaderLabel.SetVisible(!string.IsNullOrEmpty(headerText));
+			UpdateCss(_flyoutHeaderLabel, string.IsNullOrEmpty(headerText) ? null : "font-weight: bold; font-size: 16px;", nameof(MapFlyoutHeader));
+		}
+
+		var footerText = _flyoutFooterView == null ? VirtualView.FlyoutFooter?.ToString() : null;
+		if (_flyoutFooterLabel != null)
+		{
+			_flyoutFooterLabel.SetText(footerText ?? string.Empty);
+			_flyoutFooterLabel.SetVisible(!string.IsNullOrEmpty(footerText));
+		}
+
+		ScheduleFlyoutPartsMeasure();
+	}
+
+	void AttachFlyoutPart(ref View? current, Gtk.Box? host, View? next)
+	{
+		if (host == null) return;
+
+		var native = next == null ? null : (Gtk.Widget)next.ToPlatform(MauiContext!);
+		if (ReferenceEquals(current, next) && (native == null || native.GetParent() == host))
+			return;
+
+		var previous = current;
+		DetachFlyoutPart(ref current, host);
+		// Like the other platforms, a replaced part's native view is not reused.
+		if (previous != null && !ReferenceEquals(previous, next))
+			previous.Handler?.DisconnectHandler();
+
+		if (next == null || native == null)
+			return;
+		if (native.GetParent() is Gtk.Box oldParent)
+			oldParent.Remove(native);
+		native.SetHexpand(true);
+		native.SetVexpand(true);
+		host.Append(native);
+		host.SetVisible(true);
+		next.MeasureInvalidated += OnFlyoutPartMeasureInvalidated;
+		current = next;
+	}
+
+	void DetachFlyoutPart(ref View? current, Gtk.Box? host)
+	{
+		if (current != null)
+			current.MeasureInvalidated -= OnFlyoutPartMeasureInvalidated;
+		current = null;
+		if (host == null) return;
+		while (host.GetFirstChild() is Gtk.Widget child)
+			host.Remove(child);
+		host.SetVisible(false);
+		host.SetSizeRequest(-1, -1);
+	}
+
+	void OnFlyoutPartMeasureInvalidated(object? sender, EventArgs e) => ScheduleFlyoutPartsMeasure();
+
+	void ScheduleFlyoutPartsMeasure()
+	{
+		if (_flyoutPartsMeasureQueued) return;
+		_flyoutPartsMeasureQueued = true;
+		GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
+		{
+			if (_flyoutPartsMeasureQueued)
+			{
+				_flyoutPartsMeasureQueued = false;
+				MeasureFlyoutParts();
+			}
+			return false;
+		});
+	}
+
+	/// <summary>
+	/// A layout panel's natural height comes from its last arrangement, so the header and footer
+	/// hosts get the height the views measure at the flyout width.
+	/// </summary>
+	void MeasureFlyoutParts()
+	{
+		var width = _flyoutBox?.GetAllocatedWidth() is > 0 and var allocated ? allocated : _flyoutWidth;
+		MeasureFlyoutPart(_flyoutHeaderView, _flyoutHeaderHost, width);
+		MeasureFlyoutPart(_flyoutFooterView, _flyoutFooterHost, width);
+	}
+
+	static void MeasureFlyoutPart(View? view, Gtk.Box? host, double width)
+	{
+		if (view == null || host == null) return;
+		var height = ((IView)view).Measure(width, double.PositiveInfinity).Height;
+		var request = double.IsFinite(height) ? (int)Math.Ceiling(Math.Max(0, height)) : -1;
+		host.GetSizeRequest(out _, out var current);
+		if (current != request)
+			host.SetSizeRequest(-1, request);
 	}
 
 	// === Mapper Methods ===
@@ -499,59 +683,41 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 
 	public static void MapFlyoutHeader(ShellHandler handler, Shell shell)
 	{
-		if (handler._flyoutHeaderLabel == null) return;
-
-		string text = "";
-		if (shell.FlyoutHeader is View headerView)
-			text = headerView.ToString() ?? "";
-		else if (shell.FlyoutHeader is string s)
-			text = s;
-		else if (shell.FlyoutHeader != null)
-			text = shell.FlyoutHeader.ToString() ?? "";
-
-		if (!string.IsNullOrEmpty(text))
-		{
-			handler._flyoutHeaderLabel.SetText(text);
-			handler._flyoutHeaderLabel.SetVisible(true);
-			var css = "font-weight: bold; font-size: 16px;";
-			handler.UpdateCss(handler._flyoutHeaderLabel, css);
-		}
-		else
-		{
-			handler._flyoutHeaderLabel.SetVisible(false);
-		}
+		handler.UpdateFlyoutParts();
 	}
 
 	public static void MapFlyoutFooter(ShellHandler handler, Shell shell)
 	{
-		if (handler._flyoutFooterLabel == null) return;
+		handler.UpdateFlyoutParts();
+	}
 
-		string text = "";
-		if (shell.FlyoutFooter is string s) text = s;
-		else if (shell.FlyoutFooter != null) text = shell.FlyoutFooter.ToString() ?? "";
-
-		if (!string.IsNullOrEmpty(text))
-		{
-			handler._flyoutFooterLabel.SetText(text);
-			handler._flyoutFooterLabel.SetVisible(true);
-		}
-		else
-		{
-			handler._flyoutFooterLabel.SetVisible(false);
-		}
+	public static void MapFlyoutContent(ShellHandler handler, Shell shell)
+	{
+		handler.UpdateFlyoutParts();
 	}
 
 	public static void MapFlyoutBackground(ShellHandler handler, Shell shell)
 	{
 		if (handler._flyoutBox == null) return;
 
-		var color = shell.FlyoutBackgroundColor;
-		handler.UpdateCss(handler._flyoutBox, color != null ? $"background-color: {ToGtkColor(color)};" : null);
+		// Like the other platforms, a FlyoutBackground brush takes precedence over FlyoutBackgroundColor.
+		Paint? paint = Brush.IsNullOrEmpty(shell.FlyoutBackground) ? null : shell.FlyoutBackground;
+		var css = paint switch
+		{
+			SolidPaint { Color: { } color } => $"background-color: {ToGtkColor(color)}; background-image: none;",
+			LinearGradientPaint linear => BuildLinearGradientCss(linear),
+			RadialGradientPaint radial => BuildRadialGradientCss(radial),
+			_ => shell.FlyoutBackgroundColor is { } color
+				? $"background-color: {ToGtkColor(color)}; background-image: none;"
+				: null,
+		};
+		handler.UpdateCss(handler._flyoutBox, css);
 	}
 
 	public static void MapFlyoutBehavior(ShellHandler handler, Shell shell)
 	{
 		handler.UpdateFlyoutVisibility();
+		handler.ScheduleNavigationBarRefresh();
 	}
 
 	public static void MapFlyoutIsPresented(ShellHandler handler, Shell shell)
@@ -565,7 +731,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		{
 			handler._flyoutWidth = (int)shell.FlyoutWidth;
 			handler._flyoutBox?.SetSizeRequest(handler._flyoutWidth, -1);
-			handler._paned?.SetPosition(handler._flyoutWidth);
+			handler.UpdateFlyoutVisibility();
+			handler.ScheduleFlyoutPartsMeasure();
 		}
 	}
 

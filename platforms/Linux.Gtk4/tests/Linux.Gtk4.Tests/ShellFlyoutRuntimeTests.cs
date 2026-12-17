@@ -1,0 +1,217 @@
+using System.Runtime.InteropServices;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Hosting;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
+using Xunit.Abstractions;
+
+namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
+
+[Collection("GTK runtime")]
+public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
+{
+	const int FlyoutWidth = 240;
+	const int HeaderHeight = 40;
+
+	[GtkRuntimeFact]
+	public void FlyoutContent_FollowsFlyoutBehavior_ForASingleItemShell()
+	{
+		var host = new FlyoutTestHost(output);
+		host.Run([]);
+		Assert.Null(host.Failure);
+		Assert.True(host.Completed);
+	}
+
+	sealed class FlyoutTestHost(ITestOutputHelper output) : GtkMauiApplication
+	{
+		public Exception? Failure { get; private set; }
+		public bool Completed { get; private set; }
+		protected override string ApplicationId => $"com.maui.tests.shellflyout.p{Environment.ProcessId}";
+		protected override bool CreateDesktopEntry => false;
+		protected override MauiApp CreateMauiApp() => MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<TestApplication>().Build();
+
+		protected override void OnStarted()
+		{
+			GLib.Functions.IdleAdd(0, () =>
+			{
+				RunAssertions();
+				return false;
+			});
+		}
+
+		async void RunAssertions()
+		{
+			var previousContext = SynchronizationContext.Current;
+			SynchronizationContext.SetSynchronizationContext(new GtkTestSynchronizationContext());
+			var app = (TestApplication)Application;
+			var window = app.Windows[0];
+			var shell = (Shell)window.Page!;
+			try
+			{
+				var root = () => (Gtk.Widget)shell.Handler!.PlatformView!;
+				var sidebar = () => (Gtk.Widget?)app.Sidebar.Handler?.PlatformView;
+				var page = () => (Gtk.Widget?)shell.CurrentPage?.Handler?.PlatformView;
+
+				// Locked: the content is docked beside the page, below the header and above the footer.
+				await WaitUntil(() => IsShown(sidebar()) && sidebar()!.GetAllocatedWidth() == FlyoutWidth
+					&& IsShown(page()) && X(page()!, root()) >= FlyoutWidth, "locked", sidebar, page, root);
+				var header = (Gtk.Widget)app.Header.Handler!.PlatformView!;
+				var footer = (Gtk.Widget)app.Footer.Handler!.PlatformView!;
+				await WaitUntil(() => header.GetAllocatedHeight() == HeaderHeight && IsShown(footer), "header-footer", sidebar, page, root);
+				Assert.True(Y(sidebar()!, root()) >= HeaderHeight, "FlyoutContent overlaps the header.");
+				Assert.True(Y(footer, root()) >= Y(sidebar()!, root()) + sidebar()!.GetAllocatedHeight(), "The footer is not below FlyoutContent.");
+				Assert.Null(Find(root(), w => w is Gtk.ListBox && w.GetMapped()));
+				Assert.Equal<(byte, byte, byte)?>((200, 30, 30), Render(sidebar()!.GetParent()!.GetParent()!, FlyoutWidth - 4, HeaderHeight + 40));
+
+				// Disabled: no flyout, the page takes the whole width.
+				shell.FlyoutBehavior = FlyoutBehavior.Disabled;
+				await WaitUntil(() => !IsShown(sidebar()) && FillsWidth(page()!, root()), "disabled", sidebar, page, root);
+
+				// Flyout: closed until the toggle opens it over the page.
+				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+				shell.FlyoutIsPresented = false;
+				var toggle = () => (Gtk.Button?)Find(root(), w => w is Gtk.Button && w.GetTooltipText() == "Open navigation");
+				await WaitUntil(() => !IsShown(sidebar()) && toggle() is { } t && t.GetMapped(), "flyout-closed", sidebar, page, root);
+				// Activating a button emits "clicked" once its press animation ends.
+				toggle()!.Activate();
+				await WaitUntil(() => shell.FlyoutIsPresented && IsShown(sidebar()) && sidebar()!.GetAllocatedWidth() == FlyoutWidth && X(sidebar()!, root()) == 0
+					&& FillsWidth(page()!, root()), "flyout-open", sidebar, page, root);
+				shell.FlyoutIsPresented = false;
+				await WaitUntil(() => !IsShown(sidebar()), "flyout-dismissed", sidebar, page, root);
+
+				// Locked again: shown regardless of FlyoutIsPresented.
+				shell.FlyoutBehavior = FlyoutBehavior.Locked;
+				await WaitUntil(() => IsShown(sidebar()) && X(page()!, root()) >= FlyoutWidth, "relocked", sidebar, page, root);
+
+				// A new FlyoutContent replaces the old one.
+				var previous = sidebar()!;
+				var replacement = new Label { Text = "Replacement sidebar" };
+				shell.FlyoutContent = replacement;
+				var replacementWidget = () => (Gtk.Widget?)replacement.Handler?.PlatformView;
+				await WaitUntil(() => IsShown(replacementWidget()) && replacementWidget()!.GetAllocatedWidth() == FlyoutWidth, "replaced", replacementWidget, page, root);
+				Assert.Null(previous.GetParent());
+				Completed = true;
+			}
+			catch (Exception ex)
+			{
+				Failure = ex;
+				Console.WriteLine(ex);
+			}
+			finally
+			{
+				SynchronizationContext.SetSynchronizationContext(previousContext);
+				((Gtk.Window)window.Handler!.PlatformView!).Close();
+			}
+		}
+
+		async Task WaitUntil(Func<bool> condition, string phase, Func<Gtk.Widget?> flyout, Func<Gtk.Widget?> page, Func<Gtk.Widget> root)
+		{
+			var deadline = DateTime.UtcNow.AddSeconds(5);
+			while (!condition())
+			{
+				if (DateTime.UtcNow > deadline)
+					Assert.Fail($"Timed out at {phase}: flyout {Describe(flyout(), root())}, page {Describe(page(), root())}");
+				var frame = new TaskCompletionSource();
+				GLib.Functions.TimeoutAdd(0, 16, () => { frame.SetResult(); return false; });
+				await frame.Task;
+			}
+			output.WriteLine($"{phase}: flyout {Describe(flyout(), root())}, page {Describe(page(), root())}");
+		}
+
+		static string Describe(Gtk.Widget? widget, Gtk.Widget root) => widget == null ? "none"
+			: $"mapped={widget.GetMapped()} at {X(widget, root)},{Y(widget, root)} size={widget.GetAllocatedWidth()}x{widget.GetAllocatedHeight()}";
+	}
+
+	static bool IsShown(Gtk.Widget? widget) =>
+		widget != null && widget.GetMapped() && widget.GetAllocatedWidth() > 0 && widget.GetAllocatedHeight() > 0;
+
+	// Allows for the notebook's frame around the page.
+	static bool FillsWidth(Gtk.Widget page, Gtk.Widget root) =>
+		X(page, root) < 10 && page.GetAllocatedWidth() > root.GetAllocatedWidth() - 10;
+
+	static float X(Gtk.Widget widget, Gtk.Widget root) => Origin(widget, root).X;
+
+	static float Y(Gtk.Widget widget, Gtk.Widget root) => Origin(widget, root).Y;
+
+	static Graphene.Point Origin(Gtk.Widget widget, Gtk.Widget root)
+	{
+		var point = Graphene.Point.Alloc();
+		point.Init(0, 0);
+		return widget.ComputePoint(root, point, out var result) ? result : point;
+	}
+
+	static Gtk.Widget? Find(Gtk.Widget widget, Func<Gtk.Widget, bool> match)
+	{
+		if (match(widget))
+			return widget;
+		for (var child = widget.GetFirstChild(); child != null; child = child.GetNextSibling())
+		{
+			if (Find(child, match) is { } found)
+				return found;
+		}
+		return null;
+	}
+
+	static (byte R, byte G, byte B)? Render(Gtk.Widget widget, int x, int y)
+	{
+		int width = widget.GetAllocatedWidth(), height = widget.GetAllocatedHeight();
+		var renderer = widget.GetNative()?.GetRenderer();
+		if (width <= 0 || height <= 0 || renderer == null || x >= width || y >= height)
+			return null;
+		using var paintable = Gtk.WidgetPaintable.New(widget);
+		using var snapshot = Gtk.Snapshot.New();
+		paintable.Snapshot(snapshot, width, height);
+		var node = snapshot.ToNode();
+		if (node == null)
+			return null;
+		var bounds = Graphene.Rect.Alloc();
+		bounds.Init(0, 0, width, height);
+		using var texture = renderer.RenderTexture(node, bounds);
+		var pixels = new byte[width * height * 4];
+		gdk_texture_download(texture.Handle.DangerousGetHandle(), pixels, (nuint)(width * 4));
+		var offset = (y * width + x) * 4;
+		return (pixels[offset + 2], pixels[offset + 1], pixels[offset]);
+	}
+
+	[DllImport("libgtk-4.so.1")]
+	static extern void gdk_texture_download(IntPtr texture, [Out] byte[] data, nuint stride);
+
+	sealed class GtkTestSynchronizationContext : SynchronizationContext
+	{
+		public override void Post(SendOrPostCallback callback, object? state) =>
+			GLib.Functions.IdleAdd(0, () => { callback(state); return false; });
+	}
+
+	public sealed class TestApplication : Application
+	{
+		// No background of its own, so the flyout background shows through it.
+		public ContentView Sidebar { get; } = new() { Content = new Label { Text = "Sidebar" } };
+		public BoxView Header { get; } = new() { HeightRequest = HeaderHeight, Color = Colors.SteelBlue };
+		public Label Footer { get; } = new() { Text = "Footer" };
+
+		protected override Window CreateWindow(IActivationState? activationState)
+		{
+			// Like an app that shows its own sidebar: one item with tabs, the sidebar in FlyoutContent.
+			var item = new FlyoutItem { Route = "main", FlyoutDisplayOptions = FlyoutDisplayOptions.AsSingleItem };
+			foreach (var title in new[] { "Home", "Settings" })
+			{
+				var tab = new Tab { Title = title, Route = title.ToLowerInvariant() };
+				tab.Items.Add(new ShellContent { Content = new ContentPage { Content = new Label { Text = title } } });
+				item.Items.Add(tab);
+			}
+			var shell = new Shell
+			{
+				FlyoutBehavior = FlyoutBehavior.Locked,
+				FlyoutIsPresented = true,
+				FlyoutWidth = FlyoutWidth,
+				FlyoutBackground = new SolidColorBrush(Color.FromRgb(200, 30, 30)),
+				FlyoutHeader = Header,
+				FlyoutContent = Sidebar,
+				FlyoutFooter = Footer,
+			};
+			shell.Items.Add(item);
+			return new Window(shell) { Width = 900, Height = 600 };
+		}
+	}
+}
