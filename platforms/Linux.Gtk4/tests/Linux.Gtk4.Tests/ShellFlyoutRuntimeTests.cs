@@ -111,7 +111,7 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 
 				// Without FlyoutContent the list shows Shell's flyout items: FlyoutDisplayOptions, FlyoutItemIsVisible, menu items.
 				var helpClicks = 0;
-				shell = CreateListShell(() => helpClicks++, out var about);
+				shell = CreateListShell(() => helpClicks++, out var about, out var help);
 				window.Page = shell;
 				var list = () => (Gtk.ListBox?)Find(root(), w => w is Gtk.ListBox l && l.HasCssClass("navigation-sidebar"));
 				var flyoutBox = () => list()?.GetParent();
@@ -220,6 +220,21 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				await WaitUntil(() => !shell.FlyoutIsPresented && !IsShown(flyoutBox()) && focusIn(entryWidget()), "content-changed-escape", flyoutBox, page, root);
 				await shell.Navigation.PopAsync();
 
+				// A disabled MenuItem's row is insensitive and its activation is ignored (no Clicked); it follows IsEnabled live.
+				var helpClickedEvents = 0;
+				help.Clicked += (_, _) => helpClickedEvents++;
+				help.IsEnabled = false;
+				shell.FlyoutIsPresented = true;
+				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()) && !Row(list()!, "Help").GetSensitive(), "menu-item-disabled", flyoutBox, page, root);
+				EmitRowActivated(list()!, Row(list()!, "Help"));
+				Assert.Equal(0, helpClickedEvents);
+				Assert.Equal(1, helpClicks);
+				Assert.True(shell.FlyoutIsPresented, "Activating a disabled menu item closed the flyout.");
+				help.IsEnabled = true;
+				await WaitUntil(() => Row(list()!, "Help").GetSensitive(), "menu-item-enabled", flyoutBox, page, root);
+				EmitRowActivated(list()!, Row(list()!, "Help"));
+				await WaitUntil(() => helpClickedEvents == 1 && helpClicks == 2 && !shell.FlyoutIsPresented, "menu-item-activated", flyoutBox, page, root);
+
 				// A disconnected handler no longer reacts to its menu button.
 				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
 				shell.FlyoutIsPresented = false;
@@ -260,7 +275,7 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 			: $"mapped={widget.GetMapped()} at {X(widget, root)},{Y(widget, root)} size={widget.GetAllocatedWidth()}x{widget.GetAllocatedHeight()}";
 	}
 
-	static Shell CreateListShell(Action help, out ShellContent about)
+	static Shell CreateListShell(Action helpCommand, out ShellContent about, out MenuItem help)
 	{
 		var animals = new FlyoutItem { Title = "Animals", Route = "animals", FlyoutDisplayOptions = FlyoutDisplayOptions.AsMultipleItems };
 		animals.Items.Add(CreateTab("Cats"));
@@ -274,7 +289,8 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		shell.Items.Add(animals);
 		shell.Items.Add(about);
 		shell.Items.Add(hidden);
-		shell.Items.Add(new MenuItem { Text = "Help", Command = new Command(help) });
+		help = new MenuItem { Text = "Help", Command = new Command(helpCommand) };
+		shell.Items.Add(help);
 		return shell;
 	}
 
@@ -400,14 +416,25 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	[DllImport("libXtst.so.6")]
 	static extern int XTestFakeKeyEvent(IntPtr display, uint keycode, [MarshalAs(UnmanagedType.Bool)] bool isPress, nuint delay);
 
-	static void EmitClicked(Gtk.Button button)
+	static void EmitClicked(Gtk.Button button) => EmitSignal(button, gtk_button_get_type(), "clicked");
+
+	// Emits the signal the way a click or Enter on the row does, also for an insensitive row.
+	static void EmitRowActivated(Gtk.ListBox list, Gtk.ListBoxRow row) =>
+		EmitSignal(list, gtk_list_box_get_type(), "row-activated", (row, gtk_list_box_row_get_type()));
+
+	static void EmitSignal(Gtk.Widget instance, nuint type, string signal, params (Gtk.Widget Value, nuint Type)[] args)
 	{
-		var type = gtk_button_get_type();
-		var values = new GValue[1];
+		var values = new GValue[1 + args.Length];
 		g_value_init(ref values[0], type);
-		g_value_set_object(ref values[0], button.Handle.DangerousGetHandle());
-		g_signal_emitv(values, g_signal_lookup("clicked", type), 0, IntPtr.Zero);
-		g_value_unset(ref values[0]);
+		g_value_set_object(ref values[0], instance.Handle.DangerousGetHandle());
+		for (var i = 0; i < args.Length; i++)
+		{
+			g_value_init(ref values[i + 1], args[i].Type);
+			g_value_set_object(ref values[i + 1], args[i].Value.Handle.DangerousGetHandle());
+		}
+		g_signal_emitv(values, g_signal_lookup(signal, type), 0, IntPtr.Zero);
+		for (var i = 0; i < values.Length; i++)
+			g_value_unset(ref values[i]);
 	}
 
 	[StructLayout(LayoutKind.Sequential)]
@@ -420,6 +447,12 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 
 	[DllImport("libgtk-4.so.1")]
 	static extern nuint gtk_button_get_type();
+
+	[DllImport("libgtk-4.so.1")]
+	static extern nuint gtk_list_box_get_type();
+
+	[DllImport("libgtk-4.so.1")]
+	static extern nuint gtk_list_box_row_get_type();
 
 	[DllImport("libgobject-2.0.so.0")]
 	static extern IntPtr g_value_init(ref GValue value, nuint type);
