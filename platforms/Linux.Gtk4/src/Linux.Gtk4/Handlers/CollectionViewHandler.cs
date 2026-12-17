@@ -232,7 +232,6 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (_groupHeaderIndices.Contains(idx))
 		{
 			var headerWidget = BuildGroupHeader(collectionView, dataItem, listItem);
-			headerWidget.SetSizeRequest(-1, 36);
 			listItem.SetChild(headerWidget);
 			return;
 		}
@@ -337,6 +336,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		// Default group header: bold label with separator
 		var headerBox = Gtk.Box.New(Gtk.Orientation.Vertical, 2);
 		headerBox.SetHexpand(true);
+		headerBox.SetSizeRequest(-1, 36);
 
 		var label = Gtk.Label.New(groupData?.ToString() ?? "Group");
 		label.SetHalign(Gtk.Align.Start);
@@ -452,14 +452,14 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		entry.Item = null;
 	}
 
-	// The EmptyView row fills the viewport under the header and footer, like the other platforms,
-	// and places the view in it by its HorizontalOptions and VerticalOptions.
+	// EmptyView fills the viewport, excluding header/footer heights only in a
+	// vertical list, and places its view by HorizontalOptions/VerticalOptions.
 	Gtk.Box BuildEmptyRow(View? view, Gtk.Widget? label)
 	{
 		var box = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
 		box.AddCssClass(EmptyRowCssClass);
 		box.SetHexpand(true);
-		box.SetSizeRequest(-1, EmptyRowHeight());
+		UpdateEmptyRowSize(box);
 		_emptyRowBox = box;
 
 		if (view == null)
@@ -497,7 +497,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_templateAllocations[box] = new GtkAllocationObserver(box, (width, height) =>
 		{
 			var generation = LayoutGeneration;
-			box.SetSizeRequest(-1, EmptyRowHeight(width));
+			UpdateEmptyRowSize(box, width);
 
 			view.InvalidateMeasure();
 			var measured = ((IView)view).Measure(width, double.PositiveInfinity);
@@ -523,6 +523,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	int EmptyRowHeight(int width = 0)
 	{
 		var height = PlatformView?.GetAllocatedHeight() ?? 0;
+		if (IsHorizontal)
+			return Math.Max(height, 0);
 		if (width <= 0)
 			width = _listView?.GetAllocatedWidth() ?? 400;
 		if (width <= 0)
@@ -535,6 +537,14 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		}
 
 		return Math.Max(height, 0);
+	}
+
+	void UpdateEmptyRowSize(Gtk.Box box, int width = 0)
+	{
+		var viewportWidth = PlatformView?.GetAllocatedWidth() ?? 0;
+		if (viewportWidth <= 0)
+			viewportWidth = 400;
+		box.SetSizeRequest(IsHorizontal ? viewportWidth : -1, EmptyRowHeight(width));
 	}
 
 	int SpecialRowHeight(CollectionView collectionView, SpecialRow row, int width)
@@ -560,7 +570,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	void OnViewportAllocated(int width, int height)
 	{
 		if (_emptyRowBox is { } box && box.GetParent() != null)
-			box.SetSizeRequest(-1, EmptyRowHeight());
+			UpdateEmptyRowSize(box, width);
 	}
 
 	// Creates the view for a Header, Footer or EmptyView, or keeps the current one when its source
@@ -1198,8 +1208,15 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			foreach (var entry in handler._realizedViews.Values.ToArray())
 				handler.SizeRowView(entry.View);
 			foreach (var (row, entry) in handler._specialViews)
-				if (row != EmptyRow && entry.Item != null)
+			{
+				if (entry.Item is not { } item)
+					continue;
+				if (row == EmptyRow)
+					handler.BindSpecialRow(collectionView, row, item);
+				else
 					handler.SizeRowView(entry.View);
+			}
+			handler.OnViewportAllocated(handler.PlatformView.GetAllocatedWidth(), handler.PlatformView.GetAllocatedHeight());
 		}
 	}
 

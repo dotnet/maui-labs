@@ -94,6 +94,10 @@ CollectionView does not retain retired widget style contexts.
 Horizontal linear CollectionView templates are measured without a width bound
 and publish that width to GTK, so cards do not overlap. Changing orientation
 remeasures the templates along the new scrolling axis.
+Templated group headers retain their measured extent instead of default header
+sizing. In horizontal lists, EmptyView fills the viewport width and height;
+header/footer views sit alongside it rather than reducing its height. EmptyView
+tracks viewport resizing and orientation changes.
 
 The existing native sizing host covers initial sizing, minimum sizes, nested
 layouts, scrolling, NavigationPage/Shell frames and events, independent windows,
