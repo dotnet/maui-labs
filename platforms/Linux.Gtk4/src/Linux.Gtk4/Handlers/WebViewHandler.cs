@@ -248,10 +248,17 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 
 			var file = AppPackageFiles.Canonical(uri.LocalPath);
 			return AppPackageFiles.IsInside(file, AppPackageFiles.Root) && File.Exists(file)
-				? AppPackageFiles.PackageUrl(file!, uri.Query + uri.Fragment) : null;
+				? AppPackageFiles.PackageUrl(file!, uri.Query + uri.Fragment) : url;
 		}
 
 		var (path, suffix) = AppPackageFiles.Split(url);
+		if (Path.IsPathRooted(path))
+		{
+			var absolute = AppPackageFiles.Canonical(path);
+			return AppPackageFiles.IsInside(absolute, AppPackageFiles.Root) && File.Exists(absolute)
+				? AppPackageFiles.PackageUrl(absolute!, suffix) : url;
+		}
+
 		var found = AppPackageFiles.Find(Uri.UnescapeDataString(path));
 		return found != null && File.Exists(found) ? AppPackageFiles.PackageUrl(found, suffix) : null;
 	}
@@ -263,19 +270,27 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 			return root != null ? AppPackageFiles.PackageUrl(root) : "about:blank";
 
 		string? path;
+		bool explicitFile;
 		if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri))
 		{
 			if (!uri.IsFile)
 				return baseUrl;
+			explicitFile = true;
 			path = AppPackageFiles.Canonical(uri.LocalPath);
 		}
 		else
 		{
 			var (relative, _) = AppPackageFiles.Split(baseUrl);
-			path = AppPackageFiles.Find(Uri.UnescapeDataString(relative));
+			explicitFile = Path.IsPathRooted(relative);
+			path = explicitFile
+				? AppPackageFiles.Canonical(relative)
+				: AppPackageFiles.Find(Uri.UnescapeDataString(relative));
 		}
 
-		return AppPackageFiles.IsInside(path, root) ? AppPackageFiles.PackageUrl(path!) : "about:blank";
+		if (AppPackageFiles.IsInside(path, root))
+			return AppPackageFiles.PackageUrl(path!);
+
+		return explicitFile ? baseUrl : "about:blank";
 	}
 
 	static void EnsureWebKitInitialized()

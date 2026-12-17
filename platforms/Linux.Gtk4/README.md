@@ -77,7 +77,10 @@ Relative stylesheets and links work there; query strings and fragments are prese
 Packaged pages use a `maui-app://package/` URI so WebKit can serve only files within
 that directory, including when assets contain symbolic links. Missing or escaping
 relative paths fail rather than falling back to the process working directory.
-Absolute HTTP(S) addresses continue to load normally.
+The scheme is display-isolated from remote web pages and streams packaged files
+without buffering them in memory. Explicit absolute `file://` URLs (and absolute
+file base URLs) outside the package remain the app's responsibility and pass
+through unchanged, as do absolute HTTP(S) addresses.
 `WebViewPackageTests` exercises this with a real WebKitGTK process on Xvfb,
 including stylesheets, links, missing files, traversal, and symbolic links.
 

@@ -11,6 +11,7 @@ internal static class AppPackageWebScheme
 			return;
 
 		context.RegisterUriScheme("maui-app", Serve);
+		context.GetSecurityManager().RegisterUriSchemeAsDisplayIsolated("maui-app");
 		_registered = true;
 	}
 
@@ -18,18 +19,19 @@ internal static class AppPackageWebScheme
 	{
 		try
 		{
+			var origin = request.GetHttpHeaders()?.GetOne("Origin");
+			if (origin != null && !string.Equals(origin, "maui-app://package", StringComparison.OrdinalIgnoreCase))
+				throw new UnauthorizedAccessException("Package assets cannot be requested from another origin.");
+
 			var uri = new Uri(request.GetUri());
 			var file = uri.Host == "package" && uri.AbsolutePath.StartsWith('/')
 				? AppPackageFiles.Find(Uri.UnescapeDataString(uri.AbsolutePath[1..]))
 				: null;
 			if (file != null && File.Exists(file))
 			{
-				var data = File.ReadAllBytes(file);
-				var type = Gio.Functions.ContentTypeGuess(file, data, out _);
-				var mime = Gio.Functions.ContentTypeGetMimeType(type);
-				using var bytes = GLib.Bytes.New(data.Length == 0 ? [0] : data);
-				using var stream = Gio.MemoryInputStream.NewFromBytes(bytes);
-				request.Finish(stream, data.Length, mime);
+				var (stream, length, mime) = OpenFile(file);
+				using (stream)
+					request.Finish(stream, length, mime);
 				return;
 			}
 		}
@@ -38,5 +40,14 @@ internal static class AppPackageWebScheme
 		using var error = GLib.Error.NewLiteral(
 			GLib.Functions.QuarkFromString("maui-app-package"), 1, "File not found in app package");
 		request.FinishError(error);
+	}
+
+	internal static (Gio.InputStream Stream, long Length, string Mime) OpenFile(string file)
+	{
+		var length = new FileInfo(file).Length;
+		var type = Gio.Functions.ContentTypeGuess(file, [], out _);
+		var mime = Gio.Functions.ContentTypeGetMimeType(type) ?? "application/octet-stream";
+		using var nativeFile = Gio.FileHelper.NewForPath(file);
+		return (nativeFile.Read(null), length, mime);
 	}
 }
