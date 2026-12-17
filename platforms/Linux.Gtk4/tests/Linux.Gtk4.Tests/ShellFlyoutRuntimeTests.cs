@@ -139,10 +139,25 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				shell.FlyoutBackgroundColor = Color.FromRgb(blue.Item1, blue.Item2, blue.Item3);
 				await WaitUntil(() => listPixel() == blue, "list-flyout-background-color", flyoutBox, page, root);
 
+				// RightToLeft, set on the Shell or inherited from the window, docks the flyout on the right; live changes apply.
+				var dockedRight = () => RightEdge(flyoutBox()!, root()) == root().GetAllocatedWidth() && IsShown(page())
+					&& RightEdge(page()!, root()) <= X(flyoutBox()!, root());
+				var dockedLeft = () => X(flyoutBox()!, root()) == 0 && IsShown(page()) && X(page()!, root()) >= FlyoutWidth;
+				shell.FlowDirection = FlowDirection.RightToLeft;
+				await WaitUntil(dockedRight, "rtl-locked", flyoutBox, page, root);
+				shell.FlowDirection = FlowDirection.MatchParent;
+				window.FlowDirection = FlowDirection.LeftToRight;
+				await WaitUntil(dockedLeft, "ltr-inherited", flyoutBox, page, root);
+				window.FlowDirection = FlowDirection.RightToLeft;
+				await WaitUntil(dockedRight, "rtl-inherited", flyoutBox, page, root);
+
 				// Flyout: activating a row closes the flyout, also for the current destination and for a menu item.
 				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
 				shell.FlyoutIsPresented = true;
-				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()), "list-open", flyoutBox, page, root);
+				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()) && RightEdge(flyoutBox()!, root()) == root().GetAllocatedWidth()
+					&& flyoutBox()!.GetAllocatedWidth() == FlyoutWidth, "list-open-rtl", flyoutBox, page, root);
+				window.FlowDirection = FlowDirection.LeftToRight;
+				await WaitUntil(() => IsShown(flyoutBox()) && X(flyoutBox()!, root()) == 0, "list-open-ltr", flyoutBox, page, root);
 				Row(list()!, "Dogs").Activate();
 				await WaitUntil(() => !shell.FlyoutIsPresented && shell.CurrentItem?.CurrentItem?.Title == "Dogs" && SelectedTitle(list()!) == "Dogs",
 					"list-dogs", flyoutBox, page, root);
@@ -245,6 +260,8 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		X(page, root) < 10 && page.GetAllocatedWidth() > root.GetAllocatedWidth() - 10;
 
 	static float X(Gtk.Widget widget, Gtk.Widget root) => Origin(widget, root).X;
+
+	static float RightEdge(Gtk.Widget widget, Gtk.Widget root) => X(widget, root) + widget.GetAllocatedWidth();
 
 	static float Y(Gtk.Widget widget, Gtk.Widget root) => Origin(widget, root).Y;
 
