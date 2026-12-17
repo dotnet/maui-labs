@@ -93,7 +93,7 @@ public class IndicatorViewHandler : GtkViewHandler<IView, Gtk.Box>
 			int capturedIdx = i;
 			gesture.OnReleased += (s, e) =>
 			{
-				if (iv != null) iv.Position = capturedIdx;
+				if (iv != null) ((IIndicatorView)iv).Position = capturedIdx;
 			};
 			dot.AddController(gesture);
 
