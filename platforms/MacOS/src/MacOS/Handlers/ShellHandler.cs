@@ -86,6 +86,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			if (_shell != null)
 				ShellSidebarChromeRefresh.Unregister(_shell, this);
 			DisconnectShellEvents();
+			_flyoutBehavior = null;
 		}
 		base.SetVirtualView(view);
 		ConnectShellEvents();
@@ -915,13 +916,17 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	}
 
 	// The mappers run while the handler rebinds, before _shell follows VirtualView, so they use their Shell.
-	// Shell also maps FlyoutBehavior on navigation and on page-level overrides; refresh the chrome only when
-	// the effective behavior changes.
+	// Shell also maps FlyoutBehavior on navigation and on page-level overrides; act only when the effective
+	// behavior changes.
 	public static void MapFlyoutBehavior(ShellHandler handler, Shell shell)
 	{
 		var behavior = ((IFlyoutView)shell).FlyoutBehavior;
 		var changed = behavior != handler._flyoutBehavior;
 		handler._flyoutBehavior = behavior;
+		// Like iOS/Mac Catalyst's ShellFlyoutRenderer, Locked presents the flyout and Disabled dismisses it, so a
+		// later switch back to Flyout keeps that state.
+		if (changed && behavior != FlyoutBehavior.Flyout && shell.FlyoutIsPresented != (behavior == FlyoutBehavior.Locked))
+			shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, behavior == FlyoutBehavior.Locked);
 		handler.UpdateSidebarPresentation(shell);
 		if (!changed)
 			return;

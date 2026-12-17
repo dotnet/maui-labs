@@ -10,9 +10,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 9,
+        new("shell-flyout", ExpectedCases: 10,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 70));
+            ExpectedAssertions: 75));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -226,6 +226,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _context.Pass("live-behavior-changes");
 
         await VerifyPageOverride();
+        await VerifyBehaviorRoundTrips();
         await VerifyKeyWindowTarget((Application)window.Parent!);
         await VerifyRebind(split);
     }
@@ -251,6 +252,28 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _shell.FlyoutIsPresented = true;
         Require(await WaitFor(IsOpen), "the restored Flyout sidebar follows FlyoutIsPresented");
         _context.Pass("page-override");
+    }
+
+    // As in ShellFlyoutRenderer, Locked presents the flyout and Disabled dismisses it, and a later switch back
+    // to Flyout keeps that state instead of restoring the earlier one.
+    async Task VerifyBehaviorRoundTrips()
+    {
+        Require(IsOpen() && _shell.FlyoutIsPresented, "the Flyout sidebar is open before the round trips");
+        _shell.FlyoutBehavior = FlyoutBehavior.Disabled;
+        await Settle();
+        Require(IsClosed() && !_shell.FlyoutIsPresented, "switching to Disabled writes FlyoutIsPresented=false");
+        _shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+        await Settle();
+        Record("open-disabled-flyout");
+        Require(IsClosed() && !_shell.FlyoutIsPresented, "back to Flyout from Disabled, the flyout stays closed");
+        _shell.FlyoutBehavior = FlyoutBehavior.Locked;
+        await Settle();
+        Require(IsOpen() && _shell.FlyoutIsPresented, "switching to Locked writes FlyoutIsPresented=true");
+        _shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+        await Settle();
+        Record("closed-locked-flyout");
+        Require(IsOpen() && _shell.FlyoutIsPresented, "back to Flyout from Locked, the flyout stays open");
+        _context.Pass("behavior-round-trips");
     }
 
     // A utility panel is key while a second Shell window is main; the command must act on the main window,
