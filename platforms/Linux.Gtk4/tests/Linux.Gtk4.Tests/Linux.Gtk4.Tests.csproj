@@ -13,6 +13,7 @@
     <MauiImage Include="Resources\Images\blue.svg" BaseSize="16,16" />
     <MauiFont Include="..\..\samples\Linux.Gtk4.Sample\Resources\Fonts\OpenSans-Regular.ttf" />
     <MauiAsset Include="Resources\Raw\nested.txt" LogicalName="Acceptance/nested.txt" />
+    <MauiAsset Include="Resources\Raw\web\**" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
     <MauiIcon Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\AppIcon\appicon.svg" />
     <MauiSplashScreen Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\Splash\splash.svg"
                       Color="#512BD4"

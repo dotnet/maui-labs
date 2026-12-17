@@ -9,6 +9,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 	static bool _moduleInitialized;
 	WebNavigationEvent _currentNavigationEvent = WebNavigationEvent.NewPage;
 	string _lastUrl = "about:blank";
+	bool _loadFailed;
 
 	public static IPropertyMapper<IWebView, WebViewHandler> Mapper =
 		new PropertyMapper<IWebView, WebViewHandler>(ViewMapper)
@@ -34,9 +35,11 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 	{
 		EnsureWebKitInitialized();
 		var webView = WebKit.WebView.New();
+		AppPackageWebScheme.Register(webView.GetContext());
 
 		var settings = webView.GetSettings();
 		settings.SetEnableJavascript(true);
+		settings.SetAllowFileAccessFromFileUrls(false);
 		webView.SetSettings(settings);
 
 		return webView;
@@ -166,9 +169,16 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		using var signalArgs = args;
 		UpdateNavigationState();
 
+		if (args.LoadEvent == WebKit.LoadEvent.Started)
+			_loadFailed = false;
+
 		if (args.LoadEvent == WebKit.LoadEvent.Finished)
 		{
-			VirtualView?.Navigated(_currentNavigationEvent, _lastUrl, WebNavigationResult.Success);
+			if (!_loadFailed)
+			{
+				_lastUrl = sender.GetUri() ?? _lastUrl;
+				VirtualView?.Navigated(_currentNavigationEvent, _lastUrl, WebNavigationResult.Success);
+			}
 		}
 	}
 
@@ -176,6 +186,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 	{
 		using var signalArgs = args;
 		UpdateNavigationState();
+		_loadFailed = true;
 		var failedUrl = string.IsNullOrWhiteSpace(args.FailingUri) ? _lastUrl : args.FailingUri;
 		VirtualView?.Navigated(_currentNavigationEvent, failedUrl, WebNavigationResult.Failure);
 		return false;
@@ -196,11 +207,12 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 			return;
 
 		_currentNavigationEvent = WebNavigationEvent.NewPage;
-		_lastUrl = string.IsNullOrWhiteSpace(baseUrl) ? "about:blank" : baseUrl;
+		_lastUrl = ResolveBaseUrl(baseUrl);
 
 		if (VirtualView.Navigating(WebNavigationEvent.NewPage, _lastUrl))
 			return;
 
+		_loadFailed = false;
 		PlatformView.LoadHtml(html ?? string.Empty, _lastUrl);
 	}
 
@@ -209,13 +221,61 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		if (PlatformView == null || VirtualView == null || string.IsNullOrWhiteSpace(url))
 			return;
 
-		_currentNavigationEvent = WebNavigationEvent.NewPage;
-		_lastUrl = url;
+		var resolved = ResolveUrl(url);
+		var destination = resolved ?? url;
 
-		if (VirtualView.Navigating(WebNavigationEvent.NewPage, _lastUrl))
+		if (VirtualView.Navigating(WebNavigationEvent.NewPage, destination))
 			return;
 
-		PlatformView.LoadUri(url);
+		if (resolved == null)
+		{
+			VirtualView.Navigated(WebNavigationEvent.NewPage, url, WebNavigationResult.Failure);
+			return;
+		}
+
+		_currentNavigationEvent = WebNavigationEvent.NewPage;
+		_lastUrl = destination;
+		_loadFailed = false;
+		PlatformView.LoadUri(resolved);
+	}
+
+	static string? ResolveUrl(string url)
+	{
+		if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+		{
+			if (!uri.IsFile)
+				return url;
+
+			var file = AppPackageFiles.Canonical(uri.LocalPath);
+			return AppPackageFiles.IsInside(file, AppPackageFiles.Root) && File.Exists(file)
+				? AppPackageFiles.PackageUrl(file!, uri.Query + uri.Fragment) : null;
+		}
+
+		var (path, suffix) = AppPackageFiles.Split(url);
+		var found = AppPackageFiles.Find(Uri.UnescapeDataString(path));
+		return found != null && File.Exists(found) ? AppPackageFiles.PackageUrl(found, suffix) : null;
+	}
+
+	static string ResolveBaseUrl(string? baseUrl)
+	{
+		var root = AppPackageFiles.Root;
+		if (string.IsNullOrEmpty(baseUrl))
+			return root != null ? AppPackageFiles.PackageUrl(root) : "about:blank";
+
+		string? path;
+		if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri))
+		{
+			if (!uri.IsFile)
+				return baseUrl;
+			path = AppPackageFiles.Canonical(uri.LocalPath);
+		}
+		else
+		{
+			var (relative, _) = AppPackageFiles.Split(baseUrl);
+			path = AppPackageFiles.Find(Uri.UnescapeDataString(relative));
+		}
+
+		return AppPackageFiles.IsInside(path, root) ? AppPackageFiles.PackageUrl(path!) : "about:blank";
 	}
 
 	static void EnsureWebKitInitialized()

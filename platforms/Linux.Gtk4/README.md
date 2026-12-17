@@ -71,6 +71,16 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **Lifecycle Events** — `ConfigureLifecycleEvents().AddGtk()` hooks for `OnWindowCreated` and `OnMauiApplicationCreated`.
 - **Desktop integration** — App icons via hicolor icon theme, `.desktop` file generation, `MauiImage`/`MauiFont`/`MauiAsset` resource processing.
 
+WebView resolves relative `UrlWebViewSource` paths and relative or empty
+`HtmlWebViewSource.BaseUrl` against the published app assets beside the executable.
+Relative stylesheets and links work there; query strings and fragments are preserved.
+Packaged pages use a `maui-app://package/` URI so WebKit can serve only files within
+that directory, including when assets contain symbolic links. Missing or escaping
+relative paths fail rather than falling back to the process working directory.
+Absolute HTTP(S) addresses continue to load normally.
+`WebViewPackageTests` exercises this with a real WebKitGTK process on Xvfb,
+including stylesheets, links, missing files, traversal, and symbolic links.
+
 ### Window sizing
 
 Windows default to 1024 x 768 when the app does not specify a size. Set `Window.Width`
