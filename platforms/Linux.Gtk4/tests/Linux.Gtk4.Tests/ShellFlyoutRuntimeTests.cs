@@ -355,8 +355,18 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		Assert.Equal("Cats", t.Shell.CurrentItem.CurrentItem.Title);
 		Assert.True(t.Shell.FlyoutIsPresented, "Activating an item of a disabled ShellItem closed the flyout.");
 
-		// Enabled again (live): the row navigates and closes the flyout.
+		// A disabled ShellContent (About, inside implicit Shell items that stay enabled): Shell itself would navigate there.
 		animals.IsEnabled = true;
+		t.App.About.IsEnabled = false;
+		await t.WaitUntil(() => !Row(t.List!, "About").GetSensitive() && Row(t.List!, "Dogs").GetSensitive(), "content-disabled");
+		EmitRowActivated(t.List!, Row(t.List!, "About"));
+		await t.WaitUntil(() => true, "content-activated");
+		Assert.Equal("Cats", t.Shell.CurrentItem.CurrentItem.Title);
+		Assert.True(t.Shell.FlyoutIsPresented, "Activating a disabled ShellContent closed the flyout.");
+		t.App.About.IsEnabled = true;
+		await t.WaitUntil(() => Row(t.List!, "About").GetSensitive(), "content-enabled");
+
+		// Enabled again (live): the row navigates and closes the flyout.
 		await t.WaitUntil(() => Row(t.List!, "Dogs").GetSensitive(), "item-enabled");
 		EmitRowActivated(t.List!, Row(t.List!, "Dogs"));
 		await t.WaitUntil(() => t.Shell.CurrentItem.CurrentItem.Title == "Dogs" && !t.Shell.FlyoutIsPresented, "dogs");

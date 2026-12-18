@@ -66,7 +66,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **Modal Pages** — `PushModalAsync` presents pages as native GTK4 dialog windows by default, with attached properties for custom sizing, content-fit sizing, and inline (legacy) presentation via `GtkPage`.
 - **Brushes & Gradients** — SolidColorBrush, LinearGradientBrush, RadialGradientBrush via CSS gradients.
 - **MenuBar** — `MenuBarItem` / `MenuFlyoutItem` via `Gtk.PopoverMenuBar`, integrated into Window and NavigationPage handlers via `GtkMenuBarManager` (not a standalone handler).
-- **Tooltips & Context Menus** — `ToolTipProperties.Text` and `ContextFlyout` via `Gtk.PopoverMenu`.
+- **Tooltips & Context Menus** — `ToolTipProperties.Text` and native right-click `MenuFlyout` menus via `Gtk.PopoverMenu`, with disabled items, separators, and submenus.
 - **Shell flyout** — Follows `FlyoutBehavior` for any number of items: `Locked` docks the flyout beside the content, `Flyout` adds a menu button (`FlyoutIcon`, or the theme's menu icon) to the navigation bar and shows the flyout over the content while `FlyoutIsPresented` is true (it takes the keyboard focus; a click outside or Escape closes it and gives the focus back), and `Disabled` hides it. The flyout uses the theme background unless `FlyoutBackground`/`FlyoutBackgroundColor` is set. The item list follows Shell's flyout items (`FlyoutDisplayOptions`, `FlyoutItemIsVisible`, menu items; disabled items are insensitive), marks the current destination and lets Up/Down move the selection; `FlyoutContent`/`FlyoutContentTemplate` replace it. `FlyoutHeader`, `FlyoutFooter`, `FlyoutWidth` and a right-to-left `FlowDirection` apply.
 - **Theming** — Automatic light/dark theme detection via `GtkThemeManager`.
 - **Lifecycle Events** — `ConfigureLifecycleEvents().AddGtk()` hooks for `OnWindowCreated` and `OnMauiApplicationCreated`.
@@ -87,6 +87,11 @@ Pages, including `NavigationPage` and `Shell`, report their own native allocatio
 the current content page excludes navigation chrome. Their `SizeChanged` and
 `OnSizeAllocated` callbacks and top-level layout frames can be used for responsive UI.
 Vertical `CollectionView` templates reflow at their allocated row width.
+CollectionView has a transparent native list surface: an unset background shows
+the parent, and `BackgroundColor` / `Background` brushes paint behind the items.
+Item templates retain their own backgrounds and GTK retains its selection styling.
+The surface rule uses one shared display-level CSS provider, so rebuilding a
+CollectionView does not retain retired widget style contexts.
 
 The existing native sizing host covers initial sizing, minimum sizes, nested
 layouts, scrolling, NavigationPage/Shell frames and events, independent windows,
@@ -105,6 +110,8 @@ RUN_GTK_RUNTIME_TESTS=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none \
 
 Shell section navigation displays the top pushed page and restores the previous
 page when popped, including route navigation, `PushAsync`, and `PopToRootAsync`.
+The tab strip follows the displayed page's effective `Shell.TabBarIsVisible`,
+including changes and navigation; by default it is shown for multiple sections.
 Managed observer tests run with the normal GTK test project. The native regression
 test additionally checks the selected notebook child, its mapped state, and a
 positive GTK allocation in a real window. Run it on Linux with GTK and Xvfb:
@@ -706,7 +713,8 @@ realizes them.
 
 The native CI job also builds the DevFlow-enabled sample and runs
 `tests/devflow_collectionview_smoke.py` under dbus/Xvfb. It verifies the owned
-process identity before mutation and asserts both command outcomes, then uploads
+process identity before mutation, checks a CollectionView background pixel through
+the native list, and asserts both command outcomes, then uploads
 the application log, query/tap JSON, tree and screenshot as
 `gtk-collectionview-devflow-evidence`.
 
