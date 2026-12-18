@@ -10,6 +10,9 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 	WebNavigationEvent _currentNavigationEvent = WebNavigationEvent.NewPage;
 	string _lastUrl = "about:blank";
 	bool _loadFailed;
+	string? _htmlTransportUrl;
+	string? _htmlRequestedUrl;
+	int _navigationGeneration;
 
 	public static IPropertyMapper<IWebView, WebViewHandler> Mapper =
 		new PropertyMapper<IWebView, WebViewHandler>(ViewMapper)
@@ -53,6 +56,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 
 	protected override void DisconnectHandler(WebKit.WebView platformView)
 	{
+		InvalidatePendingHtmlLoad();
 		GtkWebViewSignals.LoadChanged.Disconnect(platformView, OnLoadChanged);
 		GtkWebViewSignals.LoadFailed.Disconnect(platformView, OnLoadFailed);
 		base.DisconnectHandler(platformView);
@@ -91,6 +95,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		if (webView.Navigating(WebNavigationEvent.Back, handler._lastUrl))
 			return;
 
+		handler.InvalidatePendingHtmlLoad();
 		handler.PlatformView.GoBack();
 	}
 
@@ -103,6 +108,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		if (webView.Navigating(WebNavigationEvent.Forward, handler._lastUrl))
 			return;
 
+		handler.InvalidatePendingHtmlLoad();
 		handler.PlatformView.GoForward();
 	}
 
@@ -111,10 +117,20 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		if (handler.PlatformView == null)
 			return;
 
+		if (webView.Source is Microsoft.Maui.Controls.HtmlWebViewSource html &&
+			handler._lastUrl.StartsWith("maui-app://package/", StringComparison.Ordinal) &&
+			handler._lastUrl == ResolveBaseUrl(html.BaseUrl) &&
+			handler.PlatformView.GetUri() == handler._lastUrl)
+		{
+			handler.LoadHtmlCore(html.Html, html.BaseUrl, WebNavigationEvent.Refresh);
+			return;
+		}
+
 		handler._currentNavigationEvent = WebNavigationEvent.Refresh;
 		if (webView.Navigating(WebNavigationEvent.Refresh, handler._lastUrl))
 			return;
 
+		handler.InvalidatePendingHtmlLoad();
 		handler.PlatformView.Reload();
 	}
 
@@ -175,6 +191,16 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		{
 			if (!_loadFailed)
 			{
+				if (_htmlTransportUrl is { } transport && sender.GetUri() == transport)
+				{
+					var requested = _htmlRequestedUrl!;
+					_htmlTransportUrl = null;
+					_htmlRequestedUrl = null;
+					_ = RestoreHtmlUrlAsync(sender, requested, transport,
+						_currentNavigationEvent, _navigationGeneration);
+					return;
+				}
+
 				_lastUrl = sender.GetUri() ?? _lastUrl;
 				VirtualView?.Navigated(_currentNavigationEvent, _lastUrl, WebNavigationResult.Success);
 			}
@@ -186,9 +212,57 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		using var signalArgs = args;
 		UpdateNavigationState();
 		_loadFailed = true;
-		var failedUrl = string.IsNullOrWhiteSpace(args.FailingUri) ? _lastUrl : args.FailingUri;
+		var failedUrl = _htmlTransportUrl == args.FailingUri ? _htmlRequestedUrl! :
+			string.IsNullOrWhiteSpace(args.FailingUri) ? _lastUrl : args.FailingUri;
+		_htmlTransportUrl = null;
+		_htmlRequestedUrl = null;
 		VirtualView?.Navigated(_currentNavigationEvent, failedUrl, WebNavigationResult.Failure);
 		return false;
+	}
+
+	async Task RestoreHtmlUrlAsync(WebKit.WebView view, string requested, string transport,
+		WebNavigationEvent navigationEvent, int generation)
+	{
+		if (generation != _navigationGeneration || view.GetUri() != transport)
+			return;
+
+		var restored = false;
+		try
+		{
+			// WebKit commits the unique transport URL; restore the app's base before raising Navigated.
+			var encodedUrl = System.Text.Json.JsonEncodedText.Encode(requested).ToString();
+			var script = $"history.replaceState(null, '', \"{encodedUrl}\")";
+			await view.EvaluateJavaScriptToStringAsync(script);
+			restored = true;
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"WebView HTML URL restore failed: {ex.Message}");
+		}
+
+		GLib.Functions.IdleAdd(0, () =>
+		{
+			if (generation != _navigationGeneration || _loadFailed || VirtualView == null || PlatformView == null)
+				return false;
+
+			var current = view.GetUri();
+			if (current != requested && current != transport)
+				return false;
+
+			restored = restored && current == requested;
+			_lastUrl = requested;
+			UpdateNavigationState();
+			VirtualView.Navigated(navigationEvent, requested,
+				restored ? WebNavigationResult.Success : WebNavigationResult.Failure);
+			return false;
+		});
+	}
+
+	void InvalidatePendingHtmlLoad()
+	{
+		_navigationGeneration++;
+		_htmlTransportUrl = null;
+		_htmlRequestedUrl = null;
 	}
 
 	void UpdateNavigationState()
@@ -201,18 +275,36 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 	}
 
 	public void LoadHtml(string? html, string? baseUrl)
+		=> LoadHtmlCore(html, baseUrl, WebNavigationEvent.NewPage);
+
+	void LoadHtmlCore(string? html, string? baseUrl, WebNavigationEvent navigationEvent)
 	{
 		if (PlatformView == null || VirtualView == null)
 			return;
 
-		_currentNavigationEvent = WebNavigationEvent.NewPage;
+		_currentNavigationEvent = navigationEvent;
 		_lastUrl = ResolveBaseUrl(baseUrl);
 
-		if (VirtualView.Navigating(WebNavigationEvent.NewPage, _lastUrl))
+		if (VirtualView.Navigating(navigationEvent, _lastUrl))
 			return;
 
+		InvalidatePendingHtmlLoad();
+		var transport = _lastUrl;
+		if (transport.StartsWith("maui-app://package/", StringComparison.Ordinal) &&
+			PlatformView.GetUri() == transport)
+		{
+			// WebKitGTK 2.52 never finishes a second HTML load with the same package base URI.
+			var fragmentStart = transport.IndexOf('#');
+			var address = fragmentStart < 0 ? transport : transport[..fragmentStart];
+			var fragment = fragmentStart < 0 ? string.Empty : transport[fragmentStart..];
+			transport = address + (address.Contains('?') ? "&" : "?") +
+				"_maui_markup=" + Guid.NewGuid().ToString("N") + fragment;
+			_htmlRequestedUrl = _lastUrl;
+			_htmlTransportUrl = transport;
+		}
+
 		_loadFailed = false;
-		PlatformView.LoadHtml(html ?? string.Empty, _lastUrl);
+		PlatformView.LoadHtml(html ?? string.Empty, transport);
 	}
 
 	public void LoadUrl(string? url)
@@ -233,6 +325,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		}
 
 		_currentNavigationEvent = WebNavigationEvent.NewPage;
+		InvalidatePendingHtmlLoad();
 		_lastUrl = destination;
 		_loadFailed = false;
 		PlatformView.LoadUri(resolved);

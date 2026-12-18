@@ -74,6 +74,8 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 WebView resolves relative `UrlWebViewSource` paths and explicit relative
 `HtmlWebViewSource.BaseUrl` against the published `maui-assets/` folder beside the executable.
 Relative stylesheets and links work there; query strings and fragments are preserved.
+Replacing HTML at the same package base URL reloads on WebKitGTK 2.52 and later,
+and still reports the requested base URL after navigation.
 Packaged pages use a `maui-app://package/` URI so **web content** can access only
 files within that folder, not assemblies and configuration beside it. Managed
 code using `FileSystem` remains able to open output-root resources. A missing or empty

@@ -146,6 +146,7 @@ public sealed class WebViewPackageLifetimeTests
 				}
 				Assert.NotEmpty(navigated);
 				Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
+				Assert.Equal("maui-app://package/web/?v=1#section", native.GetUri());
 			}
 			finally
 			{
@@ -160,9 +161,16 @@ public sealed class WebViewPackageLifetimeTests
 [Collection("GTK runtime")]
 public sealed class WebViewPackageContextTests
 {
+	public WebViewPackageContextTests()
+	{
+		// This testhost creates extra WebContexts; Ubuntu CI's sandbox dbus-proxy cannot launch for them.
+		Environment.SetEnvironmentVariable("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1");
+	}
+
 	[GtkRuntimeFact]
 	public void DistinctWebContexts_EachRegisterPackageScheme()
 	{
+		Assert.Equal("1", Environment.GetEnvironmentVariable("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"));
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
 		WebKit.Module.Initialize();

@@ -121,7 +121,9 @@ public sealed class WebViewPackageTests
 		Gtk.Functions.Init();
 		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
 		var web = new WebView();
+		var navigating = new List<WebNavigatingEventArgs>();
 		var navigated = new List<WebNavigatedEventArgs>();
+		web.Navigating += (_, e) => navigating.Add(e);
 		web.Navigated += (_, e) => navigated.Add(e);
 		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
@@ -130,26 +132,61 @@ public sealed class WebViewPackageTests
 		window.Present();
 		try
 		{
+			var iteration = 0;
 			foreach (var baseUrl in new[]
 			{
 				"web/?v=1#section",
 				new Uri(Path.Combine(AppPackageFiles.AssetRootPath, "web") + "/").AbsoluteUri + "?v=1#section",
 			})
 			{
+				Console.WriteLine($"Loading HTML base {++iteration}: {baseUrl}");
 				navigated.Clear();
 				web.Source = new HtmlWebViewSource
 				{
 					BaseUrl = baseUrl,
-					Html = "<link rel='stylesheet' href='style.css'><p id='packaged'>Styled</p>",
+					Html = $"<link rel='stylesheet' href='style.css'><p id='packaged'>Styled {iteration}</p>",
 				};
 				WaitUntil(() => navigated.Count > 0);
+				Console.WriteLine($"HTML base {iteration} navigated: {navigated[^1].Result}, uri: {native.GetUri()}");
 				Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
+				if (iteration == 2)
+					Assert.Single(navigated);
+				Assert.Equal("maui-app://package/web/?v=1#section", navigating[^1].Url);
+				Assert.Equal("maui-app://package/web/?v=1#section", navigated[^1].Url);
 				var script = native.EvaluateJavaScriptToStringAsync(
-					"JSON.stringify({color:getComputedStyle(document.getElementById('packaged')).color, base:document.baseURI, link:document.querySelector('link').href})");
+					"JSON.stringify({color:getComputedStyle(document.getElementById('packaged')).color, base:document.baseURI, href:location.href, text:document.getElementById('packaged').textContent, link:document.querySelector('link').href})");
 				WaitUntil(() => script.IsCompleted);
 				Assert.Contains("rgb(18, 52, 86)", script.GetAwaiter().GetResult());
 				Assert.Contains("\"base\":\"maui-app://package/web/?v=1#section\"", script.GetAwaiter().GetResult());
+				Assert.Contains("\"href\":\"maui-app://package/web/?v=1#section\"", script.GetAwaiter().GetResult());
+				Assert.Contains($"\"text\":\"Styled {iteration}\"", script.GetAwaiter().GetResult());
 			}
+
+			navigated.Clear();
+			web.Reload();
+			WaitUntil(() => navigated.Count > 0);
+			Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
+			Assert.Single(navigated);
+			Assert.Equal("maui-app://package/web/?v=1#section", navigating[^1].Url);
+			Assert.Equal(WebNavigationEvent.Refresh, navigated[^1].NavigationEvent);
+			Assert.Equal("maui-app://package/web/?v=1#section", navigated[^1].Url);
+			var reloaded = native.EvaluateJavaScriptToStringAsync(
+				"JSON.stringify({href:location.href,base:document.baseURI,text:document.getElementById('packaged')?.textContent})");
+			WaitUntil(() => reloaded.IsCompleted);
+			Assert.Contains("\"href\":\"maui-app://package/web/?v=1#section\"", reloaded.GetAwaiter().GetResult());
+			Assert.Contains("\"base\":\"maui-app://package/web/?v=1#section\"", reloaded.GetAwaiter().GetResult());
+			Assert.Contains("\"text\":\"Styled 2\"", reloaded.GetAwaiter().GetResult());
+
+			navigated.Clear();
+			web.Source = new HtmlWebViewSource
+			{
+				BaseUrl = "web/?v=1#section",
+				Html = "<meta http-equiv='Content-Security-Policy' content=\"script-src 'none'\">" +
+					"<link rel='stylesheet' href='style.css'><p id='packaged'>CSP</p>",
+			};
+			WaitUntil(() => navigated.Count > 0);
+			Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
+			Assert.Equal("maui-app://package/web/?v=1#section", native.GetUri());
 		}
 		finally
 		{
