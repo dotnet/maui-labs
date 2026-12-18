@@ -113,6 +113,25 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		Assert.True(superseded.HandlerCreated, "The superseded view's handler wasn't created.");
 		Assert.Null(superseded.Handler);
 		Assert.Null(superseded.PlatformView!.GetParent());
+
+		// Content whose handler creation replaces FlyoutContent and moves the view itself into FlyoutFooter: it stays
+		// connected and mounted as the footer.
+		t.Shell.FlyoutContentTemplate = null;
+		var content = new Label { Text = "Content again" };
+		ReplacingView? moved = null;
+		moved = new ReplacingView(() =>
+		{
+			t.Shell.FlyoutContentTemplate = new DataTemplate(() => content);
+			t.Shell.FlyoutFooter = moved;
+		}) { Content = new Label { Text = "Moved to the footer" } };
+		t.Shell.FlyoutContent = moved;
+		t.Output.WriteLine($"moved: handler created {moved.HandlerCreated}, still connected {moved.Handler != null}, parent {moved.PlatformView?.GetParent()?.GetType().Name ?? "none"}");
+		t.Flyout = () => (Gtk.Widget?)moved.Handler?.PlatformView;
+		await t.WaitUntil(() => IsShown((Gtk.Widget?)content.Handler?.PlatformView) && IsShown(t.Flyout()), "moved-to-footer");
+		Assert.True(moved.HandlerCreated, "The moved view's handler wasn't created.");
+		Assert.NotNull(moved.Handler);
+		Assert.Same(moved.PlatformView, moved.Handler!.PlatformView);
+		Assert.True(Y(moved.PlatformView!, t.Root) > Y((Gtk.Widget)content.Handler!.PlatformView!, t.Root), "The moved view isn't below the content.");
 	});
 
 	[GtkRuntimeFact]
