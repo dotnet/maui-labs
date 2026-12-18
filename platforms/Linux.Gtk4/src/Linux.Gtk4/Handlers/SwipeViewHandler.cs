@@ -34,6 +34,7 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 	double _dragStart;
 	SwipeDirection? _dragDirection;
 	bool _dragRejected;
+	bool _dragMoved;
 
 	public static IPropertyMapper<IView, SwipeViewHandler> Mapper =
 		new PropertyMapper<IView, SwipeViewHandler>(ViewMapper)
@@ -199,12 +200,16 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		_dragStart = _offset;
 		_dragDirection = null;
 		_dragRejected = false;
+		_dragMoved = false;
 	}
 
 	void OnDragUpdate(Gtk.GestureDrag sender, Gtk.GestureDrag.DragUpdateSignalArgs args)
 	{
 		if (VirtualView is not ISwipeView swipe)
 			return;
+
+		if (Math.Max(Math.Abs(args.OffsetX), Math.Abs(args.OffsetY)) > HorizontalDragSlop)
+			_dragMoved = true;
 
 		if (_dragDirection == null)
 		{
@@ -223,7 +228,7 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 
 		var offset = Math.Clamp(_dragStart + args.OffsetX, -GetOpenWidth(swipe, _rightWidth), GetOpenWidth(swipe, _leftWidth));
-		if (offset == _offset)
+		if (offset == _offset && (_dragDirection != null || offset == 0))
 			return;
 
 		var direction = offset > 0 ? SwipeDirection.Right : offset < 0 ? SwipeDirection.Left :
@@ -234,6 +239,8 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 			swipe.SwipeStarted(new SwipeViewSwipeStarted(direction));
 		}
 		_dragDirection = direction;
+		if (offset == _offset)
+			return;
 		MoveContent(offset);
 		swipe.SwipeChanging(new SwipeViewSwipeChanging(direction, Math.Abs(offset)));
 	}
@@ -267,7 +274,7 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void OnContentReleased(Gtk.GestureClick sender, Gtk.GestureClick.ReleasedSignalArgs args)
 	{
-		if (_offset != 0 && _dragDirection == null && VirtualView is ISwipeView swipe)
+		if (_offset != 0 && !_dragMoved && _dragDirection == null && VirtualView is ISwipeView swipe)
 			SetOpenOffset(swipe, 0);
 	}
 

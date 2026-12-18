@@ -470,6 +470,71 @@ public class SwipeViewHandlerTests
 		});
 	}
 
+	[GtkRuntimeFact]
+	public void RealPointer_DragFurtherAfterDragOpen_KeepsRowOpen() =>
+		VerifyDragFurtherOnOpenRow(openWithDrag: true);
+
+	[GtkRuntimeFact]
+	public void RealPointer_DragFurtherAfterProgrammaticOpen_KeepsRowOpen() =>
+		VerifyDragFurtherOnOpenRow(openWithDrag: false);
+
+	[GtkRuntimeFact]
+	public void RealPointer_DragFurtherAfterDragOpenRight_KeepsRowOpen() =>
+		VerifyDragFurtherOnOpenRow(openWithDrag: true, revealRight: true);
+
+	[GtkRuntimeFact]
+	public void RealPointer_DragFurtherAfterProgrammaticOpenRight_KeepsRowOpen() =>
+		VerifyDragFurtherOnOpenRow(openWithDrag: false, revealRight: true);
+
+	[GtkRuntimeFact]
+	public void RealPointer_VerticalDragOnOpenContentDoesNotClose()
+	{
+		var swipe = new SwipeView { Content = new BoxView { HeightRequest = 60 }, LeftItems = [new SwipeItem()] };
+		WithWindow(swipe, () =>
+		{
+			swipe.Open(OpenSwipeItem.LeftItems);
+			PumpEvents();
+			DragWindow(160, 30, 0, 40);
+			PumpEvents();
+			Assert.True(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	static void VerifyDragFurtherOnOpenRow(bool openWithDrag, bool revealRight = false)
+	{
+		var swipe = new SwipeView
+		{
+			Content = new BoxView { HeightRequest = 60 },
+			LeftItems = [new SwipeItem()],
+			RightItems = [new SwipeItem()],
+		};
+		var expectedDirection = revealRight ? SwipeDirection.Left : SwipeDirection.Right;
+		var started = new List<SwipeDirection>();
+		var ended = new List<(SwipeDirection Direction, bool IsOpen)>();
+		swipe.SwipeStarted += (_, e) => started.Add(e.SwipeDirection);
+		swipe.SwipeEnded += (_, e) => ended.Add((e.SwipeDirection, e.IsOpen));
+
+		WithWindow(swipe, () =>
+		{
+			if (openWithDrag)
+				DragWindow(revealRight ? 200 : 120, 30, revealRight ? -100 : 100);
+			else
+				swipe.Open(revealRight ? OpenSwipeItem.RightItems : OpenSwipeItem.LeftItems);
+			PumpEvents();
+			Assert.True(((ISwipeView)swipe).IsOpen);
+			started.Clear();
+			ended.Clear();
+
+			DragWindow(160, 30, revealRight ? -40 : 40);
+			PumpEvents();
+			Assert.True(((ISwipeView)swipe).IsOpen);
+			Assert.Equal(new[] { expectedDirection }, started);
+			Assert.Equal(new[] { (expectedDirection, true) }, ended);
+			ClickWindow(200, 30);
+			WaitUntil(() => !((ISwipeView)swipe).IsOpen);
+		});
+	}
+
 	static void WithWindow(SwipeView swipe, Action test)
 	{
 		Gtk.Module.Initialize();
@@ -493,6 +558,24 @@ public class SwipeViewHandlerTests
 			swipe.DisconnectHandlers();
 			window.Destroy();
 		}
+	}
+
+	static void DragWindow(int x, int y, int dx, int dy = 0)
+	{
+		using var process = Process.Start(new ProcessStartInfo
+		{
+			FileName = "sh",
+			ArgumentList =
+			{
+				"-c",
+				$"xdotool search --name '^SwipeView native pointer test$' mousemove --window %1 {x} {y} mousedown 1; " +
+				$"sleep 0.1; xdotool mousemove_relative --sync -- {dx / 2} {dy / 2}; " +
+				$"sleep 0.1; xdotool mousemove_relative --sync -- {dx - dx / 2} {dy - dy / 2}; sleep 0.1; xdotool mouseup 1"
+			},
+			UseShellExecute = false,
+		})!;
+		WaitUntil(() => process.HasExited, () => "xdotool drag timed out");
+		Assert.Equal(0, process.ExitCode);
 	}
 
 	static void ClickWindow(int x, int y)
