@@ -104,6 +104,8 @@ RUN_GTK_RUNTIME_TESTS=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none \
 
 Shell section navigation displays the top pushed page and restores the previous
 page when popped, including route navigation, `PushAsync`, and `PopToRootAsync`.
+The tab strip follows the displayed page's effective `Shell.TabBarIsVisible`,
+including changes and navigation; by default it is shown for multiple sections.
 Managed observer tests run with the normal GTK test project. The native regression
 test additionally checks the selected notebook child, its mapped state, and a
 positive GTK allocation in a real window. Run it on Linux with GTK and Xvfb:

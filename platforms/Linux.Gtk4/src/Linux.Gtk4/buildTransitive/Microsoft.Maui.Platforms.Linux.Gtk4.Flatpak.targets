@@ -132,6 +132,8 @@
     ]
 }
 </_FlatpakManifest>
+      <!-- Windows-built packages may contain CRLF targets; generated Linux files need LF. -->
+      <_FlatpakManifest>$(_FlatpakManifest.Replace('&#xD;', ''))</_FlatpakManifest>
     </PropertyGroup>
 
     <WriteLinesToFile File="$(_FlatpakWorkDir)/$(ApplicationId).json"
@@ -162,6 +164,7 @@ Categories=$(FlatpakCategories)
 
       <_FlatpakDesktopContent Condition="'$(FlatpakDescription)' != ''">$(_FlatpakDesktopContent)Comment=$(FlatpakDescription)
 </_FlatpakDesktopContent>
+      <_FlatpakDesktopContent>$(_FlatpakDesktopContent.Replace('&#xD;', ''))</_FlatpakDesktopContent>
     </PropertyGroup>
 
     <!-- Create the AppStream metadata -->
@@ -193,6 +196,7 @@ Categories=$(FlatpakCategories)
     &lt;/requires&gt;$(_FlatpakWebKitRecommends)
 &lt;/component&gt;
 </_FlatpakAppStream>
+      <_FlatpakAppStream>$(_FlatpakAppStream.Replace('&#xD;', ''))</_FlatpakAppStream>
     </PropertyGroup>
 
     <!-- Write desktop and appstream files into the publish dir so flatpak-builder picks them up -->
@@ -294,6 +298,7 @@ Categories=$(FlatpakCategories)
     ]
 }
 </_FlatpakFinalManifest>
+      <_FlatpakFinalManifest>$(_FlatpakFinalManifest.Replace('&#xD;', ''))</_FlatpakFinalManifest>
     </PropertyGroup>
 
     <WriteLinesToFile File="$(_FlatpakWorkDir)/$(ApplicationId).json"

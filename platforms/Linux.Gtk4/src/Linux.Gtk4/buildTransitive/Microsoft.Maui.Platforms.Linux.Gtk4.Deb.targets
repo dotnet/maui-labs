@@ -138,6 +138,8 @@ Depends: $(DebDepends)
 Maintainer: $(DebMaintainer)
 Description: $(DebDescription)$(_DebHomepageLine)
 </_DebControlContent>
+      <!-- Windows-built packages may contain CRLF targets; generated Linux files need LF. -->
+      <_DebControlContent>$(_DebControlContent.Replace('&#xD;', ''))</_DebControlContent>
     </PropertyGroup>
 
     <WriteLinesToFile File="$(_DebStagingDir)/DEBIAN/control"
@@ -186,6 +188,7 @@ Categories=$(DebCategories)
 
       <_DebDesktopContent Condition="'$(DebDescription)' != ''">$(_DebDesktopContent)Comment=$(DebDescription)
 </_DebDesktopContent>
+      <_DebDesktopContent>$(_DebDesktopContent.Replace('&#xD;', ''))</_DebDesktopContent>
     </PropertyGroup>
 
     <WriteLinesToFile File="$(_DebStagingDir)/usr/share/applications/$(ApplicationId).desktop"
