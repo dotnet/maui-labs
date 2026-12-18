@@ -237,6 +237,17 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		}
 		FakeKeys(t.GtkWindow, XK_x);
 		FakeKeys(t.GtkWindow, XK_Alt_L, XK_Left);
+		// The mouse back button (X1), over the dimmed page; a window-level probe sees it arrive.
+		var backPresses = 0;
+		var backProbe = Gtk.GestureClick.New();
+		backProbe.SetButton(8);
+		backProbe.SetPropagationPhase(Gtk.PropagationPhase.Capture);
+		backProbe.OnPressed += (_, _) => backPresses++;
+		t.GtkWindow.AddController(backProbe);
+		FakeButton(t.GtkWindow, 600, 300, 8);
+		await t.WaitUntil(() => backPresses == 1, "back-pressed");
+		Assert.Equal(2, t.Shell.Navigation.NavigationStack.Count);
+		Assert.True(t.Shell.FlyoutIsPresented, "A back key or button closed the flyout.");
 		FakeKeys(t.GtkWindow, XK_Escape);
 		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented && !IsShown(t.FlyoutBox) && t.FocusIn(entryWidget()), "escape-closed");
 		Assert.Equal(0, pageKeys);
@@ -536,6 +547,25 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 			XTestFakeKeyEvent(display, keycode, false, 0);
 		XFlush(display);
 	}
+
+	/// <summary>Moves the pointer to the window point and clicks the button through XTest, like real input.</summary>
+	static void FakeButton(Gtk.Window window, int x, int y, uint button)
+	{
+		var gdkDisplay = Gdk.Display.GetDefault()!;
+		Assert.True(gdkDisplay.GetName().StartsWith(':'), "Pointer input needs the X11 backend (GDK_BACKEND=x11).");
+		var display = gdk_x11_display_get_xdisplay(gdkDisplay.Handle.DangerousGetHandle());
+		var xid = gdk_x11_surface_get_xid(window.GetNative()!.GetSurface()!.Handle.DangerousGetHandle());
+		XWarpPointer(display, 0, xid, 0, 0, 0, 0, x, y);
+		XTestFakeButtonEvent(display, button, true, 0);
+		XTestFakeButtonEvent(display, button, false, 0);
+		XFlush(display);
+	}
+
+	[DllImport("libX11.so.6")]
+	static extern int XWarpPointer(IntPtr display, nuint source, nuint destination, int sourceX, int sourceY, uint sourceWidth, uint sourceHeight, int destinationX, int destinationY);
+
+	[DllImport("libXtst.so.6")]
+	static extern int XTestFakeButtonEvent(IntPtr display, uint button, [MarshalAs(UnmanagedType.Bool)] bool isPress, nuint delay);
 
 	[DllImport("libgtk-4.so.1")]
 	static extern IntPtr gdk_x11_display_get_xdisplay(IntPtr display);
