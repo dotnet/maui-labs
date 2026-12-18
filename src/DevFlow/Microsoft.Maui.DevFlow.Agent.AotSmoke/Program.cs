@@ -93,6 +93,11 @@ await Get("/api/v1/agent/capabilities");
 await Get("/api/v1/storage/roots");
 var lease = await Post("/api/v1/agent/lease", """{"ACTION":"acquire","LEASEID":"smoke"}""");
 Check(lease.GetProperty("authority").GetString() == "broker", "broker-authoritative lease");
+// [DevFlowAction] methods are found by reflection: the generator keeps them, and their ranking must not need metadata tokens.
+var listed = await Get("/api/v1/invoke/actions");
+Check(listed.GetProperty("actions").EnumerateArray().Any(a => a.GetProperty("name").GetString() == "smoke-add"), "DevFlowAction kept and listed");
+var invoked = await Post("/api/v1/invoke/actions/smoke-add", """{"args":[2,3]}""");
+Check(invoked.GetProperty("returnValue").ToString() == "5", "DevFlowAction invoked");
 await Post("/api/v1/agent/recording", """{"action":"status"}""");
 Check(recordingRequests > 0 && leaseRequests > 0, "broker control transports");
 using (var deniedRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/ui/actions/tap"))
@@ -262,7 +267,7 @@ File.WriteAllText(Path.Combine(output, "result.json"),
         ["dictionaryNumberHandlingOverHttp"] = true, ["unsupportedJsonContractHttpErrors"] = true,
         ["leaseRequests"] = leaseRequests, ["recordingRequests"] = recordingRequests
     }));
-Console.WriteLine("PASS: reflection-disabled HTTP, broker registration/lease/recording, tree/action/property/PNG/log transports, WebSockets, dynamic values, generated extension contracts.");
+Console.WriteLine("PASS: reflection-disabled HTTP, broker registration/lease/recording, tree/action/property/PNG/log transports, WebSockets, dynamic values, generated extension contracts, DevFlow actions.");
 
 async Task<JsonElement> Get(string path)
 {
@@ -299,6 +304,12 @@ static int FindPort()
     using var listener = new TcpListener(IPAddress.Loopback, 0);
     listener.Start();
     return ((IPEndPoint)listener.LocalEndpoint).Port;
+}
+
+public static class SmokeActions
+{
+    [DevFlowAction("smoke-add", Description = "Adds two numbers")]
+    public static int Add(int a, int b) => a + b;
 }
 
 sealed class SmokeAgent(AgentOptions options) : DevFlowAgentService(options)
