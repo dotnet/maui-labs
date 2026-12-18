@@ -416,7 +416,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 2;
-			WaitUntil(() => VisibleItem(carousel) == items[2] && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[2]) && !Stack(carousel).GetTransitionRunning());
 			var viewC = RealizedView(carousel, items[2]);
 			viewC.Text = "typed into C";
 			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
@@ -468,7 +468,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
 			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
 			var selected = items[1];
 			using var flash = new VisibleChildWatcher(carousel);
@@ -522,7 +522,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 2;
-			WaitUntil(() => VisibleItem(carousel) == items[2] && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[2]) && !Stack(carousel).GetTransitionRunning());
 
 			var replacement = new[] { "X", "Y", "Z" }.Select(t => new CarouselTestItem(t)).ToArray();
 			carousel.ItemsSource = replacement;
@@ -646,11 +646,11 @@ public class CarouselViewHandlerTests
 
 	sealed class DisconnectOnMeasureView : ContentView
 	{
-		public static Action<DisconnectOnMeasureView>? OnMeasure;
+		public static Action<DisconnectOnMeasureView>? MeasureHook;
 
 		protected override Size MeasureOverride(double widthConstraint, double heightConstraint)
 		{
-			OnMeasure?.Invoke(this);
+			MeasureHook?.Invoke(this);
 			return base.MeasureOverride(widthConstraint, heightConstraint);
 		}
 	}
@@ -675,7 +675,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
 			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
 			var c = items[2];
 			int pages = ChildCount(Stack(carousel));
@@ -782,7 +782,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 2;
-			WaitUntil(() => VisibleItem(carousel) == items[2] && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[2]) && !Stack(carousel).GetTransitionRunning());
 			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
 			var selected = items[2];
 			using var flash = new VisibleChildWatcher(carousel);
@@ -942,7 +942,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
 			bool armed = true;
 			// Inserting at the front moves the selected page to 2; the listener asks for the first one.
 			carousel.PositionChanged += (_, _) =>
@@ -956,7 +956,7 @@ public class CarouselViewHandlerTests
 			var z = new CarouselTestItem("Z");
 			RunOnWorkerThread(() => items.Insert(0, z));
 
-			WaitUntil(() => !armed && carousel.Position == 0 && Equals(carousel.CurrentItem, z) && VisibleItem(carousel) == z);
+			WaitUntil(() => !armed && carousel.Position == 0 && Equals(carousel.CurrentItem, z) && ReferenceEquals(VisibleItem(carousel), z));
 		});
 	}
 
@@ -967,7 +967,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
 			var b = items[1];
 
 			RunOnWorkerThread(() => items.Insert(0, new CarouselTestItem("Z")));
@@ -1020,7 +1020,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
 			var c = items[2];
 			bool armed = true;
 			// B moves to index 2 and Position is published; the listener picks C in response.
@@ -1034,7 +1034,7 @@ public class CarouselViewHandlerTests
 
 			RunOnWorkerThread(() => items.Insert(0, new CarouselTestItem("Z")));
 
-			WaitUntil(() => !armed && ReferenceEquals(carousel.CurrentItem, c) && carousel.Position == 3 && VisibleItem(carousel) == c);
+			WaitUntil(() => !armed && ReferenceEquals(carousel.CurrentItem, c) && carousel.Position == 3 && ReferenceEquals(VisibleItem(carousel), c));
 			Settle();
 			Assert.Same(c, carousel.CurrentItem);
 			Assert.Equal(3, carousel.Position);
@@ -1049,7 +1049,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
 			var b = items[1];
 
 			carousel.CurrentItem = new CarouselTestItem("Not in the list");
@@ -1086,24 +1086,24 @@ public class CarouselViewHandlerTests
 				carousel.Position = 1;
 				WaitUntil(() => !Stack(carousel).GetTransitionRunning());
 				// Removing the selected B makes C the shown page; measuring it disconnects the carousel.
-				DisconnectOnMeasureView.OnMeasure = view =>
+				DisconnectOnMeasureView.MeasureHook = view =>
 				{
 					if (view.BindingContext is CarouselTestItem { Title: "C" })
 					{
-						DisconnectOnMeasureView.OnMeasure = null;
+						DisconnectOnMeasureView.MeasureHook = null;
 						carousel.DisconnectHandlers();
 					}
 				};
 
 				items.RemoveAt(1);
 
-				Assert.Null(DisconnectOnMeasureView.OnMeasure);
+				Assert.Null(DisconnectOnMeasureView.MeasureHook);
 				Assert.Empty(((IVisualTreeElement)carousel).GetVisualChildren());
 			}, template: new DataTemplate(() => new DisconnectOnMeasureView { Content = new Label() }));
 		}
 		finally
 		{
-			DisconnectOnMeasureView.OnMeasure = null;
+			DisconnectOnMeasureView.MeasureHook = null;
 		}
 	}
 
