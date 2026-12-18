@@ -12,7 +12,7 @@ static class ShellFlyoutRegistration
     public static void Register() => ScenarioRegistry.Register(
         new("shell-flyout", ExpectedCases: 12,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 88));
+            ExpectedAssertions: 90));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -373,26 +373,33 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         var disabled = CreateShell(FlyoutBehavior.Disabled);
         var locked = CreateShell(FlyoutBehavior.Locked);
         var flyout = CreateShell(FlyoutBehavior.Flyout);
-        Require(IsOpen(), "the window's Shell sidebar is open before rebinding");
+        // The window's Shell is closed, so an open sidebar after rebinding can only come from the bound Shell,
+        // and a native toggle that leaked into the window's Shell would set it to true.
+        _shell.FlyoutIsPresented = false;
+        Require(await WaitFor(IsClosed), "the window's Shell sidebar is collapsed before rebinding");
         handler.SetVirtualView(disabled);
         await Settle();
         Record("rebind-disabled");
-        Require(IsClosed() && !_sidebar.CanCollapse, "rebinding to a Disabled Shell hides the sidebar");
+        Require(IsClosed() && !_sidebar.CanCollapse && !disabled.FlyoutIsPresented,
+            "rebinding to a Disabled Shell hides the sidebar");
         handler.SetVirtualView(locked);
         await Settle();
         Record("rebind-locked");
-        Require(IsOpen() && !_sidebar.CanCollapse, "rebinding from Disabled to a Locked Shell opens the sidebar");
+        Require(IsOpen() && !_sidebar.CanCollapse && locked.FlyoutIsPresented,
+            "rebinding from Disabled to a Locked Shell opens the sidebar and presents that Shell");
         handler.SetVirtualView(flyout);
         await Settle();
         Record("rebind-flyout");
         Require(IsClosed() && _sidebar.CanCollapse, "rebinding from Locked to an unpresented Flyout Shell collapses it");
         split.ToggleSidebar(split);
-        Require(await WaitFor(IsOpen) && flyout.FlyoutIsPresented && _shell.FlyoutIsPresented,
-            "a native toggle after rebinding updates the bound Shell only");
+        Require(await WaitFor(IsOpen) && flyout.FlyoutIsPresented, "a native toggle after rebinding opens the bound Shell");
+        Require(!_shell.FlyoutIsPresented && locked.FlyoutIsPresented && !disabled.FlyoutIsPresented,
+            "the native toggle leaves the previously bound Shells unchanged");
         handler.SetVirtualView(_shell);
         await Settle();
-        _shell.FlyoutIsPresented = false;
-        Require(await WaitFor(IsClosed), "rebinding back follows the window's Shell again");
+        Require(IsClosed() && !_shell.FlyoutIsPresented, "rebinding back shows the window's Shell collapsed again");
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen), "the rebound window's Shell follows FlyoutIsPresented again");
         _context.Pass("rebind");
     }
 
