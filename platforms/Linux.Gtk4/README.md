@@ -83,7 +83,9 @@ Missing or escaping relative paths fail rather than falling back to the process
 working directory.
 The scheme is display-isolated from remote web pages and streams packaged files
 without buffering them in memory. Core web MIME types have built-in mappings,
-independent of the host MIME database. Explicit absolute `file://` URLs (and absolute
+independent of the host MIME database. It registers once per native WebContext;
+requests resolve the current package root without holding a handler or app.
+Explicit absolute `file://` URLs (and absolute
 file base URLs) outside the package remain the app's responsibility and pass
 through unchanged, as do absolute HTTP(S) addresses. WebKitGTK's default
 `allow-file-access-from-file-urls` setting is left untouched; explicit file

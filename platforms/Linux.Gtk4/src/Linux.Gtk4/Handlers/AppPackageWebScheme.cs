@@ -2,17 +2,17 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
 internal static class AppPackageWebScheme
 {
-	static bool _registered;
+	const string RegistrationKey = "microsoft-maui-linux-gtk4-package-scheme";
 
 	internal static void Register(WebKit.WebContext context)
 	{
-		// WebView.New uses the process-wide default context; the scheme is registered once on it.
-		if (_registered)
+		// Native object data follows the WebContext lifetime, unlike a process-wide registration flag.
+		if (context.GetData(RegistrationKey) != IntPtr.Zero)
 			return;
 
 		context.RegisterUriScheme("maui-app", Serve);
 		context.GetSecurityManager().RegisterUriSchemeAsDisplayIsolated("maui-app");
-		_registered = true;
+		context.SetData(RegistrationKey, new IntPtr(1));
 	}
 
 	static void Serve(WebKit.URISchemeRequest request)

@@ -2,12 +2,13 @@ using System.Diagnostics;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platform;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Hosting;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 
-// Each browser scenario runs in its own CI testhost; WebKitGTK processes can outlive a disposed view.
+// Separate CI testhosts avoid native aborts after multiple MauiApp/WebView teardown cycles.
 [Collection("GTK runtime")]
 public sealed class WebViewPackageNavigationTests
 {
@@ -76,7 +77,7 @@ public sealed class WebViewPackageStylesheetIsolationTests
 public sealed class WebViewPackageLifetimeTests
 {
 	[GtkRuntimeFact]
-	public void RepeatedPackagedViews_LoadWithOneMauiApp()
+	public void RepeatedPackageAndHtmlViews_LoadWithOneMauiApp()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -103,6 +104,48 @@ public sealed class WebViewPackageLifetimeTests
 				}
 				Assert.NotEmpty(navigated);
 				Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
+				navigated.Clear();
+				web.Source = new HtmlWebViewSource
+				{
+					BaseUrl = "web/?v=1#section",
+					Html = "<link rel='stylesheet' href='style.css'><p id='packaged'>Styled</p>",
+				};
+				timeout.Restart();
+				while (navigated.Count == 0 && timeout.Elapsed < TimeSpan.FromSeconds(15))
+				{
+					while (GLib.MainContext.Default().Pending())
+						GLib.MainContext.Default().Iteration(false);
+					Thread.Sleep(10);
+				}
+				Assert.NotEmpty(navigated);
+				Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
+				var color = native.EvaluateJavaScriptToStringAsync(
+					"getComputedStyle(document.getElementById('packaged')).color");
+				timeout.Restart();
+				while (!color.IsCompleted && timeout.Elapsed < TimeSpan.FromSeconds(15))
+				{
+					while (GLib.MainContext.Default().Pending())
+						GLib.MainContext.Default().Iteration(false);
+					Thread.Sleep(10);
+				}
+				Assert.True(color.IsCompleted);
+				Assert.Equal("rgb(18, 52, 86)", color.GetAwaiter().GetResult());
+
+				navigated.Clear();
+				web.Source = new HtmlWebViewSource
+				{
+					BaseUrl = new Uri(Path.Combine(AppPackageFiles.AssetRootPath, "web") + "/").AbsoluteUri + "?v=1#section",
+					Html = "<link rel='stylesheet' href='style.css'><p id='packaged'>Styled</p>",
+				};
+				timeout.Restart();
+				while (navigated.Count == 0 && timeout.Elapsed < TimeSpan.FromSeconds(15))
+				{
+					while (GLib.MainContext.Default().Pending())
+						GLib.MainContext.Default().Iteration(false);
+					Thread.Sleep(10);
+				}
+				Assert.NotEmpty(navigated);
+				Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
 			}
 			finally
 			{
@@ -111,5 +154,124 @@ public sealed class WebViewPackageLifetimeTests
 				window.Destroy();
 			}
 		}
+	}
+}
+
+[Collection("GTK runtime")]
+public sealed class WebViewPackageContextTests
+{
+	[GtkRuntimeFact]
+	public void DistinctWebContexts_EachRegisterPackageScheme()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		WebKit.Module.Initialize();
+		using var first = WebKit.WebContext.New();
+		using var second = WebKit.WebContext.New();
+		Assert.NotEqual(first.Handle.DangerousGetHandle(), second.Handle.DangerousGetHandle());
+		AppPackageWebScheme.Register(first);
+		AppPackageWebScheme.Register(second);
+
+		using var value = new GObject.Value(second);
+		using var view = WebKit.WebView.NewWithProperties([new GObject.ConstructArgument("web-context", value)]);
+		Assert.Equal(second.Handle.DangerousGetHandle(), view.GetContext().Handle.DangerousGetHandle());
+		var finished = 0;
+		var failed = 0;
+		void OnChanged(WebKit.WebView sender, GtkWebViewSignals.LoadChangedArgs args)
+		{
+			using var owned = args;
+			if (args.LoadEvent == WebKit.LoadEvent.Finished)
+				finished++;
+		}
+		bool OnFailed(WebKit.WebView sender, GtkWebViewSignals.LoadFailedArgs args)
+		{
+			using var owned = args;
+			failed++;
+			return false;
+		}
+
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(400, 300);
+		window.SetChild(view);
+		GtkWebViewSignals.LoadChanged.Connect(view, OnChanged);
+		GtkWebViewSignals.LoadFailed.Connect(view, OnFailed);
+		window.Present();
+		try
+		{
+			view.LoadUri("maui-app://package/web/index.html");
+			WaitUntil(() => finished + failed > 0);
+			Assert.Equal(0, failed);
+			var page = view.EvaluateJavaScriptToStringAsync(
+				"document.getElementById('packaged')?.textContent ?? 'missing'");
+			WaitUntil(() => page.IsCompleted);
+			Assert.Equal("Packaged GTK page", page.GetAwaiter().GetResult());
+		}
+		finally
+		{
+			GtkWebViewSignals.LoadChanged.Disconnect(view, OnChanged);
+			GtkWebViewSignals.LoadFailed.Disconnect(view, OnFailed);
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void SequentialMauiApps_LoadPackagePageAndHtmlBase()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		var contexts = new List<IntPtr>();
+
+		for (var i = 0; i < 3; i++)
+		{
+			using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+			var web = new WebView { Source = "web/index.html" };
+			var navigated = new List<WebNavigatedEventArgs>();
+			web.Navigated += (_, e) => navigated.Add(e);
+			using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+			contexts.Add(native.GetContext().Handle.DangerousGetHandle());
+			using var window = Gtk.Window.New();
+			window.SetDefaultSize(400, 300);
+			window.SetChild(native);
+			window.Present();
+			try
+			{
+				WaitUntil(() => navigated.Count > 0);
+				Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
+
+				navigated.Clear();
+				web.Source = new HtmlWebViewSource
+				{
+					BaseUrl = "web/?v=1#section",
+					Html = "<link rel='stylesheet' href='style.css'><p id='packaged'>Styled</p>",
+				};
+				WaitUntil(() => navigated.Count > 0);
+				Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
+				var color = native.EvaluateJavaScriptToStringAsync(
+					"getComputedStyle(document.getElementById('packaged')).color");
+				WaitUntil(() => color.IsCompleted);
+				Assert.Equal("rgb(18, 52, 86)", color.GetAwaiter().GetResult());
+			}
+			finally
+			{
+				window.SetChild(null);
+				web.Handler?.DisconnectHandler();
+				window.Destroy();
+			}
+		}
+
+		Console.WriteLine($"WebContext handles: {string.Join(", ", contexts.Select(x => x.ToString("X")))}");
+	}
+
+	static void WaitUntil(Func<bool> done)
+	{
+		var timeout = Stopwatch.StartNew();
+		while (!done() && timeout.Elapsed < TimeSpan.FromSeconds(15))
+		{
+			while (GLib.MainContext.Default().Pending())
+				GLib.MainContext.Default().Iteration(false);
+			Thread.Sleep(10);
+		}
+		Assert.True(done(), "WebKit did not finish loading within 15 seconds.");
 	}
 }
