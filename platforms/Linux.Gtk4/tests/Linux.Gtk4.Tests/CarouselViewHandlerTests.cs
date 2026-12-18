@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -523,6 +524,52 @@ public class CarouselViewHandlerTests
 			Assert.Equal(2, carousel.Position);
 			Assert.Same(replacement[2], VisibleItem(carousel));
 			Assert.False(Stack(carousel).GetTransitionRunning());
+		});
+	}
+
+	sealed class SpliceCollection<T>(IEnumerable<T> items) : ObservableCollection<T>(items)
+	{
+		public void ReplaceRange(int index, int oldCount, IList<T> replacements)
+		{
+			var old = Items.Skip(index).Take(oldCount).ToList();
+			for (int i = 0; i < oldCount; i++)
+				Items.RemoveAt(index);
+			for (int i = 0; i < replacements.Count; i++)
+				Items.Insert(index + i, replacements[i]);
+			OnCollectionChanged(new NotifyCollectionChangedEventArgs(
+				NotifyCollectionChangedAction.Replace, replacements.ToList(), old, index));
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_ReplaceWithADifferentCount_KeepsTheUntouchedViews()
+	{
+		var items = new SpliceCollection<CarouselTestItem>(new[] { "A", "B", "C", "D" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			carousel.Position = 2;
+			WaitUntil(() => VisibleItem(carousel) == items[2] && !Stack(carousel).GetTransitionRunning());
+			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
+			var selected = items[2];
+			using var flash = new VisibleChildWatcher(carousel);
+
+			// [A] -> [X, Y] grows the list and shifts the selection.
+			items.ReplaceRange(0, 1, new[] { new CarouselTestItem("X"), new CarouselTestItem("Y") });
+			flash.AssertUnchanged();
+			Assert.Equal(new[] { "X", "Y", "B", "C", "D" }, items.Select(i => i.Title));
+			Assert.Equal(3, carousel.Position);
+			Assert.Same(selected, carousel.CurrentItem);
+			AssertSurvivors(carousel, before, items, flash);
+
+			// [B, C] -> [Z] shrinks it and replaces the selected page.
+			items.ReplaceRange(2, 2, new[] { new CarouselTestItem("Z") });
+			Assert.Equal(new[] { "X", "Y", "Z", "D" }, items.Select(i => i.Title));
+			Assert.Equal(2, carousel.Position);
+			Assert.Same(items[2], carousel.CurrentItem);
+			Assert.Same(items[2], VisibleItem(carousel));
+			Assert.False(Stack(carousel).GetTransitionRunning());
+			flash.Reset();
+			AssertSurvivors(carousel, before, items, flash);
 		});
 	}
 

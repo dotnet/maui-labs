@@ -408,6 +408,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		{
 			NotifyCollectionChangedAction.Add => oldCount + (a.NewItems?.Count ?? 0),
 			NotifyCollectionChangedAction.Remove => oldCount - (a.OldItems?.Count ?? 0),
+			NotifyCollectionChangedAction.Replace => oldCount - (a.OldItems?.Count ?? 0) + (a.NewItems?.Count ?? 0),
 			_ => oldCount,
 		};
 		if (cv.ItemsSource is ICollection source && source.Count != pageCount(e))
@@ -416,6 +417,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		var previous = oldCount == 0 ? null : _pages[Math.Clamp(_currentPosition, 0, oldCount - 1)];
 		var removed = new List<RealizedPage>();
 		int start;
+		int replacementStart = 0, replacementCount = 0;
 
 		switch (e.Action)
 		{
@@ -442,15 +444,18 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			case NotifyCollectionChangedAction.Replace:
 				start = e.OldStartingIndex;
 				if (e.OldItems is not { Count: > 0 } old || e.NewItems is not { Count: > 0 } replacements
-					|| old.Count != replacements.Count || start < 0 || start != e.NewStartingIndex || start + old.Count > oldCount)
+					|| start < 0 || (e.NewStartingIndex != -1 && e.NewStartingIndex != start) || start + old.Count > oldCount)
 					return false;
+				// The old and new ranges may differ in length: swap just the affected range.
 				removed.AddRange(_pages.GetRange(start, old.Count));
+				_pages.RemoveRange(start, old.Count);
+				replacementStart = start;
+				replacementCount = replacements.Count;
 				foreach (var item in replacements)
 				{
 					var page = CreatePage(cv, item);
-					_pages[start] = page;
+					_pages.Insert(start++, page);
 					_stack.AddNamed(page.Widget, page.Name);
-					start++;
 				}
 				break;
 
@@ -479,7 +484,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		{
 			// The selection went away: the item now at its index (or the last one) takes over.
 			int fallback = e.Action == NotifyCollectionChangedAction.Replace
-				? _currentPosition
+				? Math.Clamp(_currentPosition, replacementStart, replacementStart + replacementCount - 1)
 				: Math.Min(e.OldStartingIndex, _pages.Count - 1);
 			current = _pages.Count == 0 ? null : _pages[Math.Clamp(fallback, 0, _pages.Count - 1)];
 		}
