@@ -110,6 +110,18 @@
       <AndroidLibrary Include="%(AndroidGradleProject.OutputPath)outputs/mlkit-runtime/*.jar" Bind="false" />
     </ItemGroup>
   </Target>
+  <!-- Opt-in Android provider packages compile their Kotlin bridges against this bridge's shared JNI types. -->
+  <Target Name="GetEssentialsAIAndroidBridgeAar"
+          DependsOnTargets="_CalculateAndroidGradleProjectOutputPath"
+          Condition="$(TargetFramework.Contains('-android'))"
+          Returns="@(_EssentialsAIAndroidBridgeAar)">
+    <ItemGroup>
+      <_EssentialsAIAndroidBridgeAar Include="$(EssentialsAIAndroidNativeArtifactsPath)/aar/EssentialsAI-release.aar"
+                                     Condition="'$(EssentialsAIAndroidNativeArtifactsPath)' != ''" />
+      <_EssentialsAIAndroidBridgeAar Include="%(AndroidGradleProject.OutputPath)outputs/aar/EssentialsAI-release.aar"
+                                     Condition="'$(EssentialsAIAndroidNativeArtifactsPath)' == '' and '@(AndroidGradleProject)' != ''" />
+    </ItemGroup>
+  </Target>
   <!-- Windows AI WinRT APIs -->
   <ItemGroup Condition=" $(TargetFramework.Contains('-windows')) ">
     <PackageReference Include="Microsoft.WindowsAppSDK.AI" VersionOverride="$(MicrosoftWindowsAppSDKAIVersion)" />

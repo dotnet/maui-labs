@@ -14,6 +14,16 @@ C# maps MEAI roles, ordered text/image content, and options to internal native
 DTOs. The [shared provider contract](local-chat-provider.md) defines content,
 option, tool, state, and structured-output policies.
 
+`GeminiNanoChatClient` delegates to an internal `IChatClient`,
+`GeminiNanoChatClientCore`, which derives from `AndroidChatClient`
+(`Platform/Android/AndroidChatClient.cs`). That shared base runs the request
+flow, streaming, cancellation, and mapping for both Gemini Nano and the
+[LiteRT-LM client](litert-lm-android.md). The Gemini Nano subclass starts ML Kit
+generation and sets its differences: images in Assistant history, tool history
+replayed as text unless tools are registered, ML Kit schema normalization for
+tools and structured output, a 0–1 temperature, `ModelId` profile selection,
+`mlkit:N` finish reasons, and ML Kit error data.
+
 Kotlin constructs the Google request:
 
 - Nonblank system-message text is concatenated within each message and joined
@@ -142,9 +152,15 @@ On a Pixel 10 with beta5:
 | Profile | Native model | Finding |
 |---|---|---|
 | Stable/full (default) | `nano-v3` | Ready, but no native function-calling capability; registration rejects explicitly |
-| Stable/fast | No model available | Native feature resolution rejects with ML Kit error 606 |
+| Stable/fast | No model available | AICore rejects the profile with error 606; `GetModelStatusAsync` reports it as `Unavailable` |
 | Preview/fast | `nano-v4-fast` | Native calls, real execution, result continuation, and tool-enabled streaming work |
 | Preview/full | Previously resolved as `nano-v4-full` | Not downloaded or tool-validated in this investigation |
+
+In December 2026 the same Pixel 10's AICore served `nano-v4-full` for the
+stable/full default profile, with tools, thinking, and structured output. When a
+turn precedes a second System message, Nano V4 answers only from the first
+instruction, although both reach the combined `SystemInstruction`; Nano V3
+answered from both.
 
 The secret-lookup experiment invoked a real local function exactly once and
 returned its otherwise unknown `ORCHARD_SECRET_7291` result in both response

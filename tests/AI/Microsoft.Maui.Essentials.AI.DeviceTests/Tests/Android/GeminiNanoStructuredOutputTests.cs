@@ -17,7 +17,7 @@ public sealed class GeminiNanoStructuredOutputTests(ITestOutputHelper output)
 		var format = Assert.IsType<ChatResponseFormatJson>(ChatResponseFormat.ForJsonSchema<Reply>());
 		var original = format.Schema!.Value.GetRawText();
 		var options = new ChatOptions { ResponseFormat = format };
-		using var request = GeminiNanoChatClient.ToNative([new(ChatRole.User, "hello")], options);
+		using var request = AndroidChatMapping.GeminiNano.ToNative([new(ChatRole.User, "hello")], options);
 		using var schema = JsonDocument.Parse(request.Options.ResponseSchemaJson!);
 		Assert.False(schema.RootElement.GetProperty("additionalProperties").GetBoolean());
 		Assert.Equal("answer", Assert.Single(schema.RootElement.GetProperty("required").EnumerateArray()).GetString());
@@ -38,7 +38,7 @@ public sealed class GeminiNanoStructuredOutputTests(ITestOutputHelper output)
 		using var document = JsonDocument.Parse(json);
 		var options = new ChatOptions { ResponseFormat = ChatResponseFormat.ForJsonSchema(document.RootElement) };
 		Assert.Throws<NotSupportedException>(() =>
-			GeminiNanoChatClient.ToNative([new(ChatRole.User, "hello")], options));
+			AndroidChatMapping.GeminiNano.ToNative([new(ChatRole.User, "hello")], options));
 	}
 
 	// MEAI wraps collection results in a required data property; nullable items come from custom schemas.
@@ -52,7 +52,7 @@ public sealed class GeminiNanoStructuredOutputTests(ITestOutputHelper output)
 	{
 		using var document = JsonDocument.Parse(json);
 		var options = new ChatOptions { ResponseFormat = ChatResponseFormat.ForJsonSchema(document.RootElement) };
-		using var request = GeminiNanoChatClient.ToNative([new(ChatRole.User, "hello")], options);
+		using var request = AndroidChatMapping.GeminiNano.ToNative([new(ChatRole.User, "hello")], options);
 		Assert.NotNull(request.Options.ResponseSchemaJson);
 	}
 
@@ -66,7 +66,7 @@ public sealed class GeminiNanoStructuredOutputTests(ITestOutputHelper output)
 			Tools = [tool],
 			Reasoning = new() { Output = ReasoningOutput.Full },
 		};
-		using var request = GeminiNanoChatClient.ToNative([new(ChatRole.User, "hello")], options);
+		using var request = AndroidChatMapping.GeminiNano.ToNative([new(ChatRole.User, "hello")], options);
 		Assert.NotNull(request.Options.ToolsJson);
 		Assert.NotNull(request.Options.ResponseSchemaJson);
 		Assert.True(request.Options.EnableThinking);

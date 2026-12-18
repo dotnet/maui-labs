@@ -4,4 +4,17 @@
   <!-- Kotlin file classes whose members are all internal would bind as empty types. -->
   <remove-node path="/api/package[@name='com.microsoft.maui.essentials.ai']/class[@visibility='public'][not(*[@visibility='public' or @visibility='protected'])]" />
   <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@visibility='public']" name="visibility">internal</attr>
+  <!-- Other Essentials.AI provider packages (LiteRT-LM) share these JNI types. Their binding generator only resolves
+       public types from referenced assemblies, so keep these public; SharedBridgeTypes.cs hides them from IntelliSense. -->
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeChatRequest']" name="visibility">public</attr>
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeChatMessage']" name="visibility">public</attr>
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeContentPart']" name="visibility">public</attr>
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeChatOptions']" name="visibility">public</attr>
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeChatResponse']" name="visibility">public</attr>
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeFunctionCall']" name="visibility">public</attr>
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeChatError']" name="visibility">public</attr>
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeChatCallback']" name="visibility">public</attr>
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeCancellation']" name="visibility">public</attr>
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeModelStatus']" name="visibility">public</attr>
+  <attr path="/api/package[@name='com.microsoft.maui.essentials.ai']/*[@name='NativeCheckStatusCallback']" name="visibility">public</attr>
 </metadata>

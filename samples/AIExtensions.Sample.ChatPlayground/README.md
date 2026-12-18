@@ -1,7 +1,7 @@
 # AI Chat Playground
 
 A .NET MAUI sample for comparing Apple Intelligence, Windows AI, Gemini Nano,
-Azure OpenAI, and offline Replay through the same chat UI. It runs on Android,
+LiteRT-LM, Azure OpenAI, and offline Replay through the same chat UI. It runs on Android,
 iOS, Mac Catalyst, and Windows (not native macOS); providers vary by platform.
 
 ## What you can try
@@ -15,6 +15,7 @@ Chat, Embeddings, and Images have separate providers and capabilities.
 | Apple Intelligence | iOS / Mac Catalyst 26+ on supported hardware | OS 27+ with a ready vision model | Supported | Supported |
 | Windows AI | Windows 11 24H2+ on supported Copilot+ hardware | Not supported | Not supported | Supported |
 | Gemini Nano | Android API 26+ on supported AICore hardware | In-memory images | Native Auto on capable Nano V4 profiles | When the model advertises it |
+| LiteRT-LM | Android API 26+ (arm64/x86_64, including emulators) with a downloaded open model | Not offered | Auto on models with a tool-calling template | Constrained decoding |
 | Azure OpenAI | Configured Responses API deployment | Supported by compatible deployments | Supported by compatible deployments | Supported by compatible deployments |
 | Replay | Recorded responses | No new image input | Recorded activity, no execution | Recorded responses |
 
@@ -37,7 +38,7 @@ Generate text vectors, index imported documents, and search their content.
 | Apple NaturalLanguage | Supported with the language asset | Supported | Supported |
 | Azure OpenAI | Configured embedding deployment | Supported | Supported |
 | Windows on-device | Not supported | Not supported | Not supported |
-| Android on-device | Not supported | Not supported | Not supported |
+| Android LiteRT-LM | EmbeddingGemma 2 text 270M, downloaded (165 MB, pinned and SHA-256 checked) on first use | Supported | Supported |
 
 ### Image generation
 
@@ -111,6 +112,14 @@ Use **Download** in the readiness banner to prepare the model. Chat requests nev
 download assets or fall back to a cloud provider.
 See the [Android guide](../../docs/ai/gemini-nano-android.md).
 
+**LiteRT-LM** (from the opt-in `Microsoft.Maui.Essentials.AI.LiteRtLm` package) runs an open model (Qwen3.5 0.8B by default, or Gemma 4 E2B,
+Qwen2.5 1.5B, Qwen3 0.6B, SmolLM2) on the GPU or CPU, on any arm64/x86_64 device
+or emulator. **Download** fetches the selected model from a pinned Hugging Face
+revision, checks its size and SHA-256, and keeps it in app data
+(`Chat/Services/LiteRtLmModels.cs`). The first request loads the model, which
+takes from a few seconds to about a minute; only the selected model stays
+loaded. See the [LiteRT-LM guide](../../docs/ai/litert-lm-android.md).
+
 ```sh
 dotnet run --project samples/AIExtensions.Sample.ChatPlayground/AIExtensions.Sample.ChatPlayground.csproj \
   -f net11.0-android --device <device-id>
@@ -118,7 +127,7 @@ dotnet run --project samples/AIExtensions.Sample.ChatPlayground/AIExtensions.Sam
 
 ### Model readiness
 
-Choose a Gemini Nano model in the sidebar for the next send. The selection also
+Choose a Gemini Nano or LiteRT-LM model in the sidebar for the next send. The selection also
 applies to readiness checks and downloads; it does not clear the conversation.
 
 The banner disables Send until the selected on-device model is ready. Android
