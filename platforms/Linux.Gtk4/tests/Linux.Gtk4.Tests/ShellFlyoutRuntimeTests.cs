@@ -304,7 +304,10 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		FakeButton(t.GtkWindow, 600, 300, 8);
 		await t.WaitUntil(() => backPresses == 1, "back-pressed");
 		Assert.Equal(2, t.Shell.Navigation.NavigationStack.Count);
-		Assert.True(t.Shell.FlyoutIsPresented, "A back key or button closed the flyout.");
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented, "back-button-closed-flyout");
+		Assert.Equal(2, t.Shell.Navigation.NavigationStack.Count);
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && t.FocusIn(t.FlyoutBox), "flyout-reopened");
 		FakeKeys(t.GtkWindow, XK_Escape);
 		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented && !IsShown(t.FlyoutBox) && t.FocusIn(entryWidget()), "escape-closed");
 		Assert.Equal(0, pageKeys);
