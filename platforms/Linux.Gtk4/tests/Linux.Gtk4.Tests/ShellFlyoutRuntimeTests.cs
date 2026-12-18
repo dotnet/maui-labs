@@ -398,6 +398,27 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void ItemList_RebuiltWhileOpen_FocusIsOnTheSelectedRow() => Run(CreateListShell, async t =>
+	{
+		string? Focused() => t.GtkWindow.GetFocus() is Gtk.ListBoxRow row ? RowTitle(row) : null;
+		var app = t.App;
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		await t.WaitUntil(() => IsShown(t.Page), "page");
+		await t.Shell.GoToAsync("//animals/dogs");
+		await t.WaitUntil(() => t.Shell.CurrentItem.CurrentItem.Title == "Dogs" && SelectedTitle(t.List!) == "Dogs", "navigated");
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.List) && Focused() == "Dogs" && SelectedTitle(t.List!) == "Dogs", "open");
+
+		// Hiding an unrelated row rebuilds the list: the focus goes to the selected (current) row, and Enter activates it.
+		Shell.SetFlyoutItemIsVisible(app.About, false);
+		await t.WaitUntil(() => RowTitles(t.List!).SequenceEqual(["Cats", "Dogs", "Help"]), "rebuilt");
+		await t.WaitUntil(() => Focused() == "Dogs" && SelectedTitle(t.List!) == "Dogs", "focused");
+		FakeKeys(t.GtkWindow, XK_Return);
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented, "enter");
+		Assert.Equal("Dogs", t.Shell.CurrentItem.CurrentItem.Title);
+	});
+
+	[GtkRuntimeFact]
 	public void DisabledMenuItem_IsNotActivated() => Run(CreateListShell, async t =>
 	{
 		var app = (TestApplication)t.App;

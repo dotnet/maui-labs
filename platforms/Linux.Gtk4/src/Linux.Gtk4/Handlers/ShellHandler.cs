@@ -348,6 +348,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	{
 		if (_flyoutListBox == null || VirtualView == null) return;
 
+		// Removing the rows drops a focus on one of them; it's restored once the new selection exists.
+		var focusWasInList = IsFocusInList();
 		UnregisterNativeElements(_registeredFlyoutElements);
 		// Clear existing rows
 		while (_flyoutListBox.GetFirstChild() is Gtk.Widget child)
@@ -387,8 +389,9 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			}
 		}
 
-		UpdateFlyoutRowSensitivity();
+		UpdateFlyoutRowSensitivity(restoreFocus: false);
 		UpdateFlyoutSelection();
+		RestoreFlyoutFocus(focusWasInList);
 		UpdateFlyoutVisibility();
 	}
 
@@ -417,20 +420,29 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		return true;
 	}
 
-	void UpdateFlyoutRowSensitivity()
+	void UpdateFlyoutRowSensitivity(bool restoreFocus = true)
 	{
 		if (_flyoutListBox == null) return;
 
-		var focusWasInList = _flyoutListBox.GetRoot()?.GetFocus()?.IsAncestor(_flyoutListBox) == true;
+		var focusWasInList = IsFocusInList();
 		for (var index = 0; index < _flyoutRowElements.Count; index++)
 			_flyoutListBox.GetRowAtIndex(index)?.SetSensitive(IsFlyoutElementEnabled(_flyoutRowElements[index]));
 		if (_flyoutListBox.GetSelectedRow() is { } selected && !selected.GetSensitive())
 			UpdateFlyoutSelection();
+		if (restoreFocus)
+			RestoreFlyoutFocus(focusWasInList);
+	}
 
-		// GTK drops the focus from a row made insensitive; in the open flyout it goes to the row selected instead (or
-		// back into the flyout), so the keyboard, Escape included, keeps working.
+	bool IsFocusInList() => _flyoutListBox?.GetRoot()?.GetFocus()?.IsAncestor(_flyoutListBox) == true;
+
+	/// <summary>
+	/// GTK drops the focus from a row that is removed or made insensitive. In the open flyout it goes to the selected row
+	/// when it was in the list (or back into the flyout), so the keyboard, Escape included, keeps working.
+	/// </summary>
+	void RestoreFlyoutFocus(bool focusWasInList)
+	{
 		if (!_flyoutModal || IsFocusInFlyout()) return;
-		if (focusWasInList && _flyoutListBox.GetSelectedRow() is { } replacement && replacement.GrabFocus()) return;
+		if (focusWasInList && _flyoutListBox?.GetSelectedRow() is { } selected && selected.GrabFocus()) return;
 		FocusFlyout();
 	}
 
