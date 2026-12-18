@@ -420,6 +420,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	{
 		for (var index = 0; index < _flyoutRowElements.Count; index++)
 			_flyoutListBox?.GetRowAtIndex(index)?.SetSensitive(IsFlyoutElementEnabled(_flyoutRowElements[index]));
+		if (_flyoutListBox?.GetSelectedRow() is { } selected && !selected.GetSensitive())
+			UpdateFlyoutSelection();
 	}
 
 	void ObserveFlyoutRowSource(BindableObject source)
@@ -475,7 +477,12 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_updatingSelection = true;
 		try
 		{
-			if (index >= 0 && _flyoutListBox.GetRowAtIndex(index) is { } row)
+			// GTK focuses the list through its selected row and doesn't fall back when that row is insensitive, so a
+			// disabled current destination keeps only its mark and the selection starts at the first enabled row.
+			var row = index >= 0 ? _flyoutListBox.GetRowAtIndex(index) : null;
+			if (row != null && !row.GetSensitive())
+				row = Enumerable.Range(0, _flyoutRowElements.Count).Select(i => _flyoutListBox.GetRowAtIndex(i)).FirstOrDefault(r => r?.GetSensitive() == true);
+			if (row != null)
 				_flyoutListBox.SelectRow(row);
 			else
 				_flyoutListBox.UnselectAll();
