@@ -74,12 +74,13 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 WebView resolves relative `UrlWebViewSource` paths and explicit relative
 `HtmlWebViewSource.BaseUrl` against the published `maui-assets/` folder beside the executable.
 Relative stylesheets and links work there; query strings and fragments are preserved.
-Packaged pages use a `maui-app://package/` URI so WebKit can serve only files within
-that folder, not assemblies and configuration beside it. A missing or empty
+Packaged pages use a `maui-app://package/` URI so **web content** can access only
+files within that folder, not assemblies and configuration beside it. Managed
+code using `FileSystem` remains able to open output-root resources. A missing or empty
 `HtmlWebViewSource.BaseUrl` uses opaque `about:blank`: untrusted generated HTML
 cannot read package assets unless the app explicitly supplies a package base.
-Missing or escaping
-relative paths fail rather than falling back to the process working directory.
+Missing or escaping relative paths fail rather than falling back to the process
+working directory.
 The scheme is display-isolated from remote web pages and streams packaged files
 without buffering them in memory. Core web MIME types have built-in mappings,
 independent of the host MIME database. Explicit absolute `file://` URLs (and absolute
@@ -464,10 +465,11 @@ The `net11.0` asset opts into MAUI 11's Resizetizer with
 `ResizetizerAfter*ProcessingTargets` hooks. Image and font output filenames and
 `MauiAsset` logical names are preserved inside `maui-assets/` next to the executable
 (for both .NET 10 and 11). `FileSystem.OpenAppPackageFileAsync` and
-`AppPackageFileExistsAsync` resolve those names there; callers using absolute paths
-constructed from `AppContext.BaseDirectory` must now include `maui-assets/`.
-This output-path change isolates raw files from executable DLLs and configuration
-when served by WebView. `MauiIcon`
+`AppPackageFileExistsAsync` check `maui-assets/` first, then fall back to the
+executable's output root for `MauiImage`, `MauiFont`, and ordinary `Content`/`None`
+files. Only WebView's package scheme is confined to `maui-assets/`; managed code
+is not restricted. Callers constructing absolute paths to raw assets from
+`AppContext.BaseDirectory` must now include `maui-assets/`. `MauiIcon`
 continues to emit the Linux `hicolor` icon-theme layout, and runtime sets the GTK
 window default icon name from that icon. MAUI 11 does not expose a generic
 processed splash output for external backends, so GTK packages the declared

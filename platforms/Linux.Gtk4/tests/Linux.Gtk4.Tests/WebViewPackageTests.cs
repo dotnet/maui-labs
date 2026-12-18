@@ -71,7 +71,7 @@ public sealed class WebViewPackageTests
 		var web = new WebView { Source = "web/index.html?ref=package#packaged" };
 		var navigated = new List<WebNavigatedEventArgs>();
 		web.Navigated += (_, e) => navigated.Add(e);
-		var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
@@ -125,7 +125,7 @@ public sealed class WebViewPackageTests
 		var web = new WebView();
 		var navigated = new List<WebNavigatedEventArgs>();
 		web.Navigated += (_, e) => navigated.Add(e);
-		var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
@@ -170,7 +170,7 @@ public sealed class WebViewPackageTests
 		var web = new WebView { Source = "web/index.html" };
 		var navigated = new List<WebNavigatedEventArgs>();
 		web.Navigated += (_, e) => navigated.Add(e);
-		var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
@@ -225,7 +225,7 @@ public sealed class WebViewPackageTests
 		var web = new WebView();
 		var navigated = new List<WebNavigatedEventArgs>();
 		web.Navigated += (_, e) => navigated.Add(e);
-		var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
@@ -282,7 +282,7 @@ public sealed class WebViewPackageTests
 		var web = new WebView { Source = "web/index.html" };
 		var navigated = new List<WebNavigatedEventArgs>();
 		web.Navigated += (_, e) => navigated.Add(e);
-		var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
@@ -299,7 +299,7 @@ public sealed class WebViewPackageTests
 			WaitUntil(() => probe.IsCompleted);
 			Assert.Equal("blocked", probe.GetAwaiter().GetResult());
 			var filesystem = new LinuxFileSystem();
-			Assert.False(filesystem.AppPackageFileExistsAsync("Microsoft.Maui.Platforms.Linux.Gtk4.Tests.dll").GetAwaiter().GetResult());
+			Assert.True(filesystem.AppPackageFileExistsAsync("Microsoft.Maui.Platforms.Linux.Gtk4.Tests.dll").GetAwaiter().GetResult());
 			Assert.True(filesystem.AppPackageFileExistsAsync("web/appsettings.json").GetAwaiter().GetResult());
 			using (var stream = filesystem.OpenAppPackageFileAsync("web/appsettings.json").GetAwaiter().GetResult())
 			using (var reader = new StreamReader(stream))
@@ -327,7 +327,7 @@ public sealed class WebViewPackageTests
 		var web = new WebView { Source = "web/index.html" };
 		var navigated = new List<WebNavigatedEventArgs>();
 		web.Navigated += (_, e) => navigated.Add(e);
-		var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
@@ -370,7 +370,7 @@ public sealed class WebViewPackageTests
 		var web = new WebView();
 		var navigated = new List<WebNavigatedEventArgs>();
 		web.Navigated += (_, e) => navigated.Add(e);
-		var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
@@ -433,7 +433,7 @@ public sealed class WebViewPackageTests
 		var web = new WebView();
 		var navigated = new List<WebNavigatedEventArgs>();
 		web.Navigated += (_, e) => navigated.Add(e);
-		var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
