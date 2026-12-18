@@ -46,6 +46,35 @@ public class DevFlowAgentServiceLifecycleTests
     }
 
     [Fact]
+    public async Task StartServerOnly_PortInUse_ListensOnAnotherPortAndReportsIt()
+    {
+        var port = GetFreePort();
+        using var other = new TcpListener(IPAddress.Loopback, port);
+        other.Start();
+        var options = new AgentOptions { Port = port };
+        using var service = new MauiDevFlowAgentService(options);
+
+        service.StartServerOnly(new ImmediateDispatcher());
+
+        Assert.True(service.IsRunning);
+        Assert.NotEqual(port, service.Port);
+        Assert.Equal(service.Port, options.Port);
+        using var client = new AgentClient("localhost", service.Port);
+        Assert.NotNull(await WaitForStatusAsync(client));
+    }
+
+    [Fact]
+    public void PortInUseMessage_SaysWhereTheAgentListensAndHowToFixIt()
+    {
+        var moved = DevFlowAgentService.PortInUseMessage(9223, 50123);
+        Assert.Contains("Port 9223 is already in use", moved);
+        Assert.Contains("listening on port 50123 instead", moved);
+        Assert.Contains("MauiDevFlowPort", moved);
+
+        Assert.Contains("not reachable", DevFlowAgentService.PortInUseMessage(9223, fallbackPort: null));
+    }
+
+    [Fact]
     public async Task RecordingStatus_IsReadableByNonOwner_ButStopIsLeaseProtected()
     {
         var port = GetFreePort();
