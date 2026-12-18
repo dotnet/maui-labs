@@ -168,6 +168,20 @@ if ($projectXml.SelectSingleNode('/Project/PropertyGroup/WindowsSdkPackageVersio
 if ((Get-Content $appProject -Raw) -match '__\w+_VERSION__') {
     throw 'The packed template contains unresolved version tokens.'
 }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$essentialsArchive = [IO.Compression.ZipFile]::OpenRead((Join-Path $packages "Microsoft.Maui.Platforms.Windows.WPF.Essentials.$PackageVersion.nupkg"))
+try {
+    $entry = $essentialsArchive.GetEntry('buildTransitive/Microsoft.Maui.Platforms.Windows.WPF.Essentials.targets')
+    if (!$entry) { throw 'The Essentials package is missing its Windows SDK projection check.' }
+    $reader = [IO.StreamReader]::new($entry.Open())
+    try { $essentialsTargets = $reader.ReadToEnd() } finally { $reader.Dispose() }
+} finally {
+    $essentialsArchive.Dispose()
+}
+if ($essentialsTargets -match '__WINDOWS_SDK_\w+__' -or
+    !$essentialsTargets.Contains("<_MauiWpfEssentialsWindowsSdkPackageVersion>$windowsSdkVersion<")) {
+    throw 'The packed Essentials projection check was not stamped with the Windows SDK projection versions.'
+}
 
 if ($FontScenarios) {
     # Reuse the sample's router, real font-registration callback, and native assertions.
@@ -351,4 +365,54 @@ try {
         Stop-Process -Id $process.Id
     }
     $process.Dispose()
+}
+
+# The projection can be restored from a fallback folder instead of the primary package cache.
+$essentialsProject = Join-Path $platform 'src\Windows.WPF.Essentials\Windows.WPF.Essentials.csproj'
+$normalPackageFolders = (Invoke-MSBuild @($essentialsProject, '-getProperty:NuGetPackageFolders', '-verbosity:quiet', '-nologo') -join "`n").Trim()
+$targetFrameworks = (Invoke-MSBuild @($essentialsProject, '-getProperty:TargetFrameworks', '-verbosity:quiet', '-nologo') -join "`n").Trim()
+$targetFramework = $targetFrameworks.Split(';')[0]
+$normalResolved = (Invoke-MSBuild @($essentialsProject, '-t:ResolveTargetingPackAssets', '-getItem:ResolvedTargetingPack',
+    "-p:TargetFramework=$targetFramework", '-verbosity:quiet', '-nologo') -join "`n") | ConvertFrom-Json
+$normalProjection = @($normalResolved.Items.ResolvedTargetingPack | Where-Object Identity -CEQ 'Microsoft.Windows.SDK.NET.Ref')
+if ($normalProjection.Count -ne 1) {
+    throw 'The normal pack did not resolve exactly one Windows SDK projection.'
+}
+$projectionDirectory = [IO.Path]::GetFullPath($normalProjection[0].PackageDirectory).TrimEnd('\')
+$projectionPath = Join-Path 'microsoft.windows.sdk.net.ref' $windowsSdkVersion.ToLowerInvariant()
+if (-not @($normalPackageFolders.Split(';') | Where-Object {
+    [IO.Path]::GetFullPath((Join-Path $_ $projectionPath)).TrimEnd('\') -ieq $projectionDirectory
+}).Count) {
+    throw "The resolved projection is not in the NuGet package folders: $projectionDirectory."
+}
+$fallbackFolders = $normalPackageFolders.Replace(';', '%3B')
+$emptyPackageRoot = (New-Item -ItemType Directory -Path (Join-Path $work 'empty-package-cache')).FullName + [IO.Path]::DirectorySeparatorChar
+$fallbackPackages = (New-Item -ItemType Directory -Path (Join-Path $work 'fallback-packages')).FullName
+Invoke-MSBuild @($essentialsProject, '-restore', '-t:Pack', '-p:Configuration=Release', '-m:1', '-nr:false',
+    "-p:PackageVersion=$PackageVersion", "-p:PackageOutputPath=$fallbackPackages",
+    "-p:RestorePackagesPath=$emptyPackageRoot", "-p:NuGetPackageRoot=$emptyPackageRoot",
+    "-p:RestoreFallbackFolders=$fallbackFolders", '-verbosity:minimal', '-nologo')
+if (Test-Path (Join-Path $emptyPackageRoot $projectionPath)) {
+    throw 'The projection was restored to the primary cache instead of the fallback.'
+}
+$resolved = (Invoke-MSBuild @($essentialsProject, '-t:ResolveTargetingPackAssets', '-getItem:ResolvedTargetingPack',
+    "-p:TargetFramework=$targetFramework", "-p:RestorePackagesPath=$emptyPackageRoot",
+    "-p:NuGetPackageRoot=$emptyPackageRoot", "-p:RestoreFallbackFolders=$fallbackFolders",
+    '-verbosity:quiet', '-nologo') -join "`n") | ConvertFrom-Json
+$projection = @($resolved.Items.ResolvedTargetingPack | Where-Object Identity -CEQ 'Microsoft.Windows.SDK.NET.Ref')
+if ($projection.Count -ne 1 -or
+    [IO.Path]::GetFullPath($projection[0].PackageDirectory).TrimEnd('\') -ine $projectionDirectory) {
+    throw 'The Windows SDK projection did not resolve from the fallback cache.'
+}
+$fallbackArchive = [IO.Compression.ZipFile]::OpenRead((Join-Path $fallbackPackages "Microsoft.Maui.Platforms.Windows.WPF.Essentials.$PackageVersion.nupkg"))
+try {
+    $entry = $fallbackArchive.GetEntry('buildTransitive/Microsoft.Maui.Platforms.Windows.WPF.Essentials.targets')
+    if (!$entry) { throw 'The fallback-cache Essentials package is missing its projection check.' }
+    $reader = [IO.StreamReader]::new($entry.Open())
+    try { $fallbackTargets = $reader.ReadToEnd() } finally { $reader.Dispose() }
+} finally {
+    $fallbackArchive.Dispose()
+}
+if ($fallbackTargets -cne $essentialsTargets) {
+    throw 'The fallback-cache Essentials package has a different projection check.'
 }
