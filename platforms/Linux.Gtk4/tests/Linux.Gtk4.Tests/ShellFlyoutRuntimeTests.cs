@@ -344,6 +344,25 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void DisabledCurrentDestination_KeepsItsMark_AndTheKeyboardStillEntersTheList() => Run(CreateListShell, async t =>
+	{
+		string? Focused() => t.GtkWindow.GetFocus() is Gtk.ListBoxRow row ? RowTitle(row) : null;
+		string? Current() => Rows(t.List!).Where(row => row.HasCssClass("maui-shell-flyout-current")).Select(RowTitle).SingleOrDefault();
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		await t.WaitUntil(() => t.Toggle is { } toggle && toggle.GetMapped(), "closed");
+
+		// The current destination (Cats) is disabled: it keeps its mark, isn't selected, and the focus lands on an enabled row.
+		t.Shell.Items[0].Items[0].IsEnabled = false;
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.List) && !Row(t.List!, "Cats").GetSensitive() && Current() == "Cats"
+			&& Focused() == "Dogs" && SelectedTitle(t.List!) == "Dogs", "open");
+		FakeKeys(t.GtkWindow, XK_Down);
+		await t.WaitUntil(() => Focused() == "About" && SelectedTitle(t.List!) == "About", "down");
+		FakeKeys(t.GtkWindow, XK_Return);
+		await t.WaitUntil(() => t.Shell.CurrentItem.Title == "About" && !t.Shell.FlyoutIsPresented && Current() == "About", "enter");
+	});
+
+	[GtkRuntimeFact]
 	public void DisabledMenuItem_IsNotActivated() => Run(CreateListShell, async t =>
 	{
 		var app = (TestApplication)t.App;
