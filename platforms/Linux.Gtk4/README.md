@@ -127,6 +127,7 @@ does not require a DevFlow broker.
 `CarouselView` renders a MAUI `ItemTemplate` (including `DataTemplateSelector`)
 with each item as its binding context. Template roots inherit the carousel's
 resources, and the active item stays in sync with `Position` and `IndicatorView`.
+`CurrentItem` prefers the exact collection instance, then the nearest value-equal item.
 Collection changes currently rebuild all realized item views, which can reset
 template-local state and does O(n) work per change. `PeekAreaInsets` also does
 not yet reveal neighboring items.
