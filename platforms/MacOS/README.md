@@ -80,7 +80,8 @@ to keep the previous always-open sidebar.
 Shell and current-page `MenuBarItems` are merged into the native menu bar with
 live items, accelerators, enabled state and navigation changes. View
 `ContextFlyout` menus update on opening; secondary `ToolbarItems` appear in a
-More menu and font icons render as native toolbar images.
+More menu and font icons render as native toolbar images. Text, icons, and More
+menu entries reflect `ToolbarItem.IsEnabled`, including live changes to `Command.CanExecute`.
 Keyboard accelerators honor their explicit modifiers (specify `Cmd` for ⌘).
 **Behavior change:** a page's `Edit` or `Window` menu now extends the native menu
 instead of replacing it, and its shortcuts win over the standard commands; see
