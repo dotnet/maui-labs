@@ -84,7 +84,9 @@ sidebar with the button, the menu command or by dragging the divider closed upda
 `FlyoutIsPresented`, so a binding to it stays two-way. `FlyoutBehavior` can change at any time, and a
 `Shell.FlyoutBehavior` set on the displayed page overrides the Shell's, as on other platforms. As on iOS
 and Mac Catalyst, switching to `Locked` sets `FlyoutIsPresented` to `true` and switching to `Disabled`
-sets it to `false`, so a later switch back to `Flyout` keeps that state.
+sets it to `false`, so a later switch back to `Flyout` keeps that state. While the behavior is `Locked` or
+`Disabled`, setting `FlyoutIsPresented` from code is written back to that value, so a binding to it always
+matches the screen.
 
 Because `FlyoutIsPresented` defaults to `false`, a `Flyout` Shell starts with the sidebar collapsed.
 Use `Locked` for a sidebar that is always open. To place the toggle yourself, add
@@ -104,7 +106,8 @@ shell.FlyoutWidth = 280;
 ```
 
 The default width is 300px. The minimum is 150px and maximum is 400px. A width set while a `Flyout`
-sidebar is collapsed applies when it reopens; a width the user dragged to is kept otherwise.
+sidebar is collapsed applies when it reopens; a width the user dragged to is kept otherwise. A sidebar that
+isn't resizable (`IsSidebarResizable` is `false`) follows `FlyoutWidth` changes at runtime, open or collapsed.
 
 ## FlyoutPage Sidebar
 
