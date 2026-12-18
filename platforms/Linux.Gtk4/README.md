@@ -95,9 +95,13 @@ Horizontal linear CollectionView templates are measured without a width bound
 and publish that width to GTK, so cards do not overlap. Changing orientation
 remeasures the templates along the new scrolling axis.
 Templated group headers retain their measured extent instead of default header
-sizing. In horizontal lists, EmptyView fills the viewport width and height;
-header/footer views sit alongside it rather than reducing its height. EmptyView
-tracks viewport resizing and orientation changes.
+sizing. In horizontal lists, EmptyView fills the usable scrolling viewport minus
+the header/footer widths and native row insets, so all three fit in one viewport.
+Adjustment page sizes account for non-overlay scrollbars; changes are observed
+even without a window resize. EmptyView also tracks orientation changes.
+Horizontal lists in auto-height parents still use the existing 50-pixel fallback
+when no `HeightRequest` is set; deriving an intrinsic height from virtualized
+items is a separate sizing follow-up.
 
 The existing native sizing host covers initial sizing, minimum sizes, nested
 layouts, scrolling, NavigationPage/Shell frames and events, independent windows,

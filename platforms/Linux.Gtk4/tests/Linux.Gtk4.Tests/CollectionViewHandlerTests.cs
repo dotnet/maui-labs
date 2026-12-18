@@ -67,7 +67,7 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 	}
 
 	[GtkRuntimeFact]
-	public void HorizontalEmptyView_FillsViewport_AndTracksResizeAndOrientation()
+	public void HorizontalEmptyView_FillsRemainingViewport_AndTracksResizeAndOrientation()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -122,8 +122,9 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 				if (row?.GetMapped() != true || row.GetAllocatedHeight() <= 0)
 					return false;
 				row.GetSizeRequest(out var requestedWidth, out var requestedHeight);
-				return requestedWidth == handler.PlatformView.GetAllocatedWidth() &&
-					requestedHeight == handler.PlatformView.GetAllocatedHeight();
+				return empty.Width > 100 && empty.Width == requestedWidth && empty.Height == requestedHeight &&
+					empty.Width < handler.PlatformView.GetAllocatedWidth() - 160 &&
+					handler.PlatformView.GetHadjustment().GetUpper() <= handler.PlatformView.GetHadjustment().GetPageSize() + 1;
 			}, () =>
 			{
 				var requestedWidth = -1;
@@ -135,10 +136,64 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 			var viewportWidth = handler.PlatformView.GetAllocatedWidth();
 			var viewportHeight = handler.PlatformView.GetAllocatedHeight();
 			output.WriteLine($"Empty row request={width}x{height}, viewport={viewportWidth}x{viewportHeight}.");
-			Assert.Equal(viewportWidth, width);
-			Assert.Equal(viewportHeight, height);
-			WaitUntil(() => empty.Width >= viewportWidth - 4 && empty.Height >= viewportHeight - 4);
-			Assert.True(((Gtk.Widget)empty.Handler!.PlatformView!).GetAllocatedWidth() >= viewportWidth - 4);
+			Assert.InRange(width, 100, viewportWidth - 170);
+			Assert.InRange(height, viewportHeight - 30, viewportHeight);
+			Assert.Equal(width, ((Gtk.Widget)empty.Handler!.PlatformView!).GetAllocatedWidth());
+			var point = Graphene.Point.Alloc();
+			point.Init(0, 0);
+			var header = (Gtk.Widget)((View)collection.Header).Handler!.PlatformView!;
+			var footer = (Gtk.Widget)((View)collection.Footer).Handler!.PlatformView!;
+			Assert.True(header.ComputePoint(handler.PlatformView, point, out var headerPosition));
+			Assert.True(footer.ComputePoint(handler.PlatformView, point, out var footerPosition));
+			Assert.InRange(headerPosition.X, 0, viewportWidth);
+			Assert.True(footerPosition.X + footer.GetAllocatedWidth() <= viewportWidth,
+				"Header, EmptyView and Footer must fit within the initial viewport.");
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void HorizontalEmptyView_TracksUsableViewport_WhenScrollbarsChangeWithoutResize()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var empty = new Grid { Children = { new Label { Text = "Empty" } } };
+		var collection = new CollectionView { ItemsLayout = LinearItemsLayout.Horizontal, EmptyView = empty };
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			handler.PlatformView.SetOverlayScrolling(false);
+			handler.PlatformView.SetPolicy(Gtk.PolicyType.Always, Gtk.PolicyType.Always);
+			window.SetDefaultSize(400, 240);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			AssertFits();
+			var narrowWidth = empty.Width;
+			handler.PlatformView.SetPolicy(Gtk.PolicyType.Never, Gtk.PolicyType.Never);
+			WaitUntil(() => handler.PlatformView.GetHadjustment().GetPageSize() >= 400 && empty.Width > narrowWidth);
+			AssertFits();
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		void AssertFits()
+		{
+			var h = handler.PlatformView.GetHadjustment();
+			var v = handler.PlatformView.GetVadjustment();
+			WaitUntil(() => empty.Width > 100 && empty.Height > 100 &&
+				h.GetPageSize() > 0 && v.GetPageSize() > 0 &&
+				empty.Width <= h.GetPageSize() && empty.Width >= h.GetPageSize() - 30 &&
+				empty.Height <= v.GetPageSize() && empty.Height >= v.GetPageSize() - 16 &&
+				h.GetUpper() <= h.GetPageSize() + 1 && v.GetUpper() <= v.GetPageSize() + 1,
+				() => $"Empty={empty.Bounds}, horizontal={h.GetUpper()}/{h.GetPageSize()}, vertical={v.GetUpper()}/{v.GetPageSize()}.");
+			output.WriteLine($"Empty={empty.Bounds}, usable={h.GetPageSize()}x{v.GetPageSize()}.");
 		}
 	}
 
