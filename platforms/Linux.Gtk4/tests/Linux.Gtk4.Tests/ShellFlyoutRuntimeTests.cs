@@ -449,6 +449,20 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		await t.WaitUntil(() => Row(t.List!, "Help").GetSensitive(), "menu-item-enabled");
 		EmitRowActivated(t.List!, Row(t.List!, "Help"));
 		await t.WaitUntil(() => helpClickedEvents == 1 && app.HelpCommandRuns == 1 && !t.Shell.FlyoutIsPresented, "menu-item-activated");
+		// Exactly once: the command and Clicked don't run again after the activation settles.
+		await t.WaitFrames(10);
+		Assert.Equal(1, helpClickedEvents);
+		Assert.Equal(1, app.HelpCommandRuns);
+
+		// Disabled again (live while closed): still blocked.
+		help.IsEnabled = false;
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.List) && !Row(t.List!, "Help").GetSensitive(), "menu-item-disabled-again");
+		EmitRowActivated(t.List!, Row(t.List!, "Help"));
+		await t.WaitFrames(10);
+		Assert.Equal(1, helpClickedEvents);
+		Assert.Equal(1, app.HelpCommandRuns);
+		Assert.True(t.Shell.FlyoutIsPresented, "Activating a disabled menu item closed the flyout.");
 	});
 
 	[GtkRuntimeFact]
@@ -521,6 +535,16 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				await frame.Task;
 			}
 			output.WriteLine($"{phase}: {Describe()}");
+		}
+
+		public async Task WaitFrames(int frames)
+		{
+			for (var i = 0; i < frames; i++)
+			{
+				var frame = new TaskCompletionSource();
+				GLib.Functions.TimeoutAdd(0, 16, () => { frame.SetResult(); return false; });
+				await frame.Task;
+			}
 		}
 
 		string Describe() => $"flyout {Describe(Flyout() ?? FlyoutBox)}, page {Describe(Page)}";
