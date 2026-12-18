@@ -170,6 +170,68 @@ public class GtkViewRenderingTests(ITestOutputHelper output)
 		}
 	}
 
+	[GtkRuntimeFact]
+	public void Button_UnsetPadding_KeepsTheStylePadding_AndExplicitPaddingReplacesIt()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var button = new Button { Text = "Click me" };
+		var widget = (Gtk.Button)button.ToPlatform(new GtkMauiContext(app.Services));
+
+		// A known padding below the handler's CSS priority stands in for the theme's, so the
+		// assertions don't depend on the theme or font. min-height/min-width are cleared so they can't mask it.
+		using var fallback = Gtk.CssProvider.New();
+		fallback.LoadFromString("* { padding: 7px 11px 5px 3px; min-width: 0; min-height: 0; }");
+		widget.GetStyleContext().AddProvider(fallback, Gtk.Constants.STYLE_PROVIDER_PRIORITY_SETTINGS);
+		try
+		{
+			Assert.True(double.IsNaN(button.Padding.Left));
+			AssertPadding(widget, new Thickness(3, 7, 11, 5));
+			AssertMeasureMatchesNative(button, widget);
+
+			button.Padding = new Thickness(20, 10, 30, 12);
+			AssertPadding(widget, new Thickness(20, 10, 30, 12));
+			AssertMeasureMatchesNative(button, widget);
+
+			button.Padding = new Thickness(0);
+			AssertPadding(widget, new Thickness(0));
+			AssertMeasureMatchesNative(button, widget);
+
+			button.ClearValue(Button.PaddingProperty);
+			AssertPadding(widget, new Thickness(3, 7, 11, 5));
+			AssertMeasureMatchesNative(button, widget);
+		}
+		finally
+		{
+			widget.GetStyleContext().RemoveProvider(fallback);
+			button.Handler?.DisconnectHandler();
+		}
+	}
+
+	static void AssertPadding(Gtk.Widget widget, Thickness expected)
+	{
+		widget.GetStyleContext().GetPadding(out var padding);
+		Assert.Equal((expected.Left, expected.Top, expected.Right, expected.Bottom),
+			((double)padding.Left, (double)padding.Top, (double)padding.Right, (double)padding.Bottom));
+	}
+
+	// MAUI's measurement must come from the same native widget, so it includes the padding.
+	static void AssertMeasureMatchesNative(Button button, Gtk.Widget widget)
+	{
+		var native = NaturalSize(widget);
+		var measured = ((IView)button).Measure(double.PositiveInfinity, double.PositiveInfinity);
+		Assert.Equal(native.Width, measured.Width, 1);
+		Assert.Equal(native.Height, measured.Height, 1);
+	}
+
+	static (int Width, int Height) NaturalSize(Gtk.Widget widget)
+	{
+		widget.Measure(Gtk.Orientation.Horizontal, -1, out _, out var width, out _, out _);
+		widget.Measure(Gtk.Orientation.Vertical, -1, out _, out var height, out _, out _);
+		return (width, height);
+	}
+
 	static void SaveArtifact(Gdk.Texture texture, string fileName)
 	{
 		var artifacts = Environment.GetEnvironmentVariable("GTK_TEST_ARTIFACTS");

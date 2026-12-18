@@ -270,6 +270,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			_displayCssProvider = null;
 		}
 		DisconnectTabBarAppearance();
+		ObserveTabBarVisibilitySources([]);
 		base.DisconnectHandler(platformView);
 	}
 
@@ -477,7 +478,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 					return;
 			}
 
-			_notebook.SetShowTabs(shellItem.Items.Count > 1);
+			UpdateTabBarVisibility();
 
 			if (shellItem.CurrentItem != null)
 			{
@@ -520,6 +521,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			observer.Refresh();
 		SyncCurrentSection();
 		UpdateFlyoutSelection();
+		UpdateTabBarVisibility();
 		ScheduleNavigationBarRefresh();
 	}
 
