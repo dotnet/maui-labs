@@ -564,6 +564,32 @@ public class CarouselViewHandlerTests
 			throw new InvalidOperationException("The worker thread failed.", failure);
 	}
 
+	// Items can be changed without raising an event, then announced as a Reset.
+	sealed class ResettableCollection<T>(IEnumerable<T> items) : ObservableCollection<T>(items)
+	{
+		public void ResetTo(IEnumerable<T> replacement)
+		{
+			Items.Clear();
+			foreach (var item in replacement)
+				Items.Add(item);
+			OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+		}
+	}
+
+	// Every position must show its own item, in the source's order.
+	static void AssertPagesMatch(CarouselView carousel, IList<CarouselTestItem> items)
+	{
+		Assert.Equal(items.Count, RealizedViews(carousel).Count());
+		int original = carousel.Position;
+		for (int i = 0; i < items.Count; i++)
+		{
+			carousel.Position = i;
+			Assert.Same(items[i], carousel.CurrentItem);
+			Assert.Same(items[i], VisibleItem(carousel));
+		}
+		carousel.Position = original;
+	}
+
 	static int ChildCount(Gtk.Widget parent)
 	{
 		int count = 0;
@@ -711,6 +737,118 @@ public class CarouselViewHandlerTests
 			flash.Reset();
 			AssertSurvivors(carousel, before, items, flash);
 		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_RaisedOnTheGtkThreadAfterAQueuedReset_AreNotAppliedTwice()
+	{
+		var items = new ResettableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			var d = new CarouselTestItem("D");
+			RunOnWorkerThread(() => items.ResetTo(items.Concat(new[] { d }).ToList()));
+
+			// The Reset is still queued, and the rebuild it causes already sees this move.
+			items.Move(0, 2);
+
+			WaitUntil(() => RealizedViews(carousel).Count() == 4);
+			Assert.Equal(new[] { "B", "C", "A", "D" }, items.Select(i => i.Title));
+			AssertPagesMatch(carousel, items);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void SelectionMappings_ResolveAgainstQueuedChangesFirst()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			var d = new CarouselTestItem("D");
+			RunOnWorkerThread(() => items.Add(d));
+			carousel.CurrentItem = d;
+			WaitUntil(() => RealizedViews(carousel).Count() == 4);
+			Assert.Equal(3, carousel.Position);
+			Assert.Same(d, carousel.CurrentItem);
+			Assert.Same(d, VisibleItem(carousel));
+
+			var e = new CarouselTestItem("E");
+			RunOnWorkerThread(() => items.Insert(0, e));
+			carousel.Position = 4;
+			WaitUntil(() => RealizedViews(carousel).Count() == 5);
+			Assert.Equal(4, carousel.Position);
+			Assert.Same(d, carousel.CurrentItem);
+			Assert.Same(d, VisibleItem(carousel));
+
+			var f = new CarouselTestItem("F");
+			RunOnWorkerThread(() => items.Add(f));
+			carousel.Position = 5;
+			WaitUntil(() => RealizedViews(carousel).Count() == 6);
+			Assert.Equal(5, carousel.Position);
+			Assert.Same(f, carousel.CurrentItem);
+			Assert.Same(f, VisibleItem(carousel));
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_RaisedWhileDraining_RunBehindTheRemainingQueuedOnes()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C", "D" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			var a = items[0];
+			bool armed = false;
+			// Applying the first queued move changes Position, and this listener reorders the source again.
+			carousel.PositionChanged += (_, e) =>
+			{
+				if (armed && e.CurrentPosition == 3)
+				{
+					armed = false;
+					items.Move(0, 1);
+				}
+			};
+			armed = true;
+			RunOnWorkerThread(() =>
+			{
+				items.Move(0, 3);
+				items.Move(0, 3);
+			});
+
+			WaitUntil(() => !armed);
+			WaitUntil(() => Equals(carousel.CurrentItem, a) && carousel.Position == items.IndexOf(a));
+			Assert.Equal(new[] { "D", "C", "A", "B" }, items.Select(i => i.Title));
+			AssertPagesMatch(carousel, items);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_FromASubscriptionReplacedAndRestored_AreIgnored()
+	{
+		var original = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		var other = new ObservableCollection<CarouselTestItem>(new[] { "X", "Y", "Z" }.Select(t => new CarouselTestItem(t)));
+		CarouselView? carouselToSwap = null;
+		int created = 0;
+		// Subscribed first: the carousel goes A -> B -> A while A is still notifying it.
+		original.CollectionChanged += (_, _) =>
+		{
+			if (carouselToSwap == null)
+				return;
+			var carousel = carouselToSwap;
+			carouselToSwap = null;
+			carousel.ItemsSource = other;
+			carousel.ItemsSource = original;
+		};
+
+		WithMappedCarousel(original, carousel =>
+		{
+			carouselToSwap = carousel;
+			created = 0;
+			original[0] = new CarouselTestItem("A2");
+
+			// Two rebuilds of three templates each; the stale Replace must not add a seventh.
+			Assert.Equal(6, created);
+			Assert.Same(original, carousel.ItemsSource);
+			AssertPagesMatch(carousel, original);
+		}, () => created++);
 	}
 
 	static void AssertSurvivors(CarouselView carousel, Dictionary<CarouselTestItem, Entry> before, IEnumerable<CarouselTestItem> items, VisibleChildWatcher flash)

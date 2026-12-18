@@ -32,9 +32,15 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	int _nextPageId;
 	readonly Platform.GtkUiThread _uiThread = new();
 	readonly object _pendingLock = new();
-	readonly List<(INotifyCollectionChanged Source, NotifyCollectionChangedEventArgs Args)> _pendingChanges = new();
+	readonly List<PendingChange> _pendingChanges = new();
 	NotifyCollectionChangedEventHandler? _collectionChangedHandler;
+	int _subscriptionGeneration;
 	bool _drainScheduled;
+	bool _draining;
+	bool _suppressSelectionWrites;
+	int _rebuildRetries;
+
+	readonly record struct PendingChange(int Generation, NotifyCollectionChangedEventArgs Args);
 
 	sealed class RealizedPage(CarouselView owner, string name, object? item, View? view, Gtk.Widget widget)
 	{
@@ -91,8 +97,6 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	protected override void DisconnectHandler(Gtk.Box platformView)
 	{
 		UnhookCollectionChanged();
-		lock (_pendingLock)
-			_pendingChanges.Clear();
 		if (_swipeGesture != null)
 		{
 			_swipeGesture.OnSwipe -= OnSwipe;
@@ -108,6 +112,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void OnSwipe(Gtk.GestureSwipe sender, Gtk.GestureSwipe.SwipeSignalArgs args)
 	{
+		DrainPendingChanges();
 		if (_pages.Count == 0 || VirtualView is not CarouselView cv || !cv.IsSwipeEnabled)
 			return;
 
@@ -159,8 +164,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			if (collection != null)
 			{
 				handler._observedCollection = collection;
-				// Bind the handler to its source so a late notification from a replaced source can be recognized.
-				handler._collectionChangedHandler = (_, e) => handler.OnCollectionChanged(collection, e);
+				// Tag notifications with the subscription they came from; unhooking or swapping the source
+				// invalidates the generation, so a late notification from an old subscription is dropped.
+				int generation = handler._subscriptionGeneration;
+				handler._collectionChangedHandler = (_, e) => handler.EnqueueCollectionChange(generation, e);
 				collection.CollectionChanged += handler._collectionChangedHandler;
 			}
 		}
@@ -173,72 +180,138 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 	}
 
-	void OnCollectionChanged(INotifyCollectionChanged source, NotifyCollectionChangedEventArgs e)
+	/// <summary>
+	/// Every notification goes through one ordered queue, whichever thread raised it, so it can never
+	/// be applied ahead of an earlier one or twice.
+	/// </summary>
+	void EnqueueCollectionChange(int generation, NotifyCollectionChangedEventArgs e)
 	{
-		if (!_uiThread.IsCurrent)
-		{
-			// Collections may be changed from any thread; realizing views and touching GTK widgets must
-			// happen on the GTK thread, in the order the changes were made.
-			bool schedule;
-			lock (_pendingLock)
-			{
-				_pendingChanges.Add((source, e));
-				schedule = !_drainScheduled;
-				_drainScheduled = true;
-			}
-			if (schedule)
-				_uiThread.Post(() =>
-				{
-					lock (_pendingLock)
-						_drainScheduled = false;
-					ApplyPendingChanges();
-				});
-			return;
-		}
-
-		// Anything queued from other threads came first.
-		ApplyPendingChanges();
-		ApplyCollectionChange(source, e, validateCount: true);
-	}
-
-	void ApplyPendingChanges()
-	{
-		(INotifyCollectionChanged Source, NotifyCollectionChangedEventArgs Args)[] batch;
+		bool schedule = false;
 		lock (_pendingLock)
 		{
-			batch = _pendingChanges.ToArray();
-			_pendingChanges.Clear();
+			if (generation != _subscriptionGeneration)
+				return;
+			_pendingChanges.Add(new PendingChange(generation, e));
+			if (!_uiThread.IsCurrent && !_drainScheduled)
+				schedule = _drainScheduled = true;
 		}
 
-		for (int i = 0; i < batch.Length; i++)
+		if (_uiThread.IsCurrent)
+			DrainPendingChanges();
+		else if (schedule)
+			_uiThread.Post(() =>
+			{
+				lock (_pendingLock)
+					_drainScheduled = false;
+				DrainPendingChanges();
+			});
+	}
+
+	bool HasPendingChanges
+	{
+		get
 		{
-			// The source may already be ahead of what an earlier queued change describes, so only the
-			// last change can be checked against the source's current count.
-			if (!ApplyCollectionChange(batch[i].Source, batch[i].Args, validateCount: i == batch.Length - 1))
-				break;
+			lock (_pendingLock)
+				return _pendingChanges.Count > 0;
 		}
 	}
 
-	/// <returns>False when the carousel was rebuilt from the current source, which covers later queued changes.</returns>
-	bool ApplyCollectionChange(INotifyCollectionChanged source, NotifyCollectionChangedEventArgs e, bool validateCount)
+	/// <summary>
+	/// Applies queued changes in order on the GTK thread. Not reentrant: a change raised while draining
+	/// (for example by a PositionChanged listener) is appended behind the remaining ones.
+	/// </summary>
+	void DrainPendingChanges()
 	{
-		if (!ReferenceEquals(source, _observedCollection) || VirtualView is not CarouselView cv)
-			return true;
+		if (_draining || !_uiThread.IsCurrent)
+			return;
 
+		_draining = true;
+		bool retryLater = false;
+		try
+		{
+			while (true)
+			{
+				NotifyCollectionChangedEventArgs args;
+				bool last;
+				lock (_pendingLock)
+				{
+					_pendingChanges.RemoveAll(change => change.Generation != _subscriptionGeneration);
+					if (_pendingChanges.Count == 0)
+						break;
+					args = _pendingChanges[0].Args;
+					_pendingChanges.RemoveAt(0);
+					last = _pendingChanges.Count == 0;
+				}
+
+				if (VirtualView is not CarouselView cv)
+					continue;
+
+				// The source may already be ahead of an earlier queued change, so only the last one
+				// can be checked against the source's current count.
+				if (!ApplyCollectionChange(cv, args, validateCount: last, out retryLater))
+				{
+					// A rebuild reads the current source, which covers everything still queued.
+					if (retryLater)
+						break;
+				}
+			}
+		}
+		finally
+		{
+			_draining = false;
+		}
+
+		if (retryLater)
+			_uiThread.Post(DrainPendingChanges);
+	}
+
+	/// <summary>
+	/// Drains before a selection mapping resolves against the pages. The caller's requested Position or
+	/// CurrentItem is left untouched: the drain doesn't write the selection back, the mapping does.
+	/// </summary>
+	void DrainPendingChangesForMapping()
+	{
+		if (_draining || !_uiThread.IsCurrent || !HasPendingChanges)
+			return;
+
+		_suppressSelectionWrites = true;
+		try
+		{
+			DrainPendingChanges();
+		}
+		finally
+		{
+			_suppressSelectionWrites = false;
+		}
+	}
+
+	/// <returns>False when the carousel was rebuilt from the current source.</returns>
+	bool ApplyCollectionChange(CarouselView cv, NotifyCollectionChangedEventArgs e, bool validateCount, out bool retryLater)
+	{
+		retryLater = false;
 		if (e.Action != NotifyCollectionChangedAction.Reset && TryApplyCollectionChange(cv, e, validateCount))
 			return true;
 
 		try
 		{
 			PopulateItems(cv);
+			_rebuildRetries = 0;
 		}
-		catch (InvalidOperationException)
+		catch (InvalidOperationException ex)
 		{
-			// The source changed again from another thread while it was enumerated; that change
-			// queues its own notification, so rebuild again once it arrives.
-			lock (_pendingLock)
-				_pendingChanges.Add((source, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset)));
-			_uiThread.Post(ApplyPendingChanges);
+			// The source changed from another thread while it was enumerated. Rebuild again shortly,
+			// but not forever.
+			if (++_rebuildRetries <= 3)
+			{
+				retryLater = true;
+				lock (_pendingLock)
+					_pendingChanges.Add(new PendingChange(_subscriptionGeneration, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset)));
+			}
+			else
+			{
+				_rebuildRetries = 0;
+				Console.WriteLine($"[CarouselView] Could not enumerate ItemsSource: {ex.Message}");
+			}
 		}
 		return false;
 	}
@@ -249,11 +322,17 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			_observedCollection.CollectionChanged -= _collectionChangedHandler;
 		_observedCollection = null;
 		_collectionChangedHandler = null;
+		lock (_pendingLock)
+		{
+			_subscriptionGeneration++;
+			_pendingChanges.Clear();
+		}
 	}
 
 	public static void MapPosition(CarouselViewHandler handler, IView view)
 	{
 		if (handler._updatingPosition || view is not CarouselView cv) return;
+		handler.DrainPendingChangesForMapping();
 		if (handler._pages.Count == 0)
 		{
 			handler._currentPosition = cv.Position;
@@ -276,11 +355,17 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	public static void MapCurrentItem(CarouselViewHandler handler, IView view)
 	{
 		if (handler._updatingCurrentItem || view is not CarouselView cv) return;
+		handler.DrainPendingChangesForMapping();
 		if (cv.CurrentItem == null || handler._pages.Count == 0) return;
 
 		int idx = handler.FindNearestItemIndex(cv.CurrentItem, cv.Position);
-		if (idx < 0 || idx == handler._currentPosition)
+		if (idx < 0)
 			return;
+		if (idx == handler._currentPosition)
+		{
+			handler.UpdatePositionFromHandler(cv, idx);
+			return;
+		}
 
 		if (handler._stack != null)
 		{
@@ -291,16 +376,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 
 		handler._currentPosition = idx;
-		handler._updatingPosition = true;
-		try
-		{
-			if (cv.Position != idx)
-				((IElementController)cv).SetValueFromRenderer(CarouselView.PositionProperty, idx);
-		}
-		finally
-		{
-			handler._updatingPosition = false;
-		}
+		handler.UpdatePositionFromHandler(cv, idx);
 		handler.ShowCurrentPage();
 	}
 
@@ -452,7 +528,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void UpdatePositionFromHandler(CarouselView cv, int position)
 	{
-		if (cv.Position == position)
+		if (_suppressSelectionWrites || cv.Position == position)
 			return;
 
 		_updatingPosition = true;
@@ -722,7 +798,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	void SyncCurrentItem(CarouselView cv, int pos)
 	{
 		object? target = pos >= 0 && pos < _pages.Count ? _pages[pos].Item : null;
-		if (ReferenceEquals(cv.CurrentItem, target))
+		if (_suppressSelectionWrites || ReferenceEquals(cv.CurrentItem, target))
 			return;
 
 		_updatingCurrentItem = true;
