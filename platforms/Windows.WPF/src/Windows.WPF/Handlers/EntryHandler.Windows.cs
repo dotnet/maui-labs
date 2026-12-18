@@ -300,13 +300,14 @@ namespace Microsoft.Maui.Handlers.WPF
 			if (args is not FocusRequest request)
 				return;
 
-			if (entry.IsFocused)
+			DependencyObject? target = entry.IsPassword ? handler._passwordBox : handler.PlatformView;
+			// A modal pushed over this entry covers it before the overlay loads and retires its focus.
+			if (entry.IsFocused && !Microsoft.Maui.Platforms.Windows.WPF.ModalNavigationManager.IsCoveredByModal(handler.PlatformView))
 			{
 				request.TrySetResult(true);
 				return;
 			}
 
-			DependencyObject? target = entry.IsPassword ? handler._passwordBox : handler.PlatformView;
 			request.TrySetResult(Microsoft.Maui.Platforms.Windows.WPF.FocusTracker.Focus(entry, target));
 		}
 
