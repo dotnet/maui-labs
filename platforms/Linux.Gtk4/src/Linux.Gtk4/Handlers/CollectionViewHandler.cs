@@ -175,6 +175,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 				if (row != EmptyRow && entry.Item != null)
 					SizeRowView(entry.View);
 		}
+		if (_emptyRowBox is { } box && box.GetParent() != null)
+			OnViewportAllocated(PlatformView.GetAllocatedWidth(), PlatformView.GetAllocatedHeight());
 	}
 
 	static void EnsureSurfaceCss()
@@ -511,6 +513,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			label!.SetValign(Gtk.Align.Center);
 			label.SetVexpand(true);
 			box.Append(label);
+			if (_gridView != null)
+				UpdateEmptyRowSize(box);
 			return box;
 		}
 
@@ -534,8 +538,15 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 		var initialWidth = ItemsWidget?.GetAllocatedWidth() ?? 400;
 		if (initialWidth <= 0) initialWidth = 400;
-		var initial = ((IView)view).Measure(initialWidth, double.PositiveInfinity);
-		nativeWidget.SetSizeRequest(fillWidth ? -1 : (int)Math.Ceiling(initial.Width), Math.Max((int)Math.Ceiling(initial.Height), 1));
+		var cell = _gridView != null ? GetGridEmptyRowSize(box) : (Width: initialWidth, Height: int.MaxValue);
+		var horizontalGrid = _gridView != null && IsHorizontal;
+		var initial = ((IView)view).Measure(cell.Width, horizontalGrid ? cell.Height : double.PositiveInfinity);
+		var initialViewWidth = (int)Math.Ceiling(initial.Width);
+		if (_gridView != null)
+			initialViewWidth = Math.Min(cell.Width, initialViewWidth);
+		var initialHeight = Math.Max((int)Math.Ceiling(initial.Height), 1);
+		nativeWidget.SetSizeRequest(fillWidth ? -1 : initialViewWidth,
+			horizontalGrid ? Math.Min(initialHeight, cell.Height) : initialHeight);
 		box.Append(nativeWidget);
 
 		_templateAllocations[box] = new GtkAllocationObserver(box, (width, height) =>
@@ -543,13 +554,19 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			var generation = LayoutGeneration;
 			UpdateEmptyRowSize(box, width);
 
+			var bounds = _gridView != null ? GetGridEmptyRowSize(box) : (Width: width, Height: height);
+			var isHorizontalGrid = _gridView != null && IsHorizontal;
+			var measureWidth = Math.Min(width, bounds.Width);
 			view.InvalidateMeasure();
-			var measured = ((IView)view).Measure(width, double.PositiveInfinity);
+			var measured = ((IView)view).Measure(measureWidth, isHorizontalGrid ? bounds.Height : double.PositiveInfinity);
 			if (generation != LayoutGeneration || !_templateAllocations.ContainsKey(box))
 				return;
-			var viewWidth = fillWidth ? width : Math.Min(width, (int)Math.Ceiling(measured.Width));
+			var viewWidth = fillWidth ? measureWidth : Math.Min(measureWidth, (int)Math.Ceiling(measured.Width));
 			var viewHeight = Math.Max((int)Math.Ceiling(measured.Height), 1);
-			((IView)view).Arrange(new Rect(0, 0, viewWidth, fillHeight ? Math.Max(viewHeight, height) : viewHeight));
+			if (isHorizontalGrid)
+				viewHeight = Math.Min(viewHeight, bounds.Height);
+			var availableHeight = isHorizontalGrid ? Math.Min(height, bounds.Height) : height;
+			((IView)view).Arrange(new Rect(0, 0, viewWidth, fillHeight ? Math.Max(viewHeight, availableHeight) : viewHeight));
 			nativeWidget.SetSizeRequest(fillWidth ? -1 : viewWidth, viewHeight);
 		}, null);
 
@@ -585,6 +602,24 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void UpdateEmptyRowSize(Gtk.Box box, int width = 0)
 	{
+		if (_gridView != null)
+		{
+			var cell = GetGridEmptyRowSize(box);
+			box.GetSizeRequest(out var previousWidth, out var previousHeight);
+			box.SetSizeRequest(cell.Width, cell.Height);
+			if (box.GetFirstChild() is { } child)
+			{
+				child.GetSizeRequest(out var requestedWidth, out var requestedHeight);
+				if (IsHorizontal)
+					requestedHeight = Math.Min(requestedHeight, Math.Max(cell.Height - child.GetMarginTop() - child.GetMarginBottom(), 0));
+				else
+					requestedWidth = Math.Min(requestedWidth, Math.Max(cell.Width - child.GetMarginStart() - child.GetMarginEnd(), 0));
+				child.SetSizeRequest(requestedWidth, requestedHeight);
+			}
+			if (previousWidth != cell.Width || previousHeight != cell.Height)
+				_gridView.QueueResize();
+			return;
+		}
 		if (IsHorizontal)
 		{
 			var viewport = GetItemsViewport();
@@ -599,6 +634,23 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			return;
 		}
 		box.SetSizeRequest(-1, EmptyRowHeight(width));
+	}
+
+	(int Width, int Height) GetGridEmptyRowSize(Gtk.Box box)
+	{
+		var viewport = GetItemsViewport();
+		var span = VirtualView is CollectionView { ItemsLayout: GridItemsLayout grid } ? Math.Max(grid.Span, 1) : 1;
+		var row = box.GetParent();
+		// GridView multiplies the largest cell minimum by Span on the cross
+		// axis, so supplementary cells must not request the whole viewport.
+		var width = (IsHorizontal ? viewport.Width : viewport.Width / span) - GetInsets(box, true);
+		var height = (IsHorizontal ? viewport.Height / span : viewport.Height) - GetInsets(box, false);
+		if (row != null)
+		{
+			width -= GetInsets(row, true);
+			height -= GetInsets(row, false);
+		}
+		return (Math.Max(width, 0), Math.Max(height, 0));
 	}
 
 	(int Width, int Height) GetItemsViewport()
@@ -665,7 +717,13 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	void OnViewportAllocated(int width, int height)
 	{
 		if (_emptyRowBox is { } box && box.GetParent() != null)
+		{
+			if (_gridView != null)
+				foreach (var (row, entry) in _specialViews)
+					if (row != EmptyRow && entry.Item != null)
+						SizeRowView(entry.View);
 			UpdateEmptyRowSize(box, width);
+		}
 	}
 
 	// Creates the view for a Header, Footer or EmptyView, or keeps the current one when its source
@@ -784,6 +842,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 		var widthConstraint = ItemsWidget?.GetAllocatedWidth() ?? 400;
 		if (widthConstraint <= 0) widthConstraint = 400;
+		if (_gridView != null && PlatformView?.GetHadjustment().GetPageSize() is > 0 and var pageWidth)
+			widthConstraint = (int)pageWidth;
 		if (VirtualView is CollectionView { ItemsLayout: GridItemsLayout { Orientation: ItemsLayoutOrientation.Vertical } verticalGrid })
 			widthConstraint /= Math.Max(verticalGrid.Span, 1);
 
@@ -802,9 +862,19 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (IsHorizontal)
 			return SizeHorizontalRowView(mauiView, nativeWidget);
 
+		if (_gridView != null && nativeWidget.GetParent() is { } rowWidget)
+			widthConstraint = Math.Max(widthConstraint - GetInsets(rowWidget, true), 1);
+
 		// Measure through MAUI's cross-platform layout to get desired size
 		var desiredSize = mauiView.Measure(widthConstraint, double.PositiveInfinity);
 		var height = Math.Max((int)desiredSize.Height, 20);
+		if (_gridView != null)
+		{
+			// Refresh natural cell extents too; GTK can otherwise keep the old
+			// header/footer width when the viewport becomes narrower.
+			((IView)mauiView).Arrange(new Rect(0, 0, widthConstraint, height));
+			nativeWidget.QueueResize();
+		}
 
 		DisableVexpandRecursive(nativeWidget);
 		nativeWidget.SetSizeRequest(-1, height);
@@ -838,10 +908,19 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	(Gtk.Widget widget, int height) SizeHorizontalRowView(View mauiView, Gtk.Widget nativeWidget, int span = 1)
 	{
-		var viewportHeight = (PlatformView?.GetAllocatedHeight() ?? 0) / Math.Max(span, 1);
+		var viewportHeight = PlatformView?.GetAllocatedHeight() ?? 0;
+		if (_gridView != null && PlatformView?.GetVadjustment().GetPageSize() is > 0 and var pageHeight)
+			viewportHeight = (int)pageHeight;
+		viewportHeight /= Math.Max(span, 1);
 		var desired = ((IView)mauiView).Measure(double.PositiveInfinity,
 			viewportHeight > 0 ? viewportHeight : double.PositiveInfinity);
 		var itemWidth = Math.Max((int)Math.Ceiling(desired.Width), 20);
+		if (_gridView != null && viewportHeight > 0)
+		{
+			var rowHeight = nativeWidget.GetParent() is { } row ? GetInsets(row, false) : 0;
+			((IView)mauiView).Arrange(new Rect(0, 0, itemWidth, Math.Max(viewportHeight - rowHeight, 1)));
+			nativeWidget.QueueResize();
+		}
 		DisableVexpandRecursive(nativeWidget);
 		nativeWidget.SetHexpand(false);
 		nativeWidget.SetVexpand(true);

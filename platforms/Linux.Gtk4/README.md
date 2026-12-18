@@ -107,6 +107,10 @@ columns for a vertical grid or rows for a horizontal grid, including live span
 changes. Selection, templates, and ScrollTo share the list's model/factory path.
 Header, footer, empty-view, and group-header rows currently occupy individual
 grid cells rather than spanning all columns/rows.
+EmptyView measurement and native requests are bounded to one cell on the grid's
+cross axis, including centered content, live Span changes, and viewport resizing.
+Supplementary cell extents are refreshed on resizing so they cannot pin an old
+cross-axis size.
 `HorizontalItemSpacing` and `VerticalItemSpacing` are not mapped yet; GTK's theme
 controls the native inter-cell gaps (6 logical pixels with Adwaita in the native
 regression). Explicit spacing is a known limitation, not supported layout parity.
