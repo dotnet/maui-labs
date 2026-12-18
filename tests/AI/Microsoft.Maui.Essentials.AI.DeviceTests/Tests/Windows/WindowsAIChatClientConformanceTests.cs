@@ -155,6 +155,7 @@ public class WindowsAIChatClientConformanceTests
 	private sealed class UnrecognizedContent : AIContent;
 }
 
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIModelStatusTests(ITestOutputHelper output)
 {
 	// The public helper reads the native state directly; it neither instantiates nor downloads the model.

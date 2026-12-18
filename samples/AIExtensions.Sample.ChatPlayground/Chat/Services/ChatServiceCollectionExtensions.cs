@@ -52,18 +52,22 @@ internal static class ChatServiceCollectionExtensions
 
 #if WINDOWS
     [SupportedOSPlatform("windows10.0.26100.0")]
-    private static IChatClient CreateWindowsChatClient(IServiceProvider serviceProvider) =>
-        new WindowsAIChatClient()
+    private static IChatClient CreateWindowsChatClient(IServiceProvider serviceProvider)
+        => new WindowsAIChatClient()
             .AsBuilder()
             .UseRecording(serviceProvider.GetRequiredService<IChatRecordingSession>())
             .UseDescriptor(new ChatClientDescriptor(
                 "windows-ai-chat",
                 "Windows AI",
-                "Check model readiness above the composer and prepare the model when needed. Tool calling and image input are unavailable.",
-                GetModelStatusAsync: (_, cancellationToken) => WindowsAIChatClient.GetModelStatusAsync(cancellationToken),
+                "Check model readiness above the composer and prepare the model when needed. Direct image input is unavailable. " +
+                "Experimental tool selection can choose the wrong function or arguments; use only harmless playground tools.",
+                SupportsToolCalling: true,
+                GetModelStatusAsync: (_, cancellationToken) => WindowsAIToolCallingClient.GetModelStatusAsync(cancellationToken),
                 PrepareModelAsync: (_, _, cancellationToken) => WindowsAIChatClient.EnsureReadyAsync(cancellationToken)))
             .UsePlaygroundTelemetry()
             .UseLogging(serviceProvider.GetRequiredService<ILoggerFactory>())
+            .UseFunctionInvocation(serviceProvider.GetRequiredService<ILoggerFactory>())
+            .Use(inner => new WindowsAIToolCallingClient(inner))
             .Build();
 #endif
 
