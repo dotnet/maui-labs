@@ -222,6 +222,7 @@ public class CarouselViewHandlerTests
 			window.SetDefaultSize(400, 240);
 			window.SetChild(rootWidget);
 			window.Present();
+			var stack = Assert.IsType<Gtk.Stack>(Assert.IsType<Gtk.Box>(carousel.Handler!.PlatformView).GetFirstChild());
 
 			WaitUntil(() => indicator.Count == 3 && ((IVisualTreeElement)carousel).GetVisualChildren().Count == 3);
 			Assert.Equal(1, carousel.Position);
@@ -237,10 +238,14 @@ public class CarouselViewHandlerTests
 			carousel.CurrentItem = items[1];
 			Assert.Equal(1, carousel.Position);
 			WaitUntil(() => indicator.Position == 1);
+			WaitUntil(() => !stack.GetTransitionRunning());
+			var transitionType = stack.GetTransitionType();
 
-			// Live ObservableCollection update re-realizes items cleanly
+			// Live ObservableCollection update realizes the new item without animating or retargeting the stack
 			items.Add(new CarouselTestItem("Four"));
 			WaitUntil(() => ((IVisualTreeElement)carousel).GetVisualChildren().Count == 4);
+			Assert.False(stack.GetTransitionRunning());
+			Assert.Equal(transitionType, stack.GetTransitionType());
 			Assert.Equal(4, indicator.Count);
 
 			// When an earlier item is removed, keep the selected item at its new position.

@@ -5,3 +5,6 @@ plugins/dotnet-maui/skills/maui-xcode27-migration/scripts/audit-lifecycle.mjs te
 
 # Resource acceptance asserts exact payload bytes on Windows and Unix.
 platforms/Shared/ResourceAcceptance/**/Resources/Raw/** -text
+
+# GTK4 buildTransitive files are packed into a NuGet consumed on Linux; keep them LF even on Windows checkouts (#1018).
+platforms/Linux.Gtk4/src/Linux.Gtk4/buildTransitive/** text eol=lf

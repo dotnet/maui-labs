@@ -128,7 +128,9 @@ resources, and the active item stays in sync with `Position` and `IndicatorView`
 Collection changes, from any thread, are reconciled by item identity on the GTK thread: items
 that are still present keep their views and state, templates are realized only for new items,
 removed items are released, and the visible page doesn't slide. The linked `IndicatorView`
-redraws on the GTK thread too. All items are still realized up front (no virtualization).
+redraws on the GTK thread too. `CurrentItem` prefers the exact collection instance, then the
+nearest value-equal item. All items are still realized up front (no virtualization), and
+`PeekAreaInsets` does not yet reveal neighboring items.
 
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
 scale, rotation, anchors, and MAUI-arranged offsets use the same native allocation

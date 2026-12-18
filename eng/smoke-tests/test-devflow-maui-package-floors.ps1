@@ -8,7 +8,8 @@ param(
         'Microsoft.Maui.DevFlow.Agent.Native.Essentials',
         'Microsoft.Maui.DevFlow.Blazor'
     ),
-    [string] $ConsumerFramework
+    [string] $ConsumerFramework,
+    [switch] $CheckNet10JsonRuntime
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,8 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 [xml] $versions = Get-Content (Join-Path $repo 'eng/Versions.props') -Raw
 $net10Version = $versions.SelectSingleNode('//MicrosoftMauiControlsNet10Version').InnerText
 $net11Version = $versions.SelectSingleNode('//PropertyGroup[@Label="Dotnet MAUI"]/MicrosoftMauiControlsVersion').InnerText
+$jsonVersion = $versions.SelectSingleNode('//PropertyGroup[@Label="Dotnet Runtime / Extensions"]/SystemTextJsonVersion').InnerText
+$extensionsVersion = $versions.SelectSingleNode('//MicrosoftExtensionsCompatibilityVersion').InnerText
 $packageVersions = @{}
 
 foreach ($id in $PackageIds) {
@@ -100,6 +103,12 @@ foreach ($id in $PackageIds) {
             } else {
                 '11.0.0'
             }
+            # net10 restore prunes 10.0.x copies, so only 11.x ships patched JSON to older runtimes (#1006).
+            $json = $group.SelectSingleNode("*[local-name()='dependency' and @id='System.Text.Json']")
+            if ($framework -eq 'net10.0' -and $id -in @('Microsoft.Maui.DevFlow.Agent', 'Microsoft.Maui.DevFlow.Agent.Core') -and
+                (-not $json -or $json.version -ne $jsonVersion)) {
+                throw "$id has an incorrect System.Text.Json dependency for $($group.targetFramework); expected $jsonVersion."
+            }
             foreach ($dependencyId in $dependencies) {
                 $dependency = $group.SelectSingleNode("*[local-name()='dependency' and @id='$dependencyId']")
                 if (-not $dependency -or $dependency.version -ne $expected) {
@@ -109,6 +118,94 @@ foreach ($id in $PackageIds) {
         }
     }
     Write-Host "PASS: $id has the expected MAUI dependency floors."
+}
+
+# Transitive pinning writes central versions into nuspecs; net10 assets must not require .NET 11 Extensions packages.
+foreach ($package in Get-ChildItem -LiteralPath $PackageDirectory -Filter 'Microsoft.Maui.DevFlow.*.nupkg' | Where-Object { $_.Name -notlike '*.symbols.nupkg' }) {
+    $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
+    try {
+        $reader = [IO.StreamReader]::new(@($archive.Entries | Where-Object { $_.FullName -like '*.nuspec' })[0].Open())
+        try {
+            [xml] $nuspec = $reader.ReadToEnd()
+        } finally {
+            $reader.Dispose()
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    foreach ($dependency in $nuspec.SelectNodes("//*[local-name()='group' and starts-with(@targetFramework, 'net10.0')]/*[local-name()='dependency']")) {
+        if ($dependency.id.StartsWith('Microsoft.Extensions.') -and $dependency.version -ne $extensionsVersion) {
+            throw "$($package.Name) declares $($dependency.id) $($dependency.version) for $($dependency.ParentNode.targetFramework); expected $extensionsVersion."
+        }
+    }
+}
+Write-Host 'PASS: DevFlow net10 dependency groups use the .NET 10 Extensions versions.'
+
+$packageSource = (Resolve-Path -LiteralPath $PackageDirectory).Path
+function Assert-LocalDevFlowPackages($assets) {
+    foreach ($library in $assets.libraries.GetEnumerator()) {
+        if (-not $library.Key.StartsWith('Microsoft.Maui.DevFlow.', [StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+        $package = Join-Path $packageSource "$($library.Key.Replace('/', '.')).nupkg"
+        $hash = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash -LiteralPath $package -Algorithm SHA512).Hash))
+        if ($library.Value.sha512 -ne $hash) {
+            throw "The consumer did not use the locally packed $($library.Key)."
+        }
+    }
+}
+
+if ($CheckNet10JsonRuntime) {
+    $core = 'Microsoft.Maui.DevFlow.Agent.Core'
+    if (-not $packageVersions.ContainsKey($core)) {
+        throw 'The net10 JSON runtime check requires the Agent.Core package.'
+    }
+
+    $PSNativeCommandUseErrorActionPreference = $true
+    $work = Join-Path ([IO.Path]::GetTempPath()) "devflow-net10-json-$([Guid]::NewGuid().ToString('N'))"
+    try {
+        $app = (New-Item -ItemType Directory -Path (Join-Path $work 'app') -Force).FullName
+        $project = Join-Path $app 'JsonProbe.csproj'
+        Set-Content $project @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="$core" Version="[$($packageVersions[$core])]" />
+  </ItemGroup>
+</Project>
+"@
+        Set-Content (Join-Path $app 'Program.cs') @'
+using System;
+using System.Linq;
+using System.Reflection;
+using Microsoft.Maui.DevFlow.Agent.Core;
+
+if (Environment.Version.Major != 10)
+    throw new InvalidOperationException($"Expected a .NET 10 host; got {Environment.Version}.");
+
+if (HttpResponse.Json("devflow").Body != "\"devflow\"")
+    throw new InvalidOperationException("The DevFlow agent did not serialize the response.");
+
+var json = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "System.Text.Json");
+var version = json.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+if (version?.Split('+')[0] != args[0])
+    throw new InvalidOperationException($"Expected System.Text.Json {args[0]}; loaded {version} from {json.Location}.");
+
+Console.WriteLine($"PASS: packaged DevFlow loaded System.Text.Json {version} on .NET {Environment.Version}.");
+'@
+        dotnet restore $project --disable-build-servers --configfile (Join-Path $repo 'NuGet.config') `
+            --packages (Join-Path $work 'packages') "-p:RestoreAdditionalProjectSources=$packageSource"
+        $assets = Get-Content (Join-Path $app 'obj/project.assets.json') -Raw | ConvertFrom-Json -AsHashtable
+        Assert-LocalDevFlowPackages $assets
+        dotnet run --project $project --no-restore --disable-build-servers -- $jsonVersion
+    } finally {
+        if (Test-Path -LiteralPath $work) {
+            Remove-Item -LiteralPath $work -Recurse -Force
+        }
+    }
 }
 
 if ($ConsumerFramework) {
@@ -122,7 +219,6 @@ if ($ConsumerFramework) {
     $work = Join-Path ([IO.Path]::GetTempPath()) "devflow-maui-floor-$([Guid]::NewGuid().ToString('N'))"
     $app = Join-Path $work 'app'
     $project = Join-Path $app 'DevFlowFloorSmoke.csproj'
-    $packageSource = (Resolve-Path -LiteralPath $PackageDirectory).Path
     try {
         dotnet new maui-blazor -n DevFlowFloorSmoke -o $app --framework net11.0
         foreach ($id in @($agent, $blazor)) {
@@ -145,16 +241,7 @@ Microsoft.Maui.DevFlow.Agent.AgentServiceExtensions.AddMauiDevFlowAgent(builder)
             --packages (Join-Path $work 'packages') "-p:RestoreAdditionalProjectSources=$packageSource" `
             "-p:TargetFrameworks=$ConsumerFramework" -p:Configuration=Release -p:MauiVersion=11.0.0
         $assets = Get-Content (Join-Path $app 'obj/project.assets.json') -Raw | ConvertFrom-Json -AsHashtable
-        foreach ($library in $assets.libraries.GetEnumerator()) {
-            if (-not $library.Key.StartsWith('Microsoft.Maui.DevFlow.', [StringComparison]::OrdinalIgnoreCase)) {
-                continue
-            }
-            $package = Join-Path $packageSource "$($library.Key.Replace('/', '.')).nupkg"
-            $hash = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash -LiteralPath $package -Algorithm SHA512).Hash))
-            if ($library.Value.sha512 -ne $hash) {
-                throw "The consumer did not use the locally packed $($library.Key)."
-            }
-        }
+        Assert-LocalDevFlowPackages $assets
         $frameworks = @($assets.project.frameworks.GetEnumerator() | Where-Object { $_.Value.targetAlias -eq $ConsumerFramework })
         if ($frameworks.Count -ne 1) {
             throw "The consumer did not restore $ConsumerFramework."
