@@ -1,7 +1,7 @@
 ---
 name: maui-performance
 description: >-
-  Fix measurable MAUI performance issues. USE FOR: `maui profile startup`, Release/physical-device measurements, janky `CollectionView`, compiled bindings, oversized images, `MauiImage` `BaseSize`, thumbnail decoding, trim/NativeAOT regressions, IL2026, source-generated serializers, linker validation. DO NOT USE FOR: generic UI bugs, workload discovery, architecture-only work.
+  Fix measurable MAUI performance issues. USE FOR: `maui profile startup`, tracing a running app with `dotnet-trace`, slow page-to-page navigation, Release/physical-device measurements, janky `CollectionView`, compiled bindings, oversized images, `MauiImage` `BaseSize`, thumbnail decoding, trim/NativeAOT regressions, IL2026, source-generated serializers, linker validation. DO NOT USE FOR: generic UI bugs, workload discovery, architecture-only work.
 ---
 
 # MAUI Performance
@@ -65,6 +65,45 @@ issues:
 - Prefer fixed or predictable item sizing when possible.
 - Load thumbnails sized for display, not full-resolution images.
 - Avoid expensive work in property getters used by item templates.
+
+## Tracing a Running App
+
+`maui profile startup` covers app launch. For slow navigation, page-to-page
+latency or jank after startup, attach `dotnet-trace` to the running app instead
+of guessing:
+
+```bash
+dotnet tool install --global dotnet-trace
+dotnet-trace ps                                   # desktop: find the app PID
+dotnet-trace collect -p <pid> --duration 00:00:30 # reproduce the slow action meanwhile
+```
+
+- **Mac Catalyst and Windows:** the app is a local process, so start with
+  `dotnet-trace ps` / `-p <pid>`. If a sandboxed Mac Catalyst app doesn't
+  appear in `dotnet-trace ps`, its diagnostic socket lives inside the app
+  container; use the diagnostic-port setup from
+  [Performance profiling](https://learn.microsoft.com/dotnet/maui/fundamentals/profiling)
+  instead. Mac Catalyst Release builds are the closest to what
+  users run.
+- **Android and iOS:** a mobile app needs a diagnostic port and the
+  `dotnet-dsrouter` tool to forward it. Follow
+  [Performance profiling](https://learn.microsoft.com/dotnet/maui/fundamentals/profiling)
+  for the build properties, the `dotnet-dsrouter` command and the port
+  forwarding for your platform.
+- Open the `.nettrace` in PerfView, Visual Studio, or convert it with
+  `dotnet-trace convert --format speedscope` and look at the UI thread
+  around the slow action.
+
+Common causes of slow navigation that traces show and startup profiles don't:
+
+- Building all of a page's content in its constructor (move rarely visible
+  sections behind lazy creation or `ContentView` templates).
+- Navigation animations: try `GoToAsync(route, animate: false)` to see how much
+  of the delay is the transition.
+- Resource lookups or reflection repeated per item or per navigation (cache
+  them).
+- Tearing down the previous page's handlers on the UI thread at the same time as
+  building the new page.
 
 ## Startup Guardrails
 

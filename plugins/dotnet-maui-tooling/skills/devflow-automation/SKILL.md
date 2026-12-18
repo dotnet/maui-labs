@@ -152,3 +152,44 @@ maui_invoke_action actionName="set-feature-flag" argsJson='["experimental-ui", t
 ```
 maui_invoke_action actionName="navigate-to" argsJson='["//settings/advanced/network"]'
 ```
+
+### Reach Content DevFlow Can't Drive Directly
+
+Some UI has no native elements for DevFlow to query or tap: `HybridWebView`
+pages (no CDP bridge, unlike `BlazorWebView`), canvas-drawn content, and native
+system UI. Expose the same operations the user would perform as actions, so a
+test can drive them and then verify the result with a screenshot or tree query:
+
+```csharp
+#if DEBUG
+using System.ComponentModel;
+using System.Text.Json;
+using Microsoft.Maui.DevFlow.Agent.Core;
+
+public static class HybridWebViewActions
+{
+    // Sends a raw message from the page's JavaScript to .NET, exactly as the page
+    // itself would, so the app's RawMessageReceived handler runs.
+    [DevFlowAction("hybrid-send-message", Description = "Sends a raw message from the web page to .NET")]
+    public static Task<string?> SendMessage([Description("Message text")] string text) =>
+        MainThread.InvokeOnMainThreadAsync(() =>
+        {
+            // Assumes the current page names its web view x:Name="WebView".
+            var webView = Shell.Current?.CurrentPage?.FindByName<HybridWebView>("WebView")
+                ?? throw new InvalidOperationException("No HybridWebView on the current page.");
+            return webView.EvaluateJavaScriptAsync(
+                $"window.HybridWebView.SendRawMessage({JsonSerializer.Serialize(text)})");
+        });
+}
+#endif
+```
+
+Invoke the action only after the page's web content has loaded (the
+`window.HybridWebView` bridge exists once the page is initialized). Script
+completion doesn't mean .NET has processed the message: assert on the effect
+(the UI change your `RawMessageReceived` handler makes, or an app-side
+acknowledgement) rather than on the action's return value.
+
+Keep actions in Debug-only code, and make them call the app's real code path
+(the same JavaScript function, command or service), not a shortcut that skips
+the code you are trying to test.
