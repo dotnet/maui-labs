@@ -382,6 +382,22 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void FocusedRow_DisabledWhileOpen_FocusStaysInTheFlyout() => Run(CreateListShell, async t =>
+	{
+		string? Focused() => t.GtkWindow.GetFocus() is Gtk.ListBoxRow row ? RowTitle(row) : null;
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.List) && Focused() == "Cats", "open");
+
+		// Disabling the focused row moves the focus to the row selected instead, so the keyboard (Escape) still works.
+		t.Shell.Items[0].Items[0].IsEnabled = false;
+		await t.WaitUntil(() => !Row(t.List!, "Cats").GetSensitive() && SelectedTitle(t.List!) == "Dogs", "disabled");
+		await t.WaitUntil(() => Focused() == "Dogs", "refocused");
+		FakeKeys(t.GtkWindow, XK_Escape);
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented && !IsShown(t.FlyoutBox), "escape");
+	});
+
+	[GtkRuntimeFact]
 	public void DisabledMenuItem_IsNotActivated() => Run(CreateListShell, async t =>
 	{
 		var app = (TestApplication)t.App;
