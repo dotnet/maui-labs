@@ -1202,7 +1202,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         var toolTipOverride = MacOSToolbarItem.GetToolTip(mauiItem);
         var toolTip = toolTipOverride ?? mauiItem.Text ?? string.Empty;
 
-        var nsItem = new NSToolbarItem(identifier)
+        var nsItem = new MauiToolbarItem(identifier)
         {
             Label = mauiItem.Text ?? string.Empty,
             PaletteLabel = mauiItem.Text ?? string.Empty,
@@ -1260,6 +1260,13 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
 
         RegisterNativeElement(mauiItem, nsItem, "ToolbarItem");
         return nsItem;
+    }
+
+    sealed class MauiToolbarItem(string identifier) : NSToolbarItem(identifier)
+    {
+        // MAUI already computes IsEnabled from CanExecute. Default validation replaces that
+        // state with whether the toolbar target responds to its action selector.
+        public override void Validate() { }
     }
 
     [Export("toolbarAllowedItemIdentifiers:")]
