@@ -53,6 +53,44 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void OverlayFlyout_WithoutFlyoutBackground_HidesThePage() => Run(CreateSidebarShell, async t =>
+	{
+		// No FlyoutBackground(Color): Shell's default color binding removed, as when Shell is created before the Application.
+		t.Shell.FlyoutBackground = null;
+		t.Shell.RemoveBinding(Shell.FlyoutBackgroundColorProperty);
+		t.Shell.FlyoutBackgroundColor = null;
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.FlyoutIsPresented = true;
+		t.Flyout = () => (Gtk.Widget?)t.Sidebar.Handler?.PlatformView;
+		var footer = () => (Gtk.Widget?)t.Footer.Handler?.PlatformView;
+		var header = () => (Gtk.Widget?)t.Header.Handler?.PlatformView;
+		await t.WaitUntil(() => IsShown(t.Flyout()) && X(t.FlyoutBox!, t.Root) == 0 && IsShown(footer()) && header()?.GetAllocatedHeight() == HeaderHeight
+			&& Render(t.Root, FlyoutWidth - 4, HeaderHeight + 40) != null, "open");
+
+		// Over the dimmed page, the content and footer areas show the flyout's own opaque (theme) background.
+		var dimmedPage = Render(t.Root, FlyoutWidth + 100, HeaderHeight + 40);
+		foreach (var (x, y, area) in new[]
+		{
+			(FlyoutWidth - 4, HeaderHeight + 40, "content"),
+			(FlyoutWidth - 4, (int)(Y(footer()!, t.FlyoutBox!) + footer()!.GetAllocatedHeight() / 2), "footer"),
+		})
+		{
+			var own = RenderPixel(t.FlyoutBox!, x, y);
+			var shown = Render(t.Root, x, y);
+			t.Output.WriteLine($"{area}: flyout {own}, window {shown}, dimmed page {dimmedPage}");
+			Assert.Equal((byte?)255, own?.A);
+			Assert.Equal<(byte, byte, byte)?>((own!.Value.R, own.Value.G, own.Value.B), shown);
+			Assert.NotEqual(dimmedPage, shown);
+		}
+
+		// FlyoutBackgroundColor and FlyoutBackground still win over the default.
+		t.Shell.FlyoutBackgroundColor = Color.FromRgb(30, 30, 200);
+		await t.WaitUntil(() => Render(t.Root, FlyoutWidth - 4, HeaderHeight + 40) == (30, 30, 200), "background-color");
+		t.Shell.FlyoutBackground = new SolidColorBrush(Color.FromRgb(200, 30, 30));
+		await t.WaitUntil(() => Render(t.Root, FlyoutWidth - 4, HeaderHeight + 40) == (200, 30, 30), "background");
+	});
+
+	[GtkRuntimeFact]
 	public void FlyoutContent_Replaced_ShowsOnlyTheCurrentView() => Run(CreateSidebarShell, async t =>
 	{
 		t.Flyout = () => (Gtk.Widget?)t.Sidebar.Handler?.PlatformView;
