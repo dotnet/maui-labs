@@ -979,6 +979,6 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 
 	public static void MapFlyoutIcon(ShellHandler handler, Shell shell)
 	{
-		// On GTK desktop, flyout icon is not typically shown separately (handled by sidebar toggle)
+		handler.UpdateFlyoutIcon();
 	}
 }

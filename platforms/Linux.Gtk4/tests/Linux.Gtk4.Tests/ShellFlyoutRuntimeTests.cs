@@ -367,6 +367,21 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void FlyoutIcon_ReplacesTheMenuButtonIcon() => Run(CreateListShell, async t =>
+	{
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		var image = () => t.Toggle?.GetChild() as Gtk.Image;
+		await t.WaitUntil(() => t.Toggle is { } toggle && toggle.GetMapped() && image()?.GetIconName() == "open-menu-symbolic", "default-icon");
+
+		// A 4x4 red PNG as Shell.FlyoutIcon replaces the theme's menu icon; clearing it brings that back.
+		var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGM4IScHRwzEcQCxYxBBO0tjggAAAABJRU5ErkJggg==");
+		t.Shell.FlyoutIcon = ImageSource.FromStream(() => new MemoryStream(png));
+		await t.WaitUntil(() => image()?.GetStorageType() == Gtk.ImageType.Paintable && image()!.GetPaintable()?.GetIntrinsicWidth() == 4, "flyout-icon");
+		t.Shell.FlyoutIcon = null;
+		await t.WaitUntil(() => image()?.GetIconName() == "open-menu-symbolic", "icon-cleared");
+	});
+
+	[GtkRuntimeFact]
 	public void DisconnectedHandler_IgnoresTheMenuButton() => Run(CreateListShell, async t =>
 	{
 		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
