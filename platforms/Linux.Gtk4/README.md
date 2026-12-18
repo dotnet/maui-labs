@@ -134,7 +134,9 @@ Collection changes, from any thread, are reconciled by item identity on the GTK 
 that are still present keep their views and state, templates are realized only for new items,
 removed items are released, and the visible page doesn't slide. The linked `IndicatorView`
 redraws on the GTK thread too. `CurrentItem` prefers the exact collection instance, then the
-nearest value-equal item. All items are still realized up front (no virtualization), and
+nearest value-equal item. Assigning `CurrentItem` a different instance that is `Equals` to the
+current one is a no-op, because MAUI raises no property change for an equal value; use `Position`
+to switch between value-equal items. All items are still realized up front (no virtualization), and
 `PeekAreaInsets` does not yet reveal neighboring items.
 
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
