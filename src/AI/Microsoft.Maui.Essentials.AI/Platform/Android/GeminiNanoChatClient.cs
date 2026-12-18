@@ -73,13 +73,20 @@ public sealed partial class GeminiNanoChatClient : IChatClient
 	/// <param name="cancellationToken">Cancels the native status request.</param>
 	public static async Task<ChatModelStatus> GetModelStatusAsync(string? modelId, CancellationToken cancellationToken = default)
 	{
+		var status = await GetNativeModelStatusAsync(modelId, cancellationToken).ConfigureAwait(false);
+		return CreateModelStatus(status.Status, status.ThinkingAvailable, status.ToolCallingAvailable,
+			status.StructuredOutputAvailable);
+	}
+
+	// Also carries the native model AICore resolved for the profile (for example nano-v4-full), when available.
+	internal static async Task<AndroidNative.NativeModelStatus> GetNativeModelStatusAsync(
+		string? modelId, CancellationToken cancellationToken)
+	{
 		cancellationToken.ThrowIfCancellationRequested();
 		using var callback = new CheckStatusCallback(cancellationToken);
 		using var cancellation = AndroidNative.GeminiNanoNative.CheckStatus(modelId, callback);
 		using var registration = cancellationToken.Register(() => cancellation.Cancel());
-		var status = await callback.Response.ConfigureAwait(false);
-		return CreateModelStatus(status.Status, status.ThinkingAvailable, status.ToolCallingAvailable,
-			status.StructuredOutputAvailable);
+		return await callback.Response.ConfigureAwait(false);
 	}
 
 	/// <summary>
