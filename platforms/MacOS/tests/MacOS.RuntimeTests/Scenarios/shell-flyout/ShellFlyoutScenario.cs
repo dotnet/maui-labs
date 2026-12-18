@@ -10,9 +10,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 11,
+        new("shell-flyout", ExpectedCases: 12,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 80));
+            ExpectedAssertions: 86));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -117,9 +117,17 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
             $"FlyoutIsPresented follows each native toggle once (actual {string.Join(",", _presentedChanges)})");
         Record("toolbar-closed");
         _context.Capture(_window, "toolbar-closed.png");
+        var page = _shell.CurrentPage;
+        var pageWidth = page.Width;
+        var pageWidths = new List<double>();
+        void OnPageSizeChanged(object? sender, EventArgs e) => pageWidths.Add(page.Width);
+        page.SizeChanged += OnPageSizeChanged;
         _shell.FlyoutWidth = 340;
         await Settle();
+        page.SizeChanged -= OnPageSizeChanged;
         Require(IsClosed(), "changing FlyoutWidth keeps a collapsed sidebar collapsed");
+        Require(pageWidths.Count == 0 && page.Width == pageWidth,
+            $"changing FlyoutWidth while collapsed lays the page out at no hidden width (page {pageWidth}, SizeChanged widths [{string.Join(", ", pageWidths)}])");
         await Click(FindToggle()!);
         Require(await WaitFor(IsOpen) && Math.Abs(SidebarWidth() - 340) < 1,
             $"the toggle item reopens the sidebar at a FlyoutWidth set while collapsed (actual {SidebarWidth()})");
@@ -229,6 +237,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         await VerifyExplicitToggle();
         await VerifyKeyWindowTarget((Application)window.Parent!);
         await VerifyRebind(split);
+        await VerifyFixedWidthSidebar((Application)window.Parent!);
     }
 
     // Shell.FlyoutBehavior set on the displayed page overrides the Shell's, as IFlyoutView.FlyoutBehavior reports.
@@ -380,6 +389,61 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Require(await WaitFor(IsClosed), "rebinding back follows the window's Shell again");
         _context.Pass("rebind");
     }
+
+    // MacOSShell.IsSidebarResizable=false pins the sidebar to FlyoutWidth, including runtime changes.
+    async Task VerifyFixedWidthSidebar(Application application)
+    {
+        var shell = CreateShell(FlyoutBehavior.Flyout);
+        MacOSShell.SetIsSidebarResizable(shell, false);
+        shell.FlyoutWidth = 260;
+        shell.FlyoutIsPresented = true;
+        var (window, sidebar, content) = await OpenShellWindowAsync(application, shell, "Fixed-width sidebar");
+        double Width() => (double)sidebar.ViewController.View.Frame.Width;
+        bool Open() => !sidebar.Collapsed && Leading(content) >= 150;
+        Require(await WaitFor(Open) && Math.Abs(Width() - 260) < 1, $"a fixed-width sidebar opens at FlyoutWidth (actual {Width()})");
+        shell.FlyoutWidth = 320;
+        await Settle();
+        Require(Math.Abs(Width() - 320) < 1 && Math.Abs(Leading(content) - 320) < 1,
+            $"a runtime FlyoutWidth resizes an open fixed-width sidebar (actual {Width()})");
+        var split = (NSSplitViewController)window.ContentViewController!;
+        split.SplitView.SetPositionOfDivider(200, 0);
+        await Settle();
+        Require(Math.Abs(Width() - 320) < 1, $"the user cannot resize a fixed-width sidebar (actual {Width()})");
+        shell.FlyoutIsPresented = false;
+        Require(await WaitFor(() => sidebar.Collapsed && Leading(content) < 1), "the fixed-width sidebar collapses");
+        shell.FlyoutWidth = 280;
+        await Settle();
+        shell.FlyoutIsPresented = true;
+        Require(await WaitFor(Open) && Math.Abs(Width() - 280) < 1,
+            $"a fixed-width sidebar reopens at a FlyoutWidth set while collapsed (actual {Width()})");
+        _context.Capture(window, "fixed-width.png");
+        application.CloseWindow(FindMauiWindow(application, window));
+        await Settle();
+        _context.Pass("fixed-width");
+    }
+
+    async Task<(NSWindow Window, NSSplitViewItem Sidebar, NSView Content)> OpenShellWindowAsync(
+        Application application, Shell shell, string title)
+    {
+        var mauiWindow = new Window(shell) { Width = 800, Height = 500, Title = title };
+        _nextWindow = mauiWindow;
+        application.OpenWindow(mauiWindow);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (mauiWindow.Handler?.PlatformView is not NSWindow && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+            await RuntimeTestContext.FlushMainQueueAsync();
+        }
+        var window = (NSWindow)mauiWindow.Handler!.PlatformView!;
+        await Settle();
+        var split = (NSSplitViewController)window.ContentViewController!;
+        return (window, split.SplitViewItems[0], split.SplitViewItems[1].ViewController.View);
+    }
+
+    static Window FindMauiWindow(Application application, NSWindow window) =>
+        application.Windows.First(candidate => ReferenceEquals(candidate.Handler?.PlatformView, window));
+
+    static double Leading(NSView view) => (double)view.ConvertRectToView(view.Bounds, null).X;
 
     static Shell CreateShell(FlyoutBehavior behavior)
     {

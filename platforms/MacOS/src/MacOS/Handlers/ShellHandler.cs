@@ -59,6 +59,9 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	int _pageRenderGeneration;
 	Shell? _shell;
 	nfloat _flyoutWidth = 300;
+	bool _sidebarResizable = true;
+	// A FlyoutWidth set while the sidebar is collapsed (see SetSidebarWidth).
+	nfloat? _pendingSidebarWidth;
 
 	// Custom sidebar mode
 	NSScrollView? _sidebarScrollView;
@@ -117,7 +120,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		};
 		_sidebarView.PostsFrameChangedNotifications = true;
 		_sidebarFrameChangedObserver = NSNotificationCenter.DefaultCenter.AddObserver(
-			NSView.FrameChangedNotification, _ => LayoutSidebarChrome(), _sidebarView);
+			NSView.FrameChangedNotification, _ => OnSidebarFrameChanged(), _sidebarView);
 
 		if (_useNativeSidebar)
 		{
@@ -208,11 +211,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		_splitViewController.AddSplitViewItem(contentItem);
 
 		// Apply resize constraint
-		if (VirtualView is Shell s && !MacOSShell.GetIsSidebarResizable(s))
-		{
-			_sidebarSplitItem.MinimumThickness = _flyoutWidth;
-			_sidebarSplitItem.MaximumThickness = _flyoutWidth;
-		}
+		_sidebarResizable = VirtualView is not Shell s || MacOSShell.GetIsSidebarResizable(s);
+		ApplySidebarThicknessLimits();
 
 		return _splitViewController.View;
 	}
@@ -980,32 +980,45 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		}
 	}
 
-	// AppKit reopens a collapsed sidebar at the thickness it had when it collapsed, so a width set while
-	// collapsed is applied to an invisible expansion; a width the user drags to later is left alone.
+	// AppKit reopens a collapsed sidebar at the thickness it had when it collapsed, and repositioning the divider
+	// would reopen it. So a width set while collapsed is held as the sidebar's minimum and maximum thickness:
+	// whatever reopens it (the toggle, the menu, FlyoutIsPresented) lands on that width without any layout while
+	// it stays collapsed, and the normal limits return once it has reopened at that width.
 	void SetSidebarWidth(nfloat width)
 	{
-		var splitView = _splitViewController?.SplitView;
-		if (splitView == null || _sidebarSplitItem == null)
+		if (_sidebarSplitItem == null)
 			return;
-		if (!_sidebarSplitItem.Collapsed)
+		if (_sidebarSplitItem.Collapsed)
 		{
-			splitView.SetPositionOfDivider(width, 0);
+			_pendingSidebarWidth = width;
+			_sidebarSplitItem.MinimumThickness = width;
+			_sidebarSplitItem.MaximumThickness = width;
 			return;
 		}
 
-		_updatingSidebarCollapse = true;
-		try
+		_pendingSidebarWidth = null;
+		ApplySidebarThicknessLimits();
+		_splitViewController?.SplitView?.SetPositionOfDivider(width, 0);
+	}
+
+	// A fixed-width (IsSidebarResizable=false) sidebar is pinned to FlyoutWidth; otherwise the user can drag it.
+	void ApplySidebarThicknessLimits()
+	{
+		if (_sidebarSplitItem == null)
+			return;
+		_sidebarSplitItem.MinimumThickness = _sidebarResizable ? 150 : _flyoutWidth;
+		_sidebarSplitItem.MaximumThickness = _sidebarResizable ? 400 : _flyoutWidth;
+	}
+
+	void OnSidebarFrameChanged()
+	{
+		if (_pendingSidebarWidth is { } width && _sidebarSplitItem is { Collapsed: false } && _sidebarView != null &&
+			Math.Abs(_sidebarView.Frame.Width - width) < 0.5)
 		{
-			_sidebarSplitItem.Collapsed = false;
-			splitView.LayoutSubtreeIfNeeded();
-			splitView.SetPositionOfDivider(width, 0);
-			splitView.LayoutSubtreeIfNeeded();
-			_sidebarSplitItem.Collapsed = true;
+			_pendingSidebarWidth = null;
+			ApplySidebarThicknessLimits();
 		}
-		finally
-		{
-			_updatingSidebarCollapse = false;
-		}
+		LayoutSidebarChrome();
 	}
 
 	void OnSidebarCollapsedChanged()
