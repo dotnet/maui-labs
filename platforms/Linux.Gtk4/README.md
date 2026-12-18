@@ -109,8 +109,6 @@ RUN_GTK_RUNTIME_TESTS=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none \
 
 Shell section navigation displays the top pushed page and restores the previous
 page when popped, including route navigation, `PushAsync`, and `PopToRootAsync`.
-The tab strip follows the displayed page's effective `Shell.TabBarIsVisible`,
-including changes and navigation; by default it is shown for multiple sections.
 Managed observer tests run with the normal GTK test project. The native regression
 test additionally checks the selected notebook child, its mapped state, and a
 positive GTK allocation in a real window. Run it on Linux with GTK and Xvfb:
@@ -128,6 +126,18 @@ It asserts that its own application completes with exactly one activation and
 does not require a DevFlow broker.
 
 ### Handler styling
+
+`CarouselView` renders a MAUI `ItemTemplate` (including `DataTemplateSelector`)
+with each item as its binding context. Template roots inherit the carousel's
+resources, and the active item stays in sync with `Position` and `IndicatorView`.
+Collection changes, from any thread, are reconciled by item identity on the GTK thread: items
+that are still present keep their views and state, templates are realized only for new items,
+removed items are released, and the visible page doesn't slide. The linked `IndicatorView`
+redraws on the GTK thread too. `CurrentItem` prefers the exact collection instance, then the
+nearest value-equal item. Assigning `CurrentItem` a different instance that is `Equals` to the
+current one is a no-op, because MAUI raises no property change for an equal value; use `Position`
+to switch between value-equal items. All items are still realized up front (no virtualization), and
+`PeekAreaInsets` does not yet reveal neighboring items.
 
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
 scale, rotation, anchors, and MAUI-arranged offsets use the same native allocation
