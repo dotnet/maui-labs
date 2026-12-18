@@ -419,11 +419,23 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 
 	void UpdateFlyoutRowSensitivity()
 	{
+		if (_flyoutListBox == null) return;
+
+		var focusWasInList = _flyoutListBox.GetRoot()?.GetFocus()?.IsAncestor(_flyoutListBox) == true;
 		for (var index = 0; index < _flyoutRowElements.Count; index++)
-			_flyoutListBox?.GetRowAtIndex(index)?.SetSensitive(IsFlyoutElementEnabled(_flyoutRowElements[index]));
-		if (_flyoutListBox?.GetSelectedRow() is { } selected && !selected.GetSensitive())
+			_flyoutListBox.GetRowAtIndex(index)?.SetSensitive(IsFlyoutElementEnabled(_flyoutRowElements[index]));
+		if (_flyoutListBox.GetSelectedRow() is { } selected && !selected.GetSensitive())
 			UpdateFlyoutSelection();
+
+		// GTK drops the focus from a row made insensitive; in the open flyout it goes to the row selected instead (or
+		// back into the flyout), so the keyboard, Escape included, keeps working.
+		if (!_flyoutModal || IsFocusInFlyout()) return;
+		if (focusWasInList && _flyoutListBox.GetSelectedRow() is { } replacement && replacement.GrabFocus()) return;
+		FocusFlyout();
 	}
+
+	bool IsFocusInFlyout() =>
+		_flyoutBox?.GetRoot()?.GetFocus() is { } focus && focus != _flyoutBox && focus.IsAncestor(_flyoutBox);
 
 	void ObserveFlyoutRowSource(BindableObject source)
 	{
@@ -751,8 +763,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	{
 		if (!_flyoutModal || _flyoutBox == null) return;
 
-		var focus = _flyoutBox.GetRoot()?.GetFocus();
-		if (focus != null && focus != _flyoutBox && focus.IsAncestor(_flyoutBox)) return;
+		if (IsFocusInFlyout()) return;
 		FocusFlyout();
 	}
 
