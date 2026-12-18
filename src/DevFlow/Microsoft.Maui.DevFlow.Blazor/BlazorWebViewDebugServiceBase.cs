@@ -180,6 +180,19 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
         GetBridge(bridgeIndex)?.Deactivate();
     }
 
+    protected void BeginBridgeNavigation(int bridgeIndex)
+        => GetBridge(bridgeIndex)?.BeginNavigation();
+
+    protected async Task CompleteBridgeNavigationAsync(int bridgeIndex)
+    {
+        var bridge = GetBridge(bridgeIndex);
+        if (bridge is null || !bridge.IsActive)
+            return;
+
+        bridge.CompleteNavigation();
+        await InitializeBridgeAsync(bridgeIndex);
+    }
+
     /// <summary>
     /// Called after a WebView bridge is added and the WebView is ready.
     /// Injects chobitsu scripts and starts log drain for the bridge.
@@ -215,6 +228,7 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
         var bridge = GetBridge(bridgeIndex);
         if (bridge is null) return;
 
+        bridge.ResetReadyState();
         Log($"[BlazorDevFlow] Re-initialization: waiting for WebView {bridgeIndex} to settle (max {GetWebViewLoadDelayMs()}ms)...");
         try
         {
@@ -297,9 +311,12 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
         private Action _reload;
         private Action<string> _navigate;
         private Action? _deactivated;
-        private bool _chobitsuLoaded;
+        private volatile bool _chobitsuLoaded;
+        private volatile bool _isNavigating;
+        private volatile bool _useEmbeddedChobitsu;
         private readonly object _injectGate = new();
         private Task? _injectTask;
+        private CancellationTokenSource _documentCts;
         private int _cdpIdCounter = 1000;
         private CancellationTokenSource? _drainCts;
         private readonly CancellationTokenSource _lifetimeCts = new();
@@ -312,7 +329,7 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
         public string? ElementId { get; set; }
 
         /// <summary>Whether this WebView is ready for CDP commands.</summary>
-        public bool IsReady => IsActive && _chobitsuLoaded;
+        public bool IsReady => IsActive && !_isNavigating && _chobitsuLoaded;
 
         /// <summary>Whether the native WebView backing this bridge is still attached.</summary>
         public bool IsActive => Volatile.Read(ref _active) != 0;
@@ -332,6 +349,7 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
             _navigate = navigate;
             _deactivated = deactivated;
             AutomationId = automationId;
+            _documentCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         }
 
         internal async Task InjectDebugScriptAsync()
@@ -339,15 +357,20 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
             if (!IsActive) return;
 
             Task injectTask;
+            CancellationToken documentToken;
             lock (_injectGate)
             {
+                if (_isNavigating || !IsActive)
+                    return;
+
+                documentToken = _documentCts.Token;
                 if (_injectTask is { IsCompleted: false })
                 {
                     injectTask = _injectTask;
                 }
                 else
                 {
-                    injectTask = InjectDebugScriptCoreAsync();
+                    injectTask = InjectDebugScriptCoreAsync(documentToken);
                     _injectTask = injectTask;
                 }
             }
@@ -356,9 +379,34 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
             {
                 await injectTask;
             }
-            catch (OperationCanceledException) when (!IsActive)
+            catch (OperationCanceledException) when (documentToken.IsCancellationRequested)
             {
             }
+        }
+
+        internal void BeginNavigation()
+        {
+            CancellationTokenSource previousDocument;
+            lock (_injectGate)
+            {
+                if (!IsActive)
+                    return;
+
+                _isNavigating = true;
+                _chobitsuLoaded = false;
+                previousDocument = _documentCts;
+                _documentCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+                _injectTask = null;
+                _drainCts?.Cancel();
+            }
+            previousDocument.Cancel();
+            previousDocument.Dispose();
+        }
+
+        internal void CompleteNavigation()
+        {
+            lock (_injectGate)
+                _isNavigating = false;
         }
 
         /// <summary>
@@ -393,15 +441,14 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
             }
         }
 
-        private async Task InjectDebugScriptCoreAsync()
+        private async Task InjectDebugScriptCoreAsync(CancellationToken cancellationToken)
         {
-            var cancellationToken = _lifetimeCts.Token;
-
             // Wait for chobitsu to become available. Some apps may provide it via a script tag,
             // while others rely on the embedded fallback injection below.
             // We poll briefly before falling back to direct eval injection.
             var loaded = false;
-            for (int i = 0; i < 10; i++)
+            var useEmbeddedChobitsu = _useEmbeddedChobitsu;
+            for (int i = 0; i < (useEmbeddedChobitsu ? 1 : 10); i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var check = await _evalJs(
@@ -414,7 +461,8 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                     break;
                 }
 
-                await Task.Delay(500, cancellationToken);
+                if (!useEmbeddedChobitsu)
+                    await Task.Delay(500, cancellationToken);
             }
 
             if (!loaded)
@@ -441,20 +489,23 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                         await Task.Delay(500, cancellationToken);
                     }
 
-                    cancellationToken.ThrowIfCancellationRequested();
-                    _owner.Log("[BlazorDevFlow] Loading bundled chobitsu.js through the WebView host...");
-                    await _evalJs(ChobitsuDebugScript.GetLoadScript());
-                    for (var i = 0; i < 20; i++)
+                    if (!useEmbeddedChobitsu)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        var verify = await _evalJs("typeof chobitsu !== 'undefined' ? 'loaded' : 'waiting'");
-                        if (verify?.ToString() == "loaded")
+                        _owner.Log("[BlazorDevFlow] Loading bundled chobitsu.js through the WebView host...");
+                        await _evalJs(ChobitsuDebugScript.GetLoadScript());
+                        for (var i = 0; i < 20; i++)
                         {
-                            _owner.Log("[BlazorDevFlow] Chobitsu loaded from the bundled script.");
-                            loaded = true;
-                            break;
+                            cancellationToken.ThrowIfCancellationRequested();
+                            var verify = await _evalJs("typeof chobitsu !== 'undefined' ? 'loaded' : 'waiting'");
+                            if (verify?.ToString() == "loaded")
+                            {
+                                _owner.Log("[BlazorDevFlow] Chobitsu loaded from the bundled script.");
+                                loaded = true;
+                                break;
+                            }
+                            await Task.Delay(250, cancellationToken);
                         }
-                        await Task.Delay(250, cancellationToken);
                     }
 
                     if (!loaded)
@@ -469,6 +520,7 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                         {
                             _owner.Log("[BlazorDevFlow] Chobitsu loaded via embedded fallback.");
                             loaded = true;
+                            _useEmbeddedChobitsu = true;
                         }
                         else
                         {
@@ -497,16 +549,22 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                 cancellationToken.ThrowIfCancellationRequested();
                 var result = await _evalJs(script);
                 _owner.Log($"[BlazorDevFlow] Script injection result: {result?.ToString() ?? "null"}");
-                if (!IsActive)
-                    return;
-
-                _chobitsuLoaded = true;
+                lock (_injectGate)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!IsActive || _isNavigating || cancellationToken != _documentCts.Token)
+                        return;
+                    _chobitsuLoaded = true;
+                }
 
                 await InjectConsoleInterceptAsync();
-                if (!IsActive)
-                    return;
-
-                StartLogDrain();
+                lock (_injectGate)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!IsActive || _isNavigating || cancellationToken != _documentCts.Token)
+                        return;
+                    StartLogDrain();
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -797,8 +855,55 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
         public void Dispose()
         {
             Deactivate();
-            Interlocked.Exchange(ref _drainCts, null)?.Dispose();
-            _lifetimeCts.Dispose();
+            // Native navigation callbacks read these sources under _injectGate.
+            lock (_injectGate)
+            {
+                Interlocked.Exchange(ref _drainCts, null)?.Dispose();
+                _documentCts.Dispose();
+                _lifetimeCts.Dispose();
+            }
         }
+    }
+}
+
+internal enum BridgeNavigationOutcome
+{
+    /// <summary>The completion belongs to a superseded navigation.</summary>
+    Ignore,
+    /// <summary>The navigation began through a tracked start; reinitialize the loaded document.</summary>
+    Reinitialize,
+    /// <summary>No start was observed (attached mid-navigation); invalidate the old document, then reinitialize.</summary>
+    RestartAndReinitialize,
+    /// <summary>The navigation failed and the browser's error page replaced the document; keep the bridge unavailable until the next navigation.</summary>
+    Unavailable,
+}
+
+/// <summary>
+/// Matches native top-level navigation completions to their starts for platforms that expose navigation IDs.
+/// </summary>
+internal sealed class BridgeNavigationTracker
+{
+    private ulong? _navigationId;
+    private bool _displayingErrorPage;
+
+    public void Started(ulong navigationId) => _navigationId = navigationId;
+
+    /// <summary>Records that a navigation committed a new document; <paramref name="isErrorPage"/> marks the browser's own error page.</summary>
+    public void ContentLoading(bool isErrorPage) => _displayingErrorPage = isErrorPage;
+
+    public BridgeNavigationOutcome Completed(ulong navigationId)
+    {
+        // Without an observed start, the completion order of overlapping navigations is unknown,
+        // so every completion reinitializes until a start is tracked.
+        var untracked = _navigationId is null;
+        if (!untracked && _navigationId != navigationId)
+            return BridgeNavigationOutcome.Ignore;
+
+        // Failures that commit no content (e.g. a cancelled external link) keep the displayed document,
+        // so readiness follows that document rather than the completion status.
+        if (_displayingErrorPage)
+            return BridgeNavigationOutcome.Unavailable;
+
+        return untracked ? BridgeNavigationOutcome.RestartAndReinitialize : BridgeNavigationOutcome.Reinitialize;
     }
 }

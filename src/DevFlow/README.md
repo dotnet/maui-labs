@@ -61,6 +61,14 @@ throw `HttpRequestException` with the response body; protocol/JavaScript failure
 throw `InvalidOperationException`, and invalid JSON throws `JsonException`.
 `GetCdpSourceAsync` includes the response body in HTTP exceptions.
 
+On Windows and iOS/Mac Catalyst, full-document navigation clears the bridge's
+`isReady` state and automatically reinitializes it after loading. No app-side
+reinjection hook is needed. Readiness remains false during script initialization;
+same-document Blazor routing does not invalidate the bridge.
+If startup needs the embedded Chobitsu fallback, subsequent documents reuse that
+loader instead of repeating script-loading timeouts. Injection still waits for
+Blazor to render before evaluating the embedded script.
+
 ### NativeAOT and trimming
 
 The agent's built-in HTTP requests/responses, broker registration and lease/recording

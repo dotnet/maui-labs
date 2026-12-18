@@ -29,11 +29,17 @@ It is to Comet what **Expo Go** is to React Native or **DartPad** is to Flutter:
 ```
 
 1. The server discovers a `.csproj` in your project folder, builds the initial assembly, and starts a WebSocket listener.
-2. It prints a connection URL and a QR code in the terminal.
-3. The companion app scans the QR code (or accepts a manual URL), receives the initial assembly, and loads your Comet view.
+2. It generates a random per-run session key and prints a connection URL (with the key in its `#key=...` fragment) and a QR code in the terminal.
+3. The companion app scans the QR code (or accepts the full URL), authenticates with the session key, receives the initial assembly, and loads your Comet view.
 4. As you edit and save `.cs` files, the server compiles a metadata/IL/PDB delta with Roslyn and streams it to all connected clients. `MetadataUpdater.ApplyUpdate` patches the running assembly in place; Comet re-renders.
 
 The wire format is documented inline in [`Shared/GoProtocol.cs`](Shared/GoProtocol.cs).
+
+### Session Isolation
+
+Each dev server run has its own session key. Only companion apps with that key receive the initial assembly and hot reload updates, and the app only loads code authenticated with the key. Restarting the server creates a new session, so scan the new QR code or copy the new URL to reconnect. Share the URL or QR code only with people you want to join that session.
+
+The key stays in the URL fragment and isn't sent over the network. The server and app derive fresh keys for each connection with HKDF and use AES-256-GCM to encrypt and authenticate messages after the initial handshake ([`Shared/GoSessionChannel.cs`](Shared/GoSessionChannel.cs)).
 
 ## Getting started
 
@@ -138,12 +144,12 @@ maui go Hello.cs
 You'll see something like:
 
 ```
-Comet Go server listening on ws://192.168.1.42:9995/maui-go
-QR code: /var/folders/.../T/comet-go-qr.png
+Comet Go server listening on ws://192.168.1.42:9995/maui-go#key=...
+QR code: /var/folders/.../T/comet-go-qr-<id>.png
 Watching Hello.cs ...
 ```
 
-The QR code PNG opens automatically in your image viewer (Preview on macOS, default image app on Windows/Linux). Open the companion app on your phone or simulator, tap **Scan QR Code**, point at the on-screen PNG — it will auto-fill and connect. (You can also paste the `ws://` URL manually.)
+The QR code PNG opens automatically in your image viewer (Preview on macOS, default image app on Windows/Linux). Open the companion app on your phone or simulator, tap **Scan QR Code**, point at the on-screen PNG — it will auto-fill and connect. (You can also paste the full `ws://...#key=...` URL manually; the `#key=` part is required.)
 
 ### 5. Edit and save
 

@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/ci-linux-gtk4.yml'
       - '.github/workflows/_build.yml'
+      - '.gitattributes'
       - 'src/DevFlow/**'
       - 'platforms/Linux.Gtk4/**'
       - 'platforms/Shared/Essentials*/**'
@@ -23,6 +24,7 @@ on:
     paths:
       - '.github/workflows/ci-linux-gtk4.yml'
       - '.github/workflows/_build.yml'
+      - '.gitattributes'
       - 'src/DevFlow/**'
       - 'platforms/Linux.Gtk4/**'
       - 'platforms/Shared/Essentials*/**'
@@ -36,6 +38,19 @@ on:
       - 'NuGet.config'
 
 jobs:
+  packaging-line-endings:
+    name: GTK4 packaging line endings
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Generate AppImage, Deb and Flatpak files from LF and CRLF targets
+        run: python3 eng/smoke-tests/gtk4-packaging-line-endings-smoke-test.py
+
   shell-navigation:
     name: Shell navigation runtime regression
     runs-on: ubuntu-24.04
@@ -229,7 +244,7 @@ jobs:
       fail-fast: false
       matrix:
         # Each class gets its own process: GTK initialization is thread-affine.
-        test-class: [CollectionViewHandlerTests, GtkBlazorWebViewLifetimeTests, EntryTextTests, PickerSelectionTests, GtkSignalLifetimeTests, GtkSynchronizationContextTests, ContentViewTransformTests, ContentViewClippingTests, ContentViewRootLayoutTests, GtkRootLayoutDriverTests, WindowSizingTests, GtkTransformTests, StartupLayoutTests, ResourceImageRuntimeTests, ResourceFontRuntimeTests, ModalNavigationRuntimeTests, GtkViewRenderingTests]
+        test-class: [CollectionViewHandlerTests, GtkBlazorWebViewLifetimeTests, EntryTextTests, PickerSelectionTests, GtkSignalLifetimeTests, GtkSynchronizationContextTests, ContentViewTransformTests, ContentViewClippingTests, ContentViewRootLayoutTests, GtkRootLayoutDriverTests, WindowSizingTests, GtkTransformTests, StartupLayoutTests, ResourceImageRuntimeTests, ResourceFontRuntimeTests, ModalNavigationRuntimeTests, GtkViewRenderingTests, ShellTabBarVisibilityRuntimeTests]
         maui: ['']
         include:
           - test-class: GtkSignalLifetimeTests

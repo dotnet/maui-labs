@@ -379,18 +379,21 @@ public class AgentClient : IDisposable
     /// between the two.
     /// </para>
     /// </remarks>
+    // The agent API never redirects. Not following redirects keeps requests on the agent's endpoint,
+    // which matters when that endpoint is a bridge to a device the Mac doesn't control.
     private static HttpMessageHandler CreateTransportHandler(string host)
     {
         if (!IsLoopbackAlias(host))
-            return new HttpClientHandler();
+            return new HttpClientHandler { AllowAutoRedirect = false };
 
 #if DEVFLOW_NETSTANDARD
         // netstandard2.0 has no SocketsHttpHandler.ConnectCallback, so the loopback preference is
         // applied as a pre-flight probe by LoopbackPreferenceHandler instead (see that type).
-        return new LoopbackPreferenceHandler(new HttpClientHandler());
+        return new LoopbackPreferenceHandler(new HttpClientHandler { AllowAutoRedirect = false });
 #else
         return new SocketsHttpHandler
         {
+            AllowAutoRedirect = false,
             ConnectCallback = ConnectLoopbackAsync
         };
 #endif

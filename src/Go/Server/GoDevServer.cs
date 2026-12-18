@@ -5,7 +5,9 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Maui.Go;
 
 namespace Microsoft.Maui.Go.Server;
@@ -14,14 +16,23 @@ namespace Microsoft.Maui.Go.Server;
 /// Comet Go dev server entry point.
 /// Watches project files, compiles deltas, pushes to connected companion apps.
 /// </summary>
+/// <remarks>
+/// Only companion apps that hold this run's session key (delivered in the URL fragment / QR code)
+/// can join the session; post-handshake messages are encrypted and authenticated. See <see cref="GoSessionChannel"/>.
+/// </remarks>
 public static class GoDevServer
 {
-	static readonly List<WebSocket> _clients = [];
+	const int MaxHandshakeMessageBytes = 16 * 1024;
+	const int MaxClientMessageBytes = 64 * 1024;
+	static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
+
+	static readonly List<ClientConnection> _clients = [];
 	static readonly Lock _clientsLock = new();
 	static DeltaCompiler? _compiler;
 	static int _sequence;
 	static string? _projectDir;
 	static string? _singleFilePath;
+	static byte[] _sessionKey = [];
 
 	public static async Task<int> RunAsync(string projectDir, int port, bool showQr, CancellationToken ct)
 	{
@@ -92,11 +103,14 @@ public static class GoDevServer
 
 		Console.WriteLine($" OK ({initResult.Pe!.Length} bytes)");
 
-		// Show connection info
+		// Show connection info. The session key travels only in the URL fragment, which
+		// clients never send over the network.
+		_sessionKey = GoSessionChannel.GenerateSessionKey();
 		var localIp = GetLocalIPAddress();
-		var serverUrl = $"ws://{localIp}:{port}{GoProtocol.DefaultPath}";
+		var serverUrl = GoSessionChannel.BuildConnectUrl($"ws://{localIp}:{port}{GoProtocol.DefaultPath}", _sessionKey);
 		Console.WriteLine();
 		Console.WriteLine($"  Server:   {serverUrl}");
+		Console.WriteLine("            (contains this session's secret key — share it only with your own devices)");
 
 		if (showQr)
 		{
@@ -152,101 +166,244 @@ public static class GoDevServer
 
 			if (!context.Request.IsWebSocketRequest)
 			{
-				// Serve basic info page for browser requests
+				// Serve basic info page for browser requests (no project details: the caller is unauthenticated)
 				context.Response.StatusCode = 200;
 				context.Response.ContentType = "text/plain";
-				var msg = Encoding.UTF8.GetBytes($"Comet Go Dev Server — {projectName}\nConnect with the Comet Go companion app.");
+				var msg = Encoding.UTF8.GetBytes("Comet Go Dev Server\nConnect with the Comet Go companion app.");
 				await context.Response.OutputStream.WriteAsync(msg, ct);
 				context.Response.Close();
 				continue;
 			}
 
-			var wsContext = await context.AcceptWebSocketAsync(null);
-			var ws = wsContext.WebSocket;
+			HttpListenerWebSocketContext wsContext;
+			try
+			{
+				wsContext = await context.AcceptWebSocketAsync(null);
+			}
+			catch (WebSocketException)
+			{
+				continue;
+			}
 
-			lock (_clientsLock)
-				_clients.Add(ws);
-
-			Console.WriteLine($"  Device connected! ({_clients.Count} total)");
-
-			// Send welcome + initial assembly on a background task
-			_ = HandleClientAsync(ws, projectName, ct);
+			// Nothing is sent to the client until it proves it holds the session key.
+			_ = HandleClientAsync(wsContext.WebSocket, context.Request.RemoteEndPoint, projectName, ct);
 		}
 	}
 
-	static async Task HandleClientAsync(WebSocket ws, string projectName, CancellationToken ct)
+	static async Task HandleClientAsync(WebSocket ws, IPEndPoint? remote, string projectName, CancellationToken ct)
 	{
+		ClientConnection? client = null;
 		try
 		{
-			// Wait for Hello message
-			var buffer = new byte[4096];
-			var result = await ws.ReceiveAsync(buffer, ct);
-
-			if (result.MessageType == WebSocketMessageType.Binary && result.Count > GoProtocol.HeaderSize)
+			using (var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
 			{
-				var (type, payload) = GoProtocol.ParseFrame(buffer.AsMemory(0, result.Count));
-				if (type == GoMessageType.Hello)
+				handshakeCts.CancelAfter(HandshakeTimeout);
+				try
 				{
-					var hello = GoProtocol.DecodeJson<HelloMessage>(payload.Span);
-					Console.WriteLine($"  {hello.DeviceName} ({hello.Platform}) — MetadataUpdate: {hello.SupportsMetadataUpdate}");
+					client = await AuthenticateAsync(ws, handshakeCts.Token);
+				}
+				catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+				{
+					client = null;
 				}
 			}
 
-			// Send Welcome
-			var welcome = GoProtocol.EncodeJson(GoMessageType.Welcome, new WelcomeMessage
+			if (client is null)
 			{
-				ProjectName = projectName,
-				AssemblyName = _compiler!.AssemblyName,
-				ServerPort = GoProtocol.DefaultPort,
-			});
-			await ws.SendAsync(welcome, WebSocketMessageType.Binary, true, ct);
+				Console.WriteLine($"  Rejected unauthenticated connection from {remote?.Address.ToString() ?? "unknown"}");
+				await CloseQuietlyAsync(ws, WebSocketCloseStatus.PolicyViolation, "Authentication failed");
+				return;
+			}
 
-			// Send initial assembly — recompile from current source for reconnecting
-			// clients so they get latest code, not stale startup assembly.
-			byte[] peToSend, pdbToSend;
-			if (_sequence > 0)
+			// Hold the send lock while registering, so broadcasts can't overtake the initial assembly.
+			await client.SendLock.WaitAsync(ct);
+			try
 			{
-				var freshCompiler = _singleFilePath is not null
-					? DeltaCompiler.ForSingleFile(_singleFilePath)
-					: new DeltaCompiler(_projectDir!, _compiler.AssemblyName);
-				var freshResult = freshCompiler.CompileInitial();
-				if (freshResult.Success && freshResult.Pe is not null)
+				int count;
+				lock (_clientsLock)
 				{
-					peToSend = freshResult.Pe;
-					pdbToSend = freshResult.Pdb!;
-					Console.WriteLine($"  Recompiled fresh assembly for reconnect ({peToSend.Length} bytes)");
+					_clients.Add(client);
+					count = _clients.Count;
+				}
+				Console.WriteLine($"  Device connected! ({count} total)");
+
+				var welcome = GoProtocol.EncodeJson(GoMessageType.Welcome, new WelcomeMessage
+				{
+					ProjectName = projectName,
+					AssemblyName = _compiler!.AssemblyName,
+					ServerPort = GoProtocol.DefaultPort,
+				});
+				await client.SendWhileLockedAsync(welcome, ct);
+
+				// Send initial assembly — recompile from current source for reconnecting
+				// clients so they get latest code, not stale startup assembly.
+				byte[] peToSend, pdbToSend;
+				if (_sequence > 0)
+				{
+					var freshCompiler = _singleFilePath is not null
+						? DeltaCompiler.ForSingleFile(_singleFilePath)
+						: new DeltaCompiler(_projectDir!, _compiler.AssemblyName);
+					var freshResult = freshCompiler.CompileInitial();
+					if (freshResult.Success && freshResult.Pe is not null)
+					{
+						peToSend = freshResult.Pe;
+						pdbToSend = freshResult.Pdb!;
+						Console.WriteLine($"  Recompiled fresh assembly for reconnect ({peToSend.Length} bytes)");
+					}
+					else
+					{
+						peToSend = _compiler.CurrentPe!;
+						pdbToSend = _compiler.CurrentPdb!;
+					}
 				}
 				else
 				{
 					peToSend = _compiler.CurrentPe!;
 					pdbToSend = _compiler.CurrentPdb!;
 				}
+				var initFrame = GoProtocol.EncodeInitialAssembly(
+					_compiler.AssemblyName, peToSend, pdbToSend);
+				await client.SendWhileLockedAsync(initFrame, ct);
+				Console.WriteLine($"  Sent initial assembly ({peToSend.Length} bytes)");
 			}
-			else
+			finally
 			{
-				peToSend = _compiler.CurrentPe!;
-				pdbToSend = _compiler.CurrentPdb!;
+				client.SendLock.Release();
 			}
-			var initFrame = GoProtocol.EncodeInitialAssembly(
-				_compiler.AssemblyName, peToSend, pdbToSend);
-			await ws.SendAsync(initFrame, WebSocketMessageType.Binary, true, ct);
-			Console.WriteLine($"  Sent initial assembly ({peToSend.Length} bytes)");
 
-			// Keep reading (for pong responses, future commands)
+			// Keep reading (for pong responses, future commands); every message must authenticate.
 			while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
 			{
-				result = await ws.ReceiveAsync(buffer, ct);
-				if (result.MessageType == WebSocketMessageType.Close)
+				var message = await GoSessionChannel.ReceiveMessageAsync(ws, MaxClientMessageBytes, ct);
+				if (message is null)
 					break;
+				client.Channel.Open(message);
 			}
 		}
 		catch (WebSocketException) { }
 		catch (OperationCanceledException) { }
+		catch (Exception ex) when (ex is CryptographicException or InvalidDataException)
+		{
+			Console.WriteLine($"  Dropping device: invalid message ({ex.Message})");
+			await CloseQuietlyAsync(ws, WebSocketCloseStatus.PolicyViolation, "Invalid message");
+		}
 		finally
 		{
-			lock (_clientsLock)
-				_clients.Remove(ws);
-			Console.WriteLine($"  Device disconnected ({_clients.Count} remaining)");
+			if (client is not null)
+			{
+				int remaining;
+				bool removed;
+				lock (_clientsLock)
+				{
+					removed = _clients.Remove(client);
+					remaining = _clients.Count;
+				}
+				if (removed)
+					Console.WriteLine($"  Device disconnected ({remaining} remaining)");
+
+				await client.SendLock.WaitAsync();
+				client.Channel.Dispose();
+				client.SendLock.Release();
+			}
+			ws.Dispose();
+		}
+	}
+
+	/// <summary>
+	/// Runs the handshake and verifies the client's sealed Hello. Returns null if the client
+	/// does not prove knowledge of the session key.
+	/// </summary>
+	static async Task<ClientConnection?> AuthenticateAsync(WebSocket ws, CancellationToken ct)
+	{
+		GoSessionChannel? channel = null;
+		var authenticated = false;
+		try
+		{
+			var first = await GoSessionChannel.ReceiveMessageAsync(ws, MaxHandshakeMessageBytes, ct);
+			if (first is null)
+				return null;
+
+			var (type, payload) = GoProtocol.ParseFrame(first);
+			if (type != GoMessageType.ClientHandshake)
+				return null;
+
+			var clientHandshake = GoProtocol.DecodeJson<ClientHandshakeMessage>(payload.Span);
+			if (clientHandshake is null || clientHandshake.ProtocolVersion != GoSessionChannel.ProtocolVersion)
+				return null;
+
+			var clientNonce = Convert.FromBase64String(clientHandshake.ClientNonce);
+			if (clientNonce.Length != GoSessionChannel.NonceSize)
+				return null;
+
+			var serverNonce = GoSessionChannel.GenerateNonce();
+			var reply = GoProtocol.EncodeJson(GoMessageType.ServerHandshake, new ServerHandshakeMessage
+			{
+				ProtocolVersion = GoSessionChannel.ProtocolVersion,
+				ServerNonce = Convert.ToBase64String(serverNonce),
+			});
+			await ws.SendAsync(reply, WebSocketMessageType.Binary, true, ct);
+
+			channel = GoSessionChannel.CreateServer(_sessionKey, clientNonce, serverNonce);
+
+			var sealedHello = await GoSessionChannel.ReceiveMessageAsync(ws, MaxHandshakeMessageBytes, ct);
+			if (sealedHello is null)
+				return null;
+
+			var helloFrame = channel.Open(sealedHello);
+			var (helloType, helloPayload) = GoProtocol.ParseFrame(helloFrame);
+			if (helloType != GoMessageType.Hello)
+				return null;
+
+			var hello = GoProtocol.DecodeJson<HelloMessage>(helloPayload.Span);
+			Console.WriteLine($"  {hello?.DeviceName} ({hello?.Platform}) — MetadataUpdate: {hello?.SupportsMetadataUpdate}");
+			authenticated = true;
+			return new ClientConnection(ws, channel);
+		}
+		catch (Exception ex) when (ex is CryptographicException or InvalidDataException or JsonException or FormatException or ArgumentException)
+		{
+			return null;
+		}
+		finally
+		{
+			if (!authenticated)
+				channel?.Dispose();
+		}
+	}
+
+	static async Task CloseQuietlyAsync(WebSocket ws, WebSocketCloseStatus status, string description)
+	{
+		try
+		{
+			if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
+			{
+				using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+				await ws.CloseOutputAsync(status, description, cts.Token);
+			}
+		}
+		catch { }
+	}
+
+	sealed class ClientConnection(WebSocket socket, GoSessionChannel channel)
+	{
+		public WebSocket Socket { get; } = socket;
+		public GoSessionChannel Channel { get; } = channel;
+		public SemaphoreSlim SendLock { get; } = new(1, 1);
+
+		/// <summary>Seal and send a frame. The caller must hold <see cref="SendLock"/>.</summary>
+		public Task SendWhileLockedAsync(byte[] innerFrame, CancellationToken ct) =>
+			Socket.SendAsync(Channel.Seal(innerFrame), WebSocketMessageType.Binary, true, ct);
+
+		public async Task SendAsync(byte[] innerFrame, CancellationToken ct)
+		{
+			await SendLock.WaitAsync(ct);
+			try
+			{
+				await SendWhileLockedAsync(innerFrame, ct);
+			}
+			finally
+			{
+				SendLock.Release();
+			}
 		}
 	}
 
@@ -413,28 +570,28 @@ public static class GoDevServer
 
 	static async Task BroadcastAsync(byte[] frame)
 	{
-		WebSocket[] clients;
+		ClientConnection[] clients;
 		lock (_clientsLock)
 			clients = [.. _clients];
 
-		var deadClients = new List<WebSocket>();
+		var deadClients = new List<ClientConnection>();
 
-		foreach (var ws in clients)
+		foreach (var client in clients)
 		{
-			if (ws.State != WebSocketState.Open)
+			if (client.Socket.State != WebSocketState.Open)
 			{
-				deadClients.Add(ws);
+				deadClients.Add(client);
 				continue;
 			}
-			try { await ws.SendAsync(frame, WebSocketMessageType.Binary, true, CancellationToken.None); }
-			catch (WebSocketException) { deadClients.Add(ws); }
+			try { await client.SendAsync(frame, CancellationToken.None); }
+			catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException or InvalidOperationException) { deadClients.Add(client); }
 		}
 
 		if (deadClients.Count > 0)
 		{
 			lock (_clientsLock)
-				foreach (var ws in deadClients)
-					_clients.Remove(ws);
+				foreach (var client in deadClients)
+					_clients.Remove(client);
 		}
 	}
 
@@ -482,8 +639,13 @@ public static class GoDevServer
 			// terminal app) — modules can stretch and become unscannable.
 			// A PNG sidesteps the problem entirely.
 			var pngBytes = new QRCoder.PngByteQRCode(qrData).GetGraphic(20);
-			var pngPath = Path.Combine(Path.GetTempPath(), "comet-go-qr.png");
-			File.WriteAllBytes(pngPath, pngBytes);
+			// The QR encodes the session key: use an unpredictable name and owner-only permissions.
+			var pngPath = Path.Combine(Path.GetTempPath(), $"comet-go-qr-{Guid.NewGuid():N}.png");
+			var fileOptions = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+			if (!OperatingSystem.IsWindows())
+				fileOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+			using (var png = new FileStream(pngPath, fileOptions))
+				png.Write(pngBytes);
 
 			Console.WriteLine($"  QR code:  {pngPath}");
 			Console.WriteLine();
