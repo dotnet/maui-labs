@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Web;
+using Microsoft.Maui.Cli.DevFlow.Apple;
 using Microsoft.Maui.Cli.DevFlow.Inspector;
 
 namespace Microsoft.Maui.Cli.DevFlow.Broker;
@@ -27,6 +28,9 @@ public class BrokerServer : IDisposable
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
     private readonly ConcurrentDictionary<string, AgentConnection> _agents = new();
+    private readonly ConcurrentDictionary<string, IosDeviceBridge> _iosBridges = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _iosBridgeGate = new();
+    private bool _iosBridgesClosed;
     private readonly ConcurrentDictionary<string, AgentLifetimeGate> _agentRouteGates = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _agentStateGates = new(StringComparer.Ordinal);
     private readonly MutationLeaseRegistry _mutationLeases;
@@ -39,6 +43,9 @@ public class BrokerServer : IDisposable
     private Action<string>? _log;
 
     public int Port => _port;
+
+    /// <summary>When false, the broker skips the shared state and log files under ~/.mauidevflow (tests).</summary>
+    internal bool PersistState { get; init; } = true;
     public int AgentCount => _agents.Count;
     public bool IsRunning => _listener?.IsListening ?? false;
 
@@ -110,7 +117,8 @@ public class BrokerServer : IDisposable
             Log($"XAML source workspace: {sourceWorkspace}");
 
         // Write state file
-        WriteBrokerState();
+        if (PersistState)
+            WriteBrokerState();
 
         // Start idle timer
         _idleTimer = new Timer(_ => CheckIdle(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
@@ -200,6 +208,11 @@ public class BrokerServer : IDisposable
             if (path.StartsWith("/api/recordings/", StringComparison.OrdinalIgnoreCase))
             {
                 await HandleRecordingRoute(context, method, path);
+                return;
+            }
+            if (method == "POST" && path is "/api/ios/attach" or "/api/ios/detach")
+            {
+                await HandleIosDeviceRoute(context, path);
                 return;
             }
 
@@ -296,7 +309,8 @@ public class BrokerServer : IDisposable
                 registration.Project,
                 registration.Tfm,
                 registration.SessionId,
-                registration.ProcessId);
+                registration.ProcessId,
+                registration.DeviceId);
 
             // If the agent already has an HTTP listener (late reconnection), use its current port
             int assignedPort;
@@ -334,6 +348,7 @@ public class BrokerServer : IDisposable
                 Version = registration.Version,
                 SessionId = registration.SessionId,
                 ProcessId = registration.ProcessId,
+                DeviceId = registration.DeviceId,
                 ConnectedAt = DateTime.UtcNow
             };
 
@@ -517,7 +532,7 @@ public class BrokerServer : IDisposable
 
     private void CheckIdle()
     {
-        if (_agents.Count > 0) return;
+        if (_agents.Count > 0 || !_iosBridges.IsEmpty) return;
         if (DateTime.UtcNow - _lastActivity < _idleTimeout) return;
 
         Log("Idle timeout reached, shutting down");
@@ -527,6 +542,16 @@ public class BrokerServer : IDisposable
     private void Shutdown()
     {
         _idleTimer?.Dispose();
+
+        IosDeviceBridge[] bridges;
+        lock (_iosBridgeGate)
+        {
+            _iosBridgesClosed = true;
+            bridges = _iosBridges.Values.ToArray();
+            _iosBridges.Clear();
+        }
+        foreach (var bridge in bridges)
+            bridge.Dispose();
 
         // Close all agent WebSockets
         foreach (var agent in _agents.Values)
@@ -553,7 +578,8 @@ public class BrokerServer : IDisposable
         _inspectors.Clear();
 
         // Delete state file
-        DeleteBrokerState();
+        if (PersistState)
+            DeleteBrokerState();
 
         try { _listener?.Close(); } catch { }
 
@@ -678,6 +704,115 @@ public class BrokerServer : IDisposable
             ["expiresInMs"] = status.ExpiresInMs,
             ["authority"] = "broker"
         });
+    }
+
+    // A physical iOS device's agent can only reach its own loopback, so the broker bridges to it over USB.
+    // Attaching is explicit and per device; the bridge listens on Mac loopback only.
+    private async Task HandleIosDeviceRoute(HttpListenerContext context, string path)
+    {
+        string? udid, project, tfm;
+        int agentPort;
+        try
+        {
+            var text = await ReadBoundedBodyAsync(context.Request.InputStream, context.Request.ContentEncoding ?? Encoding.UTF8, 64 * 1024);
+            var body = JsonNode.Parse(text)?.AsObject() ?? new JsonObject();
+            udid = body["udid"]?.GetValue<string>()?.Trim();
+            agentPort = body["agentPort"]?.GetValue<int>() ?? 9223;
+            project = body["project"]?.GetValue<string>();
+            tfm = body["tfm"]?.GetValue<string>();
+        }
+        catch
+        {
+            await WriteJsonResponseAsync(context, 400, new JsonObject { ["error"] = "Invalid JSON body" });
+            return;
+        }
+
+        if (string.IsNullOrEmpty(udid) || !udid.All(static c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+        {
+            await WriteJsonResponseAsync(context, 400, new JsonObject { ["error"] = "A device UDID is required" });
+            return;
+        }
+
+        if (path == "/api/ios/detach")
+        {
+            await WriteJsonResponseAsync(context, 200, new JsonObject { ["udid"] = udid, ["detached"] = DetachIosDevice(udid) });
+            return;
+        }
+
+        if (agentPort is < 1 or > 65535)
+        {
+            await WriteJsonResponseAsync(context, 400, new JsonObject { ["error"] = "agentPort must be between 1 and 65535" });
+            return;
+        }
+
+        if (!UsbMux.IsAvailable)
+        {
+            await WriteJsonResponseAsync(context, 501, new JsonObject { ["error"] = $"Physical iOS devices require usbmuxd ({UsbMux.SocketPath}), which is available on macOS." });
+            return;
+        }
+
+        long? usbDeviceId;
+        try
+        {
+            usbDeviceId = await UsbMux.FindUsbDeviceIdAsync(udid, _cts?.Token ?? CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or System.Xml.XmlException)
+        {
+            await WriteJsonResponseAsync(context, 503, new JsonObject { ["error"] = $"usbmuxd did not respond: {ex.Message}" });
+            return;
+        }
+
+        if (usbDeviceId is null)
+        {
+            await WriteJsonResponseAsync(context, 404, new JsonObject { ["error"] = $"iOS device {udid} is not connected over USB." });
+            return;
+        }
+
+        var bridge = AttachIosDevice(udid, agentPort, project, tfm);
+        if (bridge is null)
+        {
+            await WriteJsonResponseAsync(context, 503, new JsonObject { ["error"] = "The broker is shutting down." });
+            return;
+        }
+
+        await WriteJsonResponseAsync(context, 200, new JsonObject
+        {
+            ["udid"] = udid,
+            ["agentPort"] = agentPort,
+            ["localPort"] = bridge.LocalPort
+        });
+    }
+
+    /// <summary>Starts (or replaces) the USB bridge for a device. Returns null once the broker is shutting down.</summary>
+    internal IosDeviceBridge? AttachIosDevice(
+        string udid, int agentPort, string? project, string? tfm, Func<CancellationToken, Task<Stream>>? connectToAgent = null)
+    {
+        IosDeviceBridge? bridge = null;
+        IosDeviceBridge? previous = null;
+        lock (_iosBridgeGate)
+        {
+            if (!_iosBridgesClosed)
+            {
+                _iosBridges.TryRemove(udid, out previous);
+                bridge = new IosDeviceBridge(udid, agentPort, _port, project, tfm, Log, connectToAgent);
+                _iosBridges[udid] = bridge;
+            }
+        }
+        previous?.Dispose();
+        if (bridge is not null)
+            Log($"iOS device {udid} attached: 127.0.0.1:{bridge.LocalPort} -> device port {agentPort}");
+        return bridge;
+    }
+
+    internal bool DetachIosDevice(string udid)
+    {
+        IosDeviceBridge? removed;
+        lock (_iosBridgeGate)
+            _iosBridges.TryRemove(udid, out removed);
+        removed?.Dispose();
+        if (removed is not null)
+            Log($"iOS device {udid} detached");
+        return removed is not null;
     }
 
     private static async Task WriteJsonResponseAsync(HttpListenerContext context, int statusCode, JsonObject body)
@@ -854,6 +989,8 @@ public class BrokerServer : IDisposable
     {
         var line = $"[{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}] {message}";
         try { _log?.Invoke(line); } catch { }
+        if (!PersistState)
+            return;
 
         try
         {

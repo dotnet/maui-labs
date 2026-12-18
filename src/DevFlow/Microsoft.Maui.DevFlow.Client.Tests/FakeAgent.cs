@@ -104,6 +104,7 @@ internal sealed class FakeAgent : IDisposable
                     .Append("HTTP/1.1 ").Append(response.StatusCode).Append(" ").Append(ReasonPhrase(response.StatusCode)).Append("\r\n")
                     .Append("Content-Type: ").Append(response.ContentType).Append("\r\n")
                     .Append("Content-Length: ").Append(bodyBytes.Length).Append("\r\n")
+                    .Append(response.Location is null ? "" : $"Location: {response.Location}\r\n")
                     .Append("Connection: close\r\n\r\n")
                     .ToString();
                 var headerBytes = Encoding.UTF8.GetBytes(header);
@@ -266,7 +267,12 @@ internal sealed class FakeAgent : IDisposable
 
         public string ContentType { get; }
 
+        public string? Location { get; private set; }
+
         public static Response Json(string body, int statusCode = 200)
             => new Response(statusCode, body, "application/json");
+
+        public static Response Redirect(string location)
+            => new Response(302, "", "text/plain") { Location = location };
     }
 }
