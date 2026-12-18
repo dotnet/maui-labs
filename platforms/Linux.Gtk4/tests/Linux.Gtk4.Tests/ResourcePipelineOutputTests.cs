@@ -13,7 +13,7 @@ public sealed class ResourcePipelineOutputTests
 		Assert.True(File.Exists(Path.Combine(AppContext.BaseDirectory, "OpenSans-Regular.ttf")));
 		Assert.Equal(
 			"GTK resource pipeline acceptance",
-			File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Acceptance", "nested.txt")).Trim());
+			File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "maui-assets", "Acceptance", "nested.txt")).Trim());
 		Assert.True(File.Exists(Path.Combine(
 			AppContext.BaseDirectory, "hicolor", "scalable", "apps", "appicon.svg")));
 		Assert.True(File.Exists(Path.Combine(AppContext.BaseDirectory, "splash", "splash.svg")));

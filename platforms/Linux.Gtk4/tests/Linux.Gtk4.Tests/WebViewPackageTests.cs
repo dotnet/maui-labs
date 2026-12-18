@@ -3,6 +3,7 @@ using Microsoft.Maui.Controls;
 using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platform;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.Storage;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Hosting;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 
@@ -12,11 +13,32 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public sealed class WebViewPackageTests
 {
 	[GtkRuntimeFact]
+	public void PackageMimeTypes_DoNotDependOnSharedMimeInfo()
+	{
+		foreach (var (extension, expected) in new[]
+		{
+			("html", "text/html"), ("htm", "text/html"), ("css", "text/css"),
+			("js", "text/javascript"), ("mjs", "text/javascript"),
+			("json", "application/json"), ("wasm", "application/wasm"),
+			("svg", "image/svg+xml"), ("png", "image/png"), ("jpg", "image/jpeg"),
+			("jpeg", "image/jpeg"), ("gif", "image/gif"), ("webp", "image/webp"),
+			("woff", "font/woff"), ("woff2", "font/woff2"),
+			("webmanifest", "application/manifest+json"), ("avif", "image/avif"),
+			("ico", "image/x-icon"), ("ttf", "font/ttf"), ("otf", "font/otf"),
+		})
+			Assert.Equal(expected, AppPackageWebScheme.MimeFor($"asset.{extension.ToUpperInvariant()}",
+				static _ => throw new InvalidOperationException("Known web MIME types must not depend on GIO.")));
+
+		Assert.Equal("application/octet-stream", AppPackageWebScheme.MimeFor("asset.unknown", static _ => null));
+		Assert.Equal("application/x-custom", AppPackageWebScheme.MimeFor("asset.unknown", static _ => "application/x-custom"));
+	}
+
+	[GtkRuntimeFact]
 	public void PackageStream_LargerThanTwoGigabytes_OpensWithoutBuffering()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
-		var file = Path.Combine(AppContext.BaseDirectory, "web", $"sparse-{Guid.NewGuid():N}.css");
+		var file = Path.Combine(AppPackageFiles.AssetRootPath, "web", $"sparse-{Guid.NewGuid():N}.css");
 		var length = (long)int.MaxValue + 1024;
 		try
 		{
@@ -65,6 +87,11 @@ public sealed class WebViewPackageTests
 			var result = script.GetAwaiter().GetResult();
 			Assert.Contains("rgb(18, 52, 86)", result);
 			Assert.Contains("/web/index.html?ref=package#packaged", result);
+			var controls = native.EvaluateJavaScriptToStringAsync(
+				"JSON.stringify({script:window.__packageSecret, image:document.getElementById('package-image').naturalWidth})");
+			WaitUntil(() => controls.IsCompleted);
+			Assert.Contains("\"script\":\"synthetic-webview-test-marker\"", controls.GetAwaiter().GetResult());
+			Assert.Contains("\"image\":2", controls.GetAwaiter().GetResult());
 			var xhr = native.EvaluateJavaScriptToStringAsync(
 				"(()=>{let x=new XMLHttpRequest();x.open('GET','appsettings.json',false);x.send();return x.responseText})()");
 			WaitUntil(() => xhr.IsCompleted);
@@ -90,7 +117,7 @@ public sealed class WebViewPackageTests
 	}
 
 	[GtkRuntimeFact]
-	public void RelativeAndNullHtmlBases_LoadPackagedStylesheets()
+	public void RelativeHtmlBase_LoadsPackagedStylesheetAndPreservesSuffix()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -105,13 +132,17 @@ public sealed class WebViewPackageTests
 		window.Present();
 		try
 		{
-			foreach (var (baseUrl, style) in new[] { ("web/", "style.css"), ((string?)null, "web/style.css") })
+			foreach (var baseUrl in new[]
+			{
+				"web/?v=1#section",
+				new Uri(Path.Combine(AppPackageFiles.AssetRootPath, "web") + "/").AbsoluteUri + "?v=1#section",
+			})
 			{
 				navigated.Clear();
 				web.Source = new HtmlWebViewSource
 				{
 					BaseUrl = baseUrl,
-					Html = $"<link rel='stylesheet' href='{style}'><p id='packaged'>Styled</p>",
+					Html = "<link rel='stylesheet' href='style.css'><p id='packaged'>Styled</p>",
 				};
 				WaitUntil(() => navigated.Count > 0);
 				Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
@@ -119,6 +150,7 @@ public sealed class WebViewPackageTests
 					"JSON.stringify({color:getComputedStyle(document.getElementById('packaged')).color, base:document.baseURI, link:document.querySelector('link').href})");
 				WaitUntil(() => script.IsCompleted);
 				Assert.Contains("rgb(18, 52, 86)", script.GetAwaiter().GetResult());
+				Assert.Contains("\"base\":\"maui-app://package/web/?v=1#section\"", script.GetAwaiter().GetResult());
 			}
 		}
 		finally
@@ -143,7 +175,7 @@ public sealed class WebViewPackageTests
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
 		window.Present();
-		var root = AppContext.BaseDirectory;
+		var root = AppPackageFiles.AssetRootPath;
 		var outside = Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(root))!,
 			$"webview-outside-{Guid.NewGuid():N}");
 		var linked = Path.Combine(root, "web", $"outside-{Guid.NewGuid():N}.html");
@@ -204,7 +236,7 @@ public sealed class WebViewPackageTests
 		try
 		{
 			File.WriteAllText(Path.Combine(outside, "user.html"),
-				"<title>Explicit user file</title><p id='user'>App data</p>");
+				"<title>Explicit user file</title><link rel='stylesheet' href='user.css'><p id='user'>App data</p>");
 			File.WriteAllText(Path.Combine(outside, "user.css"), "#user { color: rgb(18, 52, 86) }");
 			web.Source = new UrlWebViewSource { Url = "web/index.html" };
 			WaitUntil(() => navigated.Count > 0);
@@ -217,6 +249,9 @@ public sealed class WebViewPackageTests
 			var title = native.EvaluateJavaScriptToStringAsync("document.title");
 			WaitUntil(() => title.IsCompleted);
 			Assert.Equal("Explicit user file", title.GetAwaiter().GetResult());
+			var directStyle = native.EvaluateJavaScriptToStringAsync("getComputedStyle(document.getElementById('user')).color");
+			WaitUntil(() => directStyle.IsCompleted);
+			Assert.Equal("rgb(18, 52, 86)", directStyle.GetAwaiter().GetResult());
 
 			navigated.Clear();
 			web.Source = new HtmlWebViewSource
@@ -235,6 +270,94 @@ public sealed class WebViewPackageTests
 			web.Handler?.DisconnectHandler();
 			window.Destroy();
 			Directory.Delete(outside, true);
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void PackagedPage_CannotReadManagedAssemblyBesideAssets()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var web = new WebView { Source = "web/index.html" };
+		var navigated = new List<WebNavigatedEventArgs>();
+		web.Navigated += (_, e) => navigated.Add(e);
+		var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(400, 300);
+		window.SetChild(native);
+		window.Present();
+		try
+		{
+			WaitUntil(() => navigated.Count > 0);
+			Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
+			Assert.True(File.Exists(Path.Combine(AppContext.BaseDirectory, "Microsoft.Maui.Platforms.Linux.Gtk4.Tests.dll")));
+			var probe = native.EvaluateJavaScriptToStringAsync(
+				"(()=>{try{let x=new XMLHttpRequest();" +
+				"x.open('GET','maui-app://package/Microsoft.Maui.Platforms.Linux.Gtk4.Tests.dll',false);" +
+				"x.send();return x.status===200 ? 'leaked' : 'blocked'}catch(e){return 'blocked'}})()");
+			WaitUntil(() => probe.IsCompleted);
+			Assert.Equal("blocked", probe.GetAwaiter().GetResult());
+			var filesystem = new LinuxFileSystem();
+			Assert.False(filesystem.AppPackageFileExistsAsync("Microsoft.Maui.Platforms.Linux.Gtk4.Tests.dll").GetAwaiter().GetResult());
+			Assert.True(filesystem.AppPackageFileExistsAsync("web/appsettings.json").GetAwaiter().GetResult());
+			using (var stream = filesystem.OpenAppPackageFileAsync("web/appsettings.json").GetAwaiter().GetResult())
+			using (var reader = new StreamReader(stream))
+				Assert.Contains("synthetic-webview-test-marker", reader.ReadToEnd());
+			var asset = native.EvaluateJavaScriptToStringAsync(
+				"(()=>{let x=new XMLHttpRequest();x.open('GET','maui-app://package/web/appsettings.json',false);" +
+				"x.send();return x.responseText})()");
+			WaitUntil(() => asset.IsCompleted);
+			Assert.Contains("synthetic-webview-test-marker", asset.GetAwaiter().GetResult());
+		}
+		finally
+		{
+			window.SetChild(null);
+			web.Handler?.DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void HtmlWithoutBase_HasOpaqueOriginAndCannotReadPackage()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var web = new WebView { Source = "web/index.html" };
+		var navigated = new List<WebNavigatedEventArgs>();
+		web.Navigated += (_, e) => navigated.Add(e);
+		var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(400, 300);
+		window.SetChild(native);
+		window.Present();
+		try
+		{
+			WaitUntil(() => navigated.Count > 0);
+			Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
+			navigated.Clear();
+			web.Source = new HtmlWebViewSource
+			{
+				Html = "<script src='maui-app://package/web/secret.js'></script><p>Untrusted markup</p>",
+			};
+			WaitUntil(() => navigated.Count > 0);
+			var script = native.EvaluateJavaScriptToStringAsync(
+				"JSON.stringify({base:document.baseURI, script:typeof window.__packageSecret})");
+			WaitUntil(() => script.IsCompleted);
+			Assert.Contains("\"base\":\"about:blank\"", script.GetAwaiter().GetResult());
+			Assert.Contains("\"script\":\"undefined\"", script.GetAwaiter().GetResult());
+			var xhr = native.EvaluateJavaScriptToStringAsync(
+				"(()=>{try{let x=new XMLHttpRequest();x.open('GET','maui-app://package/web/appsettings.json',false);" +
+				"x.send();return x.responseText}catch(e){return 'blocked'}})()");
+			WaitUntil(() => xhr.IsCompleted);
+			Assert.DoesNotContain("synthetic-webview-test-marker", xhr.GetAwaiter().GetResult());
+		}
+		finally
+		{
+			window.SetChild(null);
+			web.Handler?.DisconnectHandler();
+			window.Destroy();
 		}
 	}
 
@@ -260,7 +383,7 @@ public sealed class WebViewPackageTests
 				Html = """
 					<title>Remote origin</title>
 					<script src="maui-app://package/web/secret.js"></script>
-					<img id="package-image" src="maui-app://package/red.png">
+					<img id="package-image" src="maui-app://package/web/red.png">
 					""",
 			};
 			WaitUntil(() => navigated.Count > 0);
@@ -315,7 +438,7 @@ public sealed class WebViewPackageTests
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
 		window.Present();
-		var root = AppContext.BaseDirectory;
+		var root = AppPackageFiles.AssetRootPath;
 		var outside = Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(root))!,
 			$"webview-css-{Guid.NewGuid():N}.css");
 		var linked = Path.Combine(root, "web", $"outside-{Guid.NewGuid():N}.css");

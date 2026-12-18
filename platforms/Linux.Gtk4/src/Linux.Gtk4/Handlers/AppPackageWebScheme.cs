@@ -45,9 +45,33 @@ internal static class AppPackageWebScheme
 	internal static (Gio.InputStream Stream, long Length, string Mime) OpenFile(string file)
 	{
 		var length = new FileInfo(file).Length;
-		var type = Gio.Functions.ContentTypeGuess(file, [], out _);
-		var mime = Gio.Functions.ContentTypeGetMimeType(type) ?? "application/octet-stream";
+		var mime = MimeFor(file, static name =>
+			Gio.Functions.ContentTypeGetMimeType(Gio.Functions.ContentTypeGuess(name, [], out _)));
 		using var nativeFile = Gio.FileHelper.NewForPath(file);
 		return (nativeFile.Read(null), length, mime);
 	}
+
+	internal static string MimeFor(string file, Func<string, string?> guess) =>
+		Path.GetExtension(file).ToLowerInvariant() switch
+		{
+			".htm" or ".html" => "text/html",
+			".css" => "text/css",
+			".js" or ".mjs" => "text/javascript",
+			".json" or ".map" => "application/json",
+			".webmanifest" => "application/manifest+json",
+			".wasm" => "application/wasm",
+			".svg" => "image/svg+xml",
+			".png" => "image/png",
+			".jpg" or ".jpeg" => "image/jpeg",
+			".gif" => "image/gif",
+			".webp" => "image/webp",
+			".avif" => "image/avif",
+			".ico" => "image/x-icon",
+			".woff" => "font/woff",
+			".woff2" => "font/woff2",
+			".ttf" => "font/ttf",
+			".otf" => "font/otf",
+			".txt" => "text/plain",
+			_ => guess(file) ?? "application/octet-stream",
+		};
 }

@@ -71,16 +71,22 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **Lifecycle Events** — `ConfigureLifecycleEvents().AddGtk()` hooks for `OnWindowCreated` and `OnMauiApplicationCreated`.
 - **Desktop integration** — App icons via hicolor icon theme, `.desktop` file generation, `MauiImage`/`MauiFont`/`MauiAsset` resource processing.
 
-WebView resolves relative `UrlWebViewSource` paths and relative or empty
-`HtmlWebViewSource.BaseUrl` against the published app assets beside the executable.
+WebView resolves relative `UrlWebViewSource` paths and explicit relative
+`HtmlWebViewSource.BaseUrl` against the published `maui-assets/` folder beside the executable.
 Relative stylesheets and links work there; query strings and fragments are preserved.
 Packaged pages use a `maui-app://package/` URI so WebKit can serve only files within
-that directory, including when assets contain symbolic links. Missing or escaping
+that folder, not assemblies and configuration beside it. A missing or empty
+`HtmlWebViewSource.BaseUrl` uses opaque `about:blank`: untrusted generated HTML
+cannot read package assets unless the app explicitly supplies a package base.
+Missing or escaping
 relative paths fail rather than falling back to the process working directory.
 The scheme is display-isolated from remote web pages and streams packaged files
-without buffering them in memory. Explicit absolute `file://` URLs (and absolute
+without buffering them in memory. Core web MIME types have built-in mappings,
+independent of the host MIME database. Explicit absolute `file://` URLs (and absolute
 file base URLs) outside the package remain the app's responsibility and pass
-through unchanged, as do absolute HTTP(S) addresses.
+through unchanged, as do absolute HTTP(S) addresses. WebKitGTK's default
+`allow-file-access-from-file-urls` setting is left untouched; explicit file
+pages retain access to their relative stylesheets.
 `WebViewPackageTests` exercises this with a real WebKitGTK process on Xvfb,
 including stylesheets, links, missing files, traversal, and symbolic links.
 
@@ -456,7 +462,12 @@ The `net11.0` asset opts into MAUI 11's Resizetizer with
 `MauiActiveBackend=linux`, and consumes the public `MauiProcessedImage`,
 `MauiProcessedFont`, and `MauiProcessedAsset` outputs through the public
 `ResizetizerAfter*ProcessingTargets` hooks. Image and font output filenames and
-`MauiAsset` logical names are preserved. `MauiIcon`
+`MauiAsset` logical names are preserved inside `maui-assets/` next to the executable
+(for both .NET 10 and 11). `FileSystem.OpenAppPackageFileAsync` and
+`AppPackageFileExistsAsync` resolve those names there; callers using absolute paths
+constructed from `AppContext.BaseDirectory` must now include `maui-assets/`.
+This output-path change isolates raw files from executable DLLs and configuration
+when served by WebView. `MauiIcon`
 continues to emit the Linux `hicolor` icon-theme layout, and runtime sets the GTK
 window default icon name from that icon. MAUI 11 does not expose a generic
 processed splash output for external backends, so GTK packages the declared

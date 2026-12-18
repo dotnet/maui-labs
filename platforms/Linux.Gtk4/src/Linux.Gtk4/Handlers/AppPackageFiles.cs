@@ -11,7 +11,9 @@ internal static class AppPackageFiles
 	[DllImport("libc", EntryPoint = "free")]
 	static extern void Free(IntPtr pointer);
 
-	internal static string? Root => Canonical(AppContext.BaseDirectory);
+	internal static string AssetRootPath => Path.Combine(AppContext.BaseDirectory, "maui-assets");
+
+	internal static string? Root => Canonical(AssetRootPath);
 
 	internal static string? Canonical(string? path)
 	{

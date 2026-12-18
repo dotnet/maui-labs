@@ -39,7 +39,6 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 
 		var settings = webView.GetSettings();
 		settings.SetEnableJavascript(true);
-		settings.SetAllowFileAccessFromFileUrls(false);
 		webView.SetSettings(settings);
 
 		return webView;
@@ -267,9 +266,10 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 	{
 		var root = AppPackageFiles.Root;
 		if (string.IsNullOrEmpty(baseUrl))
-			return root != null ? AppPackageFiles.PackageUrl(root) : "about:blank";
+			return "about:blank";
 
 		string? path;
+		string suffix;
 		bool explicitFile;
 		if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri))
 		{
@@ -277,10 +277,12 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 				return baseUrl;
 			explicitFile = true;
 			path = AppPackageFiles.Canonical(uri.LocalPath);
+			suffix = uri.Query + uri.Fragment;
 		}
 		else
 		{
-			var (relative, _) = AppPackageFiles.Split(baseUrl);
+			var (relative, rest) = AppPackageFiles.Split(baseUrl);
+			suffix = rest;
 			explicitFile = Path.IsPathRooted(relative);
 			path = explicitFile
 				? AppPackageFiles.Canonical(relative)
@@ -288,7 +290,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		}
 
 		if (AppPackageFiles.IsInside(path, root))
-			return AppPackageFiles.PackageUrl(path!);
+			return AppPackageFiles.PackageUrl(path!, suffix);
 
 		return explicitFile ? baseUrl : "about:blank";
 	}
