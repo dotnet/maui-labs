@@ -133,6 +133,9 @@ public partial class GtkLayoutPanel
 		for (var child = panel.GetFirstChild(); child != null; child = child.GetNextSibling())
 		{
 			if (!child.GetVisible()) continue;
+			// Popovers (e.g. a ContextFlyout menu) size themselves to their own surface;
+			// like GTK's layout managers, never allocate them as regular children.
+			if (!child.ShouldLayout()) continue;
 
 			if (panel._childBounds.TryGetValue(child, out var bounds))
 			{
