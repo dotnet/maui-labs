@@ -27,26 +27,34 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	bool _isPopulated;
 	int _currentPosition;
 	bool _isVertical;
-	bool _updatingPosition;
-	bool _updatingCurrentItem;
 	int _nextPageId;
 	readonly Platform.GtkUiThread _uiThread = new();
-	readonly object _pendingLock = new();
-	readonly List<PendingChange> _pendingChanges = new();
 	NotifyCollectionChangedEventHandler? _collectionChangedHandler;
-	int _subscriptionGeneration;
-	bool _drainScheduled;
-	bool _draining;
-	bool _suppressSelectionWrites;
-	int _rebuildRetries;
 
-	readonly record struct PendingChange(int Generation, NotifyCollectionChangedEventArgs Args);
+	// Bumped when the subscription is replaced or dropped, so a late notification is ignored.
+	int _subscription;
+	// Bumped whenever the realized pages are discarded or the handler disconnects, so a reconcile that
+	// was interrupted by app code knows its work is stale.
+	int _epoch;
+	// Set by every notification (from any thread); a reconcile clears it before reading the source.
+	int _dirty;
+	int _reconcileScheduled;
+	bool _reconciling;
+	bool _publishing;
+	bool _publishAgain;
+	bool _publishPosted;
+	SelectionRequest? _pendingRequest;
+
+	static readonly object NullItemKey = new();
+
+	/// <summary>A Position or CurrentItem value requested while a reconcile was running.</summary>
+	readonly record struct SelectionRequest(bool IsItem, int Position, object? Item);
 
 	sealed class RealizedPage(CarouselView owner, string name, object? item, View? view, Gtk.Widget widget)
 	{
 		public CarouselView Owner { get; } = owner;
 		public string Name { get; } = name;
-		public object? Item { get; } = item;
+		public object? Item { get; set; } = item;
 		public View? View { get; } = view;
 		public Gtk.Widget Widget { get; } = widget;
 	}
@@ -112,7 +120,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void OnSwipe(Gtk.GestureSwipe sender, Gtk.GestureSwipe.SwipeSignalArgs args)
 	{
-		DrainPendingChanges();
+		ReconcileIfDirty();
 		if (_pages.Count == 0 || VirtualView is not CarouselView cv || !cv.IsSwipeEnabled)
 			return;
 
@@ -132,24 +140,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 		if (newPos != _currentPosition)
 		{
-			if (_stack != null)
-			{
-				_stack.SetTransitionType(_isVertical
-					? (forward ? Gtk.StackTransitionType.SlideUp : Gtk.StackTransitionType.SlideDown)
-					: (forward ? Gtk.StackTransitionType.SlideLeft : Gtk.StackTransitionType.SlideRight));
-			}
-			_currentPosition = newPos;
-			_updatingPosition = true;
-			try
-			{
-				((IElementController)cv).SetValueFromRenderer(CarouselView.PositionProperty, newPos);
-			}
-			finally
-			{
-				_updatingPosition = false;
-			}
-			SyncCurrentItem(cv, newPos);
-			ShowCurrentPage();
+			SelectIndex(newPos, animate: true);
+			PublishSelection(cv);
 		}
 	}
 
@@ -164,10 +156,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			if (collection != null)
 			{
 				handler._observedCollection = collection;
-				// Tag notifications with the subscription they came from; unhooking or swapping the source
-				// invalidates the generation, so a late notification from an old subscription is dropped.
-				int generation = handler._subscriptionGeneration;
-				handler._collectionChangedHandler = (_, e) => handler.EnqueueCollectionChange(generation, e);
+				// The closure carries its subscription number: once the source is swapped or the handler
+				// disconnects, a notification the old source is still delivering is ignored.
+				int subscription = handler._subscription;
+				handler._collectionChangedHandler = (_, _) => handler.OnCollectionChanged(subscription);
 				collection.CollectionChanged += handler._collectionChangedHandler;
 			}
 		}
@@ -180,159 +172,61 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 	}
 
-	/// <summary>
-	/// Every notification goes through one ordered queue, whichever thread raised it, so it can never
-	/// be applied ahead of an earlier one or twice.
-	/// </summary>
-	void EnqueueCollectionChange(int generation, NotifyCollectionChangedEventArgs e)
-	{
-		bool schedule = false;
-		lock (_pendingLock)
-		{
-			if (generation != _subscriptionGeneration)
-				return;
-			_pendingChanges.Add(new PendingChange(generation, e));
-			if (!_uiThread.IsCurrent && !_drainScheduled)
-				schedule = _drainScheduled = true;
-		}
-
-		if (_uiThread.IsCurrent)
-			DrainPendingChanges();
-		else if (schedule)
-			_uiThread.Post(() =>
-			{
-				lock (_pendingLock)
-					_drainScheduled = false;
-				DrainPendingChanges();
-			});
-	}
-
-	bool HasPendingChanges
-	{
-		get
-		{
-			lock (_pendingLock)
-				return _pendingChanges.Count > 0;
-		}
-	}
-
-	/// <summary>
-	/// Applies queued changes in order on the GTK thread. Not reentrant: a change raised while draining
-	/// (for example by a PositionChanged listener) is appended behind the remaining ones.
-	/// </summary>
-	void DrainPendingChanges()
-	{
-		if (_draining || !_uiThread.IsCurrent)
-			return;
-
-		_draining = true;
-		bool retryLater = false;
-		try
-		{
-			while (true)
-			{
-				NotifyCollectionChangedEventArgs args;
-				bool last;
-				lock (_pendingLock)
-				{
-					_pendingChanges.RemoveAll(change => change.Generation != _subscriptionGeneration);
-					if (_pendingChanges.Count == 0)
-						break;
-					args = _pendingChanges[0].Args;
-					_pendingChanges.RemoveAt(0);
-					last = _pendingChanges.Count == 0;
-				}
-
-				if (VirtualView is not CarouselView cv)
-					continue;
-
-				// The source may already be ahead of an earlier queued change, so only the last one
-				// can be checked against the source's current count.
-				if (!ApplyCollectionChange(cv, args, validateCount: last, out retryLater))
-				{
-					// A rebuild reads the current source, which covers everything still queued.
-					if (retryLater)
-						break;
-				}
-			}
-		}
-		finally
-		{
-			_draining = false;
-		}
-
-		if (retryLater)
-			_uiThread.Post(DrainPendingChanges);
-	}
-
-	/// <summary>
-	/// Drains before a selection mapping resolves against the pages. The caller's requested Position or
-	/// CurrentItem is left untouched: the drain doesn't write the selection back, the mapping does.
-	/// </summary>
-	void DrainPendingChangesForMapping()
-	{
-		if (_draining || !_uiThread.IsCurrent || !HasPendingChanges)
-			return;
-
-		_suppressSelectionWrites = true;
-		try
-		{
-			DrainPendingChanges();
-		}
-		finally
-		{
-			_suppressSelectionWrites = false;
-		}
-	}
-
-	/// <returns>False when the carousel was rebuilt from the current source.</returns>
-	bool ApplyCollectionChange(CarouselView cv, NotifyCollectionChangedEventArgs e, bool validateCount, out bool retryLater)
-	{
-		retryLater = false;
-		if (e.Action != NotifyCollectionChangedAction.Reset && TryApplyCollectionChange(cv, e, validateCount))
-			return true;
-
-		try
-		{
-			PopulateItems(cv);
-			_rebuildRetries = 0;
-		}
-		catch (InvalidOperationException ex)
-		{
-			// The source changed from another thread while it was enumerated. Rebuild again shortly,
-			// but not forever.
-			if (++_rebuildRetries <= 3)
-			{
-				retryLater = true;
-				lock (_pendingLock)
-					_pendingChanges.Add(new PendingChange(_subscriptionGeneration, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset)));
-			}
-			else
-			{
-				_rebuildRetries = 0;
-				Console.WriteLine($"[CarouselView] Could not enumerate ItemsSource: {ex.Message}");
-			}
-		}
-		return false;
-	}
-
 	void UnhookCollectionChanged()
 	{
 		if (_observedCollection != null && _collectionChangedHandler != null)
 			_observedCollection.CollectionChanged -= _collectionChangedHandler;
 		_observedCollection = null;
 		_collectionChangedHandler = null;
-		lock (_pendingLock)
+		Interlocked.Increment(ref _subscription);
+		Interlocked.Increment(ref _epoch);
+	}
+
+	/// <summary>
+	/// A notification only says that the source changed; it is never replayed. The realized pages are
+	/// reconciled against the source itself on the GTK thread.
+	/// </summary>
+	void OnCollectionChanged(int subscription)
+	{
+		if (subscription != Volatile.Read(ref _subscription))
+			return;
+
+		Interlocked.Exchange(ref _dirty, 1);
+		if (_uiThread.IsCurrent)
 		{
-			_subscriptionGeneration++;
-			_pendingChanges.Clear();
+			// A running reconcile sees the flag and goes around again.
+			if (!_reconciling)
+				Reconcile();
 		}
+		else if (Interlocked.Exchange(ref _reconcileScheduled, 1) == 0)
+		{
+			_uiThread.Post(() =>
+			{
+				Volatile.Write(ref _reconcileScheduled, 0);
+				ReconcileIfDirty();
+			});
+		}
+	}
+
+	/// <returns>True when a selection requested during the reconcile was applied.</returns>
+	bool ReconcileIfDirty(bool fromMapping = false)
+	{
+		if (Volatile.Read(ref _dirty) == 0 || _reconciling || !_uiThread.IsCurrent)
+			return false;
+		return Reconcile(fromMapping);
 	}
 
 	public static void MapPosition(CarouselViewHandler handler, IView view)
 	{
-		if (handler._updatingPosition || view is not CarouselView cv) return;
-		handler.DrainPendingChangesForMapping();
+		if (view is not CarouselView cv) return;
+		if (handler._reconciling)
+		{
+			handler._pendingRequest = new SelectionRequest(false, cv.Position, null);
+			return;
+		}
+		if (handler.ReconcileIfDirty(fromMapping: true))
+			return;
+
 		if (handler._pages.Count == 0)
 		{
 			handler._currentPosition = cv.Position;
@@ -340,44 +234,117 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 
 		int newPos = Math.Clamp(cv.Position, 0, handler._pages.Count - 1);
-		if (newPos != handler._currentPosition && handler._stack != null)
-		{
-			bool forward = newPos > handler._currentPosition;
-			handler._stack.SetTransitionType(handler._isVertical
-				? (forward ? Gtk.StackTransitionType.SlideUp : Gtk.StackTransitionType.SlideDown)
-				: (forward ? Gtk.StackTransitionType.SlideLeft : Gtk.StackTransitionType.SlideRight));
-		}
-		handler._currentPosition = newPos;
-		handler.ShowCurrentPage();
-		handler.SyncCurrentItem(cv, newPos);
+		handler.SelectIndex(newPos, animate: true);
+		handler.PublishSelection(cv, nameof(CarouselView.Position));
 	}
 
 	public static void MapCurrentItem(CarouselViewHandler handler, IView view)
 	{
-		if (handler._updatingCurrentItem || view is not CarouselView cv) return;
-		handler.DrainPendingChangesForMapping();
-		if (cv.CurrentItem == null || handler._pages.Count == 0) return;
-
-		int idx = handler.FindNearestItemIndex(cv.CurrentItem, cv.Position);
-		if (idx < 0)
-			return;
-		if (idx == handler._currentPosition)
+		if (view is not CarouselView cv) return;
+		if (handler._reconciling)
 		{
-			handler.UpdatePositionFromHandler(cv, idx);
+			handler._pendingRequest = new SelectionRequest(true, 0, cv.CurrentItem);
+			return;
+		}
+		if (handler.ReconcileIfDirty(fromMapping: true))
+			return;
+		if (handler._pages.Count == 0) return;
+		if (cv.CurrentItem == null)
+		{
+			// Clearing CurrentItem isn't reverted, but Position must still match the shown page.
+			int shown = Math.Clamp(handler._currentPosition, 0, handler._pages.Count - 1);
+			if (cv.Position != shown)
+				((IElementController)cv).SetValueFromRenderer(CarouselView.PositionProperty, shown);
 			return;
 		}
 
-		if (handler._stack != null)
+		int idx = handler.FindNearestItemIndex(cv.CurrentItem, cv.Position);
+		if (idx >= 0)
+			handler.SelectIndex(idx, animate: true);
+
+		// An item that isn't in the source is reverted to the actual selection once this set returns.
+		handler.PublishSelection(cv, nameof(CarouselView.CurrentItem));
+	}
+
+	/// <summary>Shows the page at <paramref name="index"/> without publishing Position or CurrentItem.</summary>
+	void SelectIndex(int index, bool animate)
+	{
+		if (_pages.Count == 0)
+			return;
+
+		index = Math.Clamp(index, 0, _pages.Count - 1);
+		if (animate && index != _currentPosition && _stack != null)
 		{
-			bool forward = idx > handler._currentPosition;
-			handler._stack.SetTransitionType(handler._isVertical
+			bool forward = index > _currentPosition;
+			_stack.SetTransitionType(_isVertical
 				? (forward ? Gtk.StackTransitionType.SlideUp : Gtk.StackTransitionType.SlideDown)
 				: (forward ? Gtk.StackTransitionType.SlideLeft : Gtk.StackTransitionType.SlideRight));
 		}
+		_currentPosition = index;
+		ShowCurrentPage(animate);
+	}
 
-		handler._currentPosition = idx;
-		handler.UpdatePositionFromHandler(cv, idx);
-		handler.ShowCurrentPage();
+	/// <summary>
+	/// Makes Position and CurrentItem agree with the page that is shown. A value that the app set on
+	/// <paramref name="settingProperty"/> and that needs correcting is written back after that set has
+	/// returned instead of nested inside it. Listeners that change the selection in response are honored:
+	/// the loop re-reads the shown page after every write.
+	/// </summary>
+	void PublishSelection(CarouselView cv, string? settingProperty = null)
+	{
+		if (_publishing)
+		{
+			_publishAgain = true;
+			return;
+		}
+
+		_publishing = true;
+		try
+		{
+			for (int attempt = 0; attempt < 4; attempt++)
+			{
+				_publishAgain = false;
+				int pos = _pages.Count == 0 ? -1 : Math.Clamp(_currentPosition, 0, _pages.Count - 1);
+				object? item = pos >= 0 ? _pages[pos].Item : null;
+
+				if (pos >= 0 && cv.Position != pos)
+				{
+					if (settingProperty == nameof(CarouselView.Position))
+						PostPublish();
+					else
+						((IElementController)cv).SetValueFromRenderer(CarouselView.PositionProperty, pos);
+				}
+				if (!ReferenceEquals(cv.CurrentItem, item))
+				{
+					if (settingProperty == nameof(CarouselView.CurrentItem))
+						PostPublish();
+					else
+						((IElementController)cv).SetValueFromRenderer(CarouselView.CurrentItemProperty, item!);
+				}
+
+				if (!_publishAgain && (pos < 0 || (pos == _currentPosition && cv.Position == pos)))
+					break;
+			}
+		}
+		finally
+		{
+			_publishing = false;
+		}
+	}
+
+	void PostPublish()
+	{
+		if (_publishPosted)
+			return;
+
+		_publishPosted = true;
+		int epoch = _epoch;
+		_uiThread.Post(() =>
+		{
+			_publishPosted = false;
+			if (epoch == _epoch && !_reconciling && VirtualView is CarouselView cv)
+				PublishSelection(cv);
+		});
 	}
 
 	public static void MapItemsLayout(CarouselViewHandler handler, IView view)
@@ -451,48 +418,265 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		ArrangeCurrentPageIfReady(rect.Size);
 	}
 
+	/// <summary>Discards every realized page and builds them again from the source.</summary>
 	void PopulateItems(CarouselView cv)
 	{
 		if (_stack == null) return;
 
-		// This reads the source as it is now, so earlier queued changes are already included.
-		lock (_pendingLock)
-			_pendingChanges.Clear();
 		ClearRealizedItems();
 		_populatedItemsSource = cv.ItemsSource;
 		_populatedItemTemplate = cv.ItemTemplate;
 		_isPopulated = true;
-
-		if (cv.ItemsSource is not IEnumerable items)
-		{
-			SyncCurrentItem(cv, -1);
-			return;
-		}
-
-		foreach (var item in items)
-		{
-			var page = CreatePage(cv, item);
-			_pages.Add(page);
-			_stack.AddNamed(page.Widget, page.Name);
-		}
-
-		SelectInitialPage(cv);
+		Interlocked.Exchange(ref _dirty, 1);
+		Reconcile();
 	}
 
-	void SelectInitialPage(CarouselView cv)
+	/// <summary>
+	/// Brings the realized pages in line with the source by item identity: pages for items that are still
+	/// there keep their views and state, templates are realized only for new items, and pages whose items
+	/// are gone are released. Notifications are never replayed, so the source can change again, on any
+	/// thread, while this runs.
+	/// </summary>
+	/// <returns>True when a selection requested while reconciling was applied.</returns>
+	bool Reconcile(bool fromMapping = false)
 	{
-		if (_pages.Count == 0)
+		if (_reconciling)
+			return false;
+		if (VirtualView is not CarouselView cv || _stack == null || !_isPopulated)
 		{
-			SyncCurrentItem(cv, -1);
-			return;
+			Interlocked.Exchange(ref _dirty, 0);
+			return false;
 		}
 
-		var selectedIndex = cv.CurrentItem == null ? -1 : FindNearestItemIndex(cv.CurrentItem, cv.Position);
-		_currentPosition = selectedIndex >= 0 ? selectedIndex : Math.Clamp(cv.Position, 0, _pages.Count - 1);
-		UpdatePositionFromHandler(cv, _currentPosition);
-		// The stack shows its first child on its own; jump to the selection instead of sliding there.
-		ShowCurrentPage(animate: false);
-		SyncCurrentItem(cv, _currentPosition);
+		_reconciling = true;
+		bool applied;
+		try
+		{
+			for (int round = 0; round < 8; round++)
+			{
+				int epoch = _epoch;
+				Interlocked.Exchange(ref _dirty, 0);
+				bool completed = ReconcileOnce(cv, epoch);
+				if (Volatile.Read(ref _dirty) == 0 || (!completed && epoch == _epoch))
+					break;
+			}
+		}
+		finally
+		{
+			_reconciling = false;
+		}
+
+		applied = ApplyPendingRequest(cv);
+		if (Volatile.Read(ref _dirty) == 1)
+			_uiThread.Post(() => ReconcileIfDirty());
+		if (fromMapping)
+		{
+			if (applied)
+				PostPublish();
+		}
+		else if (_isPopulated)
+		{
+			PublishSelection(cv);
+		}
+		return applied;
+	}
+
+	bool ApplyPendingRequest(CarouselView cv)
+	{
+		if (_pendingRequest is not { } request)
+			return false;
+
+		_pendingRequest = null;
+		if (_pages.Count == 0)
+			return true;
+
+		int index = request.IsItem
+			? (request.Item == null ? -1 : FindNearestItemIndex(request.Item, cv.Position))
+			: request.Position;
+		if (index >= 0)
+			SelectIndex(index, animate: true);
+		return true;
+	}
+
+	/// <returns>False when app code disconnected or reset the carousel and the work was abandoned.</returns>
+	bool ReconcileOnce(CarouselView cv, int epoch)
+	{
+		if (TrySnapshot(cv.ItemsSource) is not { } snapshot)
+			return true;
+
+		var matched = MatchPages(snapshot, out var rebound);
+		var created = new List<RealizedPage>();
+
+		bool IsCurrent() => epoch == Volatile.Read(ref _epoch) && ReferenceEquals(VirtualView, cv);
+		bool Abandon()
+		{
+			foreach (var page in created)
+				ReleaseUnattached(page);
+			return false;
+		}
+
+		// Template realization, logical parenting and binding run app code that may disconnect the handler
+		// or change the source, so nothing is committed until all of it has returned.
+		for (int i = 0; i < matched.Length; i++)
+		{
+			if (matched[i] != null)
+				continue;
+			var page = CreatePage(cv, snapshot[i]);
+			created.Add(page);
+			matched[i] = page;
+			if (!IsCurrent())
+				return Abandon();
+		}
+		foreach (var page in rebound)
+		{
+			if (page.View != null)
+				page.View.BindingContext = page.Item;
+			if (!IsCurrent())
+				return Abandon();
+		}
+
+		var oldPages = _pages.ToList();
+		var newPages = matched.Select(page => page!).ToList();
+		var kept = new HashSet<RealizedPage>(newPages);
+		var removed = oldPages.Where(page => !kept.Contains(page)).ToList();
+		int previousIndex = oldPages.Count == 0 ? -1 : Math.Clamp(_currentPosition, 0, oldPages.Count - 1);
+		var previous = previousIndex < 0 ? null : oldPages[previousIndex];
+
+		foreach (var page in created)
+			_stack!.AddNamed(page.Widget, page.Name);
+		_pages.Clear();
+		_pages.AddRange(newPages);
+		ReorderStackChildren();
+
+		RealizedPage? selected;
+		if (previous == null)
+		{
+			int initial = _pages.Count == 0 ? -1 : cv.CurrentItem == null ? -1 : FindNearestItemIndex(cv.CurrentItem, cv.Position);
+			selected = _pages.Count == 0 ? null : _pages[initial >= 0 ? initial : Math.Clamp(cv.Position, 0, _pages.Count - 1)];
+		}
+		else if (kept.Contains(previous))
+		{
+			selected = previous;
+		}
+		else
+		{
+			selected = SuccessorOfRemovedSelection(oldPages, previousIndex, kept);
+		}
+
+		_currentPosition = selected == null ? 0 : _pages.IndexOf(selected);
+		if (selected != null && !ReferenceEquals(selected, previous))
+		{
+			// Neither the first page that GTK picks on its own nor a removed selection should animate.
+			_stack!.SetVisibleChildFull(selected.Name, Gtk.StackTransitionType.None);
+			ArrangeCurrentPageIfReady();
+		}
+
+		foreach (var page in removed)
+			DetachPage(page);
+		foreach (var page in removed)
+			ReleasePageView(page);
+		return true;
+	}
+
+	/// <summary>The page now where the removed selection was: the one after the nearest surviving predecessor.</summary>
+	RealizedPage? SuccessorOfRemovedSelection(List<RealizedPage> oldPages, int removedIndex, HashSet<RealizedPage> kept)
+	{
+		if (_pages.Count == 0)
+			return null;
+
+		for (int i = removedIndex - 1; i >= 0; i--)
+		{
+			if (kept.Contains(oldPages[i]))
+				return _pages[Math.Min(_pages.IndexOf(oldPages[i]) + 1, _pages.Count - 1)];
+		}
+		return _pages[0];
+	}
+
+	/// <summary>Matches existing pages to the snapshot by reference, then by Equals; duplicates match in order.</summary>
+	RealizedPage?[] MatchPages(List<object?> snapshot, out List<RealizedPage> rebound)
+	{
+		var matched = new RealizedPage?[snapshot.Count];
+		rebound = new List<RealizedPage>();
+		if (_pages.Count == 0)
+			return matched;
+
+		var byReference = new Dictionary<object, Queue<RealizedPage>>(ReferenceEqualityComparer.Instance);
+		foreach (var page in _pages)
+			Enqueue(byReference, page.Item ?? NullItemKey, page);
+
+		var used = new HashSet<RealizedPage>();
+		for (int i = 0; i < snapshot.Count; i++)
+		{
+			if (byReference.TryGetValue(snapshot[i] ?? NullItemKey, out var queue) && queue.Count > 0)
+			{
+				matched[i] = queue.Dequeue();
+				used.Add(matched[i]!);
+			}
+		}
+
+		// Value types are boxed anew on every enumeration, so they only ever match by Equals.
+		var byEquality = new Dictionary<object, Queue<RealizedPage>>();
+		foreach (var page in _pages.Where(page => !used.Contains(page) && page.Item != null))
+			Enqueue(byEquality, page.Item!, page);
+
+		for (int i = 0; i < snapshot.Count; i++)
+		{
+			if (matched[i] != null || snapshot[i] is not { } item)
+				continue;
+			if (byEquality.TryGetValue(item, out var queue) && queue.Count > 0)
+			{
+				var page = queue.Dequeue();
+				matched[i] = page;
+				if (!ReferenceEquals(page.Item, item))
+				{
+					page.Item = item;
+					rebound.Add(page);
+				}
+			}
+		}
+		return matched;
+
+		static void Enqueue(Dictionary<object, Queue<RealizedPage>> map, object key, RealizedPage page)
+		{
+			if (!map.TryGetValue(key, out var queue))
+				map[key] = queue = new Queue<RealizedPage>();
+			queue.Enqueue(page);
+		}
+	}
+
+	/// <summary>Copies the source; null when it keeps changing underneath the enumeration.</summary>
+	static List<object?>? TrySnapshot(object? source)
+	{
+		if (source is not IEnumerable items)
+			return new List<object?>();
+
+		for (int attempt = 0; attempt < 5; attempt++)
+		{
+			try
+			{
+				var list = new List<object?>();
+				foreach (var item in items)
+					list.Add(item);
+				return list;
+			}
+			catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+			{
+			}
+		}
+
+		Console.WriteLine("[CarouselView] ItemsSource kept changing while it was read; the next change will retry.");
+		return null;
+	}
+
+	void ReorderStackChildren()
+	{
+		Gtk.Widget? previous = null;
+		foreach (var page in _pages)
+		{
+			if (!ReferenceEquals(page.Widget.GetPrevSibling(), previous))
+				page.Widget.InsertAfter(_stack!, previous);
+			previous = page.Widget;
+		}
 	}
 
 	RealizedPage CreatePage(CarouselView cv, object? item)
@@ -512,8 +696,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 				if (selected?.CreateContent() is View mauiView)
 				{
 					mauiView.BindingContext = item;
-					cv.AddLogicalChild(mauiView);
 					realizedView = mauiView;
+					cv.AddLogicalChild(mauiView);
 					pageWidget = CreateRealizedPageWidget(mauiView);
 				}
 			}
@@ -524,139 +708,6 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 
 		return new RealizedPage(cv, name, item, realizedView, pageWidget ?? CreateFallbackPage(item));
-	}
-
-	void UpdatePositionFromHandler(CarouselView cv, int position)
-	{
-		if (_suppressSelectionWrites || cv.Position == position)
-			return;
-
-		_updatingPosition = true;
-		try
-		{
-			((IElementController)cv).SetValueFromRenderer(CarouselView.PositionProperty, position);
-		}
-		finally
-		{
-			_updatingPosition = false;
-		}
-	}
-
-	/// <summary>
-	/// Applies a collection change to the realized pages in place so existing item views keep their
-	/// handlers and state. Returns false when the change can't be mapped and a rebuild is needed.
-	/// </summary>
-	bool TryApplyCollectionChange(CarouselView cv, NotifyCollectionChangedEventArgs e, bool validateCount)
-	{
-		if (_stack == null || !_isPopulated || !ReferenceEquals(cv.ItemsSource, _populatedItemsSource))
-			return false;
-
-		int oldCount = _pages.Count;
-		int pageCount(NotifyCollectionChangedEventArgs a) => a.Action switch
-		{
-			NotifyCollectionChangedAction.Add => oldCount + (a.NewItems?.Count ?? 0),
-			NotifyCollectionChangedAction.Remove => oldCount - (a.OldItems?.Count ?? 0),
-			NotifyCollectionChangedAction.Replace => oldCount - (a.OldItems?.Count ?? 0) + (a.NewItems?.Count ?? 0),
-			_ => oldCount,
-		};
-		if (validateCount && cv.ItemsSource is ICollection source && source.Count != pageCount(e))
-			return false;
-
-		var previous = oldCount == 0 ? null : _pages[Math.Clamp(_currentPosition, 0, oldCount - 1)];
-		var removed = new List<RealizedPage>();
-		int start;
-		int replacementStart = 0, replacementCount = 0;
-
-		switch (e.Action)
-		{
-			case NotifyCollectionChangedAction.Add:
-				start = e.NewStartingIndex;
-				if (e.NewItems is not { Count: > 0 } added || start < 0 || start > oldCount)
-					return false;
-				foreach (var item in added)
-				{
-					var page = CreatePage(cv, item);
-					_pages.Insert(start++, page);
-					_stack.AddNamed(page.Widget, page.Name);
-				}
-				break;
-
-			case NotifyCollectionChangedAction.Remove:
-				start = e.OldStartingIndex;
-				if (e.OldItems is not { Count: > 0 } gone || start < 0 || start + gone.Count > oldCount)
-					return false;
-				removed.AddRange(_pages.GetRange(start, gone.Count));
-				_pages.RemoveRange(start, gone.Count);
-				break;
-
-			case NotifyCollectionChangedAction.Replace:
-				start = e.OldStartingIndex;
-				if (e.OldItems is not { Count: > 0 } old || e.NewItems is not { Count: > 0 } replacements
-					|| start < 0 || (e.NewStartingIndex != -1 && e.NewStartingIndex != start) || start + old.Count > oldCount)
-					return false;
-				// The old and new ranges may differ in length: swap just the affected range.
-				removed.AddRange(_pages.GetRange(start, old.Count));
-				_pages.RemoveRange(start, old.Count);
-				replacementStart = start;
-				replacementCount = replacements.Count;
-				foreach (var item in replacements)
-				{
-					var page = CreatePage(cv, item);
-					_pages.Insert(start++, page);
-					_stack.AddNamed(page.Widget, page.Name);
-				}
-				break;
-
-			case NotifyCollectionChangedAction.Move:
-				start = e.OldStartingIndex;
-				if (e.OldItems is not { Count: > 0 } moved || start < 0 || start + moved.Count > oldCount
-					|| e.NewStartingIndex < 0 || e.NewStartingIndex + moved.Count > oldCount)
-					return false;
-				var range = _pages.GetRange(start, moved.Count);
-				_pages.RemoveRange(start, moved.Count);
-				_pages.InsertRange(e.NewStartingIndex, range);
-				break;
-
-			default:
-				return false;
-		}
-
-		if (previous == null)
-		{
-			SelectInitialPage(cv);
-			return true;
-		}
-
-		RealizedPage? current = previous;
-		if (removed.Contains(previous))
-		{
-			// The selection went away: the item now at its index (or the last one) takes over.
-			int fallback = e.Action == NotifyCollectionChangedAction.Replace
-				? Math.Clamp(_currentPosition, replacementStart, replacementStart + replacementCount - 1)
-				: Math.Min(e.OldStartingIndex, _pages.Count - 1);
-			current = _pages.Count == 0 ? null : _pages[Math.Clamp(fallback, 0, _pages.Count - 1)];
-		}
-
-		if (current != null && !ReferenceEquals(current, previous))
-		{
-			_stack.SetVisibleChildFull(current.Name, Gtk.StackTransitionType.None);
-		}
-
-		foreach (var page in removed)
-			DisposePage(page);
-
-		if (current == null)
-		{
-			SyncCurrentItem(cv, -1);
-			return true;
-		}
-
-		_currentPosition = _pages.IndexOf(current);
-		UpdatePositionFromHandler(cv, _currentPosition);
-		SyncCurrentItem(cv, _currentPosition);
-		if (!ReferenceEquals(current, previous))
-			ArrangeCurrentPageIfReady();
-		return true;
 	}
 
 	int FindNearestItemIndex(object item, int position)
@@ -764,6 +815,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void ClearRealizedItems()
 	{
+		Interlocked.Increment(ref _epoch);
+		_pendingRequest = null;
 		foreach (var observer in _itemAllocations.Values)
 			observer.Dispose();
 		_itemAllocations.Clear();
@@ -774,16 +827,25 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 				_stack.Remove(child);
 		}
 
-		foreach (var page in _pages)
-			ReleasePageView(page);
+		var pages = _pages.ToList();
 		_pages.Clear();
+		foreach (var page in pages)
+			ReleasePageView(page);
 	}
 
-	void DisposePage(RealizedPage page)
+	/// <summary>Takes a page out of the stack; its view is released separately.</summary>
+	void DetachPage(RealizedPage page)
 	{
 		if (_itemAllocations.Remove(page.Widget, out var observer))
 			observer.Dispose();
 		_stack?.Remove(page.Widget);
+	}
+
+	/// <summary>Releases a page that was realized but never added to the stack.</summary>
+	void ReleaseUnattached(RealizedPage page)
+	{
+		if (_itemAllocations.Remove(page.Widget, out var observer))
+			observer.Dispose();
 		ReleasePageView(page);
 	}
 
@@ -793,23 +855,6 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			return;
 		page.Owner.RemoveLogicalChild(view);
 		view.DisconnectHandlers();
-	}
-
-	void SyncCurrentItem(CarouselView cv, int pos)
-	{
-		object? target = pos >= 0 && pos < _pages.Count ? _pages[pos].Item : null;
-		if (_suppressSelectionWrites || ReferenceEquals(cv.CurrentItem, target))
-			return;
-
-		_updatingCurrentItem = true;
-		try
-		{
-			((IElementController)cv).SetValueFromRenderer(CarouselView.CurrentItemProperty, target!);
-		}
-		finally
-		{
-			_updatingCurrentItem = false;
-		}
 	}
 
 	void ShowCurrentPage(bool animate = true)

@@ -580,6 +580,13 @@ public class CarouselViewHandlerTests
 	static void AssertPagesMatch(CarouselView carousel, IList<CarouselTestItem> items)
 	{
 		Assert.Equal(items.Count, RealizedViews(carousel).Count());
+		var child = Stack(carousel).GetFirstChild();
+		foreach (var item in items)
+		{
+			Assert.Same(RealizedView(carousel, item).Handler!.PlatformView, child);
+			child = child!.GetNextSibling();
+		}
+		Assert.Null(child);
 		int original = carousel.Position;
 		for (int i = 0; i < items.Count; i++)
 		{
@@ -790,17 +797,17 @@ public class CarouselViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
-	public void CollectionChanges_RaisedWhileDraining_RunBehindTheRemainingQueuedOnes()
+	public void CollectionChanges_RaisedByAPositionChangedListenerWhileUpdating_StayConsistent()
 	{
 		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C", "D" }.Select(t => new CarouselTestItem(t)));
 		WithMappedCarousel(items, carousel =>
 		{
 			var a = items[0];
 			bool armed = false;
-			// Applying the first queued move changes Position, and this listener reorders the source again.
+			// Updating after the worker's moves changes Position, and this listener reorders the source again.
 			carousel.PositionChanged += (_, e) =>
 			{
-				if (armed && e.CurrentPosition == 3)
+				if (armed)
 				{
 					armed = false;
 					items.Move(0, 1);
@@ -817,6 +824,97 @@ public class CarouselViewHandlerTests
 			WaitUntil(() => Equals(carousel.CurrentItem, a) && carousel.Position == items.IndexOf(a));
 			Assert.Equal(new[] { "D", "C", "A", "B" }, items.Select(i => i.Title));
 			AssertPagesMatch(carousel, items);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_FromAWorkerWhileRebuilding_AreNotAppliedTwice()
+	{
+		var items = new ResettableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			bool armed = true;
+			// Releasing the old pages runs app code, which lets a worker move an item mid-teardown.
+			carousel.ChildRemoved += (_, _) =>
+			{
+				if (!armed)
+					return;
+				armed = false;
+				RunOnWorkerThread(() => items.Move(0, 2));
+			};
+
+			items.ResetTo(new[] { "A2", "B2", "C2", "D2" }.Select(t => new CarouselTestItem(t)).ToList());
+
+			Assert.False(armed);
+			WaitUntil(() => RealizedViews(carousel).Count() == 4 && VisibleItem(carousel) != null);
+			Assert.Equal(new[] { "B2", "C2", "A2", "D2" }, items.Select(i => i.Title));
+			AssertPagesMatch(carousel, items);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_WhenAChildAddedListenerDisconnects_ReleaseTheNewChild()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			bool armed = true;
+			carousel.ChildAdded += (_, _) =>
+			{
+				if (!armed)
+					return;
+				armed = false;
+				carousel.DisconnectHandlers();
+			};
+
+			items.Add(new CarouselTestItem("D"));
+
+			Assert.False(armed);
+			Assert.Empty(((IVisualTreeElement)carousel).GetVisualChildren());
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void SelectionRequestedFromPositionChanged_WhileUpdating_IsKept()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			carousel.Position = 1;
+			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			bool armed = true;
+			// Inserting at the front moves the selected page to 2; the listener asks for the first one.
+			carousel.PositionChanged += (_, _) =>
+			{
+				if (!armed)
+					return;
+				armed = false;
+				carousel.Position = 0;
+			};
+
+			var z = new CarouselTestItem("Z");
+			RunOnWorkerThread(() => items.Insert(0, z));
+
+			WaitUntil(() => !armed && carousel.Position == 0 && Equals(carousel.CurrentItem, z) && VisibleItem(carousel) == z);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void UnresolvableCurrentItem_AfterQueuedChanges_LeavesTheSelectionAgreeing()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			carousel.Position = 1;
+			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			var b = items[1];
+
+			RunOnWorkerThread(() => items.Insert(0, new CarouselTestItem("Z")));
+			carousel.CurrentItem = new CarouselTestItem("Not in the list");
+
+			// B moved to index 2; Position and CurrentItem go back to the page that is shown.
+			WaitUntil(() => RealizedViews(carousel).Count() == 4 && carousel.Position == 2 && ReferenceEquals(carousel.CurrentItem, b));
+			Assert.Same(b, VisibleItem(carousel));
 		});
 	}
 

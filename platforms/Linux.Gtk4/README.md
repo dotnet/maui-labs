@@ -125,11 +125,10 @@ does not require a DevFlow broker.
 `CarouselView` renders a MAUI `ItemTemplate` (including `DataTemplateSelector`)
 with each item as its binding context. Template roots inherit the carousel's
 resources, and the active item stays in sync with `Position` and `IndicatorView`.
-`ObservableCollection` changes (add, remove, replace, move) update the realized items in
-place, so the other items keep their views and state and the visible page doesn't slide;
-a reset rebuilds them. Changes raised from another thread are applied on the GTK thread in
-order, and the linked `IndicatorView` redraws there too. All items are still realized up
-front (no virtualization).
+Collection changes, from any thread, are reconciled by item identity on the GTK thread: items
+that are still present keep their views and state, templates are realized only for new items,
+removed items are released, and the visible page doesn't slide. The linked `IndicatorView`
+redraws on the GTK thread too. All items are still realized up front (no virtualization).
 
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
 scale, rotation, anchors, and MAUI-arranged offsets use the same native allocation
