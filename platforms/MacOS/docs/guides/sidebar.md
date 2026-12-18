@@ -61,6 +61,42 @@ By default the sidebar can be resized by dragging. To lock it:
 MacOSShell.SetIsSidebarResizable(shell, false);
 ```
 
+### Collapsing the Sidebar
+
+`Shell.FlyoutBehavior` decides whether the sidebar can be collapsed, as on iOS and Mac Catalyst:
+
+| `FlyoutBehavior` | Sidebar | Toggle button and menu command |
+|------------------|---------|--------------------------------|
+| `Flyout` (default) | Open while `FlyoutIsPresented` is `true`, collapsed otherwise | Yes |
+| `Locked` | Always open, cannot be collapsed | No |
+| `Disabled` | Hidden | No |
+
+```csharp
+shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+shell.FlyoutIsPresented = true;  // open the sidebar; false collapses it
+```
+
+With `Flyout`, the window toolbar leads with AppKit's standard toggle-sidebar button, which stays
+beside the traffic lights while the sidebar is collapsed, and the View menu gains Show Sidebar /
+Hide Sidebar (⌃⌘S). Your own `View` menu keeps its items after the command; without one, a View
+menu is added after Edit (unless `IncludeDefaultMenus` is `false`). Collapsing or reopening the
+sidebar with the button, the menu command or by dragging the divider closed updates
+`FlyoutIsPresented`, so a binding to it stays two-way. `FlyoutBehavior` can change at any time, and a
+`Shell.FlyoutBehavior` set on the displayed page overrides the Shell's, as on other platforms. As on iOS
+and Mac Catalyst, switching to `Locked` sets `FlyoutIsPresented` to `true` and switching to `Disabled`
+sets it to `false`, so a later switch back to `Flyout` keeps that state. While the behavior is `Locked` or
+`Disabled`, setting `FlyoutIsPresented` from code is written back to that value, so a binding to it always
+matches the screen.
+
+Because `FlyoutIsPresented` defaults to `false`, a `Flyout` Shell starts with the sidebar collapsed.
+Use `Locked` for a sidebar that is always open. To place the toggle yourself, add
+`MacOSToolbarLayoutItem.ToggleSidebar` to an explicit toolbar layout; the automatic one is then omitted,
+and a `Locked` or `Disabled` Shell hides yours too.
+
+The menu command acts on the key window's sidebar, or on the window that owns the key window (a sheet's
+or child window's parent), or on the main window, so a key utility panel doesn't redirect it to another
+window. It is disabled when none of them has a `Flyout` Shell.
+
 ### Sidebar Width
 
 Set the sidebar width via `Shell.FlyoutWidth`:
@@ -69,7 +105,9 @@ Set the sidebar width via `Shell.FlyoutWidth`:
 shell.FlyoutWidth = 280;
 ```
 
-The default width is 300px. The minimum is 150px and maximum is 400px.
+The default width is 300px. The minimum is 150px and maximum is 400px. A width set while a `Flyout`
+sidebar is collapsed applies when it reopens; a width the user dragged to is kept otherwise. A sidebar that
+isn't resizable (`IsSidebarResizable` is `false`) follows `FlyoutWidth` changes at runtime, open or collapsed.
 
 ## FlyoutPage Sidebar
 

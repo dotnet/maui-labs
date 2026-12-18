@@ -69,6 +69,14 @@ changes and selection update the strip without creating inactive pages.
 `Shell.TabBarIsVisible` on the displayed page or its ShellContent, Tab, ShellItem
 or Shell hides the strip; the most specific explicitly set value wins. Shell
 also presents `FlyoutContent`, `FlyoutHeader` and `FlyoutFooter` in the native sidebar.
+`FlyoutBehavior` follows iOS and Mac Catalyst: `Locked` keeps the sidebar open,
+`Disabled` hides it, and `Flyout` makes it collapsible. A `Flyout` sidebar opens and
+closes with `FlyoutIsPresented`, and AppKit's toggle-sidebar toolbar button,
+View ▸ Show Sidebar (⌃⌘S) and dragging the divider closed update `FlyoutIsPresented`
+in turn. See [the sidebar guide](docs/guides/sidebar.md#collapsing-the-sidebar).
+**Behavior change:** `Flyout` is Shell's default and now starts collapsed, because
+`FlyoutIsPresented` defaults to `false`. Set `FlyoutBehavior = FlyoutBehavior.Locked`
+to keep the previous always-open sidebar.
 Shell and current-page `MenuBarItems` are merged into the native menu bar with
 live items, accelerators, enabled state and navigation changes. View
 `ContextFlyout` menus update on opening; secondary `ToolbarItems` appear in a
