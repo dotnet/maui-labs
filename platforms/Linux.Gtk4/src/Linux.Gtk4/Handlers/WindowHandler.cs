@@ -87,6 +87,7 @@ public class WindowHandler : ElementHandler<IWindow, Gtk.Window>
 
 	protected override void DisconnectHandler(Gtk.Window platformView)
 	{
+		GtkMenuBarManager.Disconnect(platformView);
 		_allocationObserver?.Dispose();
 		_allocationObserver = null;
 #if NET10_0
@@ -114,6 +115,7 @@ public class WindowHandler : ElementHandler<IWindow, Gtk.Window>
 		if (VirtualView != null && !_destroying)
 		{
 			_destroying = true;
+			GtkMenuBarManager.Disconnect(sender);
 			GtkMauiApplication.Current.UnregisterWindow(VirtualView);
 			VirtualView.Destroying();
 		}
