@@ -1,23 +1,36 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Maui.ApplicationModel;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.AppModel;
 
-public class LinuxVersionTracking : IVersionTracking
+public partial class LinuxVersionTracking : IVersionTracking
 {
 	private readonly object _lock = new();
+	private readonly string? _directory;
 	private VersionTrackingData _data = null!;
 	private bool _tracked;
+
+	public LinuxVersionTracking()
+	{
+	}
+
+	// tests: keep the file somewhere other than the user's config folder
+	internal LinuxVersionTracking(string directory) => _directory = directory;
 
 	private string DataFilePath
 	{
 		get
 		{
-			var configDir = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-			if (string.IsNullOrEmpty(configDir))
-				configDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
-			var appDir = Path.Combine(configDir, AppDomain.CurrentDomain.FriendlyName);
+			var appDir = _directory;
+			if (appDir is null)
+			{
+				var configDir = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+				if (string.IsNullOrEmpty(configDir))
+					configDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
+				appDir = Path.Combine(configDir, AppDomain.CurrentDomain.FriendlyName);
+			}
 			Directory.CreateDirectory(appDir);
 			return Path.Combine(appDir, "version_tracking.json");
 		}
@@ -66,7 +79,7 @@ public class LinuxVersionTracking : IVersionTracking
 			if (File.Exists(DataFilePath))
 			{
 				var json = File.ReadAllText(DataFilePath);
-				return JsonSerializer.Deserialize<VersionTrackingData>(json) ?? new();
+				return JsonSerializer.Deserialize(json, VersionTrackingJsonContext.Default.VersionTrackingData) ?? new();
 			}
 		}
 		catch { }
@@ -75,7 +88,7 @@ public class LinuxVersionTracking : IVersionTracking
 
 	private void Save(VersionTrackingData data)
 	{
-		var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
+		var json = JsonSerializer.Serialize(data, VersionTrackingJsonContext.Default.VersionTrackingData);
 		File.WriteAllText(DataFilePath, json);
 	}
 
@@ -114,5 +127,12 @@ public class LinuxVersionTracking : IVersionTracking
 		public string? FirstInstalledBuild { get; set; }
 		public List<string> VersionHistory { get; set; } = new();
 		public List<string> BuildHistory { get; set; } = new();
+	}
+
+	// source-generated, so it works with trimming and Native AOT; same file format as before
+	[JsonSourceGenerationOptions(WriteIndented = true)]
+	[JsonSerializable(typeof(VersionTrackingData))]
+	private partial class VersionTrackingJsonContext : JsonSerializerContext
+	{
 	}
 }
