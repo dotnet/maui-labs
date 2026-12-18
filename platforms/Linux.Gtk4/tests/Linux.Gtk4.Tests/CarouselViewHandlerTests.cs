@@ -580,13 +580,7 @@ public class CarouselViewHandlerTests
 	static void AssertPagesMatch(CarouselView carousel, IList<CarouselTestItem> items)
 	{
 		Assert.Equal(items.Count, RealizedViews(carousel).Count());
-		var child = Stack(carousel).GetFirstChild();
-		foreach (var item in items)
-		{
-			Assert.Same(RealizedView(carousel, item).Handler!.PlatformView, child);
-			child = child!.GetNextSibling();
-		}
-		Assert.Null(child);
+		AssertStackModelMatchesChildren(Stack(carousel));
 		int original = carousel.Position;
 		for (int i = 0; i < items.Count; i++)
 		{
@@ -596,6 +590,68 @@ public class CarouselViewHandlerTests
 		}
 		carousel.Position = original;
 	}
+
+	// GTK's indexed selection and accessibility use the stack's page model, so it has to agree with the children.
+	static void AssertStackModelMatchesChildren(Gtk.Stack stack)
+	{
+		var children = new List<Gtk.Widget>();
+		for (var child = stack.GetFirstChild(); child != null; child = child.GetNextSibling())
+			children.Add(child);
+
+		// GirCore doesn't expose the page model as a Gio.ListModel, so read it through GIO.
+		var model = ((GObject.Object)stack.GetPages()).Handle.DangerousGetHandle();
+		Assert.Equal(children.Count, (int)g_list_model_get_n_items(model));
+		for (int i = 0; i < children.Count; i++)
+		{
+			var page = (Gtk.StackPage)GObject.Internal.InstanceWrapper.WrapHandle<Gtk.StackPage>(g_list_model_get_item(model, (uint)i), true);
+			Assert.Same(children[i], page.GetChild());
+		}
+	}
+
+	[System.Runtime.InteropServices.DllImport("libgio-2.0.so.0")]
+	static extern uint g_list_model_get_n_items(IntPtr list);
+
+	[System.Runtime.InteropServices.DllImport("libgio-2.0.so.0")]
+	static extern IntPtr g_list_model_get_item(IntPtr list, uint position);
+
+	static void Settle()
+	{
+		for (int i = 0; i < 20; i++)
+		{
+			while (GLib.MainContext.Default().Pending())
+				GLib.MainContext.Default().Iteration(false);
+			Thread.Sleep(10);
+		}
+	}
+
+	sealed class KindedItem(string title, string kind)
+	{
+		public string Title { get; } = title;
+		public string Kind { get; } = kind;
+		public override bool Equals(object? obj) => obj is KindedItem other && other.Title == Title;
+		public override int GetHashCode() => Title.GetHashCode();
+		public override string ToString() => $"{Title}/{Kind}";
+	}
+
+	sealed class KindedSelector(DataTemplate a, DataTemplate b) : DataTemplateSelector
+	{
+		protected override DataTemplate OnSelectTemplate(object item, BindableObject container)
+			=> item is KindedItem { Kind: "B" } ? b : a;
+	}
+
+	sealed class DisconnectOnMeasureView : ContentView
+	{
+		public static Action<DisconnectOnMeasureView>? OnMeasure;
+
+		protected override Size MeasureOverride(double widthConstraint, double heightConstraint)
+		{
+			OnMeasure?.Invoke(this);
+			return base.MeasureOverride(widthConstraint, heightConstraint);
+		}
+	}
+
+	static View ViewFor(CarouselView carousel, object item)
+		=> ((IVisualTreeElement)carousel).GetVisualChildren().OfType<View>().Single(v => ReferenceEquals(v.BindingContext, item));
 
 	static int ChildCount(Gtk.Widget parent)
 	{
@@ -919,6 +975,134 @@ public class CarouselViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
+	public void EqualReplacement_GetsAFreshPageWithItsOwnTemplate()
+	{
+		var templateA = new DataTemplate(() => new Entry { AutomationId = "A" });
+		var templateB = new DataTemplate(() => new Label { AutomationId = "B" });
+		var items = new ObservableCollection<KindedItem> { new("X", "A"), new("Y", "A") };
+		WithMappedCarousel(items, carousel =>
+		{
+			var old = items[0];
+			var replacement = new KindedItem("X", "B");
+			Assert.Equal(old, replacement);
+
+			items[0] = replacement;
+
+			var view = ViewFor(carousel, replacement);
+			Assert.Equal("B", view.AutomationId);
+			Assert.IsType<Label>(view);
+			Assert.DoesNotContain(((IVisualTreeElement)carousel).GetVisualChildren(), v => ReferenceEquals(((View)v).BindingContext, old));
+		}, template: new KindedSelector(templateA, templateB));
+	}
+
+	[GtkRuntimeFact]
+	public void EqualReplacement_WithoutATemplate_ShowsTheNewItemsText()
+	{
+		var items = new ObservableCollection<KindedItem> { new("X", "old"), new("Y", "old") };
+		WithMappedCarousel(items, carousel =>
+		{
+			items[0] = new KindedItem("X", "new");
+
+			var card = Assert.IsAssignableFrom<Gtk.Widget>(Stack(carousel).GetVisibleChild());
+			Assert.Equal("X/new", Assert.IsType<Gtk.Label>(card.GetFirstChild()).GetText());
+		}, withTemplate: false);
+	}
+
+	[GtkRuntimeFact]
+	public void PublishingPosition_DoesNotOverwriteASelectionMadeByAListener()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			carousel.Position = 1;
+			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			var c = items[2];
+			bool armed = true;
+			// B moves to index 2 and Position is published; the listener picks C in response.
+			carousel.PositionChanged += (_, _) =>
+			{
+				if (!armed)
+					return;
+				armed = false;
+				carousel.CurrentItem = c;
+			};
+
+			RunOnWorkerThread(() => items.Insert(0, new CarouselTestItem("Z")));
+
+			WaitUntil(() => !armed && ReferenceEquals(carousel.CurrentItem, c) && carousel.Position == 3 && VisibleItem(carousel) == c);
+			Settle();
+			Assert.Same(c, carousel.CurrentItem);
+			Assert.Equal(3, carousel.Position);
+			Assert.Same(c, VisibleItem(carousel));
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ACorrectionAfterTheItemTemplateChanges_IsNotBlockedByAnObsoleteOne()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			carousel.Position = 1;
+			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			var b = items[1];
+
+			carousel.CurrentItem = new CarouselTestItem("Not in the list");
+			carousel.ItemTemplate = new DataTemplate(() => new Entry());
+			carousel.CurrentItem = new CarouselTestItem("Still not in the list");
+
+			WaitUntil(() => ReferenceEquals(carousel.CurrentItem, b));
+			Assert.Equal(1, carousel.Position);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void StackPageModel_StaysInStepWithTheChildrenAfterAMove()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C", "D" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			items.Move(0, 3);
+			items.Move(2, 1);
+
+			AssertStackModelMatchesChildren(Stack(carousel));
+			AssertPagesMatch(carousel, items);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_WhenLayoutDisconnectsTheCarousel_DoNotRemoveAChildTwice()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		try
+		{
+			WithMappedCarousel(items, carousel =>
+			{
+				carousel.Position = 1;
+				WaitUntil(() => !Stack(carousel).GetTransitionRunning());
+				// Removing the selected B makes C the shown page; measuring it disconnects the carousel.
+				DisconnectOnMeasureView.OnMeasure = view =>
+				{
+					if (view.BindingContext is CarouselTestItem { Title: "C" })
+					{
+						DisconnectOnMeasureView.OnMeasure = null;
+						carousel.DisconnectHandlers();
+					}
+				};
+
+				items.RemoveAt(1);
+
+				Assert.Null(DisconnectOnMeasureView.OnMeasure);
+				Assert.Empty(((IVisualTreeElement)carousel).GetVisualChildren());
+			}, template: new DataTemplate(() => new DisconnectOnMeasureView { Content = new Label() }));
+		}
+		finally
+		{
+			DisconnectOnMeasureView.OnMeasure = null;
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void CollectionChanges_FromASubscriptionReplacedAndRestored_AreIgnored()
 	{
 		var original = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
@@ -957,6 +1141,8 @@ public class CarouselViewHandlerTests
 			Assert.Same(before[item], view);
 			Assert.NotNull(view.Handler);
 		}
+
+		AssertStackModelMatchesChildren(Stack(carousel));
 
 		// Every position must still map to its item's page.
 		var list = items.ToList();
@@ -1022,7 +1208,8 @@ public class CarouselViewHandlerTests
 		public void Dispose() => _stack.OnNotify -= OnNotify;
 	}
 
-	static void WithMappedCarousel(IList<CarouselTestItem> items, Action<CarouselView> test, Action? onTemplateCreated = null)
+	static void WithMappedCarousel(System.Collections.IList items, Action<CarouselView> test, Action? onTemplateCreated = null,
+		DataTemplate? template = null, bool withTemplate = true)
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -1032,7 +1219,7 @@ public class CarouselViewHandlerTests
 			WidthRequest = 320,
 			HeightRequest = 120,
 			ItemsSource = items,
-			ItemTemplate = new DataTemplate(() =>
+			ItemTemplate = !withTemplate ? null : template ?? new DataTemplate(() =>
 			{
 				onTemplateCreated?.Invoke();
 				return new Entry();
@@ -1045,7 +1232,7 @@ public class CarouselViewHandlerTests
 			window.SetDefaultSize(400, 200);
 			window.SetChild(widget);
 			window.Present();
-			WaitUntil(() => RealizedViews(carousel).Count() == items.Count
+			WaitUntil(() => ChildCount(Stack(carousel)) == items.Count
 				&& Stack(carousel).GetVisibleChild() is { } visible && visible.GetMapped() && visible.GetAllocatedWidth() > 0);
 			test(carousel);
 		}

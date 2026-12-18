@@ -42,7 +42,11 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	bool _reconciling;
 	bool _publishing;
 	bool _publishAgain;
-	bool _publishPosted;
+	int _publishPostedForEpoch = -1;
+	bool _echoingPosition;
+	bool _echoingItem;
+	int _echoPosition;
+	object? _echoItem;
 	SelectionRequest? _pendingRequest;
 
 	static readonly object NullItemKey = new();
@@ -219,6 +223,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	public static void MapPosition(CarouselViewHandler handler, IView view)
 	{
 		if (view is not CarouselView cv) return;
+		// The echo of our own write: the page it describes is already shown. A listener that changed
+		// Position in response is not an echo, and gets through.
+		if (handler._echoingPosition && cv.Position == handler._echoPosition)
+			return;
 		if (handler._reconciling)
 		{
 			handler._pendingRequest = new SelectionRequest(false, cv.Position, null);
@@ -241,6 +249,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	public static void MapCurrentItem(CarouselViewHandler handler, IView view)
 	{
 		if (view is not CarouselView cv) return;
+		if (handler._echoingItem && ReferenceEquals(cv.CurrentItem, handler._echoItem))
+			return;
 		if (handler._reconciling)
 		{
 			handler._pendingRequest = new SelectionRequest(true, 0, cv.CurrentItem);
@@ -254,7 +264,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			// Clearing CurrentItem isn't reverted, but Position must still match the shown page.
 			int shown = Math.Clamp(handler._currentPosition, 0, handler._pages.Count - 1);
 			if (cv.Position != shown)
-				((IElementController)cv).SetValueFromRenderer(CarouselView.PositionProperty, shown);
+				handler.WritePosition(cv, shown);
 			return;
 		}
 
@@ -301,29 +311,33 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		_publishing = true;
 		try
 		{
-			for (int attempt = 0; attempt < 4; attempt++)
+			for (int attempt = 0; attempt < 6; attempt++)
 			{
 				_publishAgain = false;
-				int pos = _pages.Count == 0 ? -1 : Math.Clamp(_currentPosition, 0, _pages.Count - 1);
+				int pos = ShownIndex();
 				object? item = pos >= 0 ? _pages[pos].Item : null;
 
+				// App code runs on every write below. If it changed the selection, start over from the live
+				// selection instead of writing the values read before it ran.
 				if (pos >= 0 && cv.Position != pos)
 				{
 					if (settingProperty == nameof(CarouselView.Position))
 						PostPublish();
 					else
-						((IElementController)cv).SetValueFromRenderer(CarouselView.PositionProperty, pos);
+						WritePosition(cv, pos);
+					if (_publishAgain || ShownIndex() != pos)
+						continue;
 				}
 				if (!ReferenceEquals(cv.CurrentItem, item))
 				{
 					if (settingProperty == nameof(CarouselView.CurrentItem))
 						PostPublish();
 					else
-						((IElementController)cv).SetValueFromRenderer(CarouselView.CurrentItemProperty, item!);
+						WriteItem(cv, item);
+					if (_publishAgain || ShownIndex() != pos)
+						continue;
 				}
-
-				if (!_publishAgain && (pos < 0 || (pos == _currentPosition && cv.Position == pos)))
-					break;
+				break;
 			}
 		}
 		finally
@@ -332,16 +346,47 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 	}
 
+	int ShownIndex() => _pages.Count == 0 ? -1 : Math.Clamp(_currentPosition, 0, _pages.Count - 1);
+
+	void WritePosition(CarouselView cv, int position)
+	{
+		(_echoingPosition, _echoPosition) = (true, position);
+		try
+		{
+			((IElementController)cv).SetValueFromRenderer(CarouselView.PositionProperty, position);
+		}
+		finally
+		{
+			_echoingPosition = false;
+		}
+	}
+
+	void WriteItem(CarouselView cv, object? item)
+	{
+		(_echoingItem, _echoItem) = (true, item);
+		try
+		{
+			((IElementController)cv).SetValueFromRenderer(CarouselView.CurrentItemProperty, item!);
+		}
+		finally
+		{
+			_echoingItem = false;
+			_echoItem = null;
+		}
+	}
+
+	/// <summary>Posts a publish for the current pages; a post left over from earlier pages doesn't count.</summary>
 	void PostPublish()
 	{
-		if (_publishPosted)
+		int epoch = _epoch;
+		if (_publishPostedForEpoch == epoch)
 			return;
 
-		_publishPosted = true;
-		int epoch = _epoch;
+		_publishPostedForEpoch = epoch;
 		_uiThread.Post(() =>
 		{
-			_publishPosted = false;
+			if (_publishPostedForEpoch == epoch)
+				_publishPostedForEpoch = -1;
 			if (epoch == _epoch && !_reconciling && VirtualView is CarouselView cv)
 				PublishSelection(cv);
 		});
@@ -504,7 +549,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		if (TrySnapshot(cv.ItemsSource) is not { } snapshot)
 			return true;
 
-		var matched = MatchPages(snapshot, out var rebound);
+		var matched = MatchPages(snapshot);
 		var created = new List<RealizedPage>();
 
 		bool IsCurrent() => epoch == Volatile.Read(ref _epoch) && ReferenceEquals(VirtualView, cv);
@@ -527,13 +572,6 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			if (!IsCurrent())
 				return Abandon();
 		}
-		foreach (var page in rebound)
-		{
-			if (page.View != null)
-				page.View.BindingContext = page.Item;
-			if (!IsCurrent())
-				return Abandon();
-		}
 
 		var oldPages = _pages.ToList();
 		var newPages = matched.Select(page => page!).ToList();
@@ -546,7 +584,6 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			_stack!.AddNamed(page.Widget, page.Name);
 		_pages.Clear();
 		_pages.AddRange(newPages);
-		ReorderStackChildren();
 
 		RealizedPage? selected;
 		if (previous == null)
@@ -568,11 +605,15 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		{
 			// Neither the first page that GTK picks on its own nor a removed selection should animate.
 			_stack!.SetVisibleChildFull(selected.Name, Gtk.StackTransitionType.None);
-			ArrangeCurrentPageIfReady();
 		}
 
 		foreach (var page in removed)
 			DetachPage(page);
+
+		// Layout runs app code (MeasureOverride) that may disconnect the carousel. Everything above is
+		// already committed, so the pages that were removed are still released below either way.
+		if (selected != null && !ReferenceEquals(selected, previous))
+			ArrangeCurrentPageIfReady();
 		foreach (var page in removed)
 			ReleasePageView(page);
 		return true;
@@ -592,11 +633,15 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		return _pages[0];
 	}
 
-	/// <summary>Matches existing pages to the snapshot by reference, then by Equals; duplicates match in order.</summary>
-	RealizedPage?[] MatchPages(List<object?> snapshot, out List<RealizedPage> rebound)
+	/// <summary>
+	/// Matches existing pages to the snapshot by reference, duplicates in order. An item that merely
+	/// compares equal is a different item and may need another template, so it gets a new page. Boxed
+	/// value types are the exception: every enumeration boxes them anew, and equal values are
+	/// interchangeable.
+	/// </summary>
+	RealizedPage?[] MatchPages(List<object?> snapshot)
 	{
 		var matched = new RealizedPage?[snapshot.Count];
-		rebound = new List<RealizedPage>();
 		if (_pages.Count == 0)
 			return matched;
 
@@ -614,24 +659,18 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			}
 		}
 
-		// Value types are boxed anew on every enumeration, so they only ever match by Equals.
-		var byEquality = new Dictionary<object, Queue<RealizedPage>>();
-		foreach (var page in _pages.Where(page => !used.Contains(page) && page.Item != null))
-			Enqueue(byEquality, page.Item!, page);
+		var byValue = new Dictionary<object, Queue<RealizedPage>>();
+		foreach (var page in _pages.Where(page => !used.Contains(page) && page.Item?.GetType().IsValueType == true))
+			Enqueue(byValue, page.Item!, page);
 
 		for (int i = 0; i < snapshot.Count; i++)
 		{
-			if (matched[i] != null || snapshot[i] is not { } item)
+			if (matched[i] != null || snapshot[i] is not { } item || !item.GetType().IsValueType)
 				continue;
-			if (byEquality.TryGetValue(item, out var queue) && queue.Count > 0)
+			if (byValue.TryGetValue(item, out var queue) && queue.Count > 0)
 			{
-				var page = queue.Dequeue();
-				matched[i] = page;
-				if (!ReferenceEquals(page.Item, item))
-				{
-					page.Item = item;
-					rebound.Add(page);
-				}
+				matched[i] = queue.Dequeue();
+				matched[i]!.Item = item;
 			}
 		}
 		return matched;
@@ -666,17 +705,6 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 		Console.WriteLine("[CarouselView] ItemsSource kept changing while it was read; the next change will retry.");
 		return null;
-	}
-
-	void ReorderStackChildren()
-	{
-		Gtk.Widget? previous = null;
-		foreach (var page in _pages)
-		{
-			if (!ReferenceEquals(page.Widget.GetPrevSibling(), previous))
-				page.Widget.InsertAfter(_stack!, previous);
-			previous = page.Widget;
-		}
 	}
 
 	RealizedPage CreatePage(CarouselView cv, object? item)
@@ -838,7 +866,9 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	{
 		if (_itemAllocations.Remove(page.Widget, out var observer))
 			observer.Dispose();
-		_stack?.Remove(page.Widget);
+		// A disconnect while layout ran may have removed it already.
+		if (_stack != null && ReferenceEquals(page.Widget.GetParent(), _stack))
+			_stack.Remove(page.Widget);
 	}
 
 	/// <summary>Releases a page that was realized but never added to the stack.</summary>
