@@ -10,9 +10,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 12,
+        new("shell-flyout", ExpectedCases: 13,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 90));
+            ExpectedAssertions: 98));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -244,6 +244,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         await VerifyKeyWindowTarget((Application)window.Parent!);
         await VerifyRebind(split);
         await VerifyFixedWidthSidebar((Application)window.Parent!);
+        await VerifyCustomSidebar((Application)window.Parent!);
     }
 
     // Shell.FlyoutBehavior set on the displayed page overrides the Shell's, as IFlyoutView.FlyoutBehavior reports.
@@ -433,6 +434,66 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         application.CloseWindow(FindMauiWindow(application, window));
         await Settle();
         _context.Pass("fixed-width");
+    }
+
+    // The default custom (non-UseNativeSidebar) sidebar arranges its header and items at FlyoutWidth when it reopens.
+    async Task VerifyCustomSidebar(Application application)
+    {
+        var shell = new Shell { FlyoutBehavior = FlyoutBehavior.Flyout, FlyoutWidth = 330 };
+        var header = new Label { Text = "Custom header", HeightRequest = 44 };
+        shell.FlyoutHeader = header;
+        var group = new FlyoutItem { Title = "Group" };
+        foreach (var title in new[] { "Alpha", "Beta" })
+            group.Items.Add(new ShellContent
+            {
+                Title = title,
+                Content = new ContentPage { Title = title, Content = new Label { Text = $"{title} page" } },
+            });
+        shell.Items.Add(group);
+        var (window, sidebar, content) = await OpenShellWindowAsync(application, shell, "Custom sidebar");
+        var sidebarView = sidebar.ViewController.View;
+        Require(MacOSShell.GetUseNativeSidebar(shell) == false && !Descendants(sidebarView).OfType<NSOutlineView>().Any(),
+            "the Shell uses the custom sidebar");
+        Require(sidebar.Collapsed && Leading(content) < 1 && !shell.FlyoutIsPresented &&
+            window.Toolbar?.Items.Any(item => item.Identifier == ToggleSidebarId) == true,
+            "the custom Flyout sidebar starts collapsed with a toggle-sidebar item");
+        shell.FlyoutIsPresented = true;
+        bool Open() => !sidebar.Collapsed && Leading(content) >= 150;
+        Require(await WaitFor(Open), "FlyoutIsPresented=true opens the custom sidebar");
+        Require(CustomSidebarArranged(sidebarView, header, 330, out var opened), $"the reopened custom sidebar arranges its header and items at FlyoutWidth ({opened})");
+        _context.Capture(window, "custom-sidebar.png");
+        shell.FlyoutIsPresented = false;
+        Require(await WaitFor(() => sidebar.Collapsed && Leading(content) < 1), "FlyoutIsPresented=false collapses the custom sidebar");
+        shell.FlyoutWidth = 290;
+        await Settle();
+        var split = (NSSplitViewController)window.ContentViewController!;
+        split.ToggleSidebar(split);
+        Require(await WaitFor(Open) && shell.FlyoutIsPresented, "the toggle reopens the custom sidebar");
+        Require(CustomSidebarArranged(sidebarView, header, 290, out var narrowed),
+            $"after a FlyoutWidth change while collapsed, the custom sidebar arranges its header and items at the new width ({narrowed})");
+        _context.Capture(window, "custom-sidebar-narrowed.png");
+        split.SplitView.SetPositionOfDivider(250, 0);
+        await Settle();
+        Require(CustomSidebarArranged(sidebarView, header, 250, out var dragged),
+            $"dragging the divider re-arranges the custom sidebar's header and items ({dragged})");
+        application.CloseWindow(FindMauiWindow(application, window));
+        await Settle();
+        _context.Pass("custom-sidebar");
+    }
+
+    static bool CustomSidebarArranged(NSView sidebarView, Label header, double width, out string detail)
+    {
+        var headerView = header.Handler?.PlatformView as NSView;
+        var rows = new[] { "Alpha", "Beta" }
+            .Select(title => Descendants(sidebarView).OfType<NSTextField>().FirstOrDefault(label => label.StringValue == title))
+            .ToList();
+        detail = $"sidebar {sidebarView.Frame.Width}, header {headerView?.Frame}, rows {string.Join("; ", rows.Select(row => row?.Superview?.Frame.ToString() ?? "missing"))}";
+        return Math.Abs((double)sidebarView.Frame.Width - width) < 1 &&
+            headerView is { Superview: not null } && Math.Abs((double)headerView.Frame.Width - width) < 1 &&
+            Math.Abs((double)headerView.Frame.Height - 44) < 1 &&
+            rows.All(row => row?.Superview is { } item && IsShown(row) &&
+                Math.Abs((double)item.Frame.Width - width) < 1 && item.Frame.Height > 0) &&
+            headerView.ConvertRectToView(headerView.Bounds, null).Y > rows[0]!.ConvertRectToView(rows[0]!.Bounds, null).Y;
     }
 
     async Task<(NSWindow Window, NSSplitViewItem Sidebar, NSView Content)> OpenShellWindowAsync(

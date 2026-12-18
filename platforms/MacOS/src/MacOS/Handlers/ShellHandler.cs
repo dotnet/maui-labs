@@ -1026,6 +1026,9 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			_pendingSidebarWidth = null;
 			ApplySidebarThicknessLimits();
 		}
+		// The custom sidebar's rows have explicit frames, so they follow a reopened or dragged sidebar here.
+		if (!_useNativeSidebar)
+			LayoutSidebarContent();
 		LayoutSidebarChrome();
 	}
 
