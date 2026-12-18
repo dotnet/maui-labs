@@ -384,7 +384,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 				// The row follows IsEnabled of its element, the Shell items above it, and a wrapped MenuItem.
 				for (Element? source = element; source is BaseShellItem or MenuItem; source = source.Parent)
 					ObserveFlyoutRowSource(source);
-				if (GetMenuItem(element) is { } wrappedMenuItem)
+				if (GetWrappedMenuItem(element) is { } wrappedMenuItem)
 					ObserveFlyoutRowSource(wrappedMenuItem);
 			}
 		}
@@ -394,9 +394,14 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		UpdateFlyoutVisibility();
 	}
 
-	// Shell wraps its own MenuItems in an internal MenuShellItem, which doesn't raise IsEnabled changes.
-	static MenuItem? GetMenuItem(Element element) => element is MenuItem ? null
-		: element.GetType().GetProperty(nameof(MenuItem))?.GetValue(element) as MenuItem;
+	/// <summary>
+	/// Shell wraps the MenuItems added to Shell.Items in an internal MenuShellItem. Its public IMenuItemController.IsEnabled
+	/// reads the MenuItem's state (used for the rows and to ignore activation), but it raises no change and nothing public
+	/// leads to the MenuItem, so its public MenuItem property is read by reflection, only to follow changes while the list is
+	/// shown. Without it the rows still update when the list is rebuilt or the flyout opens.
+	/// </summary>
+	static MenuItem? GetWrappedMenuItem(Element element) => element is MenuItem || element is not IMenuItemController ? null
+		: element.GetType().GetProperty(nameof(MenuItem), typeof(MenuItem))?.GetValue(element) as MenuItem;
 
 	/// <summary>
 	/// A disabled menu item, or a disabled ShellItem/ShellSection/ShellContent (or one inside a disabled one), can't be
@@ -666,6 +671,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			_paned.SetStartChild(_flyoutBox);
 		}
 
+		if (visible && !_flyoutBox.GetVisible())
+			UpdateFlyoutRowSensitivity();
 		_flyoutBox.SetVisible(visible);
 		_flyoutScrim?.SetVisible(overlaid && visible);
 		_paned.SetPosition(visible && !overlaid ? _flyoutWidth : 0);
