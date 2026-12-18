@@ -50,7 +50,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	bool _syncSectionPending;
 	readonly List<Gtk.Widget> _registeredFlyoutElements = new();
 	readonly List<Element> _flyoutRowElements = new();
-	readonly List<(MenuItem Item, Gtk.ListBoxRow Row)> _flyoutMenuItemRows = new();
+	readonly List<BindableObject> _flyoutRowSources = new();
 	readonly List<Gtk.Widget> _registeredTabElements = new();
 	readonly List<ShellSectionNavigationObserver> _sectionObservers = new();
 	readonly List<Gtk.Box> _sectionContainers = new();
@@ -249,7 +249,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		ClearSectionObservers();
 		UnregisterNativeElements(_registeredFlyoutElements);
 		UnregisterNativeElements(_registeredTabElements);
-		ClearFlyoutMenuItemRows();
+		ClearFlyoutRowSources();
 		_flyoutPartsMeasureQueued = false;
 		DetachFlyoutPart(ref _flyoutHeaderView, _flyoutHeaderHost);
 		DetachFlyoutPart(ref _flyoutContentView, _flyoutContentHost);
@@ -303,15 +303,16 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		var index = args.Row.GetIndex();
 		if (index < 0 || index >= _flyoutRowElements.Count)
 			return;
-		// MenuItem.Activate skips only the Command of a disabled item and still raises Clicked.
-		if (_flyoutRowElements[index] is IMenuItemController { IsEnabled: false })
+		// An insensitive row can still be activated programmatically. A disabled MenuItem would still raise Clicked.
+		var element = _flyoutRowElements[index];
+		if (!IsFlyoutElementEnabled(element))
 			return;
 
-		// Shell navigates (or activates a menu item) and closes a non-locked flyout for items it navigates to.
-		((IShellController)shell).OnFlyoutItemSelected(_flyoutRowElements[index]);
+		// Shell navigates (or activates a menu item), and closes a non-locked flyout when it navigates.
+		((IShellController)shell).OnFlyoutItemSelected(element);
 		if (!IsCurrentShell(shell))
 			return;
-		if (((IFlyoutView)shell).FlyoutBehavior == FlyoutBehavior.Flyout)
+		if (element is IMenuItemController && ((IFlyoutView)shell).FlyoutBehavior == FlyoutBehavior.Flyout)
 			shell.FlyoutIsPresented = false;
 		UpdateFlyoutSelection();
 	}
@@ -354,7 +355,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		while (_flyoutListBox.GetFirstChild() is Gtk.Widget child)
 			_flyoutListBox.Remove(child);
 		_flyoutRowElements.Clear();
-		ClearFlyoutMenuItemRows();
+		ClearFlyoutRowSources();
 
 		// Shell's flyout grouping applies FlyoutDisplayOptions and FlyoutItemIsVisible and adds menu items.
 		foreach (var group in ((IShellController)VirtualView).GenerateFlyoutGrouping())
@@ -378,45 +379,66 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 				var row = _flyoutListBox.GetRowAtIndex(_flyoutRowElements.Count);
 				_flyoutRowElements.Add(element);
 				if (row != null)
-				{
 					RegisterNativeElement(element, row, "ShellFlyout", _registeredFlyoutElements);
-					if (element is IMenuItemController menuItemController)
-					{
-						row.SetSensitive(menuItemController.IsEnabled);
-						if (GetMenuItem(element) is { } menuItem)
-						{
-							menuItem.PropertyChanged += OnFlyoutMenuItemPropertyChanged;
-							_flyoutMenuItemRows.Add((menuItem, row));
-						}
-					}
-				}
+
+				// The row follows IsEnabled of its element, the Shell items above it, and a wrapped MenuItem.
+				for (Element? source = element; source is BaseShellItem or MenuItem; source = source.Parent)
+					ObserveFlyoutRowSource(source);
+				if (GetMenuItem(element) is { } wrappedMenuItem)
+					ObserveFlyoutRowSource(wrappedMenuItem);
 			}
 		}
 
+		UpdateFlyoutRowSensitivity();
 		UpdateFlyoutSelection();
 		UpdateFlyoutVisibility();
 	}
 
 	// Shell wraps its own MenuItems in an internal MenuShellItem, which doesn't raise IsEnabled changes.
-	static MenuItem? GetMenuItem(Element element) => element as MenuItem
-		?? element.GetType().GetProperty(nameof(MenuItem))?.GetValue(element) as MenuItem;
+	static MenuItem? GetMenuItem(Element element) => element is MenuItem ? null
+		: element.GetType().GetProperty(nameof(MenuItem))?.GetValue(element) as MenuItem;
 
-	void OnFlyoutMenuItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+	/// <summary>
+	/// A disabled menu item, or a disabled ShellItem/ShellSection/ShellContent (or one inside a disabled one), can't be
+	/// activated from the flyout: Shell itself ignores items of a disabled ShellItem only.
+	/// </summary>
+	static bool IsFlyoutElementEnabled(Element element)
 	{
-		if (e.PropertyName != MenuItem.IsEnabledProperty.PropertyName)
-			return;
-		foreach (var (item, row) in _flyoutMenuItemRows)
+		if (element is IMenuItemController menuItem)
+			return menuItem.IsEnabled;
+		for (Element? item = element; item is BaseShellItem shellItem; item = item.Parent)
 		{
-			if (ReferenceEquals(item, sender))
-				row.SetSensitive(item.IsEnabled);
+			if (!shellItem.IsEnabled)
+				return false;
 		}
+		return true;
 	}
 
-	void ClearFlyoutMenuItemRows()
+	void UpdateFlyoutRowSensitivity()
 	{
-		foreach (var (item, _) in _flyoutMenuItemRows)
-			item.PropertyChanged -= OnFlyoutMenuItemPropertyChanged;
-		_flyoutMenuItemRows.Clear();
+		for (var index = 0; index < _flyoutRowElements.Count; index++)
+			_flyoutListBox?.GetRowAtIndex(index)?.SetSensitive(IsFlyoutElementEnabled(_flyoutRowElements[index]));
+	}
+
+	void ObserveFlyoutRowSource(BindableObject source)
+	{
+		if (_flyoutRowSources.Contains(source))
+			return;
+		source.PropertyChanged += OnFlyoutRowSourcePropertyChanged;
+		_flyoutRowSources.Add(source);
+	}
+
+	void OnFlyoutRowSourcePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+	{
+		if (e.PropertyName == BaseShellItem.IsEnabledProperty.PropertyName || e.PropertyName == MenuItem.IsEnabledProperty.PropertyName)
+			UpdateFlyoutRowSensitivity();
+	}
+
+	void ClearFlyoutRowSources()
+	{
+		foreach (var source in _flyoutRowSources)
+			source.PropertyChanged -= OnFlyoutRowSourcePropertyChanged;
+		_flyoutRowSources.Clear();
 	}
 
 	/// <summary>Selects the row of the current destination: its ShellContent, ShellSection or ShellItem.</summary>

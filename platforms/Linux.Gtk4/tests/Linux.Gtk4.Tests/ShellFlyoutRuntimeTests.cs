@@ -273,6 +273,39 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void DisabledShellItems_AreInsensitiveAndNotActivated() => Run(CreateListShell, async t =>
+	{
+		var animals = t.Shell.Items[0];
+		var dogs = animals.Items[1];
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && IsShown(t.List) && Row(t.List!, "Dogs").GetSensitive(), "open");
+
+		// A disabled ShellSection: its row is insensitive and activating it neither navigates nor closes the flyout.
+		dogs.IsEnabled = false;
+		await t.WaitUntil(() => !Row(t.List!, "Dogs").GetSensitive() && Row(t.List!, "Cats").GetSensitive(), "section-disabled");
+		EmitRowActivated(t.List!, Row(t.List!, "Dogs"));
+		await t.WaitUntil(() => true, "section-activated");
+		Assert.Equal("Cats", t.Shell.CurrentItem.CurrentItem.Title);
+		Assert.True(t.Shell.FlyoutIsPresented, "Activating a disabled ShellSection closed the flyout.");
+		dogs.IsEnabled = true;
+
+		// A disabled ShellItem disables the rows of its sections; Shell ignores them, and the flyout stays open.
+		animals.IsEnabled = false;
+		await t.WaitUntil(() => !Row(t.List!, "Cats").GetSensitive() && !Row(t.List!, "Dogs").GetSensitive() && Row(t.List!, "About").GetSensitive(), "item-disabled");
+		EmitRowActivated(t.List!, Row(t.List!, "Dogs"));
+		await t.WaitUntil(() => true, "item-activated");
+		Assert.Equal("Cats", t.Shell.CurrentItem.CurrentItem.Title);
+		Assert.True(t.Shell.FlyoutIsPresented, "Activating an item of a disabled ShellItem closed the flyout.");
+
+		// Enabled again (live): the row navigates and closes the flyout.
+		animals.IsEnabled = true;
+		await t.WaitUntil(() => Row(t.List!, "Dogs").GetSensitive(), "item-enabled");
+		EmitRowActivated(t.List!, Row(t.List!, "Dogs"));
+		await t.WaitUntil(() => t.Shell.CurrentItem.CurrentItem.Title == "Dogs" && !t.Shell.FlyoutIsPresented, "dogs");
+	});
+
+	[GtkRuntimeFact]
 	public void DisabledMenuItem_IsNotActivated() => Run(CreateListShell, async t =>
 	{
 		var app = (TestApplication)t.App;
