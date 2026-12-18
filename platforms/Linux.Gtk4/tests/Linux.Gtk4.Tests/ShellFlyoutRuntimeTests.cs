@@ -158,6 +158,44 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void ItemList_Keyboard_MovesTheSelection_AndTheCurrentDestinationKeepsItsMark() => Run(CreateListShell, async t =>
+	{
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.FlyoutIsPresented = true;
+		string? Focused() => t.GtkWindow.GetFocus() is Gtk.ListBoxRow row ? RowTitle(row) : null;
+		string? Current() => Rows(t.List!).Where(row => row.HasCssClass("maui-shell-flyout-current")).Select(RowTitle).SingleOrDefault();
+		await t.WaitUntil(() => IsShown(t.List) && Focused() == "Cats" && SelectedTitle(t.List!) == "Cats" && Current() == "Cats", "open");
+
+		// Up/Down move the (visible) selection with the focus; the current destination keeps its own mark.
+		FakeKeys(t.GtkWindow, XK_Down);
+		await t.WaitUntil(() => Focused() == "Dogs" && SelectedTitle(t.List!) == "Dogs", "down");
+		Assert.Equal("Cats", Current());
+		FakeKeys(t.GtkWindow, XK_Down);
+		await t.WaitUntil(() => Focused() == "About" && SelectedTitle(t.List!) == "About", "down-again");
+		Assert.Equal("Cats", Current());
+		Assert.Equal("Cats", t.Shell.CurrentItem.CurrentItem.Title);
+		// The mark is drawn: the current row's start edge differs from a plain row's.
+		var rowEdge = (string title) => Enumerable.Range(0, 12).Select(x => Render(t.FlyoutBox!, x,
+			(int)(Y(Row(t.List!, title), t.FlyoutBox!) + Row(t.List!, title).GetAllocatedHeight() / 2))).ToArray();
+		await t.WaitUntil(() => rowEdge("Help").All(pixel => pixel != null) && !rowEdge("Cats").SequenceEqual(rowEdge("Help")), "mark-drawn");
+		t.Output.WriteLine($"start edge: current {string.Join(" ", rowEdge("Cats"))}, plain {string.Join(" ", rowEdge("Help"))}");
+		SaveArtifact(t.FlyoutBox!, "shell-flyout-keyboard-selection.png");
+
+		// Closing without activating: on reopening, the selection starts at the current destination again.
+		FakeKeys(t.GtkWindow, XK_Escape);
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented, "escape");
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.List) && SelectedTitle(t.List!) == "Cats" && Current() == "Cats", "reopened");
+
+		// Enter activates the selected row: Shell navigates there and closes the flyout, and the mark follows.
+		FakeKeys(t.GtkWindow, XK_Down);
+		FakeKeys(t.GtkWindow, XK_Down);
+		await t.WaitUntil(() => SelectedTitle(t.List!) == "About", "down-twice");
+		FakeKeys(t.GtkWindow, XK_Return);
+		await t.WaitUntil(() => t.Shell.CurrentItem.Title == "About" && !t.Shell.FlyoutIsPresented && Current() == "About", "enter");
+	});
+
+	[GtkRuntimeFact]
 	public void ItemList_ShowsTheFlyoutBackground() => Run(CreateListShell, async t =>
 	{
 		await t.WaitUntil(() => IsShown(t.List) && t.List!.GetSelectedRow() != null, "list");
@@ -536,14 +574,21 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		return null;
 	}
 
-	static (byte R, byte G, byte B)? Render(Gtk.Widget widget, int x, int y) =>
-		RenderPixel(widget, x, y) is { } pixel ? (pixel.R, pixel.G, pixel.B) : null;
+	static void SaveArtifact(Gtk.Widget widget, string fileName)
+	{
+		var artifacts = Environment.GetEnvironmentVariable("GTK_TEST_ARTIFACTS");
+		if (string.IsNullOrEmpty(artifacts) || RenderTexture(widget) is not { } texture)
+			return;
+		Directory.CreateDirectory(artifacts);
+		using (texture)
+			Assert.True(texture.SaveToPng(Path.Combine(artifacts, fileName)));
+	}
 
-	static (byte R, byte G, byte B, byte A)? RenderPixel(Gtk.Widget widget, int x, int y)
+	static Gdk.Texture? RenderTexture(Gtk.Widget widget)
 	{
 		int width = widget.GetAllocatedWidth(), height = widget.GetAllocatedHeight();
 		var renderer = widget.GetNative()?.GetRenderer();
-		if (width <= 0 || height <= 0 || renderer == null || x >= width || y >= height)
+		if (width <= 0 || height <= 0 || renderer == null)
 			return null;
 		using var paintable = Gtk.WidgetPaintable.New(widget);
 		using var snapshot = Gtk.Snapshot.New();
@@ -553,14 +598,27 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 			return null;
 		var bounds = Graphene.Rect.Alloc();
 		bounds.Init(0, 0, width, height);
-		using var texture = renderer.RenderTexture(node, bounds);
+		return renderer.RenderTexture(node, bounds);
+	}
+
+	static (byte R, byte G, byte B)? Render(Gtk.Widget widget, int x, int y) =>
+		RenderPixel(widget, x, y) is { } pixel ? (pixel.R, pixel.G, pixel.B) : null;
+
+	static (byte R, byte G, byte B, byte A)? RenderPixel(Gtk.Widget widget, int x, int y)
+	{
+		int width = widget.GetAllocatedWidth(), height = widget.GetAllocatedHeight();
+		if (x >= width || y >= height)
+			return null;
+		using var texture = RenderTexture(widget);
+		if (texture == null)
+			return null;
 		var pixels = new byte[width * height * 4];
 		gdk_texture_download(texture.Handle.DangerousGetHandle(), pixels, (nuint)(width * 4));
 		var offset = (y * width + x) * 4;
 		return (pixels[offset + 2], pixels[offset + 1], pixels[offset], pixels[offset + 3]);
 	}
 
-	const uint XK_x = 0x78, XK_Escape = 0xff1b, XK_Left = 0xff51, XK_Alt_L = 0xffe9;
+	const uint XK_x = 0x78, XK_Escape = 0xff1b, XK_Left = 0xff51, XK_Alt_L = 0xffe9, XK_Down = 0xff54, XK_Return = 0xff0d;
 
 	/// <summary>
 	/// Presses and releases the keys (in order, released in reverse) through the X server's XTest extension, so

@@ -51,6 +51,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	readonly List<Gtk.Widget> _registeredFlyoutElements = new();
 	readonly List<Element> _flyoutRowElements = new();
 	readonly List<BindableObject> _flyoutRowSources = new();
+	const string CurrentFlyoutRowCssClass = "maui-shell-flyout-current";
 	readonly List<Gtk.Widget> _registeredTabElements = new();
 	readonly List<ShellSectionNavigationObserver> _sectionObservers = new();
 	readonly List<Gtk.Box> _sectionContainers = new();
@@ -143,7 +144,6 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_flyoutListBox.SetVexpand(true);
 		_flyoutListBox.SetSelectionMode(Gtk.SelectionMode.Single);
 		_flyoutListBox.AddCssClass("navigation-sidebar");
-		_flyoutListBox.OnRowSelected += OnFlyoutRowSelected;
 		_flyoutListBox.OnRowActivated += OnFlyoutRowActivated;
 		_flyoutBox.Append(_flyoutListBox);
 
@@ -219,7 +219,12 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 				// Like the other platforms, the flyout sits on the theme's surface unless FlyoutBackground(Color) is set;
 				// over the content it would otherwise show the dimmed page. Below the per-widget providers, which win.
 				_flyoutDefaultsCssProvider = Gtk.CssProvider.New();
-				_flyoutDefaultsCssProvider.LoadFromString(".maui-shell-flyout { background-color: @theme_bg_color; }");
+				_flyoutDefaultsCssProvider.LoadFromString(
+					".maui-shell-flyout { background-color: @theme_bg_color; }\n" +
+					// The current destination's row, apart from the selection that the keyboard moves: a bar on its start edge.
+					$".maui-shell-flyout row.{CurrentFlyoutRowCssClass} {{ box-shadow: inset 3px 0 @theme_selected_bg_color; }}\n" +
+					$".maui-shell-flyout row.{CurrentFlyoutRowCssClass}:dir(rtl) {{ box-shadow: inset -3px 0 @theme_selected_bg_color; }}\n" +
+					$".maui-shell-flyout row.{CurrentFlyoutRowCssClass} label {{ font-weight: bold; }}");
 				Gtk.StyleContext.AddProviderForDisplay(display, _flyoutDefaultsCssProvider,
 					Gtk.Constants.STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
 			}
@@ -265,7 +270,6 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		SetFlyoutModal(false);
 		if (_flyoutListBox != null)
 		{
-			_flyoutListBox.OnRowSelected -= OnFlyoutRowSelected;
 			_flyoutListBox.OnRowActivated -= OnFlyoutRowActivated;
 		}
 		if (_notebook != null)
@@ -286,13 +290,6 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		}
 		DisconnectTabBarAppearance();
 		base.DisconnectHandler(platformView);
-	}
-
-	// The selection only shows the current destination; a click or Enter activates the row.
-	void OnFlyoutRowSelected(Gtk.ListBox sender, Gtk.ListBox.RowSelectedSignalArgs args)
-	{
-		if (!_updatingSelection)
-			UpdateFlyoutSelection();
 	}
 
 	void OnFlyoutRowActivated(Gtk.ListBox sender, Gtk.ListBox.RowActivatedSignalArgs args)
@@ -446,7 +443,11 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_flyoutRowSources.Clear();
 	}
 
-	/// <summary>Selects the row of the current destination: its ShellContent, ShellSection or ShellItem.</summary>
+	/// <summary>
+	/// Marks the row of the current destination (its ShellContent, ShellSection or ShellItem) and moves the selection
+	/// there. The selection then follows the keyboard (Up/Down) until a row is activated, so the current destination has
+	/// its own mark.
+	/// </summary>
 	void UpdateFlyoutSelection()
 	{
 		if (_flyoutListBox == null || ((IElementHandler)this).VirtualView is not Shell shell) return;
@@ -459,6 +460,15 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		{
 			if (destination != null && (index = _flyoutRowElements.IndexOf(destination)) >= 0)
 				break;
+		}
+		for (var rowIndex = 0; rowIndex < _flyoutRowElements.Count; rowIndex++)
+		{
+			if (_flyoutListBox.GetRowAtIndex(rowIndex) is not { } candidate)
+				continue;
+			if (rowIndex == index)
+				candidate.AddCssClass(CurrentFlyoutRowCssClass);
+			else
+				candidate.RemoveCssClass(CurrentFlyoutRowCssClass);
 		}
 
 		var wasUpdatingSelection = _updatingSelection;
@@ -672,7 +682,10 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		}
 
 		if (visible && !_flyoutBox.GetVisible())
+		{
 			UpdateFlyoutRowSensitivity();
+			UpdateFlyoutSelection();
+		}
 		_flyoutBox.SetVisible(visible);
 		_flyoutScrim?.SetVisible(overlaid && visible);
 		_paned.SetPosition(visible && !overlaid ? _flyoutWidth : 0);
