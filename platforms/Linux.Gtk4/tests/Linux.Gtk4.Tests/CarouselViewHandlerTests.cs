@@ -240,6 +240,9 @@ public class CarouselViewHandlerTests
 			// Live ObservableCollection update re-realizes items cleanly
 			items.Add(new CarouselTestItem("Four"));
 			WaitUntil(() => ((IVisualTreeElement)carousel).GetVisualChildren().Count == 4);
+			var carouselWidget = Assert.IsType<Gtk.Box>(carousel.Handler!.PlatformView);
+			var stack = Assert.IsType<Gtk.Stack>(carouselWidget.GetFirstChild());
+			Assert.False(stack.GetTransitionRunning());
 			Assert.Equal(4, indicator.Count);
 
 			// When an earlier item is removed, keep the selected item at its new position.
@@ -286,6 +289,46 @@ public class CarouselViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
+	public void Swipe_LoopWrapsPastBothEnds()
+	{
+		WithCarousel(new[] { "A", "B", "C" }, (carousel, widget) =>
+		{
+			carousel.Loop = true;
+			using var controllers = widget.ObserveControllers();
+			var gesture = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
+				.Select(i => controllers.GetObject((uint)i)).OfType<Gtk.GestureSwipe>());
+
+			carousel.Position = 0;
+			GtkSignalAssertions.EmitPointerSignal(gesture, Gtk.GestureSwipe.GetGType(), "swipe", 180, 0);
+			Assert.Equal(2, carousel.Position);
+
+			carousel.Position = 2;
+			GtkSignalAssertions.EmitPointerSignal(gesture, Gtk.GestureSwipe.GetGType(), "swipe", -180, 0);
+			Assert.Equal(0, carousel.Position);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void Swipe_WithoutLoopClampsAtBothEnds()
+	{
+		WithCarousel(new[] { "A", "B", "C" }, (carousel, widget) =>
+		{
+			carousel.Loop = false;
+			using var controllers = widget.ObserveControllers();
+			var gesture = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
+				.Select(i => controllers.GetObject((uint)i)).OfType<Gtk.GestureSwipe>());
+
+			carousel.Position = 0;
+			GtkSignalAssertions.EmitPointerSignal(gesture, Gtk.GestureSwipe.GetGType(), "swipe", 180, 0);
+			Assert.Equal(0, carousel.Position);
+
+			carousel.Position = 2;
+			GtkSignalAssertions.EmitPointerSignal(gesture, Gtk.GestureSwipe.GetGType(), "swipe", -180, 0);
+			Assert.Equal(2, carousel.Position);
+		});
+	}
+
+	[GtkRuntimeFact]
 	public void CollectionChanges_PreserveTheSelectedDuplicateOrMoveToItsNearestMatch()
 	{
 		var items = new ObservableCollection<CarouselTestItem>
@@ -303,6 +346,25 @@ public class CarouselViewHandlerTests
 
 			items.RemoveAt(1);
 			Assert.Equal(2, carousel.Position);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void PositionAndCurrentItem_PreserveExactInstancesWhenItemsCompareEqual()
+	{
+		var first = new CarouselTestItem("A");
+		var second = new CarouselTestItem("A");
+		var items = new[] { first, second, new CarouselTestItem("B") };
+		WithCarousel(items, (carousel, _) =>
+		{
+			Assert.Same(second, carousel.CurrentItem);
+
+			carousel.Position = 0;
+			Assert.Same(first, carousel.CurrentItem);
+
+			carousel.CurrentItem = second;
+			Assert.Equal(1, carousel.Position);
+			Assert.Same(second, carousel.CurrentItem);
 		});
 	}
 

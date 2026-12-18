@@ -200,8 +200,13 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		if (cv.CurrentItem == null || handler._dataItems.Count == 0) return;
 
 		int idx = handler.FindNearestItemIndex(cv.CurrentItem, cv.Position);
-		if (idx < 0 || idx == handler._currentPosition)
+		if (idx < 0)
 			return;
+		if (idx == handler._currentPosition)
+		{
+			handler.SyncCurrentItem(cv, idx);
+			return;
+		}
 
 		if (handler._stack != null)
 		{
@@ -369,28 +374,36 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 				_updatingPosition = false;
 			}
 		}
-		ShowCurrentPage();
+
+		ShowCurrentPageWithoutTransition();
 		SyncCurrentItem(cv, _currentPosition);
 	}
 
 	int FindNearestItemIndex(object item, int position)
 	{
-		position = Math.Clamp(position, 0, _dataItems.Count - 1);
-		if (Equals(_dataItems[position], item))
-			return position;
+		if (_dataItems.Count == 0)
+			return -1;
 
-		int nearest = -1;
-		int nearestDistance = int.MaxValue;
-		for (int i = 0; i < _dataItems.Count; i++)
+		position = Math.Clamp(position, 0, _dataItems.Count - 1);
+
+		int FindNearestMatch(Func<object?, bool> matches)
 		{
-			int distance = Math.Abs(i - position);
-			if (distance < nearestDistance && Equals(_dataItems[i], item))
+			int nearest = -1;
+			int nearestDistance = int.MaxValue;
+			for (int i = 0; i < _dataItems.Count; i++)
 			{
-				nearest = i;
-				nearestDistance = distance;
+				int distance = Math.Abs(i - position);
+				if (distance < nearestDistance && matches(_dataItems[i]))
+				{
+					nearest = i;
+					nearestDistance = distance;
+				}
 			}
+			return nearest;
 		}
-		return nearest;
+
+		int exact = FindNearestMatch(candidate => ReferenceEquals(candidate, item));
+		return exact >= 0 ? exact : FindNearestMatch(candidate => Equals(candidate, item));
 	}
 
 	Gtk.Widget CreateRealizedPageWidget(View mauiView)
@@ -494,7 +507,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	void SyncCurrentItem(CarouselView cv, int pos)
 	{
 		object? target = pos >= 0 && pos < _dataItems.Count ? _dataItems[pos] : null;
-		if (Equals(cv.CurrentItem, target))
+		if (ReferenceEquals(cv.CurrentItem, target))
 			return;
 
 		_updatingCurrentItem = true;
@@ -514,5 +527,20 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		int pos = Math.Clamp(_currentPosition, 0, _childNames.Count - 1);
 		_stack.SetVisibleChildName(_childNames[pos]);
 		ArrangeCurrentPageIfReady();
+	}
+
+	void ShowCurrentPageWithoutTransition()
+	{
+		if (_stack == null) return;
+		var transitionType = _stack.GetTransitionType();
+		_stack.SetTransitionType(Gtk.StackTransitionType.None);
+		try
+		{
+			ShowCurrentPage();
+		}
+		finally
+		{
+			_stack.SetTransitionType(transitionType);
+		}
 	}
 }

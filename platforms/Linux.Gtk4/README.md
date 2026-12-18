@@ -127,6 +127,9 @@ does not require a DevFlow broker.
 `CarouselView` renders a MAUI `ItemTemplate` (including `DataTemplateSelector`)
 with each item as its binding context. Template roots inherit the carousel's
 resources, and the active item stays in sync with `Position` and `IndicatorView`.
+Collection changes currently rebuild all realized item views, which can reset
+template-local state and does O(n) work per change. `PeekAreaInsets` also does
+not yet reveal neighboring items.
 
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
 scale, rotation, anchors, and MAUI-arranged offsets use the same native allocation
