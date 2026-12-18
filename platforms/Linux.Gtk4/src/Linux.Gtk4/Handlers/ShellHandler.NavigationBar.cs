@@ -624,6 +624,9 @@ public partial class ShellHandler
 
 	void OnBackMousePressed(Gtk.GestureClick sender, Gtk.GestureClick.PressedSignalArgs args)
 	{
+		// Like the keyboard back keys, the mouse back button doesn't navigate the page behind the open flyout.
+		if (_flyoutModal)
+			return;
 		if (TryNavigateBack())
 			sender.SetState(Gtk.EventSequenceState.Claimed);
 	}
