@@ -209,6 +209,7 @@ public class SwipeViewHandlerTests
 			var clicks = Controllers<Gtk.GestureClick>(widget);
 			swipe.Open(OpenSwipeItem.LeftItems);
 			Release();
+			WaitUntil(() => commands == 1);
 			Assert.Equal(1, commands);
 			Assert.Equal(1, invoked);
 			Assert.True(((ISwipeView)swipe).IsOpen);
@@ -217,6 +218,7 @@ public class SwipeViewHandlerTests
 			clicks = Controllers<Gtk.GestureClick>(Assert.IsAssignableFrom<Gtk.Widget>(action.Handler?.PlatformView));
 			swipe.Open(OpenSwipeItem.LeftItems);
 			Release();
+			WaitUntil(() => commands == 2);
 			Assert.Equal(2, commands);
 			Assert.Equal(2, invoked);
 			Assert.False(((ISwipeView)swipe).IsOpen);
@@ -267,6 +269,252 @@ public class SwipeViewHandlerTests
 			void Emit(string signal, double x, double y) =>
 				GtkSignalAssertions.EmitPointerSignal(drag, Gtk.GestureDrag.GetGType(), signal, x, y);
 		});
+	}
+
+	[GtkRuntimeFact]
+	public void Drag_VerticalFirstNeverClaimsEvenIfHorizontalLaterDominates()
+	{
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [new SwipeItem()] };
+		var started = 0;
+		swipe.SwipeStarted += (_, _) => started++;
+		WithSwipeView(swipe, widget =>
+		{
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", 4, 12);
+			Drag(drag, "drag-update", 70, 13);
+			Drag(drag, "drag-end", 70, 13);
+			Assert.Equal(0, started);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", 70, 1);
+			Drag(drag, "drag-end", 70, 1);
+			Assert.Equal(1, started);
+			Assert.True(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void Drag_ThresholdLargerThanItemsCanStillOpen()
+	{
+		var swipe = new SwipeView { Content = new Label(), Threshold = 120, LeftItems = [new SwipeItem()] };
+		WithSwipeView(swipe, widget =>
+		{
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			Drag(drag, "drag-begin", 0, 0);
+#if NET10_0
+			const int below = 53, opens = 55;
+#else
+			const int below = 89, opens = 90;
+#endif
+			Drag(drag, "drag-update", below, 0);
+			Drag(drag, "drag-end", below, 0);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", opens, 0);
+			Drag(drag, "drag-end", opens, 0);
+			Assert.True(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void Threshold_SmallerThanActionsMatchesTargetMauiBehavior()
+	{
+		var swipe = new SwipeView { Content = new Label(), Threshold = 40, LeftItems = [new SwipeItem()] };
+		double offset = 0;
+		swipe.SwipeChanging += (_, e) => offset = e.Offset;
+		WithSwipeView(swipe, widget =>
+		{
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", 23, 0);
+			Drag(drag, "drag-end", 23, 0);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", 25, 0);
+			Drag(drag, "drag-end", 25, 0);
+#if NET10_0
+			Assert.True(((ISwipeView)swipe).IsOpen);
+			const int expectedOffset = 30;
+#else
+			Assert.False(((ISwipeView)swipe).IsOpen);
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", 40, 0);
+			Drag(drag, "drag-end", 40, 0);
+			Assert.True(((ISwipeView)swipe).IsOpen);
+			const int expectedOffset = 80;
+#endif
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", -10, 0);
+			Assert.Equal(expectedOffset, offset);
+			Drag(drag, "drag-end", -10, 0);
+			swipe.Close();
+			swipe.Open(OpenSwipeItem.LeftItems);
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", -10, 0);
+			Assert.Equal(expectedOffset, offset);
+			Drag(drag, "drag-end", -10, 0);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void Drag_WhenPartiallyClosing_ReportsRevealedSide()
+	{
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [new SwipeItem()] };
+		SwipeDirection? started = null, ended = null;
+		swipe.SwipeStarted += (_, e) => started = e.SwipeDirection;
+		swipe.SwipeEnded += (_, e) => ended = e.SwipeDirection;
+		WithSwipeView(swipe, widget =>
+		{
+			swipe.Open(OpenSwipeItem.LeftItems);
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", -20, 0);
+			Drag(drag, "drag-end", -20, 0);
+			Assert.Equal(SwipeDirection.Right, started);
+			Assert.Equal(SwipeDirection.Right, ended);
+			Assert.True(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void SwipeItem_EnabledStateTracksCommandAndExplicitChanges()
+	{
+		bool canExecute = false;
+		var command = new Command(() => { }, () => canExecute);
+		var item = new SwipeItem { Text = "Action", Command = command };
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [item] };
+		WithSwipeView(swipe, widget =>
+		{
+			var canvas = Assert.IsAssignableFrom<Gtk.Widget>(((Gtk.Box)widget).GetFirstChild());
+			var row = Assert.IsType<Gtk.Box>(canvas.GetFirstChild());
+			var button = Assert.IsType<Gtk.Button>(row.GetFirstChild());
+			Assert.False(button.GetSensitive());
+			canExecute = true;
+			command.ChangeCanExecute();
+			Assert.True(button.GetSensitive());
+			item.IsEnabled = false;
+			Assert.False(button.GetSensitive());
+			item.IsEnabled = true;
+			Assert.True(button.GetSensitive());
+		});
+	}
+
+	static void Drag(Gtk.GestureDrag drag, string signal, double x, double y) =>
+		GtkSignalAssertions.EmitPointerSignal(drag, Gtk.GestureDrag.GetGType(), signal, x, y);
+
+	[GtkRuntimeFact]
+	public void ScrollView_DirectTallSwipeContentRetainsScrollExtent()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var content = new BoxView { HeightRequest = 800 };
+		var swipe = new SwipeView { Content = content };
+		var scroll = new ScrollView { Content = swipe };
+		var widget = (Gtk.ScrolledWindow)scroll.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			window.SetDefaultSize(320, 200);
+			window.SetChild(widget);
+			window.Present();
+			WaitUntil(() => widget.GetMapped() && content.Height > 0);
+			var adjustment = widget.GetVadjustment();
+			WaitUntil(() => adjustment.GetUpper() > adjustment.GetPageSize(),
+				() => $"upper={adjustment.GetUpper()}, page={adjustment.GetPageSize()}, swipe height={swipe.Height}");
+			Assert.True(swipe.Height >= 800);
+		}
+		finally
+		{
+			window.SetChild(null);
+			scroll.DisconnectHandlers();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RealPointer_NestedActionInvokesBothChildAndSwipeItem()
+	{
+		int childClicks = 0, invokes = 0;
+		var child = new Button { Text = "+", WidthRequest = 80, HeightRequest = 60 };
+		child.Clicked += (_, _) => childClicks++;
+		var action = new SwipeItemView { Content = child, Command = new Command(() => invokes++) };
+		var swipe = new SwipeView
+		{
+			Content = new BoxView { HeightRequest = 60 },
+			LeftItems = new SwipeItems([action]) { SwipeBehaviorOnInvoked = SwipeBehaviorOnInvoked.RemainOpen },
+		};
+		WithWindow(swipe, () =>
+		{
+			swipe.Open(OpenSwipeItem.LeftItems);
+			WaitUntil(() => (child.Handler?.PlatformView as Gtk.Widget)?.GetAllocatedWidth() >= 80);
+			PumpEvents();
+			ClickWindow(40, 30);
+			WaitUntil(() => childClicks == 1);
+			Assert.Equal(1, invokes);
+			Assert.True(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void RealPointer_TappingOpenContentClosesIt()
+	{
+		var swipe = new SwipeView { Content = new BoxView { HeightRequest = 60 }, LeftItems = [new SwipeItem()] };
+		WithWindow(swipe, () =>
+		{
+			swipe.Open(OpenSwipeItem.LeftItems);
+			PumpEvents();
+			ClickWindow(200, 30);
+			WaitUntil(() => !((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	static void WithWindow(SwipeView swipe, Action test)
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var widget = (Gtk.Widget)swipe.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetTitle("SwipeView native pointer test");
+		window.SetDecorated(false);
+		try
+		{
+			window.SetDefaultSize(320, 120);
+			window.SetChild(widget);
+			window.Present();
+			WaitUntil(() => widget.GetMapped() && widget.GetAllocatedWidth() >= 300);
+			test();
+		}
+		finally
+		{
+			window.SetChild(null);
+			swipe.DisconnectHandlers();
+			window.Destroy();
+		}
+	}
+
+	static void ClickWindow(int x, int y)
+	{
+		using var process = Process.Start(new ProcessStartInfo
+		{
+			FileName = "sh",
+			ArgumentList = { "-c", $"xdotool search --name '^SwipeView native pointer test$' mousemove --window %1 {x} {y} click 1" },
+			UseShellExecute = false,
+		})!;
+		Assert.True(process.WaitForExit(5000) && process.ExitCode == 0, "xdotool click failed");
+	}
+
+	static void PumpEvents()
+	{
+		var timer = Stopwatch.StartNew();
+		while (timer.ElapsedMilliseconds < 250)
+		{
+			while (GLib.MainContext.Default().Pending())
+				GLib.MainContext.Default().Iteration(false);
+			Thread.Sleep(10);
+		}
 	}
 
 	static void WithSwipeView(SwipeView swipe, Action<Gtk.Widget> test)
