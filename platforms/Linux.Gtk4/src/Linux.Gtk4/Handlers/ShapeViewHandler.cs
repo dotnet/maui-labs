@@ -3,6 +3,7 @@ using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Handlers;
 using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Graphics;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
@@ -67,16 +68,23 @@ public class ShapeViewHandler : GtkViewHandler<IShapeView, Gtk.DrawingArea>
 			cr.FillPreserve();
 
 		var stroke = VirtualView.Stroke;
-		if (stroke is GradientPaint && strokeThickness > 0)
+		if (strokeThickness > 0)
 		{
-			// ShapeDrawable maps stroke gradients to the path, not the widget allocation.
-			cr.PathExtents(out var x1, out var y1, out var x2, out var y2);
-			bounds = new RectF((float)x1, (float)y1, (float)(x2 - x1), (float)(y2 - y1));
+			cr.LineWidth = strokeThickness;
+			if (stroke is GradientPaint)
+			{
+				cr.PathExtents(out var pathX1, out var pathY1, out var pathX2, out var pathY2);
+				cr.StrokeExtents(out var strokeX1, out var strokeY1, out var strokeX2, out var strokeY2);
+				var x1 = pathX1 == pathX2 ? strokeX1 : pathX1;
+				var y1 = pathY1 == pathY2 ? strokeY1 : pathY1;
+				var x2 = pathX1 == pathX2 ? strokeX2 : pathX2;
+				var y2 = pathY1 == pathY2 ? strokeY2 : pathY2;
+				bounds = new RectF((float)x1, (float)y1, (float)(x2 - x1), (float)(y2 - y1));
+			}
 		}
 
 		if (strokeThickness > 0 && TrySetSource(cr, stroke, bounds))
 		{
-			cr.LineWidth = strokeThickness;
 			cr.Stroke();
 		}
 		else
@@ -93,39 +101,8 @@ public class ShapeViewHandler : GtkViewHandler<IShapeView, Gtk.DrawingArea>
 			return true;
 		}
 
-		if (paint is not GradientPaint { GradientStops: { Length: > 0 } stops })
-			return false;
-
-		using Cairo.Gradient? pattern = paint switch
-		{
-			LinearGradientPaint linear => new Cairo.LinearGradient(
-				bounds.X + linear.StartPoint.X * bounds.Width, bounds.Y + linear.StartPoint.Y * bounds.Height,
-				bounds.X + linear.EndPoint.X * bounds.Width, bounds.Y + linear.EndPoint.Y * bounds.Height),
-			RadialGradientPaint radial => CreateRadialPattern(radial, bounds),
-			_ => null,
-		};
-		if (pattern == null)
-			return false;
-
-		pattern.Extend = Cairo.Extend.Pad;
-		foreach (var stop in stops)
-		{
-			var c = stop.Color;
-			pattern.AddColorStopRgba(stop.Offset, c.Red, c.Green, c.Blue, c.Alpha);
-		}
-		cr.SetSource(pattern);
-		return true;
-	}
-
-	static Cairo.RadialGradient? CreateRadialPattern(RadialGradientPaint paint, RectF bounds)
-	{
-		double cx = bounds.X + paint.Center.X * bounds.Width;
-		double cy = bounds.Y + paint.Center.Y * bounds.Height;
-		double radius = paint.Radius * Math.Max(bounds.Width, bounds.Height);
-		if (radius == 0)
-			radius = Math.Sqrt((double)bounds.Width * bounds.Width + (double)bounds.Height * bounds.Height);
-
-		return radius > 0 && double.IsFinite(radius) ? new Cairo.RadialGradient(cx, cy, 0, cx, cy, radius) : null;
+		return paint is GradientPaint gradient &&
+			CairoGradientHelper.TrySetSource(cr, gradient, bounds);
 	}
 
 	void ApplyStrokeSettings(Cairo.Context cr)

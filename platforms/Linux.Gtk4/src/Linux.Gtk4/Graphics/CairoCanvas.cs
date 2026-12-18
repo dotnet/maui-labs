@@ -490,54 +490,11 @@ internal class CairoCanvas : global::Microsoft.Maui.Graphics.ICanvas
 		ApplyOperator();
 		ApplyAntialias();
 
-		if (_currentPaint is LinearGradientPaint linear)
-		{
-			ApplyLinearGradient(linear, _currentPaintRect);
+		if (_currentPaint is GradientPaint gradient &&
+			CairoGradientHelper.TrySetSource(_cr, gradient, _currentPaintRect, _alpha))
 			return;
-		}
-
-		if (_currentPaint is RadialGradientPaint radial)
-		{
-			ApplyRadialGradient(radial, _currentPaintRect);
-			return;
-		}
 
 		_cr.SetSourceRgba(_fillColor.Red, _fillColor.Green, _fillColor.Blue, _fillColor.Alpha * _alpha);
-	}
-
-	private void ApplyLinearGradient(LinearGradientPaint paint, RectF rect)
-	{
-		double x0 = rect.X + paint.StartPoint.X * rect.Width;
-		double y0 = rect.Y + paint.StartPoint.Y * rect.Height;
-		double x1 = rect.X + paint.EndPoint.X * rect.Width;
-		double y1 = rect.Y + paint.EndPoint.Y * rect.Height;
-
-		using var gradient = new LinearGradient(x0, y0, x1, y1);
-		AddGradientStops(gradient, paint.GradientStops);
-		_cr.SetSource(gradient);
-	}
-
-	private void ApplyRadialGradient(RadialGradientPaint paint, RectF rect)
-	{
-		double cx = rect.X + paint.Center.X * rect.Width;
-		double cy = rect.Y + paint.Center.Y * rect.Height;
-		double radius = Math.Max(rect.Width, rect.Height) * paint.Radius;
-
-		using var gradient = new RadialGradient(cx, cy, 0, cx, cy, radius);
-		AddGradientStops(gradient, paint.GradientStops);
-		_cr.SetSource(gradient);
-	}
-
-	private void AddGradientStops(Gradient pattern, PaintGradientStop[]? stops)
-	{
-		if (stops == null) return;
-
-		foreach (var stop in stops)
-		{
-			var color = stop.Color;
-			pattern.AddColorStopRgba(stop.Offset,
-				color.Red, color.Green, color.Blue, color.Alpha * _alpha);
-		}
 	}
 
 	private void ApplyFontColor()
