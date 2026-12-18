@@ -23,6 +23,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	Gtk.Overlay? _overlay;
 	Gtk.Paned? _paned;
 	Gtk.CssProvider? _displayCssProvider;
+	Gtk.CssProvider? _flyoutDefaultsCssProvider;
 	Gtk.ListBox? _flyoutListBox;
 	Gtk.Box? _flyoutBox;
 	Gtk.Box? _flyoutScrim;
@@ -214,6 +215,13 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 					".maui-shell-flyout-scrim { background-color: alpha(black, 0.32); }");
 				Gtk.StyleContext.AddProviderForDisplay(display, _displayCssProvider,
 					Gtk.Constants.STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+
+				// Like the other platforms, the flyout sits on the theme's surface unless FlyoutBackground(Color) is set;
+				// over the content it would otherwise show the dimmed page. Below the per-widget providers, which win.
+				_flyoutDefaultsCssProvider = Gtk.CssProvider.New();
+				_flyoutDefaultsCssProvider.LoadFromString(".maui-shell-flyout { background-color: @theme_bg_color; }");
+				Gtk.StyleContext.AddProviderForDisplay(display, _flyoutDefaultsCssProvider,
+					Gtk.Constants.STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
 			}
 		}
 
@@ -268,6 +276,13 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			if (display != null)
 				Gtk.StyleContext.RemoveProviderForDisplay(display, _displayCssProvider);
 			_displayCssProvider = null;
+		}
+		if (_flyoutDefaultsCssProvider != null)
+		{
+			var display = Gdk.Display.GetDefault();
+			if (display != null)
+				Gtk.StyleContext.RemoveProviderForDisplay(display, _flyoutDefaultsCssProvider);
+			_flyoutDefaultsCssProvider = null;
 		}
 		DisconnectTabBarAppearance();
 		base.DisconnectHandler(platformView);
