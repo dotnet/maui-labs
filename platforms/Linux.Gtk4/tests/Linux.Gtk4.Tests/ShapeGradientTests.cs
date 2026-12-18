@@ -198,7 +198,7 @@ public class ShapeGradientTests
 			{
 				StartPoint = new Point(0.25, 0),
 				EndPoint = new Point(0.75, 0),
-				GradientStops = [new(Colors.Red.WithAlpha(0.5f), 0), new(Colors.Blue, 1)],
+				GradientStops = [new(0, Colors.Red.WithAlpha(0.5f)), new(1, Colors.Blue)],
 			}, dirtyRect);
 			canvas.FillRectangle(dirtyRect);
 		}
