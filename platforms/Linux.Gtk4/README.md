@@ -66,7 +66,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **Modal Pages** — `PushModalAsync` presents pages as native GTK4 dialog windows by default, with attached properties for custom sizing, content-fit sizing, and inline (legacy) presentation via `GtkPage`.
 - **Brushes & Gradients** — SolidColorBrush, LinearGradientBrush, RadialGradientBrush via CSS gradients.
 - **MenuBar** — `MenuBarItem` / `MenuFlyoutItem` via `Gtk.PopoverMenuBar`, integrated into Window and NavigationPage handlers via `GtkMenuBarManager` (not a standalone handler).
-- **Tooltips & Context Menus** — `ToolTipProperties.Text` and `ContextFlyout` via `Gtk.PopoverMenu`.
+- **Tooltips & Context Menus** — `ToolTipProperties.Text` and native right-click `MenuFlyout` menus via `Gtk.PopoverMenu`, with disabled items, separators, and submenus.
 - **Shell flyout** — Follows `FlyoutBehavior` for any number of items: `Locked` docks the flyout beside the content, `Flyout` adds a menu button to the navigation bar and shows the flyout over the content while `FlyoutIsPresented` is true (it takes the keyboard focus; a click outside or Escape closes it and gives the focus back), and `Disabled` hides it. The item list follows Shell's flyout items (`FlyoutDisplayOptions`, `FlyoutItemIsVisible`, menu items); `FlyoutContent`/`FlyoutContentTemplate` replace it. `FlyoutHeader`, `FlyoutFooter`, `FlyoutWidth`, `FlyoutBackground` and a right-to-left `FlowDirection` apply.
 - **Theming** — Automatic light/dark theme detection via `GtkThemeManager`.
 - **Lifecycle Events** — `ConfigureLifecycleEvents().AddGtk()` hooks for `OnWindowCreated` and `OnMauiApplicationCreated`.
