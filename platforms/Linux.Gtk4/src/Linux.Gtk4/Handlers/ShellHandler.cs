@@ -797,6 +797,10 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		KeepFocusInFlyout();
 	}
 
+	bool IsFlyoutPart(IShellController controller, View view) =>
+		ReferenceEquals(view, controller.FlyoutHeader) || ReferenceEquals(view, controller.FlyoutContent) || ReferenceEquals(view, controller.FlyoutFooter)
+		|| ReferenceEquals(view, _flyoutHeaderView) || ReferenceEquals(view, _flyoutContentView) || ReferenceEquals(view, _flyoutFooterView);
+
 	bool IsCurrentShell(IShellController controller) => ReferenceEquals(((IElementHandler)this).VirtualView, controller);
 
 	void AttachFlyoutPart(ref View? current, Gtk.Box? host, IShellController controller, Func<IShellController, View?> part)
@@ -804,15 +808,19 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (host == null || !IsCurrentShell(controller)) return;
 
 		var next = part(controller);
-		var createsHandler = next != null && next.Handler == null;
+		var hadHandler = next?.Handler != null;
 		var native = next == null ? null : (Gtk.Widget)next.ToPlatform(MauiContext!);
 		// Creating the handler runs app code, which can replace the part (and attach the new one) or
 		// disconnect this handler; the superseded attach must not touch the host.
 		if (!ReferenceEquals(part(controller), next))
 		{
-			// Released like a replaced part: the handler created here belongs to a view that is no longer shown.
-			if (createsHandler && !ReferenceEquals(current, next))
-				next!.Handler?.DisconnectHandler();
+			// Released like a replaced part, but only the handler created here, while its view isn't shown: that code may
+			// also have mounted the view as another part.
+			if (next != null && !hadHandler && native != null && native.GetParent() == null && !IsFlyoutPart(controller, next)
+				&& ReferenceEquals(((IElementHandler?)next.Handler)?.PlatformView, native))
+			{
+				next.Handler?.DisconnectHandler();
+			}
 			return;
 		}
 		if (!IsCurrentShell(controller))
