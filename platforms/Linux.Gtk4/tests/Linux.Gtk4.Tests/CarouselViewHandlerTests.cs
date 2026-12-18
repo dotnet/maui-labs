@@ -542,6 +542,32 @@ public class CarouselViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
+	public void CollectionChanges_FromAReplacedSource_AreIgnored()
+	{
+		var original = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		var replacement = new ObservableCollection<CarouselTestItem>(new[] { "X", "Y", "Z" }.Select(t => new CarouselTestItem(t)));
+		CarouselView? carouselToSwap = null;
+		// Subscribed first, so it swaps the source while the original is still notifying the carousel.
+		original.CollectionChanged += (_, _) =>
+		{
+			if (carouselToSwap != null && ReferenceEquals(carouselToSwap.ItemsSource, original))
+				carouselToSwap.ItemsSource = replacement;
+		};
+
+		WithMappedCarousel(original, carousel =>
+		{
+			carouselToSwap = carousel;
+			original[0] = new CarouselTestItem("A2");
+
+			Assert.Same(replacement, carousel.ItemsSource);
+			Assert.Equal(new[] { "X", "Y", "Z" }, RealizedViews(carousel).Select(v => ((CarouselTestItem)v.BindingContext).Title));
+			carousel.Position = 0;
+			Assert.Same(replacement[0], carousel.CurrentItem);
+			Assert.Same(replacement[0], VisibleItem(carousel));
+		});
+	}
+
+	[GtkRuntimeFact]
 	public void CollectionChanges_ReplaceWithADifferentCount_KeepsTheUntouchedViews()
 	{
 		var items = new SpliceCollection<CarouselTestItem>(new[] { "A", "B", "C", "D" }.Select(t => new CarouselTestItem(t)));

@@ -30,6 +30,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	bool _updatingPosition;
 	bool _updatingCurrentItem;
 	int _nextPageId;
+	NotifyCollectionChangedEventHandler? _collectionChangedHandler;
 
 	sealed class RealizedPage(CarouselView owner, string name, object? item, View? view, Gtk.Widget widget)
 	{
@@ -152,7 +153,9 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			if (collection != null)
 			{
 				handler._observedCollection = collection;
-				collection.CollectionChanged += handler.OnCollectionChanged;
+				// Bind the handler to its source so a late notification from a replaced source can be recognized.
+				handler._collectionChangedHandler = (_, e) => handler.OnCollectionChanged(collection, e);
+				collection.CollectionChanged += handler._collectionChangedHandler;
 			}
 		}
 
@@ -164,9 +167,9 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 	}
 
-	void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+	void OnCollectionChanged(INotifyCollectionChanged source, NotifyCollectionChangedEventArgs e)
 	{
-		if (VirtualView is not CarouselView cv)
+		if (!ReferenceEquals(source, _observedCollection) || VirtualView is not CarouselView cv)
 			return;
 
 		if (e.Action == NotifyCollectionChangedAction.Reset || !TryApplyCollectionChange(cv, e))
@@ -175,11 +178,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void UnhookCollectionChanged()
 	{
-		if (_observedCollection != null)
-		{
-			_observedCollection.CollectionChanged -= OnCollectionChanged;
-			_observedCollection = null;
-		}
+		if (_observedCollection != null && _collectionChangedHandler != null)
+			_observedCollection.CollectionChanged -= _collectionChangedHandler;
+		_observedCollection = null;
+		_collectionChangedHandler = null;
 	}
 
 	public static void MapPosition(CarouselViewHandler handler, IView view)
