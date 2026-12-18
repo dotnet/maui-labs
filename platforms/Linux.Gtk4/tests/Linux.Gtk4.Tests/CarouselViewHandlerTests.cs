@@ -541,6 +541,120 @@ public class CarouselViewHandlerTests
 		}
 	}
 
+	// A dedicated thread: Task.Run(...).Wait() may run the work inline on the waiting thread.
+	static void RunOnWorkerThread(Action action)
+	{
+		Exception? failure = null;
+		int callerThread = Environment.CurrentManagedThreadId;
+		var worker = new Thread(() =>
+		{
+			try
+			{
+				Assert.NotEqual(callerThread, Environment.CurrentManagedThreadId);
+				action();
+			}
+			catch (Exception ex)
+			{
+				failure = ex;
+			}
+		});
+		worker.Start();
+		worker.Join();
+		if (failure != null)
+			throw new InvalidOperationException("The worker thread failed.", failure);
+	}
+
+	static int ChildCount(Gtk.Widget parent)
+	{
+		int count = 0;
+		for (var child = parent.GetFirstChild(); child != null; child = child.GetNextSibling())
+			count++;
+		return count;
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_FromABackgroundThread_AreAppliedOnTheGtkThreadInOrder()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		int uiThread = Environment.CurrentManagedThreadId;
+		var templateThreads = new List<int>();
+		WithMappedCarousel(items, carousel =>
+		{
+			carousel.Position = 1;
+			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
+			var c = items[2];
+			int pages = ChildCount(Stack(carousel));
+			lock (templateThreads)
+				templateThreads.Clear();
+
+			RunOnWorkerThread(() =>
+			{
+				items.Add(new CarouselTestItem("D"));
+				items.Insert(0, new CarouselTestItem("Z"));
+				items.RemoveAt(2);
+			});
+
+			// Nothing touched GTK on the worker thread.
+			Assert.Equal(pages, ChildCount(Stack(carousel)));
+			lock (templateThreads)
+				Assert.Empty(templateThreads);
+
+			WaitUntil(() => RealizedViews(carousel).Count() == items.Count && Equals(carousel.CurrentItem, c));
+			lock (templateThreads)
+				Assert.All(templateThreads, thread => Assert.Equal(uiThread, thread));
+			Assert.Equal(2, carousel.Position);
+			Assert.Equal(new[] { "Z", "A", "C", "D" }, items.Select(i => i.Title).Take(4));
+			using var flash = new VisibleChildWatcher(carousel);
+			AssertSurvivors(carousel, before, items, flash);
+		}, () =>
+		{
+			lock (templateThreads)
+				templateThreads.Add(Environment.CurrentManagedThreadId);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void IndicatorView_RebuildsItsDotsOnTheGtkThreadWhenTheCollectionChangesElsewhere()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		var indicator = new IndicatorView();
+		var carousel = new CarouselView
+		{
+			WidthRequest = 320,
+			HeightRequest = 140,
+			ItemsSource = items,
+			IndicatorView = indicator,
+			ItemTemplate = new DataTemplate(() => new Label()),
+		};
+		var root = new VerticalStackLayout { Children = { carousel, indicator } };
+		var rootWidget = (Gtk.Widget)root.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			window.SetDefaultSize(400, 240);
+			window.SetChild(rootWidget);
+			window.Present();
+			var dots = (Gtk.Widget)indicator.Handler!.PlatformView!;
+			WaitUntil(() => indicator.Count == 3 && ChildCount(dots) == 3);
+
+			RunOnWorkerThread(() => items.Add(new CarouselTestItem("D")));
+			Assert.Equal(3, ChildCount(dots));
+
+			WaitUntil(() => ChildCount(dots) == 4);
+			Assert.Equal(4, indicator.Count);
+		}
+		finally
+		{
+			window.SetChild(null);
+			root.DisconnectHandlers();
+			window.Destroy();
+		}
+	}
+
 	[GtkRuntimeFact]
 	public void CollectionChanges_FromAReplacedSource_AreIgnored()
 	{
@@ -672,7 +786,7 @@ public class CarouselViewHandlerTests
 		public void Dispose() => _stack.OnNotify -= OnNotify;
 	}
 
-	static void WithMappedCarousel(IList<CarouselTestItem> items, Action<CarouselView> test)
+	static void WithMappedCarousel(IList<CarouselTestItem> items, Action<CarouselView> test, Action? onTemplateCreated = null)
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -682,7 +796,11 @@ public class CarouselViewHandlerTests
 			WidthRequest = 320,
 			HeightRequest = 120,
 			ItemsSource = items,
-			ItemTemplate = new DataTemplate(() => new Entry()),
+			ItemTemplate = new DataTemplate(() =>
+			{
+				onTemplateCreated?.Invoke();
+				return new Entry();
+			}),
 		};
 		var widget = (Gtk.Widget)carousel.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();

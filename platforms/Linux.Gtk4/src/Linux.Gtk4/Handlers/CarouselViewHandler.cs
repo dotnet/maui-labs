@@ -30,7 +30,11 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	bool _updatingPosition;
 	bool _updatingCurrentItem;
 	int _nextPageId;
+	readonly Platform.GtkUiThread _uiThread = new();
+	readonly object _pendingLock = new();
+	readonly List<(INotifyCollectionChanged Source, NotifyCollectionChangedEventArgs Args)> _pendingChanges = new();
 	NotifyCollectionChangedEventHandler? _collectionChangedHandler;
+	bool _drainScheduled;
 
 	sealed class RealizedPage(CarouselView owner, string name, object? item, View? view, Gtk.Widget widget)
 	{
@@ -87,6 +91,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	protected override void DisconnectHandler(Gtk.Box platformView)
 	{
 		UnhookCollectionChanged();
+		lock (_pendingLock)
+			_pendingChanges.Clear();
 		if (_swipeGesture != null)
 		{
 			_swipeGesture.OnSwipe -= OnSwipe;
@@ -169,11 +175,72 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void OnCollectionChanged(INotifyCollectionChanged source, NotifyCollectionChangedEventArgs e)
 	{
-		if (!ReferenceEquals(source, _observedCollection) || VirtualView is not CarouselView cv)
+		if (!_uiThread.IsCurrent)
+		{
+			// Collections may be changed from any thread; realizing views and touching GTK widgets must
+			// happen on the GTK thread, in the order the changes were made.
+			bool schedule;
+			lock (_pendingLock)
+			{
+				_pendingChanges.Add((source, e));
+				schedule = !_drainScheduled;
+				_drainScheduled = true;
+			}
+			if (schedule)
+				_uiThread.Post(() =>
+				{
+					lock (_pendingLock)
+						_drainScheduled = false;
+					ApplyPendingChanges();
+				});
 			return;
+		}
 
-		if (e.Action == NotifyCollectionChangedAction.Reset || !TryApplyCollectionChange(cv, e))
+		// Anything queued from other threads came first.
+		ApplyPendingChanges();
+		ApplyCollectionChange(source, e, validateCount: true);
+	}
+
+	void ApplyPendingChanges()
+	{
+		(INotifyCollectionChanged Source, NotifyCollectionChangedEventArgs Args)[] batch;
+		lock (_pendingLock)
+		{
+			batch = _pendingChanges.ToArray();
+			_pendingChanges.Clear();
+		}
+
+		for (int i = 0; i < batch.Length; i++)
+		{
+			// The source may already be ahead of what an earlier queued change describes, so only the
+			// last change can be checked against the source's current count.
+			if (!ApplyCollectionChange(batch[i].Source, batch[i].Args, validateCount: i == batch.Length - 1))
+				break;
+		}
+	}
+
+	/// <returns>False when the carousel was rebuilt from the current source, which covers later queued changes.</returns>
+	bool ApplyCollectionChange(INotifyCollectionChanged source, NotifyCollectionChangedEventArgs e, bool validateCount)
+	{
+		if (!ReferenceEquals(source, _observedCollection) || VirtualView is not CarouselView cv)
+			return true;
+
+		if (e.Action != NotifyCollectionChangedAction.Reset && TryApplyCollectionChange(cv, e, validateCount))
+			return true;
+
+		try
+		{
 			PopulateItems(cv);
+		}
+		catch (InvalidOperationException)
+		{
+			// The source changed again from another thread while it was enumerated; that change
+			// queues its own notification, so rebuild again once it arrives.
+			lock (_pendingLock)
+				_pendingChanges.Add((source, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset)));
+			_uiThread.Post(ApplyPendingChanges);
+		}
+		return false;
 	}
 
 	void UnhookCollectionChanged()
@@ -312,6 +379,9 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	{
 		if (_stack == null) return;
 
+		// This reads the source as it is now, so earlier queued changes are already included.
+		lock (_pendingLock)
+			_pendingChanges.Clear();
 		ClearRealizedItems();
 		_populatedItemsSource = cv.ItemsSource;
 		_populatedItemTemplate = cv.ItemTemplate;
@@ -400,7 +470,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	/// Applies a collection change to the realized pages in place so existing item views keep their
 	/// handlers and state. Returns false when the change can't be mapped and a rebuild is needed.
 	/// </summary>
-	bool TryApplyCollectionChange(CarouselView cv, NotifyCollectionChangedEventArgs e)
+	bool TryApplyCollectionChange(CarouselView cv, NotifyCollectionChangedEventArgs e, bool validateCount)
 	{
 		if (_stack == null || !_isPopulated || !ReferenceEquals(cv.ItemsSource, _populatedItemsSource))
 			return false;
@@ -413,7 +483,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			NotifyCollectionChangedAction.Replace => oldCount - (a.OldItems?.Count ?? 0) + (a.NewItems?.Count ?? 0),
 			_ => oldCount,
 		};
-		if (cv.ItemsSource is ICollection source && source.Count != pageCount(e))
+		if (validateCount && cv.ItemsSource is ICollection source && source.Count != pageCount(e))
 			return false;
 
 		var previous = oldCount == 0 ? null : _pages[Math.Clamp(_currentPosition, 0, oldCount - 1)];
