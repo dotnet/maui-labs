@@ -51,6 +51,7 @@ public partial class ShellHandler
 	(ImageSource? Icon, string? Text)? _backContentKey;
 	CancellationTokenSource? _backIconCts;
 	CancellationTokenSource? _toolbarIconsCts;
+	CancellationTokenSource? _flyoutIconCts;
 
 	Gtk.Box CreateNavigationBarArea(Gtk.Notebook notebook)
 	{
@@ -171,6 +172,7 @@ public partial class ShellHandler
 
 		CancelAndDispose(ref _backIconCts);
 		CancelAndDispose(ref _toolbarIconsCts);
+		CancelAndDispose(ref _flyoutIconCts);
 		UnregisterNativeElements(_registeredNavBarElements);
 		DetachTitleView();
 		ClearToolbarItems();
@@ -408,6 +410,23 @@ public partial class ShellHandler
 		_drawerToggleButton.SetVisible(visible);
 		if (visible)
 			RegisterNativeElement(VirtualView, _drawerToggleButton, "ShellFlyoutToggle", _registeredNavBarElements);
+	}
+
+	/// <summary>The menu button shows Shell.FlyoutIcon, or the theme's menu icon while it's unset or loading.</summary>
+	void UpdateFlyoutIcon()
+	{
+		if (_drawerToggleButton == null)
+			return;
+
+		CancelAndDispose(ref _flyoutIconCts);
+		var image = Gtk.Image.NewFromIconName(DrawerToggleIconName);
+		_drawerToggleButton.SetChild(image);
+		var icon = (((IElementHandler)this).VirtualView as Shell)?.FlyoutIcon;
+		if (icon == null || icon.IsEmpty)
+			return;
+
+		var cts = _flyoutIconCts = new CancellationTokenSource();
+		_ = LoadNavBarIconAsync(icon, image, cts.Token);
 	}
 
 	void OnDrawerToggleClicked(Gtk.Button sender, EventArgs args)
