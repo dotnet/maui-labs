@@ -1,0 +1,118 @@
+scenarios:
+  - name: "Attribute CoreCLR scroll hitches to GC-bridge stalls"
+    prompt: |
+      After moving our MAUI app from .NET 10 to .NET 11 on Android (CoreCLR, Release,
+      Pixel 8 Pro), scrolling our timeline list hitches every second or so. logcat for our
+      process shows lines like
+      "Explicit concurrent mark compact GC freed 9MB ... paused 1.2ms,2.1ms total 38.4ms"
+      and "Choreographer: Skipped 7 frames!". We never call GC.Collect or System.gc().
+      What are those GCs, why do they cause hitches on CoreCLR, and how should I
+      measure and fix this?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)GC[- ]?bridge|bridge (pass|processing)"
+      - type: "output_matches"
+        pattern: "(?i)peer"
+      - type: "output_matches"
+        pattern: "(?i)perfetto"
+      - type: "output_matches"
+        pattern: "(?i)gfxinfo"
+      - type: "output_not_matches"
+        pattern: "(?i)call GC\\.Collect\\(\\) (more|periodically)"
+    rubric:
+      - "Identifies the Explicit GCs as the .NET/Java GC bridge calling Runtime.gc(), because the app never calls System.gc()"
+      - "Explains that on CoreCLR the UI thread waits (sleeps) for the bridge's Java GC, unlike Mono where it ran on the triggering thread"
+      - "Recommends counting Explicit GCs per scripted workload and confirming with a Perfetto trace that the main thread is in state S during the GC"
+      - "Prioritizes reducing Java-peer churn (fewer rows created, no per-frame drawables/brushes) over GC knobs, and frames DOTNET_GCgen0size as a last resort that lengthens pauses"
+    timeout: 240
+
+  - name: "Release build suddenly slow after a profiling session"
+    prompt: |
+      Our .NET MAUI Android Release build (net11.0-android, CoreCLR) got much choppier
+      this week. Nothing in the UI code changed, but two days ago I ran
+      `maui profile startup --format mibc` to make a startup profile. Building with
+      -p:MauiEnableFullReadyToRun=true didn't help at all. How do I check whether my
+      measurements are even valid before I start profiling the jank?
+    assertions:
+      - type: "output_matches"
+        pattern: "DOTNET_ReadyToRun=0|DOTNET_TieredPGO|MAUI_PROFILING_HELPER"
+      - type: "output_matches"
+        pattern: "(?i)environment|AndroidEnvironment|\\.env\\b"
+      - type: "output_matches"
+        pattern: "(?i)class librar|\\.aar|every project"
+    rubric:
+      - "Suspects profiling runtime settings (for example DOTNET_ReadyToRun=0, TieredPGO instrumentation) embedded into the app by the profiling session"
+      - "Explains they can hide in a class library's output/.aar and be reused by later Release builds"
+      - "Recommends inspecting the runtime environment embedded in the build (environment .ll / env files or check_env script) before measuring"
+      - "Recommends deleting Release obj/bin for every project, not just the app, then rebuilding and re-verifying"
+      - "Notes that the full-ReadyToRun A/B proved nothing while R2R was disabled at runtime"
+    timeout: 240
+
+  - name: "Custom RecyclerView list rebuilds rows after pull-to-refresh"
+    prompt: |
+      I maintain a MAUI list control whose Android handler uses RecyclerView with a
+      custom RecycledViewPool. Its capacity is computed from recyclerView.ChildCount and
+      each view type is capped at 5. Every pull-to-refresh (we call notifyDataSetChanged)
+      produces 200+ ms frames, and my row counter shows every visible row being created
+      again. On recycle we call Unbind(), which sets BindingContext = null, and then the
+      next bind sets the new item. What is going wrong and how do I prove the fix?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)high[- ]water|max(imum)? visible|peak visible"
+      - type: "output_matches"
+        pattern: "(?i)ChildCount"
+      - type: "output_matches"
+        pattern: "(?i)RV CreateView|rows? (created|rebuilt)|Created"
+      - type: "output_matches"
+        pattern: "(?i)(double|twice|two) bind|BindingContext\\s*=\\s*null"
+    rubric:
+      - "Explains that during notifyDataSetChanged RecyclerView detaches all rows before handing them to the pool, so ChildCount is ~0 when capacity is computed and rows get evicted"
+      - "Recommends sizing the pool and per-type cap from a high-water mark of visible rows (at least visible + 2 per type)"
+      - "Recommends keeping the previous BindingContext while a row is pooled and binding the next item directly, to avoid a second binding pass"
+      - "Proposes measuring rows created per refresh with counters or Perfetto RV CreateView slices, plus worst frame during refresh, before and after"
+      - "Mentions verifying that recycled rows still show the correct item after the change"
+    timeout: 240
+
+  - name: "iOS self-sizing list stuck in its update loop at fractional width"
+    prompt: |
+      On an iPad split view and on a foldable simulator, our MAUI app with a custom
+      UICollectionView-based list freezes, and the log says
+      "Collection view ... is stuck in its update loop". The feedback debugger output
+      shows preferredSize flipping between (391.3333435058594, 74.6) and
+      (391.3333333333333, 74.6). Our cell's PreferredLayoutAttributesFittingAttributes
+      returns the measured size for both width and height. How do I fix it?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)cross[- ]axis|width.*(layout|keep)|only.*(scroll|height)"
+      - type: "output_matches"
+        pattern: "(?i)float|precision|rounding"
+      - type: "output_matches"
+        pattern: "ShouldInvalidateLayout|shouldInvalidateLayout"
+    rubric:
+      - "Explains the loop comes from the measured double-precision cross-axis width disagreeing with the layout's float-stored frame width"
+      - "Recommends self-sizing only along the scrolling axis and returning the layout's own cross-axis value"
+      - "Recommends overriding ShouldInvalidateLayout(preferred, original) to ignore cross-axis differences with a half-pixel tolerance, since UIKit pixel-aligns the preferred size"
+      - "Suggests reproducing at a fractional width (split view / foldable) because whole-point phone widths never trigger it"
+    timeout: 240
+
+  - name: "Measuring iOS list smoothness correctly"
+    prompt: |
+      I want before/after numbers for scroll smoothness of a MAUI list on iOS. My plan is
+      to run a Debug build on the iOS simulator, drive scrolling with
+      `maui devflow ui scroll --dy -400` in a loop, and print frame times from a timer.
+      Is that a sound way to measure? What should I do instead?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)physical device|real device|on (a )?device"
+      - type: "output_matches"
+        pattern: "(?i)Release"
+      - type: "output_matches"
+        pattern: "(?i)Animation Hitches|xctrace|Instruments"
+      - type: "output_matches"
+        pattern: "(?i)CADisplayLink|hitch"
+    rubric:
+      - "Rejects Debug and simulator frame times as unrepresentative and asks for a Release build on a physical device"
+      - "Explains that DevFlow scroll acts inside the app rather than through the touch pipeline, so it suits counters/correctness but not frame timing, and DevFlow should not be in a timed build"
+      - "Recommends xctrace/Instruments Animation Hitches (or a CADisplayLink-based monitor) for frame data, with a scripted gesture such as an XCUITest swipe"
+      - "Separates untraced timing runs from traced/instrumented attribution runs, with warm-up and repeats"
+    timeout: 240
