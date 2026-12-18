@@ -12,7 +12,7 @@ static class ShellFlyoutRegistration
     public static void Register() => ScenarioRegistry.Register(
         new("shell-flyout", ExpectedCases: 13,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 98));
+            ExpectedAssertions: 106));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -150,6 +150,31 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _shell.FlyoutIsPresented = false;
         Require(await WaitFor(IsClosed), "FlyoutIsPresented=false collapses the sidebar");
         Require(FindToggle() != null, "the toggle item stays available after a programmatic collapse");
+
+        // AppKit may resize the hidden sidebar to a width set while collapsed before it reopens, so no frame change
+        // follows the reopening; the sidebar must still become resizable again, whichever way it reopens.
+        _shell.FlyoutWidth = 330;
+        await Settle();
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen) && Math.Abs(SidebarWidth() - 330) < 1,
+            $"FlyoutIsPresented reopens a sidebar collapsed at a dragged width at the FlyoutWidth set since (actual {SidebarWidth()})");
+        split.SplitView.SetPositionOfDivider(260, 0);
+        await Settle();
+        Require(Math.Abs(SidebarWidth() - 260) < 1,
+            $"the divider can be dragged again after FlyoutIsPresented reopens the sidebar (actual {SidebarWidth()})");
+        await Click(FindToggle()!);
+        Require(await WaitFor(IsClosed), "the toggle item collapses the dragged sidebar");
+        _shell.FlyoutWidth = 310;
+        await Settle();
+        await Click(FindToggle()!);
+        Require(await WaitFor(IsOpen) && Math.Abs(SidebarWidth() - 310) < 1,
+            $"the toggle item reopens it at the FlyoutWidth set since (actual {SidebarWidth()})");
+        split.SplitView.SetPositionOfDivider(270, 0);
+        await Settle();
+        Require(Math.Abs(SidebarWidth() - 270) < 1,
+            $"the divider can be dragged again after the toggle item reopens the sidebar (actual {SidebarWidth()})");
+        _shell.FlyoutIsPresented = false;
+        Require(await WaitFor(IsClosed), "FlyoutIsPresented=false collapses the sidebar again");
         _shell.FlyoutIsPresented = true;
         Require(await WaitFor(IsOpen), "FlyoutIsPresented=true reopens the collapsed sidebar");
         Record("property");

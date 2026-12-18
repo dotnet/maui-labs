@@ -986,6 +986,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		{
 			_updatingSidebarCollapse = false;
 		}
+		RestoreSidebarThicknessLimits();
 	}
 
 	// AppKit reopens a collapsed sidebar at the thickness it had when it collapsed, and repositioning the divider
@@ -1018,7 +1019,10 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		_sidebarSplitItem.MaximumThickness = _sidebarResizable ? 400 : _flyoutWidth;
 	}
 
-	void OnSidebarFrameChanged()
+	// Once the sidebar has reopened at the held width, the user can resize it again. AppKit can resize the hidden
+	// sidebar to that width while it is still collapsed, and then no frame change follows the reopening, so this
+	// runs when it reopens as well as when its frame changes.
+	void RestoreSidebarThicknessLimits()
 	{
 		if (_pendingSidebarWidth is { } width && _sidebarSplitItem is { Collapsed: false } && _sidebarView != null &&
 			Math.Abs(_sidebarView.Frame.Width - width) < 0.5)
@@ -1026,6 +1030,11 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			_pendingSidebarWidth = null;
 			ApplySidebarThicknessLimits();
 		}
+	}
+
+	void OnSidebarFrameChanged()
+	{
+		RestoreSidebarThicknessLimits();
 		// The custom sidebar's rows have explicit frames, so they follow a reopened or dragged sidebar here.
 		if (!_useNativeSidebar)
 			LayoutSidebarContent();
@@ -1034,6 +1043,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	void OnSidebarCollapsedChanged()
 	{
+		RestoreSidebarThicknessLimits();
+
 		// AppKit only lets the user collapse a Flyout sidebar (CanCollapse), so other changes are our own.
 		var shell = VirtualView;
 		if (_updatingSidebarCollapse || _sidebarSplitItem == null || shell == null ||
