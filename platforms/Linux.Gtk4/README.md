@@ -90,6 +90,8 @@ through unchanged, as do absolute HTTP(S) addresses. WebKitGTK's default
 pages retain access to their relative stylesheets.
 `WebViewPackage*Tests` exercise this with real WebKitGTK processes on Xvfb,
 including stylesheets, links, missing files, traversal, and symbolic links.
+The native CI matrix isolates each browser scenario in its own testhost and
+also checks repeated WebView lifetimes within one app.
 
 ### Window sizing
 
