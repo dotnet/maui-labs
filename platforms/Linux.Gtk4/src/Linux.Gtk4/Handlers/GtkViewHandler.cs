@@ -117,7 +117,8 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		_pageAllocationObserver?.Dispose();
 		_pageAllocationObserver = null;
 		_zIndexMap.TryRemove(platformView.Handle.DangerousGetHandle(), out _);
-		CleanupContextFlyout(platformView);
+		_contextFlyout?.Dispose();
+		_contextFlyout = null;
 		CleanupVisualStateTracking(platformView);
 		RemoveTransitionCss(platformView);
 		foreach (var (context, provider) in _cssProviders.Values)
@@ -765,98 +766,19 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		widget.SetTooltipText(string.IsNullOrEmpty(tooltipText) ? null : tooltipText);
 	}
 
-	Gtk.GestureClick? _contextGesture;
-	Gtk.PopoverMenu? _contextPopover;
+	GtkContextFlyout? _contextFlyout;
 
 	/// <summary>
 	/// Maps FlyoutBase.ContextFlyout to a GTK4 right-click popup menu.
 	/// </summary>
 	static void MapContextFlyout(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
 	{
-		var widget = handler.PlatformView;
-		if (widget == null) return;
-
-		// Clean up previous context menu
-		handler.CleanupContextFlyout(widget);
-
-		Microsoft.Maui.Controls.FlyoutBase? flyout = null;
-		if (view is Microsoft.Maui.Controls.BindableObject bo)
-			flyout = Microsoft.Maui.Controls.FlyoutBase.GetContextFlyout(bo);
-
-		if (flyout is not Microsoft.Maui.Controls.MenuFlyout menuFlyout || menuFlyout.Count == 0)
-			return;
-
-		handler.SetupContextFlyout(widget, menuFlyout);
-	}
-
-	void SetupContextFlyout(Gtk.Widget widget, Microsoft.Maui.Controls.MenuFlyout menuFlyout)
-	{
-		var menu = Gio.Menu.New();
-		var actionGroup = Gio.SimpleActionGroup.New();
-		int idx = 0;
-
-		foreach (var item in menuFlyout)
-		{
-			if (item is Microsoft.Maui.Controls.MenuFlyoutSeparator)
-			{
-				// Start a new section after separator
-				var section = Gio.Menu.New();
-				menu.AppendSection(null, section);
-				menu = section;
-				continue;
-			}
-
-			if (item is Microsoft.Maui.Controls.MenuFlyoutItem mfi)
-			{
-				var actionName = $"ctx{idx++}";
-				var action = Gio.SimpleAction.New(actionName, null);
-				var captured = mfi;
-				action.OnActivate += (_, _) =>
-				{
-					if (captured.Command?.CanExecute(captured.CommandParameter) == true)
-						captured.Command.Execute(captured.CommandParameter);
-					((Microsoft.Maui.Controls.IMenuItemController)captured).Activate();
-				};
-				actionGroup.AddAction(action);
-				menu.Append(mfi.Text ?? "", $"ctx.{actionName}");
-			}
-		}
-
-		widget.InsertActionGroup("ctx", actionGroup);
-
-		var topMenu = Gio.Menu.New();
-		topMenu.AppendSection(null, menu);
-
-		_contextPopover = Gtk.PopoverMenu.NewFromModel(topMenu);
-		_contextPopover.SetParent(widget);
-		_contextPopover.SetHasArrow(false);
-
-		_contextGesture = Gtk.GestureClick.New();
-		_contextGesture.SetButton(3); // right-click
-		_contextGesture.OnPressed += (sender, args) =>
-		{
-			if (_contextPopover == null) return;
-
-			var rect = new Gdk.Rectangle { X = (int)args.X, Y = (int)args.Y, Width = 1, Height = 1 };
-			_contextPopover.SetPointingTo(rect);
-			_contextPopover.Popup();
-		};
-		widget.AddController(_contextGesture);
-	}
-
-	void CleanupContextFlyout(Gtk.Widget widget)
-	{
-		if (_contextGesture != null)
-		{
-			widget.RemoveController(_contextGesture);
-			_contextGesture = null;
-		}
-		if (_contextPopover != null)
-		{
-			_contextPopover.Unparent();
-			_contextPopover = null;
-		}
-		widget.InsertActionGroup("ctx", null);
+		handler._contextFlyout?.Dispose();
+		handler._contextFlyout = handler.PlatformView is { } widget &&
+			view is Microsoft.Maui.Controls.BindableObject bindable &&
+			Microsoft.Maui.Controls.FlyoutBase.GetContextFlyout(bindable) is Microsoft.Maui.Controls.MenuFlyout menu
+				? new GtkContextFlyout(widget, menu)
+				: null;
 	}
 }
 
