@@ -235,6 +235,55 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 	}
 
 	[GtkRuntimeFact]
+	public void Shell_KeepsItsMenuAcrossTabSwitchesAndTabBarVisibility()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		var commands = 0;
+		var shell = new Shell();
+		var menu = new MenuBarItem { Text = "Shell" };
+		menu.Add(new MenuFlyoutItem { Text = "Shell item", Command = new Command(() => commands++) });
+		shell.MenuBarItems.Add(menu);
+		var home = new ShellContent { Title = "Home", Content = new ContentPage { Title = "Home" } };
+		var other = new ShellContent { Title = "Other", Content = new ContentPage { Title = "Other" } };
+		var tabs = new TabBar { Items = { new Tab { Title = "Home", Items = { home } }, new Tab { Title = "Other", Items = { other } } } };
+		shell.Items.Add(tabs);
+		var handler = new Window(shell).ToHandler(context);
+		var window = Assert.IsType<Gtk.Window>(handler.PlatformView, exactMatch: false);
+		try
+		{
+			Drain();
+			Assert.Contains("Shell item", MenuLabels(window));
+			tabs.CurrentItem = tabs.Items[1];
+			Drain();
+			Shell.SetTabBarIsVisible(tabs.Items[1], false);
+			Drain();
+			var notebook = Assert.IsType<Gtk.Notebook>(Descendants(window).FirstOrDefault(w => w is Gtk.Notebook), exactMatch: false);
+			Assert.False(notebook.GetShowTabs(), "The Shell tab bar should be hidden.");
+			var labels = MenuLabels(window).ToArray();
+			output.WriteLine($"shell after tab switch and hidden tab bar: showTabs={notebook.GetShowTabs()}, menu={string.Join(" | ", labels)}");
+			Assert.Contains("Shell item", labels);
+			Shell.SetTabBarIsVisible(tabs.Items[1], true);
+			Drain();
+			Assert.True(notebook.GetShowTabs());
+			Assert.Contains("Shell item", MenuLabels(window));
+			tabs.CurrentItem = tabs.Items[0];
+			Drain();
+			Assert.Contains("Shell item", MenuLabels(window));
+			Assert.True(gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item0", IntPtr.Zero));
+			output.WriteLine($"shell activation: commands={commands}");
+			Assert.Equal(1, commands);
+		}
+		finally
+		{
+			handler.DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void MenuActivation_UpdatesLabelsAndExecutesCommandOnce()
 	{
 		Gtk.Module.Initialize();
