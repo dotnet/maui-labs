@@ -19,10 +19,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	Gtk.Stack? _stack;
 	Gtk.GestureSwipe? _swipeGesture;
-	readonly List<string> _childNames = new();
-	readonly List<object?> _dataItems = new();
-	readonly List<(CarouselView Owner, View View)> _realizedViews = new();
-	readonly List<View?> _pageViews = new();
+	readonly List<RealizedPage> _pages = new();
 	readonly Dictionary<Gtk.Widget, Platform.GtkAllocationObserver> _itemAllocations = new();
 	INotifyCollectionChanged? _observedCollection;
 	object? _populatedItemsSource;
@@ -32,6 +29,16 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	bool _isVertical;
 	bool _updatingPosition;
 	bool _updatingCurrentItem;
+	int _nextPageId;
+
+	sealed class RealizedPage(CarouselView owner, string name, object? item, View? view, Gtk.Widget widget)
+	{
+		public CarouselView Owner { get; } = owner;
+		public string Name { get; } = name;
+		public object? Item { get; } = item;
+		public View? View { get; } = view;
+		public Gtk.Widget Widget { get; } = widget;
+	}
 
 	public static IPropertyMapper<IView, CarouselViewHandler> Mapper =
 		new PropertyMapper<IView, CarouselViewHandler>(ViewMapper)
@@ -94,7 +101,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void OnSwipe(Gtk.GestureSwipe sender, Gtk.GestureSwipe.SwipeSignalArgs args)
 	{
-		if (_childNames.Count == 0 || VirtualView is not CarouselView cv || !cv.IsSwipeEnabled)
+		if (_pages.Count == 0 || VirtualView is not CarouselView cv || !cv.IsSwipeEnabled)
 			return;
 
 		double velocity = _isVertical ? args.VelocityY : args.VelocityX;
@@ -107,9 +114,9 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		int newPos = forward ? _currentPosition + 1 : _currentPosition - 1;
 
 		if (cv.Loop)
-			newPos = ((newPos % _childNames.Count) + _childNames.Count) % _childNames.Count;
+			newPos = ((newPos % _pages.Count) + _pages.Count) % _pages.Count;
 		else
-			newPos = Math.Clamp(newPos, 0, _childNames.Count - 1);
+			newPos = Math.Clamp(newPos, 0, _pages.Count - 1);
 
 		if (newPos != _currentPosition)
 		{
@@ -159,7 +166,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
 	{
-		if (VirtualView is CarouselView cv)
+		if (VirtualView is not CarouselView cv)
+			return;
+
+		if (e.Action == NotifyCollectionChangedAction.Reset || !TryApplyCollectionChange(cv, e))
 			PopulateItems(cv);
 	}
 
@@ -175,13 +185,13 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	public static void MapPosition(CarouselViewHandler handler, IView view)
 	{
 		if (handler._updatingPosition || view is not CarouselView cv) return;
-		if (handler._childNames.Count == 0)
+		if (handler._pages.Count == 0)
 		{
 			handler._currentPosition = cv.Position;
 			return;
 		}
 
-		int newPos = Math.Clamp(cv.Position, 0, handler._childNames.Count - 1);
+		int newPos = Math.Clamp(cv.Position, 0, handler._pages.Count - 1);
 		if (newPos != handler._currentPosition && handler._stack != null)
 		{
 			bool forward = newPos > handler._currentPosition;
@@ -197,7 +207,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	public static void MapCurrentItem(CarouselViewHandler handler, IView view)
 	{
 		if (handler._updatingCurrentItem || view is not CarouselView cv) return;
-		if (cv.CurrentItem == null || handler._dataItems.Count == 0) return;
+		if (cv.CurrentItem == null || handler._pages.Count == 0) return;
 
 		int idx = handler.FindNearestItemIndex(cv.CurrentItem, cv.Position);
 		if (idx < 0 || idx == handler._currentPosition)
@@ -260,7 +270,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 		if ((double.IsNaN(iview.Width) && double.IsInfinity(widthConstraint)) || double.IsNaN(iview.Height))
 		{
-			var activeView = GetCurrentPageView() ?? _pageViews.FirstOrDefault(v => v != null);
+			var activeView = GetCurrentPageView() ?? _pages.Select(p => p.View).FirstOrDefault(v => v != null);
 			if (activeView != null)
 			{
 				var availW = width > 0 ? Math.Max(0, width - insets.HorizontalThickness) : double.PositiveInfinity;
@@ -311,80 +321,211 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			return;
 		}
 
-		int idx = 0;
 		foreach (var item in items)
 		{
-			var name = $"page_{idx}";
-			_childNames.Add(name);
-			_dataItems.Add(item);
-
-			Gtk.Widget? pageWidget = null;
-			View? realizedView = null;
-
-			if (cv.ItemTemplate != null && MauiContext != null)
-			{
-				try
-				{
-					var template = cv.ItemTemplate;
-					var selected = template is DataTemplateSelector selector
-						? selector.SelectTemplate(item, cv)
-						: template;
-					if (selected?.CreateContent() is View mauiView)
-					{
-						mauiView.BindingContext = item;
-						_realizedViews.Add((cv, mauiView));
-						cv.AddLogicalChild(mauiView);
-						realizedView = mauiView;
-						pageWidget = CreateRealizedPageWidget(mauiView);
-					}
-				}
-				catch (Exception ex)
-				{
-					Console.WriteLine($"[CarouselView] ItemTemplate error: {ex.Message}");
-				}
-			}
-
-			_pageViews.Add(realizedView);
-			_stack.AddNamed(pageWidget ?? CreateFallbackPage(item), name);
-			idx++;
+			var page = CreatePage(cv, item);
+			_pages.Add(page);
+			_stack.AddNamed(page.Widget, page.Name);
 		}
 
-		if (_childNames.Count == 0)
+		SelectInitialPage(cv);
+	}
+
+	void SelectInitialPage(CarouselView cv)
+	{
+		if (_pages.Count == 0)
 		{
 			SyncCurrentItem(cv, -1);
 			return;
 		}
 
 		var selectedIndex = cv.CurrentItem == null ? -1 : FindNearestItemIndex(cv.CurrentItem, cv.Position);
-		_currentPosition = selectedIndex >= 0 ? selectedIndex : Math.Clamp(cv.Position, 0, _childNames.Count - 1);
-		if (cv.Position != _currentPosition)
+		_currentPosition = selectedIndex >= 0 ? selectedIndex : Math.Clamp(cv.Position, 0, _pages.Count - 1);
+		UpdatePositionFromHandler(cv, _currentPosition);
+		// The stack shows its first child on its own; jump to the selection instead of sliding there.
+		ShowCurrentPage(animate: false);
+		SyncCurrentItem(cv, _currentPosition);
+	}
+
+	RealizedPage CreatePage(CarouselView cv, object? item)
+	{
+		var name = $"page_{_nextPageId++}";
+		Gtk.Widget? pageWidget = null;
+		View? realizedView = null;
+
+		if (cv.ItemTemplate != null && MauiContext != null)
 		{
-			_updatingPosition = true;
 			try
 			{
-				((IElementController)cv).SetValueFromRenderer(CarouselView.PositionProperty, _currentPosition);
+				var template = cv.ItemTemplate;
+				var selected = template is DataTemplateSelector selector
+					? selector.SelectTemplate(item, cv)
+					: template;
+				if (selected?.CreateContent() is View mauiView)
+				{
+					mauiView.BindingContext = item;
+					cv.AddLogicalChild(mauiView);
+					realizedView = mauiView;
+					pageWidget = CreateRealizedPageWidget(mauiView);
+				}
 			}
-			finally
+			catch (Exception ex)
 			{
-				_updatingPosition = false;
+				Console.WriteLine($"[CarouselView] ItemTemplate error: {ex.Message}");
 			}
 		}
-		ShowCurrentPage();
+
+		return new RealizedPage(cv, name, item, realizedView, pageWidget ?? CreateFallbackPage(item));
+	}
+
+	void UpdatePositionFromHandler(CarouselView cv, int position)
+	{
+		if (cv.Position == position)
+			return;
+
+		_updatingPosition = true;
+		try
+		{
+			((IElementController)cv).SetValueFromRenderer(CarouselView.PositionProperty, position);
+		}
+		finally
+		{
+			_updatingPosition = false;
+		}
+	}
+
+	/// <summary>
+	/// Applies a collection change to the realized pages in place so existing item views keep their
+	/// handlers and state. Returns false when the change can't be mapped and a rebuild is needed.
+	/// </summary>
+	bool TryApplyCollectionChange(CarouselView cv, NotifyCollectionChangedEventArgs e)
+	{
+		if (_stack == null || !_isPopulated || !ReferenceEquals(cv.ItemsSource, _populatedItemsSource))
+			return false;
+
+		int oldCount = _pages.Count;
+		int pageCount(NotifyCollectionChangedEventArgs a) => a.Action switch
+		{
+			NotifyCollectionChangedAction.Add => oldCount + (a.NewItems?.Count ?? 0),
+			NotifyCollectionChangedAction.Remove => oldCount - (a.OldItems?.Count ?? 0),
+			_ => oldCount,
+		};
+		if (cv.ItemsSource is ICollection source && source.Count != pageCount(e))
+			return false;
+
+		var previous = oldCount == 0 ? null : _pages[Math.Clamp(_currentPosition, 0, oldCount - 1)];
+		var removed = new List<RealizedPage>();
+		int start;
+
+		switch (e.Action)
+		{
+			case NotifyCollectionChangedAction.Add:
+				start = e.NewStartingIndex;
+				if (e.NewItems is not { Count: > 0 } added || start < 0 || start > oldCount)
+					return false;
+				foreach (var item in added)
+				{
+					var page = CreatePage(cv, item);
+					_pages.Insert(start++, page);
+					_stack.AddNamed(page.Widget, page.Name);
+				}
+				break;
+
+			case NotifyCollectionChangedAction.Remove:
+				start = e.OldStartingIndex;
+				if (e.OldItems is not { Count: > 0 } gone || start < 0 || start + gone.Count > oldCount)
+					return false;
+				removed.AddRange(_pages.GetRange(start, gone.Count));
+				_pages.RemoveRange(start, gone.Count);
+				break;
+
+			case NotifyCollectionChangedAction.Replace:
+				start = e.OldStartingIndex;
+				if (e.OldItems is not { Count: > 0 } old || e.NewItems is not { Count: > 0 } replacements
+					|| old.Count != replacements.Count || start < 0 || start != e.NewStartingIndex || start + old.Count > oldCount)
+					return false;
+				removed.AddRange(_pages.GetRange(start, old.Count));
+				foreach (var item in replacements)
+				{
+					var page = CreatePage(cv, item);
+					_pages[start] = page;
+					_stack.AddNamed(page.Widget, page.Name);
+					start++;
+				}
+				break;
+
+			case NotifyCollectionChangedAction.Move:
+				start = e.OldStartingIndex;
+				if (e.OldItems is not { Count: > 0 } moved || start < 0 || start + moved.Count > oldCount
+					|| e.NewStartingIndex < 0 || e.NewStartingIndex + moved.Count > oldCount)
+					return false;
+				var range = _pages.GetRange(start, moved.Count);
+				_pages.RemoveRange(start, moved.Count);
+				_pages.InsertRange(e.NewStartingIndex, range);
+				break;
+
+			default:
+				return false;
+		}
+
+		if (previous == null)
+		{
+			SelectInitialPage(cv);
+			return true;
+		}
+
+		RealizedPage? current = previous;
+		if (removed.Contains(previous))
+		{
+			// The selection went away: the item now at its index (or the last one) takes over.
+			int fallback = e.Action == NotifyCollectionChangedAction.Replace
+				? _currentPosition
+				: Math.Min(e.OldStartingIndex, _pages.Count - 1);
+			current = _pages.Count == 0 ? null : _pages[Math.Clamp(fallback, 0, _pages.Count - 1)];
+		}
+
+		if (current != null && !ReferenceEquals(current, previous))
+		{
+			_stack.SetVisibleChildFull(current.Name, Gtk.StackTransitionType.None);
+		}
+
+		foreach (var page in removed)
+			DisposePage(page);
+
+		if (current == null)
+		{
+			SyncCurrentItem(cv, -1);
+			return true;
+		}
+
+		_currentPosition = _pages.IndexOf(current);
+		UpdatePositionFromHandler(cv, _currentPosition);
 		SyncCurrentItem(cv, _currentPosition);
+		if (!ReferenceEquals(current, previous))
+			ArrangeCurrentPageIfReady();
+		return true;
 	}
 
 	int FindNearestItemIndex(object item, int position)
 	{
-		position = Math.Clamp(position, 0, _dataItems.Count - 1);
-		if (Equals(_dataItems[position], item))
+		position = Math.Clamp(position, 0, _pages.Count - 1);
+
+		// Prefer the exact instance so distinct but value-equal items keep their identity.
+		int nearest = FindNearestIndex(position, page => ReferenceEquals(page.Item, item));
+		return nearest >= 0 ? nearest : FindNearestIndex(position, page => Equals(page.Item, item));
+	}
+
+	int FindNearestIndex(int position, Func<RealizedPage, bool> matches)
+	{
+		if (matches(_pages[position]))
 			return position;
 
 		int nearest = -1;
 		int nearestDistance = int.MaxValue;
-		for (int i = 0; i < _dataItems.Count; i++)
+		for (int i = 0; i < _pages.Count; i++)
 		{
 			int distance = Math.Abs(i - position);
-			if (distance < nearestDistance && Equals(_dataItems[i], item))
+			if (distance < nearestDistance && matches(_pages[i]))
 			{
 				nearest = i;
 				nearestDistance = distance;
@@ -445,10 +586,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	View? GetCurrentPageView()
 	{
-		if (_pageViews.Count == 0)
+		if (_pages.Count == 0)
 			return null;
-		int pos = Math.Clamp(_currentPosition, 0, _pageViews.Count - 1);
-		return _pageViews[pos];
+		int pos = Math.Clamp(_currentPosition, 0, _pages.Count - 1);
+		return _pages[pos].View;
 	}
 
 	static Gtk.Widget CreateFallbackPage(object? item)
@@ -480,21 +621,31 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 				_stack.Remove(child);
 		}
 
-		foreach (var (owner, view) in _realizedViews)
-		{
-			owner.RemoveLogicalChild(view);
-			view.DisconnectHandlers();
-		}
-		_realizedViews.Clear();
-		_pageViews.Clear();
-		_childNames.Clear();
-		_dataItems.Clear();
+		foreach (var page in _pages)
+			ReleasePageView(page);
+		_pages.Clear();
+	}
+
+	void DisposePage(RealizedPage page)
+	{
+		if (_itemAllocations.Remove(page.Widget, out var observer))
+			observer.Dispose();
+		_stack?.Remove(page.Widget);
+		ReleasePageView(page);
+	}
+
+	static void ReleasePageView(RealizedPage page)
+	{
+		if (page.View is not { } view)
+			return;
+		page.Owner.RemoveLogicalChild(view);
+		view.DisconnectHandlers();
 	}
 
 	void SyncCurrentItem(CarouselView cv, int pos)
 	{
-		object? target = pos >= 0 && pos < _dataItems.Count ? _dataItems[pos] : null;
-		if (Equals(cv.CurrentItem, target))
+		object? target = pos >= 0 && pos < _pages.Count ? _pages[pos].Item : null;
+		if (ReferenceEquals(cv.CurrentItem, target))
 			return;
 
 		_updatingCurrentItem = true;
@@ -508,11 +659,14 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 	}
 
-	void ShowCurrentPage()
+	void ShowCurrentPage(bool animate = true)
 	{
-		if (_stack == null || _childNames.Count == 0) return;
-		int pos = Math.Clamp(_currentPosition, 0, _childNames.Count - 1);
-		_stack.SetVisibleChildName(_childNames[pos]);
+		if (_stack == null || _pages.Count == 0) return;
+		int pos = Math.Clamp(_currentPosition, 0, _pages.Count - 1);
+		if (animate)
+			_stack.SetVisibleChildName(_pages[pos].Name);
+		else
+			_stack.SetVisibleChildFull(_pages[pos].Name, Gtk.StackTransitionType.None);
 		ArrangeCurrentPageIfReady();
 	}
 }

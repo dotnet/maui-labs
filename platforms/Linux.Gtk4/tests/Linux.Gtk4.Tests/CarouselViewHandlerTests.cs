@@ -307,7 +307,7 @@ public class CarouselViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
-	public void CurrentItemMapping_PrefersTheCurrentOrNearestEqualItem()
+	public void CurrentItemMapping_PrefersTheExactInstanceThenTheNearestEqualItem()
 	{
 		var items = new[]
 		{
@@ -319,10 +319,315 @@ public class CarouselViewHandlerTests
 			carousel.Handler!.UpdateValue(nameof(CarouselView.CurrentItem));
 			Assert.Equal(2, carousel.Position);
 
+			// An exact instance wins over a nearer value-equal one.
 			carousel.Position = 3;
 			carousel.CurrentItem = items[0];
+			Assert.Equal(0, carousel.Position);
+
+			// An instance that isn't in the list falls back to the nearest equal item.
+			carousel.Position = 3;
+			carousel.CurrentItem = new CarouselTestItem("A");
 			Assert.Equal(2, carousel.Position);
 		});
+	}
+
+	[GtkRuntimeFact]
+	public void Swipe_PastEitherEnd_WrapsWhenLoopAndClampsOtherwise()
+	{
+		WithCarousel(new[] { "A", "B", "C" }, (carousel, widget) =>
+		{
+			using var controllers = widget.ObserveControllers();
+			var gesture = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
+				.Select(i => controllers.GetObject((uint)i)).OfType<Gtk.GestureSwipe>());
+
+			const double backward = 200;
+			const double forward = -200;
+
+			carousel.Loop = true;
+			carousel.Position = 0;
+			Swipe(backward, expected: 2);
+			Swipe(forward, expected: 0);
+			carousel.Position = 2;
+			Swipe(forward, expected: 0);
+			Swipe(backward, expected: 2);
+
+			carousel.Loop = false;
+			carousel.Position = 0;
+			Swipe(backward, expected: 0);
+			carousel.Position = 2;
+			Swipe(forward, expected: 2);
+			Swipe(backward, expected: 1);
+			Swipe(forward, expected: 2);
+
+			void Swipe(double velocityX, int expected)
+			{
+				GtkSignalAssertions.EmitPointerSignal(gesture, Gtk.GestureSwipe.GetGType(), "swipe", velocityX, 0);
+				Assert.Equal(expected, carousel.Position);
+				Assert.Same(carousel.ItemsSource.Cast<object>().ElementAt(expected), carousel.CurrentItem);
+			}
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void DuplicateEqualItems_KeepTheExactSelectedInstance()
+	{
+		var first = new CarouselTestItem("Same");
+		var second = new CarouselTestItem("Same");
+		Assert.Equal(first, second);
+		var items = new ObservableCollection<CarouselTestItem> { first, second, new("Other") };
+
+		WithCarousel(items, (carousel, _) =>
+		{
+			Assert.Same(second, carousel.CurrentItem);
+
+			carousel.Position = 0;
+			Assert.Same(first, carousel.CurrentItem);
+			carousel.Position = 1;
+			Assert.Same(second, carousel.CurrentItem);
+
+			carousel.Position = 2;
+			carousel.CurrentItem = second;
+			Assert.Equal(1, carousel.Position);
+			Assert.Same(second, carousel.CurrentItem);
+
+			carousel.Position = 2;
+			carousel.CurrentItem = first;
+			Assert.Equal(0, carousel.Position);
+			Assert.Same(first, carousel.CurrentItem);
+
+			// Removing an equal instance before the selection must not move the selection to it.
+			carousel.Position = 1;
+			items.RemoveAt(0);
+			Assert.Equal(0, carousel.Position);
+			Assert.Same(second, carousel.CurrentItem);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_AddAndRemoveKeepRealizedViewsAndTheVisiblePage()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C", "D" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			carousel.Position = 2;
+			WaitUntil(() => VisibleItem(carousel) == items[2] && !Stack(carousel).GetTransitionRunning());
+			var viewC = RealizedView(carousel, items[2]);
+			viewC.Text = "typed into C";
+			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
+			using var flash = new VisibleChildWatcher(carousel);
+
+			items.Add(new CarouselTestItem("E"));
+			flash.AssertUnchanged();
+			Assert.Equal(2, carousel.Position);
+			Assert.Same(items[2], carousel.CurrentItem);
+			AssertSurvivors(carousel, before, items, flash);
+
+			items.Insert(0, new CarouselTestItem("Z"));
+			flash.AssertUnchanged();
+			Assert.Equal(3, carousel.Position);
+			Assert.Same(viewC.BindingContext, carousel.CurrentItem);
+			AssertSurvivors(carousel, before, items, flash);
+
+			items.RemoveAt(0);
+			flash.AssertUnchanged();
+			Assert.Equal(2, carousel.Position);
+			AssertSurvivors(carousel, before, items, flash);
+			Assert.Equal("typed into C", viewC.Text);
+
+			// Removing a page after the selection leaves everything in place.
+			var removed = items[4];
+			items.RemoveAt(4);
+			before.Remove(removed);
+			flash.AssertUnchanged();
+			Assert.Equal(2, carousel.Position);
+			AssertSurvivors(carousel, before, items, flash);
+			Assert.DoesNotContain(RealizedViews(carousel), v => ReferenceEquals(v.BindingContext, removed));
+
+			// Removing the selected item shows its successor without sliding.
+			var successor = items[3];
+			items.RemoveAt(2);
+			before.Remove((CarouselTestItem)viewC.BindingContext);
+			Assert.Equal(2, carousel.Position);
+			Assert.Same(successor, carousel.CurrentItem);
+			Assert.Same(successor, VisibleItem(carousel));
+			Assert.False(Stack(carousel).GetTransitionRunning());
+			AssertSurvivors(carousel, before, items, flash);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChanges_MoveAndReplaceKeepTheOtherRealizedViews()
+	{
+		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C", "D" }.Select(t => new CarouselTestItem(t)));
+		WithMappedCarousel(items, carousel =>
+		{
+			carousel.Position = 1;
+			WaitUntil(() => VisibleItem(carousel) == items[1] && !Stack(carousel).GetTransitionRunning());
+			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
+			var selected = items[1];
+			using var flash = new VisibleChildWatcher(carousel);
+
+			items.Move(3, 0);
+			flash.AssertUnchanged();
+			Assert.Equal(2, carousel.Position);
+			Assert.Same(selected, carousel.CurrentItem);
+			AssertSurvivors(carousel, before, items, flash);
+
+			// Moving the selected page itself carries the selection with it.
+			items.Move(2, 3);
+			flash.AssertUnchanged();
+			Assert.Equal(3, carousel.Position);
+			Assert.Same(selected, carousel.CurrentItem);
+			AssertSurvivors(carousel, before, items, flash);
+
+			var untouched = items[0];
+			var replacedOld = items[1];
+			var replacement = new CarouselTestItem("Replacement");
+			items[1] = replacement;
+			flash.AssertUnchanged();
+			Assert.Equal(3, carousel.Position);
+			Assert.Same(selected, carousel.CurrentItem);
+			Assert.Same(before[untouched], RealizedView(carousel, untouched));
+			Assert.Equal(replacement, RealizedView(carousel, replacement).BindingContext);
+			Assert.DoesNotContain(RealizedViews(carousel), v => ReferenceEquals(v.BindingContext, replacedOld));
+
+			// Replacing the selected page shows the replacement.
+			var replacement2 = new CarouselTestItem("Replacement2");
+			items[3] = replacement2;
+			Assert.Equal(3, carousel.Position);
+			Assert.Same(replacement2, carousel.CurrentItem);
+			Assert.Same(replacement2, VisibleItem(carousel));
+			Assert.False(Stack(carousel).GetTransitionRunning());
+
+			// Reset is allowed to rebuild but must still end up consistent.
+			items.Clear();
+			Assert.Empty(RealizedViews(carousel));
+			Assert.Null(carousel.CurrentItem);
+			items.Add(new CarouselTestItem("Fresh"));
+			Assert.Same(items[0], carousel.CurrentItem);
+			Assert.Same(items[0], VisibleItem(carousel));
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void Populate_ShowsTheSelectedPageWithoutSlidingFromTheFirst()
+	{
+		var items = new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)).ToArray();
+		WithMappedCarousel(items, carousel =>
+		{
+			carousel.Position = 2;
+			WaitUntil(() => VisibleItem(carousel) == items[2] && !Stack(carousel).GetTransitionRunning());
+
+			var replacement = new[] { "X", "Y", "Z" }.Select(t => new CarouselTestItem(t)).ToArray();
+			carousel.ItemsSource = replacement;
+			Assert.Equal(2, carousel.Position);
+			Assert.Same(replacement[2], VisibleItem(carousel));
+			Assert.False(Stack(carousel).GetTransitionRunning());
+		});
+	}
+
+	static void AssertSurvivors(CarouselView carousel, Dictionary<CarouselTestItem, Entry> before, IEnumerable<CarouselTestItem> items, VisibleChildWatcher flash)
+	{
+		foreach (var item in items.Where(before.ContainsKey))
+		{
+			var view = RealizedView(carousel, item);
+			Assert.Same(before[item], view);
+			Assert.NotNull(view.Handler);
+		}
+
+		// Every position must still map to its item's page.
+		var list = items.ToList();
+		int original = carousel.Position;
+		for (int i = 0; i < list.Count; i++)
+		{
+			carousel.Position = i;
+			Assert.Same(list[i], carousel.CurrentItem);
+			Assert.Same(list[i], VisibleItem(carousel));
+		}
+		carousel.Position = original;
+		WaitUntil(() => !Stack(carousel).GetTransitionRunning());
+		flash.Reset();
+	}
+
+	static IEnumerable<Entry> RealizedViews(CarouselView carousel)
+		=> ((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>();
+
+	static Entry RealizedView(CarouselView carousel, object item)
+		=> RealizedViews(carousel).Single(v => ReferenceEquals(v.BindingContext, item));
+
+	static Gtk.Stack Stack(CarouselView carousel)
+		=> Assert.IsType<Gtk.Stack>(((Gtk.Widget)carousel.Handler!.PlatformView!).GetFirstChild());
+
+	static object? VisibleItem(CarouselView carousel)
+	{
+		var visible = Stack(carousel).GetVisibleChild();
+		return RealizedViews(carousel).FirstOrDefault(v => ReferenceEquals(v.Handler?.PlatformView, visible))?.BindingContext;
+	}
+
+	sealed class VisibleChildWatcher : IDisposable
+	{
+		readonly Gtk.Stack _stack;
+		Gtk.Widget? _initial;
+		int _notifications;
+
+		public VisibleChildWatcher(CarouselView carousel)
+		{
+			_stack = Stack(carousel);
+			_initial = _stack.GetVisibleChild();
+			_stack.OnNotify += OnNotify;
+		}
+
+		void OnNotify(GObject.Object sender, GObject.Object.NotifySignalArgs args)
+		{
+			if (args.Pspec.GetName() == "visible-child")
+				_notifications++;
+		}
+
+		public void Reset()
+		{
+			_notifications = 0;
+			_initial = _stack.GetVisibleChild();
+		}
+
+		public void AssertUnchanged()
+		{
+			Assert.Equal(0, _notifications);
+			Assert.False(_stack.GetTransitionRunning());
+			Assert.Same(_initial, _stack.GetVisibleChild());
+		}
+
+		public void Dispose() => _stack.OnNotify -= OnNotify;
+	}
+
+	static void WithMappedCarousel(IList<CarouselTestItem> items, Action<CarouselView> test)
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var carousel = new CarouselView
+		{
+			WidthRequest = 320,
+			HeightRequest = 120,
+			ItemsSource = items,
+			ItemTemplate = new DataTemplate(() => new Entry()),
+		};
+		var widget = (Gtk.Widget)carousel.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			window.SetDefaultSize(400, 200);
+			window.SetChild(widget);
+			window.Present();
+			WaitUntil(() => RealizedViews(carousel).Count() == items.Count
+				&& Stack(carousel).GetVisibleChild() is { } visible && visible.GetMapped() && visible.GetAllocatedWidth() > 0);
+			test(carousel);
+		}
+		finally
+		{
+			window.SetChild(null);
+			carousel.DisconnectHandlers();
+			window.Destroy();
+		}
 	}
 
 	static void WithCarousel<T>(IEnumerable<T> items, Action<CarouselView, Gtk.Widget> test)
