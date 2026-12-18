@@ -55,3 +55,12 @@ internal enum ResponseUpdateTypeNative : long
 	ToolResult = 2,
 	PendingToolCall = 3
 }
+
+[Native]
+internal enum RecognizeDocumentsRequestErrorNative : long
+{
+	Cancelled = 1,
+	InvalidRevision = 2,
+	InvalidRegionOfInterest = 3,
+	UnsupportedBarcodeSymbology = 4
+}
