@@ -220,6 +220,48 @@ with (output / "app.log").open("w", encoding="utf-8") as log:
             assert property_read["value"] == name, property_read
             save(name + "-property-read.json", property_read)
 
+        def set_horizontal_layout():
+            collection = wait_for(lambda: query(type="CollectionView"), "CollectionView")[0]
+            return request("ui/elements/" + collection["id"] + "/properties/ItemsLayout",
+                           {"value": "HorizontalList", "captureEpoch": collection["captureEpoch"]}, "PUT")
+
+        with_capture_retry(set_horizontal_layout, "set horizontal layout")
+
+        def horizontal_cards():
+            alice = query(automationId="Alice Johnson")
+            bob = query(automationId="Bob Smith")
+            if not alice or not bob:
+                return None
+            first, second = alice[0]["windowBounds"], bob[0]["windowBounds"]
+            return [alice[0], bob[0]] if (first["width"] > 0 and
+                second["x"] >= first["x"] + first["width"] and abs(first["y"] - second["y"]) <= 1) else None
+
+        save("horizontal-cards.json", wait_for(horizontal_cards, "non-overlapping horizontal contact cards"))
+
+        for horizontal in (False, True):
+            layout = "HorizontalGrid, 2" if horizontal else "VerticalGrid, 2"
+
+            def set_grid_layout():
+                collection = wait_for(lambda: query(type="CollectionView"), "CollectionView")[0]
+                return request("ui/elements/" + collection["id"] + "/properties/ItemsLayout",
+                               {"value": layout, "captureEpoch": collection["captureEpoch"]}, "PUT")
+
+            with_capture_retry(set_grid_layout, "set " + layout)
+
+            def grid_cards():
+                # The header occupies position 0; Bob and Carol are positions 2 and 3.
+                bob, carol = query(automationId="Bob Smith"), query(automationId="Carol White")
+                if not bob or not carol:
+                    return None
+                first, second = bob[0]["windowBounds"], carol[0]["windowBounds"]
+                aligned = abs(first["x"] - second["x"]) <= 1 if horizontal else abs(first["y"] - second["y"]) <= 1
+                separated = (second["y"] >= first["y"] + first["height"] if horizontal else
+                             second["x"] >= first["x"] + first["width"])
+                return [bob[0], carol[0]] if aligned and separated and first["width"] > 0 else None
+
+            save(("horizontal" if horizontal else "vertical") + "-grid-cards.json",
+                 wait_for(grid_cards, layout + " contact allocations"))
+
         save("tree.json", with_retry(
             lambda: request("ui/tree?depth=20"), READ_RETRYABLE_REASONS, "final tree capture"))
         deadline = time.monotonic() + 10
