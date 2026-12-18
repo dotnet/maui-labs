@@ -1079,6 +1079,13 @@ public class CarouselViewHandlerTests
 	public void CollectionChanges_WhenLayoutDisconnectsTheCarousel_DoNotRemoveAChildTwice()
 	{
 		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		// Removing a widget from a stack that isn't its parent only logs a GTK critical. Installing a handler
+		// for them makes that visible: GirCore throws from the callback, and anything it records is asserted below.
+		var criticals = new List<string>();
+		var handlerId = GLib.Functions.LogSetHandler("Gtk", GLib.LogLevelFlags.LevelCritical,
+			(_, _, message) => { lock (criticals) criticals.Add(message ?? string.Empty); });
 		try
 		{
 			WithMappedCarousel(items, carousel =>
@@ -1094,16 +1101,21 @@ public class CarouselViewHandlerTests
 						carousel.DisconnectHandlers();
 					}
 				};
+				lock (criticals)
+					criticals.Clear();
 
 				items.RemoveAt(1);
 
 				Assert.Null(DisconnectOnMeasureView.MeasureHook);
 				Assert.Empty(((IVisualTreeElement)carousel).GetVisualChildren());
+				lock (criticals)
+					Assert.Empty(criticals);
 			}, template: new DataTemplate(() => new DisconnectOnMeasureView { Content = new Label() }));
 		}
 		finally
 		{
 			DisconnectOnMeasureView.MeasureHook = null;
+			GLib.Functions.LogRemoveHandler("Gtk", handlerId);
 		}
 	}
 
