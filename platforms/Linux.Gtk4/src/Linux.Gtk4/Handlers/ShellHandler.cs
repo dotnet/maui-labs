@@ -755,10 +755,18 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (host == null || !IsCurrentShell(controller)) return;
 
 		var next = part(controller);
+		var createsHandler = next != null && next.Handler == null;
 		var native = next == null ? null : (Gtk.Widget)next.ToPlatform(MauiContext!);
 		// Creating the handler runs app code, which can replace the part (and attach the new one) or
 		// disconnect this handler; the superseded attach must not touch the host.
-		if (!IsCurrentShell(controller) || !ReferenceEquals(part(controller), next))
+		if (!ReferenceEquals(part(controller), next))
+		{
+			// Released like a replaced part: the handler created here belongs to a view that is no longer shown.
+			if (createsHandler && !ReferenceEquals(current, next))
+				next!.Handler?.DisconnectHandler();
+			return;
+		}
+		if (!IsCurrentShell(controller))
 			return;
 		if (ReferenceEquals(current, next) && (native == null || native.GetParent() == host))
 			return;

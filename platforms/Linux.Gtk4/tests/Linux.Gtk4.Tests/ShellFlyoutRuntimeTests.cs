@@ -110,7 +110,9 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		t.Shell.FlyoutContent = superseded;
 		t.Flyout = () => (Gtk.Widget?)final.Handler?.PlatformView;
 		await t.WaitUntil(() => IsShown(t.Flyout()) && t.Flyout()!.GetAllocatedWidth() == FlyoutWidth, "reentrant-replaced");
-		Assert.Null(((Gtk.Widget?)superseded.Handler?.PlatformView)?.GetParent());
+		Assert.True(superseded.HandlerCreated, "The superseded view's handler wasn't created.");
+		Assert.Null(superseded.Handler);
+		Assert.Null(superseded.PlatformView!.GetParent());
 	});
 
 	[GtkRuntimeFact]
@@ -617,14 +619,16 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 
 	sealed class ReplacingView(Action replace) : ContentView
 	{
-		bool _replaced;
+		public bool HandlerCreated { get; private set; }
+		public Gtk.Widget? PlatformView { get; private set; }
 
 		protected override void OnHandlerChanged()
 		{
 			base.OnHandlerChanged();
-			if (Handler != null && !_replaced)
+			if (Handler != null && !HandlerCreated)
 			{
-				_replaced = true;
+				HandlerCreated = true;
+				PlatformView = (Gtk.Widget?)Handler.PlatformView;
 				replace();
 			}
 		}
