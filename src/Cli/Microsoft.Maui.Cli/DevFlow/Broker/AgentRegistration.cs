@@ -51,6 +51,13 @@ public record AgentRegistration
     [JsonPropertyName("processId")]
     public int? ProcessId { get; init; }
 
+    /// <summary>
+    /// UDID of the physical iOS device for agents bridged over USB by the broker; null otherwise.
+    /// </summary>
+    [JsonPropertyName("deviceId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DeviceId { get; init; }
+
     [JsonPropertyName("connectedAt")]
     public DateTime ConnectedAt { get; init; } = DateTime.UtcNow;
 
@@ -75,6 +82,15 @@ public record AgentRegistration
         var input = $"{project}|{tfm}|{sessionId ?? ""}|{processId.Value}";
         return ComputeId(input);
     }
+
+    /// <summary>
+    /// Adds the physical device to the identity so the same build on two devices (whose process IDs
+    /// can match) gets distinct IDs. Without a device ID the result is unchanged.
+    /// </summary>
+    public static string ComputeId(string project, string tfm, string? sessionId, int? processId, string? deviceId)
+        => string.IsNullOrEmpty(deviceId)
+            ? ComputeId(project, tfm, sessionId, processId)
+            : ComputeId($"{project}|{tfm}|{sessionId ?? ""}|{processId}|{deviceId}");
 
     private static string ComputeId(string input)
     {
@@ -141,4 +157,7 @@ internal record RegistrationMessage
 
     [JsonPropertyName("processId")]
     public int? ProcessId { get; init; }
+
+    [JsonPropertyName("deviceId")]
+    public string? DeviceId { get; init; }
 }

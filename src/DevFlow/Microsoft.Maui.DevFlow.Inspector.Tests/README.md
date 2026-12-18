@@ -97,8 +97,9 @@ property filtering, numeric validation, color-editor alpha handling, and off-scr
 not drawn or highlighted on the Preview). Tap regressions cover immediate pending feedback,
 rejection (including a later rejected tap during an accepted tap's capture), automatic retry after
 failed state or image requests, and retaining the previous complete frame
-until its replacement screenshot loads. An unchanged immediate capture retries once so delayed
-UI mutations are not mistaken for the completed tap. Latest-wins coverage supersedes held state
+until its replacement screenshot loads. A late successful pointer-end reply still refreshes the
+Preview without clearing a newer tap's rejection. An unchanged immediate capture retries once so
+delayed UI mutations are not mistaken for the completed tap. Latest-wins coverage supersedes held state
 and image work, distinguishes event-triggered sharing from explicit retries, and requires a fresh
 frame when a property edit lands during image decode. Later app events queue a follow-up capture
 without aborting the current one, and feedback remains tied to the newest accepted tap. Frame
@@ -127,7 +128,7 @@ dotnet test src\DevFlow\Microsoft.Maui.DevFlow.Inspector.Tests -c Release --no-b
 
 The `inspector-browser` job in `ci-devflow.yml` installs Chromium with its Linux
 dependencies, explicitly enables these fixtures, and runs only this category.
-The job requires exactly **34** passed fixtures with zero skips.
+The job checks the exact fixture count and requires zero failures or skips.
 Without `DEVFLOW_INSPECTOR_BROWSER_FIXTURES=1`, ordinary library builds skip this
 category with a provisioning explanation. When enabled, a missing browser is a
 test failure, not a skip.
