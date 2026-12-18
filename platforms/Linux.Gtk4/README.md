@@ -99,7 +99,10 @@ pages retain access to their relative stylesheets.
 `WebViewPackage*Tests` exercise this with real WebKitGTK processes on Xvfb,
 including stylesheets, links, missing files, traversal, and symbolic links.
 The native CI matrix isolates each browser scenario in its own testhost and
-also checks repeated WebView lifetimes within one app.
+also checks repeated WebView lifetimes within one app. The independent-WebContext
+test alone disables WebKit's sandbox in its test launcher before the testhost starts:
+it creates raw contexts before the handler's sandbox preflight can run. Production
+WebViews and the other test classes retain their usual sandbox policy.
 
 ### Window sizing
 
