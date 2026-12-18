@@ -4,6 +4,7 @@ using Microsoft.Maui.Graphics;
 using Android.Views;
 #endif
 #if IOS || MACCATALYST
+using Microsoft.Maui.DevFlow.Agent.Core;
 using ObjCRuntime;
 using UIKit;
 #endif
@@ -1233,10 +1234,6 @@ public partial class PlatformAgentService
     private static async Task<PointTouchResult> ApplePointTapAsync(
         VisualElement element, Point point, AppleRawTouchPolicy? policy)
     {
-        if (policy == null)
-            return PointTouchResult.Failed(
-                "Tap at a point needs AgentOptions.EnableSyntheticTouch on iOS and Mac Catalyst");
-
         var view = GetAppleView(element);
         if (view?.Window is not { } window)
             return PointTouchResult.Failed($"{element.GetType().Name} is not in a window");
@@ -1251,11 +1248,20 @@ public partial class PlatformAgentService
             return PointTouchResult.Failed(
                 $"Point ({point.X:0.#}, {point.Y:0.#}) on {element.GetType().Name} is covered by {hit?.GetType().Name ?? "nothing"}");
 
-        // Controls act from their own touch tracking and scroll views scroll from it; both are
-        // reached through the element tap, which invokes them properly.
+        // Controls act from their own touch tracking and are not handed synthetic touches. A
+        // finger lifting on one fires its tap action, which is sent directly; that is how a
+        // control with no element id of its own, such as UIColorWell's inner button, is reached.
+        // Controls that only track touches (sliders, steppers) and scroll views are refused.
+        if (hit is UIControl control && UIKitControlTap.TrySendTo(control))
+            return PointTouchResult.Delivered($"Tap action of {hit.GetType().Name} at ({point.X:0.#}, {point.Y:0.#})");
+
         if (hit is UIControl or UIScrollView)
             return PointTouchResult.Failed(
-                $"Point ({point.X:0.#}, {point.Y:0.#}) lands on a {hit.GetType().Name}; tap that element by its id instead");
+                $"Point ({point.X:0.#}, {point.Y:0.#}) lands on a {hit.GetType().Name}, which tracks its own touches; tap that element by its id instead");
+
+        if (policy == null)
+            return PointTouchResult.Failed(
+                "Tap at a point needs AgentOptions.EnableSyntheticTouch on iOS and Mac Catalyst");
 
         var recognizers = CollectTouchRecognizers(hit, view);
         if (recognizers.Count > 0)
