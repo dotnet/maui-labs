@@ -25,7 +25,8 @@ namespace Microsoft.Maui.DevFlow.Agent;
 /// view, so its own hit-testing and <c>GestureDetector</c> pipeline runs and no sibling or ancestor
 /// can take the stream. Every initial pointer starts inside the visible part of that view.</item>
 /// <item>iOS / Mac Catalyst — drives the real native zoom/pan surfaces (MKMapView camera and
-/// centre, UIScrollView zoom/offset), then the attached UIGestureRecognizers, and finally —
+/// centre, UIScrollView zoom/offset), then the attached UIGestureRecognizers (on Mac Catalyst a pinch
+/// recognizer gets the trackpad's own magnify events, <c>CatalystTrackpad</c>), and finally —
 /// when <c>AgentOptions.EnableSyntheticTouch</c> is on — synthesised <c>UITouch</c>es delivered
 /// to an allow-list of raw-touch views (GraphicsView, plus <c>AgentOptions.SyntheticTouchViewTypes</c>),
 /// which own no recognizer to drive. That last tier needs private UIKit ivars, hence the opt-in.</item>
@@ -916,6 +917,12 @@ public partial class PlatformAgentService
         // 3. Drive whatever pinch recognizer the control installed.
         if (FindRecognizer<UIPinchGestureRecognizer>(view) is { } recognizer)
         {
+#if MACCATALYST
+            // On the Mac a pinch comes from the trackpad, and UIKit makes the recognizer's scale from it in its
+            // own way (see CatalystTrackpad): send the trackpad's events when they can reach the recognizer.
+            if (await CatalystTrackpad.PinchAsync(view, recognizer, scale, origin, durationMs, steps) is { } trackpad)
+                return trackpad;
+#endif
             var stepDelay = steps > 0 && durationMs > 0 ? Math.Max(1, durationMs / steps) : 0;
             recognizer.Scale = 1;
             if (!TrySetState(recognizer, UIGestureRecognizerState.Began)) return null;
