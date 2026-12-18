@@ -244,9 +244,12 @@ jobs:
       fail-fast: false
       matrix:
         # Each class gets its own process: GTK initialization is thread-affine.
-        test-class: [CollectionViewHandlerTests, GtkBlazorWebViewLifetimeTests, EntryTextTests, PickerSelectionTests, GtkSignalLifetimeTests, GtkSynchronizationContextTests, ContextFlyoutRuntimeTests, ContentViewTransformTests, ContentViewClippingTests, ContentViewRootLayoutTests, GtkRootLayoutDriverTests, WindowSizingTests, GtkTransformTests, StartupLayoutTests, ResourceImageRuntimeTests, ResourceFontRuntimeTests, ModalNavigationRuntimeTests, GtkViewRenderingTests, ShellTabBarVisibilityRuntimeTests, MenuBarRuntimeTests]
+        test-class: [SwipeViewHandlerTests, CollectionViewHandlerTests, GtkBlazorWebViewLifetimeTests, EntryTextTests, PickerSelectionTests, GtkSignalLifetimeTests, GtkSynchronizationContextTests, ContextFlyoutRuntimeTests, ContentViewTransformTests, ContentViewClippingTests, ContentViewRootLayoutTests, GtkRootLayoutDriverTests, WindowSizingTests, GtkTransformTests, StartupLayoutTests, ResourceImageRuntimeTests, ResourceFontRuntimeTests, ModalNavigationRuntimeTests, GtkViewRenderingTests, ShellTabBarVisibilityRuntimeTests, MenuBarRuntimeTests]
         maui: ['']
         include:
+          - test-class: SwipeViewHandlerTests
+            maui: '10.0.70'
+            test-framework: net10.0
           - test-class: GtkSignalLifetimeTests
             maui: '10.0.70'
           - test-class: GtkWebViewSnapshotRuntimeTests
@@ -275,7 +278,7 @@ jobs:
         with:
           global-json-file: global.json
       - name: Install GTK and isolated display
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-1 libwebkitgtk-6.0-4 xvfb dbus-x11
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-1 libwebkitgtk-6.0-4 xvfb dbus-x11 xdotool
       - name: Run native regression tests
         shell: pwsh
         env:

@@ -129,6 +129,12 @@ does not require a DevFlow broker.
 
 ### Handler styling
 
+`SwipeView` measures and arranges its content with MAUI's content layout, including
+padding and the child's desired size. Horizontal drags reveal the configured
+`SwipeItem` or `SwipeItemView` actions without changing that layout. Vertical-first
+drags remain available to a parent scroll view. Tapping the open content closes it,
+and `SwipeItem` enabled state follows command and `IsEnabled` changes.
+
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
 scale, rotation, anchors, and MAUI-arranged offsets use the same native allocation
 path as layout children. `LayoutHandler` also preserves transforms across arrange
