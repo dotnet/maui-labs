@@ -784,6 +784,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 		var widthConstraint = ItemsWidget?.GetAllocatedWidth() ?? 400;
 		if (widthConstraint <= 0) widthConstraint = 400;
+		if (VirtualView is CollectionView { ItemsLayout: GridItemsLayout { Orientation: ItemsLayoutOrientation.Vertical } verticalGrid })
+			widthConstraint /= Math.Max(verticalGrid.Span, 1);
 
 		// Use the standard MAUI handler pipeline to create native widget. A Header, Footer or
 		// EmptyView view keeps its handler while rows recycle, so reuse its platform view.
@@ -1313,11 +1315,12 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (view is not CollectionView collectionView || handler.ItemsWidget == null)
 			return;
 
-		if (!ReferenceEquals(handler._observedLayout, collectionView.ItemsLayout))
+		var observedLayout = collectionView.ItemsLayout as GridItemsLayout;
+		if (!ReferenceEquals(handler._observedLayout, observedLayout))
 		{
 			if (handler._observedLayout != null)
 				handler._observedLayout.PropertyChanged -= handler.OnItemsLayoutChanged;
-			handler._observedLayout = collectionView.ItemsLayout as INotifyPropertyChanged;
+			handler._observedLayout = observedLayout;
 			if (handler._observedLayout != null)
 				handler._observedLayout.PropertyChanged += handler.OnItemsLayoutChanged;
 		}
@@ -1387,7 +1390,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		var inAccessibleTree = AutomationProperties.GetIsInAccessibleTree(bindable);
 		var role = excluded == true || inAccessibleTree == false
 			? Gtk.AccessibleRole.None
-			: Gtk.AccessibleRole.List;
+			: handler._gridView != null ? Gtk.AccessibleRole.Grid : Gtk.AccessibleRole.List;
 
 		if (view is CollectionView collectionView)
 		{

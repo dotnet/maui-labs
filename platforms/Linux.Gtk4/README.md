@@ -107,6 +107,14 @@ columns for a vertical grid or rows for a horizontal grid, including live span
 changes. Selection, templates, and ScrollTo share the list's model/factory path.
 Header, footer, empty-view, and group-header rows currently occupy individual
 grid cells rather than spanning all columns/rows.
+`HorizontalItemSpacing` and `VerticalItemSpacing` are not mapped yet; GTK's theme
+controls the native inter-cell gaps (6 logical pixels with Adwaita in the native
+regression). Explicit spacing is a known limitation, not supported layout parity.
+Only grid layouts are observed for live changes; static linear-layout singletons
+do not retain handlers through a `PropertyChanged` subscription. Switching
+between native grid and list widgets preserves selection. The first vertical
+grid template measure uses the cell width, and native grid accessibility uses
+the Grid role while linear lists retain List.
 
 The existing native sizing host covers initial sizing, minimum sizes, nested
 layouts, scrolling, NavigationPage/Shell frames and events, independent windows,
