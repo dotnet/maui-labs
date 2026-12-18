@@ -23,6 +23,8 @@ namespace Microsoft.Maui.Handlers.WPF
 		WGrid? _rootGrid;
 		TextBlock? _emptyView;
 		INotifyCollectionChanged? _observedSource;
+		Microsoft.Maui.Controls.BindableObject? _observedItemsLayout;
+		bool _usesGridPanel;
 		readonly HashSet<INotifyCollectionChanged> _observedGroups = new(ReferenceEqualityComparer.Instance);
 		int _sourceVersion;
 
@@ -46,6 +48,7 @@ namespace Microsoft.Maui.Handlers.WPF
 
 		protected override FrameworkElement CreatePlatformView()
 		{
+			_usesGridPanel = false;
 			_rootGrid = new WGrid();
 			_listBox = new MauiCollectionListBox
 			{
@@ -486,53 +489,86 @@ namespace Microsoft.Maui.Handlers.WPF
 		static void MapItemsLayout(CollectionViewHandler handler, Microsoft.Maui.Controls.CollectionView view)
 		{
 			if (handler._listBox == null) return;
+			var observedLayout = view.ItemsLayout as Microsoft.Maui.Controls.GridItemsLayout;
+			if (!ReferenceEquals(handler._observedItemsLayout, observedLayout))
+			{
+				if (handler._observedItemsLayout != null)
+					handler._observedItemsLayout.PropertyChanged -= handler.OnItemsLayoutPropertyChanged;
+				handler._observedItemsLayout = observedLayout;
+				if (handler._observedItemsLayout != null)
+					handler._observedItemsLayout.PropertyChanged += handler.OnItemsLayoutPropertyChanged;
+			}
 
 			if (view.ItemsLayout is Microsoft.Maui.Controls.GridItemsLayout gridLayout)
 			{
-				var span = Math.Max(1, gridLayout.Span);
-				var hSpacing = gridLayout.HorizontalItemSpacing;
-				var vSpacing = gridLayout.VerticalItemSpacing;
-
-				var wrapPanel = new System.Windows.Controls.WrapPanel
+				handler._listBox.SetValue(MauiGridItemsPanel.SpanProperty, Math.Max(1, gridLayout.Span));
+				handler._listBox.SetValue(MauiGridItemsPanel.HorizontalSpacingProperty,
+					NormalizeGridSpacing(gridLayout.HorizontalItemSpacing, nameof(gridLayout.HorizontalItemSpacing)));
+				handler._listBox.SetValue(MauiGridItemsPanel.VerticalSpacingProperty,
+					NormalizeGridSpacing(gridLayout.VerticalItemSpacing, nameof(gridLayout.VerticalItemSpacing)));
+				var horizontal = gridLayout.Orientation == Microsoft.Maui.Controls.ItemsLayoutOrientation.Horizontal;
+				handler._listBox.SetValue(MauiGridItemsPanel.OrientationProperty,
+					horizontal ? System.Windows.Controls.Orientation.Horizontal : System.Windows.Controls.Orientation.Vertical);
+				// A horizontal grid scrolls sideways, so the scroll axes swap.
+				ScrollViewer.SetVerticalScrollBarVisibility(handler._listBox,
+					horizontal ? System.Windows.Controls.ScrollBarVisibility.Disabled : System.Windows.Controls.ScrollBarVisibility.Auto);
+				ScrollViewer.SetHorizontalScrollBarVisibility(handler._listBox,
+					horizontal ? System.Windows.Controls.ScrollBarVisibility.Auto : System.Windows.Controls.ScrollBarVisibility.Disabled);
+				handler._listBox.PreviewMouseWheel -= OnHorizontalGridMouseWheel;
+				if (horizontal)
 				{
-					Orientation = System.Windows.Controls.Orientation.Horizontal,
-				};
-
-				handler._listBox.ItemsPanel = new System.Windows.Controls.ItemsPanelTemplate(
-					new System.Windows.FrameworkElementFactory(typeof(System.Windows.Controls.WrapPanel)));
-				handler._listBox.Tag = span; // Store span for item width calculation
-
-				// Re-apply items to pick up new template
-				handler._listBox.SizeChanged -= handler.OnListBoxSizeChanged;
-				handler._listBox.SizeChanged += handler.OnListBoxSizeChanged;
-
-				// Force re-render of items
-				MapItemsSource(handler, view);
+					handler._listBox.PreviewMouseWheel += OnHorizontalGridMouseWheel;
+					handler._listBox.SetValue(IsHorizontalGridProperty, true);
+				}
+				else
+					handler._listBox.ClearValue(IsHorizontalGridProperty);
+				if (!handler._usesGridPanel)
+				{
+					var panel = new FrameworkElementFactory(typeof(MauiGridItemsPanel));
+					foreach (var property in new[]
+					{
+						MauiGridItemsPanel.SpanProperty,
+						MauiGridItemsPanel.HorizontalSpacingProperty,
+						MauiGridItemsPanel.VerticalSpacingProperty,
+						MauiGridItemsPanel.OrientationProperty,
+					})
+						panel.SetBinding(property, new System.Windows.Data.Binding
+						{
+							Path = new PropertyPath("(0)", property),
+							RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(MauiCollectionListBox), 1),
+						});
+					handler._listBox.ItemsPanel = new ItemsPanelTemplate(panel);
+					handler._usesGridPanel = true;
+				}
 			}
-			else
+			else if (handler._usesGridPanel)
 			{
 				// Default: vertical stack
 				handler._listBox.ItemsPanel = new System.Windows.Controls.ItemsPanelTemplate(
 					new System.Windows.FrameworkElementFactory(typeof(System.Windows.Controls.VirtualizingStackPanel)));
-				handler._listBox.Tag = null;
-				handler._listBox.SizeChanged -= handler.OnListBoxSizeChanged;
-				MapItemsSource(handler, view);
+				handler._usesGridPanel = false;
+				handler._listBox.PreviewMouseWheel -= OnHorizontalGridMouseWheel;
+				handler._listBox.ClearValue(IsHorizontalGridProperty);
+				ScrollViewer.SetVerticalScrollBarVisibility(handler._listBox, System.Windows.Controls.ScrollBarVisibility.Auto);
+				ScrollViewer.SetHorizontalScrollBarVisibility(handler._listBox, System.Windows.Controls.ScrollBarVisibility.Disabled);
 			}
 		}
 
-		void OnListBoxSizeChanged(object sender, System.Windows.SizeChangedEventArgs e)
+		static double NormalizeGridSpacing(double spacing, string property)
 		{
-			if (_listBox?.Tag is int span && span > 0)
-			{
-				var totalWidth = e.NewSize.Width;
-				var itemWidth = (totalWidth - 8) / span; // rough spacing
-				foreach (var item in _listBox.Items)
-				{
-					var container = _listBox.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem;
-					if (container != null)
-						container.Width = Math.Max(50, itemWidth);
-				}
-			}
+			if (double.IsFinite(spacing) && spacing >= 0)
+				return spacing;
+			System.Diagnostics.Trace.TraceWarning("[CollectionView] Ignoring invalid {0}: {1}; using zero spacing.", property, spacing);
+			return 0;
+		}
+
+		void OnItemsLayoutPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+		{
+			if (ReferenceEquals(sender, _observedItemsLayout) && e.PropertyName is
+				nameof(Microsoft.Maui.Controls.GridItemsLayout.Span) or
+				nameof(Microsoft.Maui.Controls.GridItemsLayout.HorizontalItemSpacing) or
+				nameof(Microsoft.Maui.Controls.GridItemsLayout.VerticalItemSpacing))
+				MapItemsLayout(this, VirtualView);
 		}
 
 		Action<ApplicationModel.AppTheme>? _themeChangedHandler;
@@ -589,6 +625,33 @@ namespace Microsoft.Maui.Handlers.WPF
 			return GetPlatformItem(_listBox, item);
 		}
 
+		static readonly DependencyProperty IsHorizontalGridProperty = DependencyProperty.RegisterAttached(
+			"IsHorizontalGrid", typeof(bool), typeof(CollectionViewHandler), new PropertyMetadata(false));
+
+		// As in WinUI, the mouse wheel scrolls a horizontal grid sideways; WPF's ScrollViewer
+		// only maps the wheel to its vertical axis.
+		static void OnHorizontalGridMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+		{
+			if (e.Handled || sender is not DependencyObject list || FindScrollViewer(list) is not WScrollViewer scroller
+				|| scroller.ScrollableWidth <= 0)
+				return;
+			// A vertically scrollable control inside an item (ScrollView, Editor, nested list) or a
+			// nested horizontal grid keeps the wheel; this handler sees the event first because it tunnels.
+			for (var node = e.OriginalSource as DependencyObject; node != null && node != scroller; node = GetParent(node))
+			{
+				if (node is WScrollViewer { ScrollableHeight: > 0 })
+					return;
+				if (node != list && (bool)node.GetValue(IsHorizontalGridProperty)
+					&& FindScrollViewer(node) is { ScrollableWidth: > 0 })
+					return;
+			}
+			scroller.ScrollToHorizontalOffset(scroller.HorizontalOffset - e.Delta);
+			e.Handled = true;
+		}
+
+		static DependencyObject? GetParent(DependencyObject node) =>
+			node is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node);
+
 		static WScrollViewer? FindScrollViewer(DependencyObject root)
 		{
 			for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
@@ -606,17 +669,112 @@ namespace Microsoft.Maui.Handlers.WPF
 		{
 			VirtualView.ScrollToRequested -= OnScrollToRequested;
 			UnsubscribeCollections();
+			if (_observedItemsLayout != null)
+				_observedItemsLayout.PropertyChanged -= OnItemsLayoutPropertyChanged;
+			_observedItemsLayout = null;
 			if (_themeChangedHandler != null)
 				ThemeManager.ThemeChanged -= _themeChangedHandler;
 			if (_listBox != null)
 			{
 				_listBox.SelectionChanged -= OnSelectionChanged;
-				_listBox.SizeChanged -= OnListBoxSizeChanged;
 				_listBox.ItemsSource = null;
 				_listBox.ClearMauiViews();
 				_listBox.MauiCollectionView = null;
 			}
 			base.DisconnectHandler(platformView);
+		}
+
+		public sealed class MauiGridItemsPanel : Panel
+		{
+			public static readonly DependencyProperty SpanProperty = DependencyProperty.RegisterAttached(
+				nameof(Span), typeof(int), typeof(MauiGridItemsPanel),
+				new FrameworkPropertyMetadata(1, FrameworkPropertyMetadataOptions.AffectsMeasure),
+				value => (int)value >= 1);
+			public static readonly DependencyProperty HorizontalSpacingProperty = DependencyProperty.RegisterAttached(
+				nameof(HorizontalSpacing), typeof(double), typeof(MauiGridItemsPanel),
+				new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsMeasure),
+				IsValidSpacing);
+			public static readonly DependencyProperty VerticalSpacingProperty = DependencyProperty.RegisterAttached(
+				nameof(VerticalSpacing), typeof(double), typeof(MauiGridItemsPanel),
+				new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsMeasure),
+				IsValidSpacing);
+
+			static bool IsValidSpacing(object value) => value is double spacing && double.IsFinite(spacing) && spacing >= 0;
+
+			public int Span { get => (int)GetValue(SpanProperty); set => SetValue(SpanProperty, value); }
+			public double HorizontalSpacing { get => (double)GetValue(HorizontalSpacingProperty); set => SetValue(HorizontalSpacingProperty, value); }
+			public double VerticalSpacing { get => (double)GetValue(VerticalSpacingProperty); set => SetValue(VerticalSpacingProperty, value); }
+
+			public static readonly DependencyProperty OrientationProperty = DependencyProperty.RegisterAttached(
+				nameof(Orientation), typeof(System.Windows.Controls.Orientation), typeof(MauiGridItemsPanel),
+				new FrameworkPropertyMetadata(System.Windows.Controls.Orientation.Vertical, FrameworkPropertyMetadataOptions.AffectsMeasure));
+
+			// Vertical: Span columns, rows flow down. Horizontal: Span rows, columns flow right.
+			public System.Windows.Controls.Orientation Orientation
+			{
+				get => (System.Windows.Controls.Orientation)GetValue(OrientationProperty);
+				set => SetValue(OrientationProperty, value);
+			}
+
+			bool IsHorizontal => Orientation == System.Windows.Controls.Orientation.Horizontal;
+
+			// The layout is written along the "cross" axis (divided by Span) and the "flow"
+			// axis (lines of Span items); these map them onto x/y for the orientation.
+			double CrossSpacing => IsHorizontal ? VerticalSpacing : HorizontalSpacing;
+			double FlowSpacing => IsHorizontal ? HorizontalSpacing : VerticalSpacing;
+			double Cross(System.Windows.Size size) => IsHorizontal ? size.Height : size.Width;
+			double Flow(System.Windows.Size size) => IsHorizontal ? size.Width : size.Height;
+			System.Windows.Size ToSize(double cross, double flow) =>
+				IsHorizontal ? new System.Windows.Size(flow, cross) : new System.Windows.Size(cross, flow);
+
+			protected override System.Windows.Size MeasureOverride(System.Windows.Size availableSize)
+			{
+				var span = Math.Max(1, Span);
+				var availableCross = Cross(availableSize);
+				var itemCross = double.IsInfinity(availableCross)
+					? double.PositiveInfinity
+					: Math.Max(0, (availableCross - (span - 1) * CrossSpacing) / span);
+				var flow = 0.0;
+				var maxCross = 0.0;
+				for (var start = 0; start < InternalChildren.Count; start += span)
+				{
+					var line = 0.0;
+					for (var index = start; index < Math.Min(start + span, InternalChildren.Count); index++)
+					{
+						var child = InternalChildren[index];
+						child.Measure(ToSize(itemCross, double.PositiveInfinity));
+						line = Math.Max(line, Flow(child.DesiredSize));
+						maxCross = Math.Max(maxCross, Cross(child.DesiredSize));
+					}
+					flow += line + (start == 0 ? 0 : FlowSpacing);
+				}
+				return ToSize(
+					double.IsInfinity(availableCross) ? maxCross * span + (span - 1) * CrossSpacing : availableCross,
+					flow);
+			}
+
+			protected override System.Windows.Size ArrangeOverride(System.Windows.Size finalSize)
+			{
+				var span = Math.Max(1, Span);
+				var itemCross = Math.Max(0, (Cross(finalSize) - (span - 1) * CrossSpacing) / span);
+				var position = 0.0;
+				for (var start = 0; start < InternalChildren.Count; start += span)
+				{
+					var end = Math.Min(start + span, InternalChildren.Count);
+					var line = 0.0;
+					for (var index = start; index < end; index++)
+						line = Math.Max(line, Flow(InternalChildren[index].DesiredSize));
+					for (var index = start; index < end; index++)
+					{
+						var cross = (index - start) * (itemCross + CrossSpacing);
+						InternalChildren[index].Arrange(IsHorizontal
+							? new System.Windows.Rect(position, cross, line, itemCross)
+							: new System.Windows.Rect(cross, position, itemCross, line));
+					}
+					position += line + FlowSpacing;
+				}
+				return finalSize;
+			}
 		}
 
 		/// <summary>
@@ -716,13 +874,6 @@ namespace Microsoft.Maui.Handlers.WPF
 
 			lbi.HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch;
 			lbi.Padding = new System.Windows.Thickness(0);
-
-			// For GridItemsLayout, set item width based on span
-			if (Tag is int span && span > 0 && ActualWidth > 0)
-			{
-				var itemWidth = (ActualWidth - 8) / span;
-				lbi.Width = Math.Max(50, itemWidth);
-			}
 
 			try
 			{
