@@ -23,6 +23,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	Gtk.Overlay? _overlay;
 	Gtk.Paned? _paned;
 	Gtk.CssProvider? _displayCssProvider;
+	Gtk.CssProvider? _flyoutDefaultCssProvider;
 	Gtk.ListBox? _flyoutListBox;
 	Gtk.Box? _flyoutBox;
 	Gtk.Box? _flyoutScrim;
@@ -50,6 +51,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	readonly List<Gtk.Widget> _registeredFlyoutElements = new();
 	readonly List<Element> _flyoutRowElements = new();
 	readonly List<(MenuItem Item, Gtk.ListBoxRow Row)> _flyoutMenuItemRows = new();
+	readonly List<BaseShellItem> _observedFlyoutShellItems = new();
 	readonly List<Gtk.Widget> _registeredTabElements = new();
 	readonly List<ShellSectionNavigationObserver> _sectionObservers = new();
 	readonly List<Gtk.Box> _sectionContainers = new();
@@ -142,7 +144,6 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_flyoutListBox.SetVexpand(true);
 		_flyoutListBox.SetSelectionMode(Gtk.SelectionMode.Single);
 		_flyoutListBox.AddCssClass("navigation-sidebar");
-		_flyoutListBox.OnRowSelected += OnFlyoutRowSelected;
 		_flyoutListBox.OnRowActivated += OnFlyoutRowActivated;
 		_flyoutBox.Append(_flyoutListBox);
 
@@ -216,6 +217,14 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 					Gtk.Constants.STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 			}
 		}
+		if (_flyoutBox != null)
+		{
+			_flyoutDefaultCssProvider = Gtk.CssProvider.New();
+			_flyoutDefaultCssProvider.LoadFromString(
+				".maui-shell-flyout { background-color: @window_bg_color; }");
+			_flyoutBox.GetStyleContext().AddProvider(_flyoutDefaultCssProvider,
+				Gtk.Constants.STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
+		}
 
 		// Capture phase: Escape closes the open flyout before the content's own key handling sees it.
 		_flyoutKeyController = Gtk.EventControllerKey.New();
@@ -257,7 +266,6 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		SetFlyoutModal(false);
 		if (_flyoutListBox != null)
 		{
-			_flyoutListBox.OnRowSelected -= OnFlyoutRowSelected;
 			_flyoutListBox.OnRowActivated -= OnFlyoutRowActivated;
 		}
 		if (_notebook != null)
@@ -269,16 +277,15 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 				Gtk.StyleContext.RemoveProviderForDisplay(display, _displayCssProvider);
 			_displayCssProvider = null;
 		}
+		if (_flyoutDefaultCssProvider != null)
+		{
+			_flyoutBox?.GetStyleContext().RemoveProvider(_flyoutDefaultCssProvider);
+			_flyoutDefaultCssProvider.Dispose();
+			_flyoutDefaultCssProvider = null;
+		}
 		DisconnectTabBarAppearance();
 		ObserveTabBarVisibilitySources([]);
 		base.DisconnectHandler(platformView);
-	}
-
-	// The selection only shows the current destination; a click or Enter activates the row.
-	void OnFlyoutRowSelected(Gtk.ListBox sender, Gtk.ListBox.RowSelectedSignalArgs args)
-	{
-		if (!_updatingSelection)
-			UpdateFlyoutSelection();
 	}
 
 	void OnFlyoutRowActivated(Gtk.ListBox sender, Gtk.ListBox.RowActivatedSignalArgs args)
@@ -289,17 +296,31 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		var index = args.Row.GetIndex();
 		if (index < 0 || index >= _flyoutRowElements.Count)
 			return;
-		// MenuItem.Activate skips only the Command of a disabled item and still raises Clicked.
-		if (_flyoutRowElements[index] is IMenuItemController { IsEnabled: false })
+		var element = _flyoutRowElements[index];
+		if (!IsFlyoutElementEnabled(element))
 			return;
 
+		var isMenuItem = element is IMenuItemController;
 		// Shell navigates (or activates a menu item) and closes a non-locked flyout for items it navigates to.
-		((IShellController)shell).OnFlyoutItemSelected(_flyoutRowElements[index]);
+		((IShellController)shell).OnFlyoutItemSelected(element);
 		if (!IsCurrentShell(shell))
 			return;
-		if (((IFlyoutView)shell).FlyoutBehavior == FlyoutBehavior.Flyout)
+		if (((IFlyoutView)shell).FlyoutBehavior == FlyoutBehavior.Flyout
+			&& isMenuItem)
 			shell.FlyoutIsPresented = false;
 		UpdateFlyoutSelection();
+	}
+
+	static bool IsFlyoutElementEnabled(Element element)
+	{
+		for (Element? current = element; current != null; current = current.Parent)
+		{
+			if (current is BaseShellItem shellItem && !shellItem.IsEnabled)
+				return false;
+			if (current is IMenuItemController menuItem && !menuItem.IsEnabled)
+				return false;
+		}
+		return true;
 	}
 
 	void OnFlyoutScrimPressed(Gtk.GestureClick sender, Gtk.GestureClick.PressedSignalArgs args)
@@ -366,9 +387,10 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 				if (row != null)
 				{
 					RegisterNativeElement(element, row, "ShellFlyout", _registeredFlyoutElements);
-					if (element is IMenuItemController menuItemController)
+					ObserveFlyoutShellItemAncestors(element);
+					row.SetSensitive(IsFlyoutElementEnabled(element));
+					if (element is IMenuItemController)
 					{
-						row.SetSensitive(menuItemController.IsEnabled);
 						if (GetMenuItem(element) is { } menuItem)
 						{
 							menuItem.PropertyChanged += OnFlyoutMenuItemPropertyChanged;
@@ -385,7 +407,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 
 	// Shell wraps its own MenuItems in an internal MenuShellItem, which doesn't raise IsEnabled changes.
 	static MenuItem? GetMenuItem(Element element) => element as MenuItem
-		?? element.GetType().GetProperty(nameof(MenuItem))?.GetValue(element) as MenuItem;
+		?? element.GetType().GetProperty(nameof(MenuItem), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)?.GetValue(element) as MenuItem;
 
 	void OnFlyoutMenuItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
 	{
@@ -394,7 +416,34 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		foreach (var (item, row) in _flyoutMenuItemRows)
 		{
 			if (ReferenceEquals(item, sender))
-				row.SetSensitive(item.IsEnabled);
+			{
+				var index = row.GetIndex();
+				if (index >= 0 && index < _flyoutRowElements.Count)
+					row.SetSensitive(IsFlyoutElementEnabled(_flyoutRowElements[index]));
+			}
+		}
+	}
+
+	void OnFlyoutShellItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+	{
+		if (e.PropertyName != BaseShellItem.IsEnabledProperty.PropertyName)
+			return;
+		for (var index = 0; index < _flyoutRowElements.Count; index++)
+		{
+			if (_flyoutListBox?.GetRowAtIndex(index) is { } row)
+				row.SetSensitive(IsFlyoutElementEnabled(_flyoutRowElements[index]));
+		}
+	}
+
+	void ObserveFlyoutShellItemAncestors(Element element)
+	{
+		for (Element? current = element; current != null; current = current.Parent)
+		{
+			if (current is not BaseShellItem shellItem || current is IMenuItemController
+				|| _observedFlyoutShellItems.Contains(shellItem))
+				continue;
+			shellItem.PropertyChanged += OnFlyoutShellItemPropertyChanged;
+			_observedFlyoutShellItems.Add(shellItem);
 		}
 	}
 
@@ -403,6 +452,9 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		foreach (var (item, _) in _flyoutMenuItemRows)
 			item.PropertyChanged -= OnFlyoutMenuItemPropertyChanged;
 		_flyoutMenuItemRows.Clear();
+		foreach (var item in _observedFlyoutShellItems)
+			item.PropertyChanged -= OnFlyoutShellItemPropertyChanged;
+		_observedFlyoutShellItems.Clear();
 	}
 
 	/// <summary>Selects the row of the current destination: its ShellContent, ShellSection or ShellItem.</summary>
@@ -742,11 +794,17 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (host == null || !IsCurrentShell(controller)) return;
 
 		var next = part(controller);
+		var handlerBefore = next?.Handler;
 		var native = next == null ? null : (Gtk.Widget)next.ToPlatform(MauiContext!);
+		var createdHandler = handlerBefore == null ? next?.Handler : null;
 		// Creating the handler runs app code, which can replace the part (and attach the new one) or
 		// disconnect this handler; the superseded attach must not touch the host.
 		if (!IsCurrentShell(controller) || !ReferenceEquals(part(controller), next))
+		{
+			if (createdHandler != null && ReferenceEquals(next?.Handler, createdHandler))
+				createdHandler.DisconnectHandler();
 			return;
+		}
 		if (ReferenceEquals(current, next) && (native == null || native.GetParent() == host))
 			return;
 
@@ -916,6 +974,6 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 
 	public static void MapFlyoutIcon(ShellHandler handler, Shell shell)
 	{
-		// On GTK desktop, flyout icon is not typically shown separately (handled by sidebar toggle)
+		handler.UpdateDrawerToggleIcon(shell.FlyoutIcon);
 	}
 }

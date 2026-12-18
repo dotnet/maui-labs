@@ -50,7 +50,10 @@ public partial class ShellHandler
 	Gtk.Widget? _titleViewWidget;
 	(ImageSource? Icon, string? Text)? _backContentKey;
 	CancellationTokenSource? _backIconCts;
+	CancellationTokenSource? _drawerToggleIconCts;
 	CancellationTokenSource? _toolbarIconsCts;
+	ImageSource? _drawerToggleIconSource;
+	bool _drawerToggleIconInitialized;
 
 	Gtk.Box CreateNavigationBarArea(Gtk.Notebook notebook)
 	{
@@ -156,6 +159,9 @@ public partial class ShellHandler
 		if (_drawerToggleButton != null)
 			_drawerToggleButton.OnClicked -= OnDrawerToggleClicked;
 
+		CancelAndDispose(ref _drawerToggleIconCts);
+		_drawerToggleIconSource = null;
+		_drawerToggleIconInitialized = false;
 		if (_backKeyController != null)
 		{
 			_backKeyController.OnKeyPressed -= OnBackKeyPressed;
@@ -404,10 +410,37 @@ public partial class ShellHandler
 			return;
 
 		// ShellToolbar shows the toggle for FlyoutBehavior.Flyout unless the back button takes its place.
+		UpdateDrawerToggleIcon(VirtualView.FlyoutIcon);
 		var visible = toolbar?.DrawerToggleVisible == true;
 		_drawerToggleButton.SetVisible(visible);
 		if (visible)
 			RegisterNativeElement(VirtualView, _drawerToggleButton, "ShellFlyoutToggle", _registeredNavBarElements);
+	}
+
+	void UpdateDrawerToggleIcon(ImageSource? icon)
+	{
+		if (_drawerToggleButton == null)
+			return;
+
+		var source = icon is { IsEmpty: false } ? icon : null;
+		if (_drawerToggleIconInitialized && Equals(_drawerToggleIconSource, source))
+			return;
+
+		_drawerToggleIconInitialized = true;
+		_drawerToggleIconSource = source;
+		CancelAndDispose(ref _drawerToggleIconCts);
+		if (source == null)
+		{
+			_drawerToggleButton.SetChild(null);
+			_drawerToggleButton.SetIconName(DrawerToggleIconName);
+			return;
+		}
+
+		var image = Gtk.Image.New();
+		image.SetPixelSize(20);
+		_drawerToggleButton.SetChild(image);
+		var cts = _drawerToggleIconCts = new CancellationTokenSource();
+		_ = LoadNavBarIconAsync(source, image, cts.Token);
 	}
 
 	void OnDrawerToggleClicked(Gtk.Button sender, EventArgs args)
@@ -624,6 +657,14 @@ public partial class ShellHandler
 
 	void OnBackMousePressed(Gtk.GestureClick sender, Gtk.GestureClick.PressedSignalArgs args)
 	{
+		if (_flyoutModal)
+		{
+			if (VirtualView != null)
+				VirtualView.FlyoutIsPresented = false;
+			sender.SetState(Gtk.EventSequenceState.Claimed);
+			return;
+		}
+
 		if (TryNavigateBack())
 			sender.SetState(Gtk.EventSequenceState.Claimed);
 	}

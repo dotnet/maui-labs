@@ -74,11 +74,19 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				shell.FlyoutIsPresented = false;
 				var toggle = () => (Gtk.Button?)Find(root(), w => w is Gtk.Button && w.GetTooltipText() == "Open navigation");
 				await WaitUntil(() => !IsShown(sidebar()) && toggle() is { } t && t.GetMapped(), "flyout-closed", sidebar, page, root);
+				shell.FlyoutIcon = ImageSource.FromFile("red.png");
+				await WaitUntil(() => HasCustomFlyoutIcon(toggle()), "flyout-custom-icon", sidebar, page, root);
+				shell.ClearValue(Shell.FlyoutIconProperty);
+				await WaitUntil(() => HasSymbolicFlyoutIcon(toggle()), "flyout-default-icon", sidebar, page, root);
 				// Activating a button emits "clicked" once its press animation ends.
 				toggle()!.Activate();
 				// Nothing in this flyout can take the focus, so the flyout itself takes it.
 				await WaitUntil(() => shell.FlyoutIsPresented && IsShown(sidebar()) && sidebar()!.GetAllocatedWidth() == FlyoutWidth && X(sidebar()!, root()) == 0
 					&& FillsWidth(page()!, root()) && FocusWithin(window, sidebar()!.GetParent()!.GetParent()), "flyout-open", sidebar, page, root);
+				shell.FlyoutBackground = null;
+				var overlayFlyout = sidebar()!.GetParent()!.GetParent()!;
+				await WaitUntil(() => RenderPixel(overlayFlyout, FlyoutWidth - 2, HeaderHeight + 10) is { A: 255 },
+					"flyout-theme-surface", sidebar, page, root);
 				shell.FlyoutIsPresented = false;
 				await WaitUntil(() => !IsShown(sidebar()), "flyout-dismissed", sidebar, page, root);
 
@@ -108,6 +116,7 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				var finalWidget = () => (Gtk.Widget?)final.Handler?.PlatformView;
 				await WaitUntil(() => IsShown(finalWidget()) && finalWidget()!.GetAllocatedWidth() == 300, "reentrant-replaced", finalWidget, page, root);
 				Assert.Null(((Gtk.Widget?)superseded.Handler?.PlatformView)?.GetParent());
+				Assert.Null(superseded.HandlerWhenReplaced?.VirtualView);
 
 				// Without FlyoutContent the list shows Shell's flyout items: FlyoutDisplayOptions, FlyoutItemIsVisible, menu items.
 				var helpClicks = 0;
@@ -159,9 +168,14 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 					&& flyoutBox()!.GetAllocatedWidth() == FlyoutWidth, "list-open-rtl", flyoutBox, page, root);
 				window.FlowDirection = FlowDirection.LeftToRight;
 				await WaitUntil(() => IsShown(flyoutBox()) && X(flyoutBox()!, root()) == 0, "list-open-ltr", flyoutBox, page, root);
-				Row(list()!, "Dogs").Activate();
+				var gtkWindow = (Gtk.Window)window.Handler!.PlatformView!;
+				await WaitUntil(() => FocusWithin(window, list()), "list-focused", flyoutBox, page, root);
+				FakeKeys(gtkWindow, XK_Down);
+				await WaitUntil(() => SelectedTitle(list()!) == "Dogs", "list-keyboard-selection", flyoutBox, page, root);
+				Assert.True(shell.FlyoutIsPresented, "Moving the keyboard selection closed the flyout.");
+				FakeKeys(gtkWindow, XK_Return);
 				await WaitUntil(() => !shell.FlyoutIsPresented && shell.CurrentItem?.CurrentItem?.Title == "Dogs" && SelectedTitle(list()!) == "Dogs",
-					"list-dogs", flyoutBox, page, root);
+					"list-keyboard-dogs", flyoutBox, page, root);
 				shell.FlyoutIsPresented = true;
 				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()), "list-reopened", flyoutBox, page, root);
 				Row(list()!, "Dogs").Activate();
@@ -173,7 +187,6 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 
 				// Keyboard: the open flyout takes the focus and keeps keys (Tab, typing, back) from the page behind it;
 				// Escape closes it before the page sees it, and the focus goes back to the page.
-				var gtkWindow = (Gtk.Window)window.Handler!.PlatformView!;
 				var focusIn = (Gtk.Widget? ancestor) => FocusWithin(window, ancestor);
 				var entry = new Entry();
 				await shell.Navigation.PushAsync(new ContentPage { Content = entry });
@@ -189,6 +202,12 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 
 				shell.FlyoutIsPresented = true;
 				await WaitUntil(() => IsShown(flyoutBox()) && focusIn(flyoutBox()), "flyout-focused", flyoutBox, page, root);
+				var pageBeforeMouseBack = shell.CurrentPage;
+				FakeMouseButton(gtkWindow, 8);
+				await WaitUntil(() => !shell.FlyoutIsPresented && focusIn(entryWidget()), "mouse-back-dismissed-flyout", flyoutBox, page, root);
+				Assert.Same(pageBeforeMouseBack, shell.CurrentPage);
+				shell.FlyoutIsPresented = true;
+				await WaitUntil(() => IsShown(flyoutBox()) && focusIn(flyoutBox()), "flyout-refocused", flyoutBox, page, root);
 				for (var i = 0; i < 12; i++)
 				{
 					gtkWindow.ChildFocus(Gtk.DirectionType.TabForward);
@@ -234,6 +253,32 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				await WaitUntil(() => Row(list()!, "Help").GetSensitive(), "menu-item-enabled", flyoutBox, page, root);
 				EmitRowActivated(list()!, Row(list()!, "Help"));
 				await WaitUntil(() => helpClickedEvents == 1 && helpClicks == 2 && !shell.FlyoutIsPresented, "menu-item-activated", flyoutBox, page, root);
+
+				var animals = (FlyoutItem)shell.Items[0];
+				var dogs = (Tab)animals.Items[1];
+				shell.FlyoutIsPresented = true;
+				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()), "disabled-items-open", flyoutBox, page, root);
+				dogs.IsEnabled = false;
+				await WaitUntil(() => !Row(list()!, "Dogs").GetSensitive(), "section-disabled", flyoutBox, page, root);
+				EmitRowActivated(list()!, Row(list()!, "Dogs"));
+				Assert.True(shell.FlyoutIsPresented, "Activating a disabled ShellSection closed the flyout.");
+				dogs.IsEnabled = true;
+				await WaitUntil(() => Row(list()!, "Dogs").GetSensitive(), "section-enabled", flyoutBox, page, root);
+				animals.IsEnabled = false;
+				await WaitUntil(() => !Row(list()!, "Cats").GetSensitive() && !Row(list()!, "Dogs").GetSensitive(),
+					"item-disabled", flyoutBox, page, root);
+				EmitRowActivated(list()!, Row(list()!, "Cats"));
+				Assert.True(shell.FlyoutIsPresented, "Activating a row under a disabled ShellItem closed the flyout.");
+				animals.IsEnabled = true;
+				await WaitUntil(() => Row(list()!, "Cats").GetSensitive() && Row(list()!, "Dogs").GetSensitive(),
+					"item-enabled", flyoutBox, page, root);
+				about.IsEnabled = false;
+				await WaitUntil(() => !Row(list()!, "About").GetSensitive(), "content-disabled", flyoutBox, page, root);
+				EmitRowActivated(list()!, Row(list()!, "About"));
+				Assert.True(shell.FlyoutIsPresented, "Activating a disabled ShellContent closed the flyout.");
+				about.IsEnabled = true;
+				await WaitUntil(() => Row(list()!, "About").GetSensitive(), "content-enabled", flyoutBox, page, root);
+				shell.FlyoutIsPresented = false;
 
 				// A disconnected handler no longer reacts to its menu button.
 				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
@@ -377,7 +422,7 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		return (pixels[offset + 2], pixels[offset + 1], pixels[offset], pixels[offset + 3]);
 	}
 
-	const uint XK_x = 0x78, XK_Escape = 0xff1b, XK_Left = 0xff51, XK_Alt_L = 0xffe9;
+	const uint XK_x = 0x78, XK_Escape = 0xff1b, XK_Left = 0xff51, XK_Down = 0xff54, XK_Return = 0xff0d, XK_Alt_L = 0xffe9;
 
 	/// <summary>
 	/// Presses and releases the keys (in order, released in reverse) through the X server's XTest extension, so
@@ -398,6 +443,43 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		XFlush(display);
 	}
 
+	static void FakeMouseButton(Gtk.Window window, uint button)
+	{
+		var gdkDisplay = Gdk.Display.GetDefault()!;
+		Assert.True(gdkDisplay.GetName().StartsWith(':'), "Mouse input needs the X11 backend (GDK_BACKEND=x11).");
+		var display = gdk_x11_display_get_xdisplay(gdkDisplay.Handle.DangerousGetHandle());
+		var surface = window.GetNative()!.GetSurface()!;
+		var xid = gdk_x11_surface_get_xid(surface.Handle.DangerousGetHandle());
+		XTranslateCoordinates(display, xid, XDefaultRootWindow(display), window.GetWidth() / 2, window.GetHeight() / 2,
+			out var rootX, out var rootY, out _);
+		var screen = XDefaultScreen(display);
+		XTestFakeMotionEvent(display, screen, rootX, rootY, 0);
+		XTestFakeButtonEvent(display, button, true, 0);
+		XTestFakeButtonEvent(display, button, false, 0);
+		XFlush(display);
+	}
+
+	static bool HasCustomFlyoutIcon(Gtk.Button? button) =>
+		button?.GetChild() is Gtk.Image image
+		&& gtk_image_get_paintable(image.Handle.DangerousGetHandle()) != IntPtr.Zero
+		&& GetGtkImageIconName(image) == null;
+
+	static bool HasSymbolicFlyoutIcon(Gtk.Button? button) =>
+		button?.GetChild() is Gtk.Image image
+		&& GetGtkImageIconName(image) == "open-menu-symbolic";
+
+	static string? GetGtkImageIconName(Gtk.Image image)
+	{
+		gtk_image_get_icon_name(image.Handle.DangerousGetHandle(), out var name);
+		return Marshal.PtrToStringUTF8(name);
+	}
+
+	[DllImport("libgtk-4.so.1")]
+	static extern IntPtr gtk_image_get_paintable(IntPtr image);
+
+	[DllImport("libgtk-4.so.1")]
+	static extern void gtk_image_get_icon_name(IntPtr image, out IntPtr iconName);
+
 	[DllImport("libgtk-4.so.1")]
 	static extern IntPtr gdk_x11_display_get_xdisplay(IntPtr display);
 
@@ -408,6 +490,16 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	static extern int XSetInputFocus(IntPtr display, nuint window, int revertTo, nuint time);
 
 	[DllImport("libX11.so.6")]
+	static extern nuint XDefaultRootWindow(IntPtr display);
+
+	[DllImport("libX11.so.6")]
+	static extern int XDefaultScreen(IntPtr display);
+
+	[DllImport("libX11.so.6")]
+	static extern int XTranslateCoordinates(IntPtr display, nuint source, nuint destination, int sourceX, int sourceY,
+		out int destinationX, out int destinationY, out nuint child);
+
+	[DllImport("libX11.so.6")]
 	static extern byte XKeysymToKeycode(IntPtr display, nuint keysym);
 
 	[DllImport("libX11.so.6")]
@@ -415,6 +507,12 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 
 	[DllImport("libXtst.so.6")]
 	static extern int XTestFakeKeyEvent(IntPtr display, uint keycode, [MarshalAs(UnmanagedType.Bool)] bool isPress, nuint delay);
+
+	[DllImport("libXtst.so.6")]
+	static extern int XTestFakeMotionEvent(IntPtr display, int screen, int x, int y, nuint delay);
+
+	[DllImport("libXtst.so.6")]
+	static extern int XTestFakeButtonEvent(IntPtr display, uint button, [MarshalAs(UnmanagedType.Bool)] bool isPress, nuint delay);
 
 	static void EmitClicked(Gtk.Button button) => EmitSignal(button, gtk_button_get_type(), "clicked");
 
@@ -481,6 +579,7 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	sealed class ReplacingView(Action replace) : ContentView
 	{
 		bool _replaced;
+		public IElementHandler? HandlerWhenReplaced { get; private set; }
 
 		protected override void OnHandlerChanged()
 		{
@@ -488,6 +587,7 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 			if (Handler != null && !_replaced)
 			{
 				_replaced = true;
+				HandlerWhenReplaced = Handler;
 				replace();
 			}
 		}
