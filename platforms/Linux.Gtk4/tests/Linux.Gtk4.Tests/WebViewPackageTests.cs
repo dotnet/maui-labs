@@ -126,6 +126,14 @@ public sealed class WebViewPackageTests
 		web.Navigating += (_, e) => navigating.Add(e);
 		web.Navigated += (_, e) => navigated.Add(e);
 		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		var committedUris = new List<string>();
+		void CaptureCommittedUri(WebKit.WebView sender, GtkWebViewSignals.LoadChangedArgs args)
+		{
+			using var signalArgs = args;
+			if (args.LoadEvent == WebKit.LoadEvent.Committed)
+				committedUris.Add(sender.GetUri() ?? string.Empty);
+		}
+		GtkWebViewSignals.LoadChanged.Connect(native, CaptureCommittedUri);
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
@@ -141,6 +149,7 @@ public sealed class WebViewPackageTests
 			{
 				Console.WriteLine($"Loading HTML base {++iteration}: {baseUrl}");
 				navigated.Clear();
+				committedUris.Clear();
 				web.Source = new HtmlWebViewSource
 				{
 					BaseUrl = baseUrl,
@@ -150,7 +159,18 @@ public sealed class WebViewPackageTests
 				Console.WriteLine($"HTML base {iteration} navigated: {navigated[^1].Result}, uri: {native.GetUri()}");
 				Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
 				if (iteration == 2)
+				{
 					Assert.Single(navigated);
+					var major = WebKit.Functions.GetMajorVersion();
+					var needsWorkaround = major < 2 ||
+						(major == 2 && WebKit.Functions.GetMinorVersion() < 54);
+					Assert.False(native.CanGoBack());
+					Assert.False(web.CanGoBack);
+					if (needsWorkaround)
+						Assert.Contains(committedUris, uri => uri.Contains("_maui_markup=", StringComparison.Ordinal));
+					else
+						Assert.DoesNotContain(committedUris, uri => uri.Contains("_maui_markup=", StringComparison.Ordinal));
+				}
 				Assert.Equal("maui-app://package/web/?v=1#section", navigating[^1].Url);
 				Assert.Equal("maui-app://package/web/?v=1#section", navigated[^1].Url);
 				var script = native.EvaluateJavaScriptToStringAsync(
@@ -190,6 +210,7 @@ public sealed class WebViewPackageTests
 		}
 		finally
 		{
+			GtkWebViewSignals.LoadChanged.Disconnect(native, CaptureCommittedUri);
 			window.SetChild(null);
 			web.Handler?.DisconnectHandler();
 			window.Destroy();

@@ -291,7 +291,8 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		InvalidatePendingHtmlLoad();
 		var transport = _lastUrl;
 		if (transport.StartsWith("maui-app://package/", StringComparison.Ordinal) &&
-			PlatformView.GetUri() == transport)
+			PlatformView.GetUri() == transport &&
+			NeedsSameBaseHtmlWorkaround())
 		{
 			// WebKitGTK 2.52 never finishes a second HTML load with the same package base URI.
 			var fragmentStart = transport.IndexOf('#');
@@ -305,6 +306,13 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 
 		_loadFailed = false;
 		PlatformView.LoadHtml(html ?? string.Empty, transport);
+	}
+
+	static bool NeedsSameBaseHtmlWorkaround()
+	{
+		// 2.52.6 hangs, but 2.54.2 finishes; the exact first fixed release is unverified.
+		var major = WebKit.Functions.GetMajorVersion();
+		return major < 2 || (major == 2 && WebKit.Functions.GetMinorVersion() < 54);
 	}
 
 	public void LoadUrl(string? url)
