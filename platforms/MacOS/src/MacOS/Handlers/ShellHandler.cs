@@ -937,6 +937,14 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	public static void MapIsPresented(ShellHandler handler, Shell shell)
 	{
+		// A Locked sidebar stays open and a Disabled one hidden, so a FlyoutIsPresented set from code is written
+		// back to match the screen rather than left to drift (e.g. in a two-way binding).
+		var behavior = ((IFlyoutView)shell).FlyoutBehavior;
+		if (behavior != FlyoutBehavior.Flyout && shell.FlyoutIsPresented != (behavior == FlyoutBehavior.Locked))
+		{
+			shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, behavior == FlyoutBehavior.Locked);
+			return;
+		}
 		handler.UpdateSidebarPresentation(shell);
 	}
 

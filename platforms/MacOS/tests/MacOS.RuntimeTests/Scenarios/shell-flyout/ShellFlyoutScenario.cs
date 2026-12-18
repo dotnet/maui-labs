@@ -12,7 +12,7 @@ static class ShellFlyoutRegistration
     public static void Register() => ScenarioRegistry.Register(
         new("shell-flyout", ExpectedCases: 12,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 86));
+            ExpectedAssertions: 88));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -186,7 +186,9 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _shell.FlyoutIsPresented = false;
         await Settle();
         Record("locked");
-        Require(IsOpen(), "Locked keeps the sidebar open even when not presented");
+        Require(IsOpen(), "Locked keeps the sidebar open when FlyoutIsPresented is set to false");
+        Require(_shell.FlyoutIsPresented,
+            "FlyoutIsPresented=false set from code while Locked is written back to true, matching the open sidebar");
         Require(!_sidebar.CanCollapse, "a Locked sidebar cannot be collapsed by the user");
         Require(FindToggle() == null, "Locked shows no toggle-sidebar item");
         Require(_window.Toolbar?.Items.Any(item => item.Identifier == "MauiTrackingSeparator") == true,
@@ -200,7 +202,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         await Task.Delay(300);
         await Settle();
         Require(IsOpen(), "dragging the divider cannot collapse a Locked sidebar");
-        Require(!_shell.FlyoutIsPresented, "native attempts leave FlyoutIsPresented unchanged when Locked");
+        Require(_shell.FlyoutIsPresented, "native attempts leave FlyoutIsPresented true when Locked");
         Record("locked-after-attempts");
         _context.Capture(_window, "locked.png");
         _context.Pass("locked");
@@ -209,6 +211,10 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         await Settle();
         Record("disabled");
         Require(IsClosed(), "Disabled hides the sidebar");
+        _shell.FlyoutIsPresented = true;
+        await Settle();
+        Require(IsClosed() && !_shell.FlyoutIsPresented,
+            "FlyoutIsPresented=true set from code while Disabled is written back to false, matching the hidden sidebar");
         Require(FindToggle() == null, "Disabled shows no toggle-sidebar item");
         Require(SidebarCommands().Count == 0, "Disabled has no View > Show Sidebar");
 

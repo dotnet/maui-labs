@@ -1,7 +1,7 @@
 {
   "name": "shell-flyout",
   "expectedCases": 12,
-  "expectedAssertions": 86,
+  "expectedAssertions": 88,
   "evidence": ["assertions.txt", "states.jsonl", "initial.png"],
   "fixedEvidence": ["toolbar-opened.png", "toolbar-closed.png", "locked.png", "flyout-again.png",
     "fixed-width.png"],
