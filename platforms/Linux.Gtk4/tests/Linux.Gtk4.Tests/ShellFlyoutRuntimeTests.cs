@@ -15,234 +15,331 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	const int HeaderHeight = 40;
 
 	[GtkRuntimeFact]
-	public void FlyoutContent_FollowsFlyoutBehavior_ForASingleItemShell()
+	public void FlyoutContent_FollowsFlyoutBehavior_ForASingleItemShell() => Run(CreateSidebarShell, async t =>
 	{
-		var host = new FlyoutTestHost(output);
+		var sidebar = () => (Gtk.Widget?)t.Sidebar.Handler?.PlatformView;
+		t.Flyout = sidebar;
+
+		// Locked: the content is docked beside the page, below the header and above the footer.
+		await t.WaitUntil(() => IsShown(sidebar()) && sidebar()!.GetAllocatedWidth() == FlyoutWidth
+			&& IsShown(t.Page) && X(t.Page!, t.Root) >= FlyoutWidth, "locked");
+		var header = (Gtk.Widget)t.Header.Handler!.PlatformView!;
+		var footer = (Gtk.Widget)t.Footer.Handler!.PlatformView!;
+		await t.WaitUntil(() => header.GetAllocatedHeight() == HeaderHeight && IsShown(footer), "header-footer");
+		Assert.True(Y(sidebar()!, t.Root) >= HeaderHeight, "FlyoutContent overlaps the header.");
+		Assert.True(Y(footer, t.Root) >= Y(sidebar()!, t.Root) + sidebar()!.GetAllocatedHeight(), "The footer is not below FlyoutContent.");
+		Assert.Null(Find(t.Root, w => w is Gtk.ListBox && w.GetMapped()));
+		Assert.Equal<(byte, byte, byte)?>((200, 30, 30), Render(t.FlyoutBox!, FlyoutWidth - 4, HeaderHeight + 40));
+
+		// Disabled: no flyout, the page takes the whole width.
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Disabled;
+		await t.WaitUntil(() => !IsShown(sidebar()) && FillsWidth(t.Page!, t.Root), "disabled");
+
+		// Flyout: closed until the toggle opens it over the page.
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.FlyoutIsPresented = false;
+		await t.WaitUntil(() => !IsShown(sidebar()) && t.Toggle is { } toggle && toggle.GetMapped(), "flyout-closed");
+		// Activating a button emits "clicked" once its press animation ends.
+		t.Toggle!.Activate();
+		// Nothing in this flyout can take the focus, so the flyout itself takes it.
+		await t.WaitUntil(() => t.Shell.FlyoutIsPresented && IsShown(sidebar()) && sidebar()!.GetAllocatedWidth() == FlyoutWidth && X(sidebar()!, t.Root) == 0
+			&& FillsWidth(t.Page!, t.Root) && t.FocusIn(t.FlyoutBox), "flyout-open");
+		t.Shell.FlyoutIsPresented = false;
+		await t.WaitUntil(() => !IsShown(sidebar()), "flyout-dismissed");
+
+		// Locked again: shown regardless of FlyoutIsPresented.
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Locked;
+		await t.WaitUntil(() => IsShown(sidebar()) && X(t.Page!, t.Root) >= FlyoutWidth, "relocked");
+	});
+
+	[GtkRuntimeFact]
+	public void FlyoutContent_Replaced_ShowsOnlyTheCurrentView() => Run(CreateSidebarShell, async t =>
+	{
+		t.Flyout = () => (Gtk.Widget?)t.Sidebar.Handler?.PlatformView;
+		await t.WaitUntil(() => IsShown(t.Flyout()), "locked");
+
+		// A new FlyoutContent replaces the old one.
+		var previous = t.Flyout()!;
+		var replacement = new Label { Text = "Replacement sidebar" };
+		t.Shell.FlyoutContent = replacement;
+		t.Flyout = () => (Gtk.Widget?)replacement.Handler?.PlatformView;
+		await t.WaitUntil(() => IsShown(t.Flyout()) && t.Flyout()!.GetAllocatedWidth() == FlyoutWidth, "replaced");
+		Assert.Null(previous.GetParent());
+
+		// Content whose handler creation sets FlyoutContentTemplate: the templated view stays, the superseded one isn't mounted.
+		var final = new Label { Text = "Final sidebar" };
+		var superseded = new ReplacingView(() => t.Shell.FlyoutContentTemplate = new DataTemplate(() => final)) { Content = new Label { Text = "Superseded sidebar" } };
+		t.Shell.FlyoutContent = superseded;
+		t.Flyout = () => (Gtk.Widget?)final.Handler?.PlatformView;
+		await t.WaitUntil(() => IsShown(t.Flyout()) && t.Flyout()!.GetAllocatedWidth() == FlyoutWidth, "reentrant-replaced");
+		Assert.Null(((Gtk.Widget?)superseded.Handler?.PlatformView)?.GetParent());
+	});
+
+	[GtkRuntimeFact]
+	public void FlyoutWidth_Cleared_UsesTheDefaultWidth() => Run(CreateSidebarShell, async t =>
+	{
+		t.Flyout = () => (Gtk.Widget?)t.Sidebar.Handler?.PlatformView;
+		await t.WaitUntil(() => IsShown(t.Flyout()) && t.Flyout()!.GetAllocatedWidth() == FlyoutWidth, "locked");
+
+		// Clearing FlyoutWidth goes back to the backend default; a new width applies again.
+		t.Shell.ClearValue(Shell.FlyoutWidthProperty);
+		await t.WaitUntil(() => t.Flyout()!.GetAllocatedWidth() == Handlers.ShellHandler.DefaultFlyoutWidth
+			&& X(t.Page!, t.Root) >= Handlers.ShellHandler.DefaultFlyoutWidth, "width-cleared");
+		t.Shell.FlyoutWidth = 300;
+		await t.WaitUntil(() => t.Flyout()!.GetAllocatedWidth() == 300 && X(t.Page!, t.Root) >= 300, "width-300");
+	});
+
+	[GtkRuntimeFact]
+	public void ItemList_FollowsShellFlyoutItems() => Run(CreateListShell, async t =>
+	{
+		var app = (TestApplication)t.App;
+		// Without FlyoutContent the list shows Shell's flyout items: FlyoutDisplayOptions, FlyoutItemIsVisible, menu items.
+		await t.WaitUntil(() => IsShown(t.List) && IsShown(t.Page) && RowTitles(t.List!).SequenceEqual(["Cats", "Dogs", "About", "Help"])
+			&& SelectedTitle(t.List!) == "Cats", "list");
+		Shell.SetFlyoutItemIsVisible(app.About, false);
+		await t.WaitUntil(() => RowTitles(t.List!).SequenceEqual(["Cats", "Dogs", "Help"]), "list-item-hidden");
+		Shell.SetFlyoutItemIsVisible(app.About, true);
+		await t.WaitUntil(() => RowTitles(t.List!).SequenceEqual(["Cats", "Dogs", "About", "Help"]), "list-item-shown");
+
+		// Flyout: activating a row closes the flyout, also for the current destination and for a menu item.
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && IsShown(t.List), "list-open");
+		Row(t.List!, "Dogs").Activate();
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented && t.Shell.CurrentItem?.CurrentItem?.Title == "Dogs" && SelectedTitle(t.List!) == "Dogs", "list-dogs");
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && IsShown(t.List), "list-reopened");
+		Row(t.List!, "Dogs").Activate();
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented && !IsShown(t.List), "list-current-again");
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && IsShown(t.List), "list-reopened-again");
+		Row(t.List!, "Help").Activate();
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented && app.HelpCommandRuns == 1 && SelectedTitle(t.List!) == "Dogs", "list-menu-item");
+	});
+
+	[GtkRuntimeFact]
+	public void ItemList_ShowsTheFlyoutBackground() => Run(CreateListShell, async t =>
+	{
+		await t.WaitUntil(() => IsShown(t.List) && t.List!.GetSelectedRow() != null, "list");
+
+		// The list shows the flyout background, the current row keeps its selection style, and clearing restores the list.
+		(byte, byte, byte) red = (200, 30, 30), blue = (30, 30, 200);
+		var bottom = () => t.FlyoutBox!.GetAllocatedHeight() - 10;
+		var listPixel = () => Render(t.List!, FlyoutWidth / 2, t.List!.GetAllocatedHeight() - 10);
+		var selectedRowPixel = () => Render(t.List!, FlyoutWidth - 20, (int)Y(t.List!.GetSelectedRow()!, t.List!) + t.List!.GetSelectedRow()!.GetAllocatedHeight() / 2);
+		var listOpaque = () => RenderPixel(t.List!, FlyoutWidth / 2, t.List!.GetAllocatedHeight() - 10) is { A: 255 };
+		t.Shell.FlyoutBackgroundColor = null;
+		// Rendered on its own, the list only fills this point if it paints its own (themed, opaque) background.
+		await t.WaitUntil(listOpaque, "list-unstyled");
+		var themedList = listPixel();
+		t.Shell.FlyoutBackground = new SolidColorBrush(Color.FromRgb(red.Item1, red.Item2, red.Item3));
+		await t.WaitUntil(() => Render(t.FlyoutBox!, FlyoutWidth / 2, bottom()) == red && !listOpaque(), "list-flyout-background");
+		t.Output.WriteLine($"themed list {themedList}, selected row {selectedRowPixel()}");
+		Assert.NotNull(selectedRowPixel());
+		Assert.NotEqual(red, Render(t.FlyoutBox!, FlyoutWidth - 20, (int)Y(t.List!.GetSelectedRow()!, t.FlyoutBox!) + t.List!.GetSelectedRow()!.GetAllocatedHeight() / 2));
+		t.Shell.FlyoutBackground = null;
+		await t.WaitUntil(() => listPixel() == themedList && listOpaque(), "list-background-cleared");
+		t.Shell.FlyoutBackgroundColor = Color.FromRgb(blue.Item1, blue.Item2, blue.Item3);
+		await t.WaitUntil(() => Render(t.FlyoutBox!, FlyoutWidth / 2, bottom()) == blue && !listOpaque(), "list-flyout-background-color");
+	});
+
+	[GtkRuntimeFact]
+	public void FlowDirection_RightToLeft_PutsTheFlyoutOnTheRight() => Run(CreateListShell, async t =>
+	{
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && IsShown(t.Page), "list");
+
+		// RightToLeft, set on the Shell or inherited from the window, docks the flyout on the right; live changes apply.
+		var dockedRight = () => RightEdge(t.FlyoutBox!, t.Root) == t.Root.GetAllocatedWidth() && IsShown(t.Page)
+			&& RightEdge(t.Page!, t.Root) <= X(t.FlyoutBox!, t.Root);
+		var dockedLeft = () => X(t.FlyoutBox!, t.Root) == 0 && IsShown(t.Page) && X(t.Page!, t.Root) >= FlyoutWidth;
+		t.Shell.FlowDirection = FlowDirection.RightToLeft;
+		await t.WaitUntil(dockedRight, "rtl-locked");
+		t.Shell.FlowDirection = FlowDirection.MatchParent;
+		t.Window.FlowDirection = FlowDirection.LeftToRight;
+		await t.WaitUntil(dockedLeft, "ltr-inherited");
+		t.Window.FlowDirection = FlowDirection.RightToLeft;
+		await t.WaitUntil(dockedRight, "rtl-inherited");
+
+		// The overlay flyout opens at the right edge, and follows a live change back to LeftToRight.
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && RightEdge(t.FlyoutBox!, t.Root) == t.Root.GetAllocatedWidth()
+			&& t.FlyoutBox!.GetAllocatedWidth() == FlyoutWidth, "open-rtl");
+		t.Window.FlowDirection = FlowDirection.LeftToRight;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && X(t.FlyoutBox!, t.Root) == 0, "open-ltr");
+	});
+
+	[GtkRuntimeFact]
+	public void OpenFlyout_KeepsTheKeyboard_AndEscapeClosesIt() => Run(CreateListShell, async t =>
+	{
+		// Keyboard: the open flyout takes the focus and keeps keys (Tab, typing, back) from the page behind it;
+		// Escape closes it before the page sees it, and the focus goes back to the page.
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		var entry = new Entry();
+		await t.WaitUntil(() => IsShown(t.Page), "page");
+		await t.Shell.Navigation.PushAsync(new ContentPage { Content = entry });
+		var entryWidget = () => (Gtk.Widget?)entry.Handler?.PlatformView;
+		await t.WaitUntil(() => IsShown(entryWidget()) && IsShown(t.Page), "detail-pushed");
+		var pageKeys = 0;
+		var pageKeyController = Gtk.EventControllerKey.New();
+		pageKeyController.SetPropagationPhase(Gtk.PropagationPhase.Capture);
+		pageKeyController.OnKeyPressed += (_, _) => { pageKeys++; return false; };
+		t.Page!.AddController(pageKeyController);
+		entryWidget()!.GrabFocus();
+		await t.WaitUntil(() => t.FocusIn(entryWidget()), "page-focused");
+
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && t.FocusIn(t.FlyoutBox), "flyout-focused");
+		for (var i = 0; i < 12; i++)
+		{
+			t.GtkWindow.ChildFocus(Gtk.DirectionType.TabForward);
+			Assert.False(t.FocusIn(t.Page), "Tab moved the focus to the page behind the open flyout.");
+		}
+		FakeKeys(t.GtkWindow, XK_x);
+		FakeKeys(t.GtkWindow, XK_Alt_L, XK_Left);
+		FakeKeys(t.GtkWindow, XK_Escape);
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented && !IsShown(t.FlyoutBox) && t.FocusIn(entryWidget()), "escape-closed");
+		Assert.Equal(0, pageKeys);
+		Assert.True(string.IsNullOrEmpty(entry.Text), $"Typing reached the page behind the open flyout: '{entry.Text}'.");
+		Assert.Equal(2, t.Shell.Navigation.NavigationStack.Count);
+
+		// With the flyout closed, keys go to the page again.
+		FakeKeys(t.GtkWindow, XK_Escape);
+		await t.WaitUntil(() => pageKeys == 1, "escape-to-page");
+
+		// The focus stays in the open flyout when its content is replaced or removed, so Escape still closes it.
+		var flyoutEntry = new Entry();
+		t.Shell.FlyoutContent = new ContentView { Content = flyoutEntry };
+		t.Shell.FlyoutIsPresented = true;
+		var flyoutEntryWidget = () => (Gtk.Widget?)flyoutEntry.Handler?.PlatformView;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && t.FocusIn(flyoutEntryWidget()), "content-entry-focused");
+		t.Shell.FlyoutContent = new Label { Text = "Nothing to focus" };
+		await t.WaitUntil(() => t.FocusIn(t.FlyoutBox), "content-replaced-focus");
+		t.Shell.FlyoutContent = null;
+		await t.WaitUntil(() => IsShown(t.List) && t.FocusIn(t.List), "content-removed-focus");
+		FakeKeys(t.GtkWindow, XK_Escape);
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented && !IsShown(t.FlyoutBox) && t.FocusIn(entryWidget()), "content-changed-escape");
+	});
+
+	[GtkRuntimeFact]
+	public void DisabledMenuItem_IsNotActivated() => Run(CreateListShell, async t =>
+	{
+		var app = (TestApplication)t.App;
+		var help = app.Help;
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+
+		// A disabled MenuItem's row is insensitive and its activation is ignored (no Clicked); it follows IsEnabled live.
+		var helpClickedEvents = 0;
+		help.Clicked += (_, _) => helpClickedEvents++;
+		help.IsEnabled = false;
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && IsShown(t.List) && !Row(t.List!, "Help").GetSensitive(), "menu-item-disabled");
+		EmitRowActivated(t.List!, Row(t.List!, "Help"));
+		Assert.Equal(0, helpClickedEvents);
+		Assert.Equal(0, app.HelpCommandRuns);
+		Assert.True(t.Shell.FlyoutIsPresented, "Activating a disabled menu item closed the flyout.");
+		help.IsEnabled = true;
+		await t.WaitUntil(() => Row(t.List!, "Help").GetSensitive(), "menu-item-enabled");
+		EmitRowActivated(t.List!, Row(t.List!, "Help"));
+		await t.WaitUntil(() => helpClickedEvents == 1 && app.HelpCommandRuns == 1 && !t.Shell.FlyoutIsPresented, "menu-item-activated");
+	});
+
+	[GtkRuntimeFact]
+	public void DisconnectedHandler_IgnoresTheMenuButton() => Run(CreateListShell, async t =>
+	{
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.FlyoutIsPresented = false;
+		await t.WaitUntil(() => t.Toggle is { } toggle && toggle.GetMapped(), "toggle-before-disconnect");
+		var disconnectedToggle = t.Toggle!;
+		((IElementHandler)t.Shell.Handler!).DisconnectHandler();
+		EmitClicked(disconnectedToggle);
+		Assert.False(t.Shell.FlyoutIsPresented, "The menu button of a disconnected handler still toggles the flyout.");
+	});
+
+	void Run(Func<TestApplication, Shell> createShell, Func<Scenario, Task> scenario)
+	{
+		var host = new FlyoutTestHost(output, createShell, scenario);
 		host.Run([]);
-		Assert.Null(host.Failure);
+		if (host.Failure != null)
+			System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(host.Failure).Throw();
 		Assert.True(host.Completed);
 	}
 
-	sealed class FlyoutTestHost(ITestOutputHelper output) : GtkMauiApplication
+	/// <summary>The running scenario: its window and Shell, and lookups of the native widgets it checks.</summary>
+	sealed class Scenario(ITestOutputHelper output, TestApplication app, Window window)
 	{
+		public ITestOutputHelper Output => output;
+		public TestApplication App => app;
+		public Window Window => window;
+		public Gtk.Window GtkWindow => (Gtk.Window)window.Handler!.PlatformView!;
+		public Shell Shell => (Shell)window.Page!;
+		public ContentView Sidebar => app.Sidebar;
+		public BoxView Header => app.Header;
+		public Label Footer => app.Footer;
+		public Gtk.Widget Root => (Gtk.Widget)Shell.Handler!.PlatformView!;
+		public Gtk.Widget? Page => (Gtk.Widget?)Shell.CurrentPage?.Handler?.PlatformView;
+		public Gtk.Widget? FlyoutBox => Find(Root, w => w.HasCssClass("maui-shell-flyout"));
+		public Gtk.ListBox? List => FlyoutBox is { } box ? (Gtk.ListBox?)Find(box, w => w is Gtk.ListBox l && l.HasCssClass("navigation-sidebar")) : null;
+		public Gtk.Button? Toggle => (Gtk.Button?)Find(Root, w => w is Gtk.Button && w.GetTooltipText() == "Open navigation");
+
+		// The widget reported when a wait times out.
+		public Func<Gtk.Widget?> Flyout { get; set; } = () => null;
+
+		public bool FocusIn(Gtk.Widget? ancestor) => FocusWithin(window, ancestor);
+
+		public async Task WaitUntil(Func<bool> condition, string phase)
+		{
+			var deadline = DateTime.UtcNow.AddSeconds(5);
+			while (!condition())
+			{
+				if (DateTime.UtcNow > deadline)
+					Assert.Fail($"Timed out at {phase}: {Describe()}");
+				var frame = new TaskCompletionSource();
+				GLib.Functions.TimeoutAdd(0, 16, () => { frame.SetResult(); return false; });
+				await frame.Task;
+			}
+			output.WriteLine($"{phase}: {Describe()}");
+		}
+
+		string Describe() => $"flyout {Describe(Flyout() ?? FlyoutBox)}, page {Describe(Page)}";
+
+		string Describe(Gtk.Widget? widget) => widget == null ? "none"
+			: $"mapped={widget.GetMapped()} at {X(widget, Root)},{Y(widget, Root)} size={widget.GetAllocatedWidth()}x{widget.GetAllocatedHeight()}";
+	}
+
+	sealed class FlyoutTestHost(ITestOutputHelper output, Func<TestApplication, Shell> createShell, Func<Scenario, Task> scenario) : GtkMauiApplication
+	{
+		static int s_runs;
+		readonly int _run = Interlocked.Increment(ref s_runs);
+
 		public Exception? Failure { get; private set; }
 		public bool Completed { get; private set; }
-		protected override string ApplicationId => $"com.maui.tests.shellflyout.p{Environment.ProcessId}";
+		protected override string ApplicationId => $"com.maui.tests.shellflyout.p{Environment.ProcessId}.r{_run}";
 		protected override bool CreateDesktopEntry => false;
-		protected override MauiApp CreateMauiApp() => MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<TestApplication>().Build();
+		protected override MauiApp CreateMauiApp()
+		{
+			TestApplication.CreateShell = createShell;
+			return MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<TestApplication>().Build();
+		}
 
 		protected override void OnStarted()
 		{
 			GLib.Functions.IdleAdd(0, () =>
 			{
-				RunAssertions();
+				RunScenario();
 				return false;
 			});
 		}
 
-		async void RunAssertions()
+		async void RunScenario()
 		{
 			var previousContext = SynchronizationContext.Current;
 			SynchronizationContext.SetSynchronizationContext(new GtkTestSynchronizationContext());
 			var app = (TestApplication)Application;
 			var window = app.Windows[0];
-			var shell = (Shell)window.Page!;
-			// The closures below follow the Shell that is shown.
 			try
 			{
-				var root = () => (Gtk.Widget)shell.Handler!.PlatformView!;
-				var sidebar = () => (Gtk.Widget?)app.Sidebar.Handler?.PlatformView;
-				var page = () => (Gtk.Widget?)shell.CurrentPage?.Handler?.PlatformView;
-
-				// Locked: the content is docked beside the page, below the header and above the footer.
-				await WaitUntil(() => IsShown(sidebar()) && sidebar()!.GetAllocatedWidth() == FlyoutWidth
-					&& IsShown(page()) && X(page()!, root()) >= FlyoutWidth, "locked", sidebar, page, root);
-				var header = (Gtk.Widget)app.Header.Handler!.PlatformView!;
-				var footer = (Gtk.Widget)app.Footer.Handler!.PlatformView!;
-				await WaitUntil(() => header.GetAllocatedHeight() == HeaderHeight && IsShown(footer), "header-footer", sidebar, page, root);
-				Assert.True(Y(sidebar()!, root()) >= HeaderHeight, "FlyoutContent overlaps the header.");
-				Assert.True(Y(footer, root()) >= Y(sidebar()!, root()) + sidebar()!.GetAllocatedHeight(), "The footer is not below FlyoutContent.");
-				Assert.Null(Find(root(), w => w is Gtk.ListBox && w.GetMapped()));
-				Assert.Equal<(byte, byte, byte)?>((200, 30, 30), Render(sidebar()!.GetParent()!.GetParent()!, FlyoutWidth - 4, HeaderHeight + 40));
-
-				// Disabled: no flyout, the page takes the whole width.
-				shell.FlyoutBehavior = FlyoutBehavior.Disabled;
-				await WaitUntil(() => !IsShown(sidebar()) && FillsWidth(page()!, root()), "disabled", sidebar, page, root);
-
-				// Flyout: closed until the toggle opens it over the page.
-				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
-				shell.FlyoutIsPresented = false;
-				var toggle = () => (Gtk.Button?)Find(root(), w => w is Gtk.Button && w.GetTooltipText() == "Open navigation");
-				await WaitUntil(() => !IsShown(sidebar()) && toggle() is { } t && t.GetMapped(), "flyout-closed", sidebar, page, root);
-				// Activating a button emits "clicked" once its press animation ends.
-				toggle()!.Activate();
-				// Nothing in this flyout can take the focus, so the flyout itself takes it.
-				await WaitUntil(() => shell.FlyoutIsPresented && IsShown(sidebar()) && sidebar()!.GetAllocatedWidth() == FlyoutWidth && X(sidebar()!, root()) == 0
-					&& FillsWidth(page()!, root()) && FocusWithin(window, sidebar()!.GetParent()!.GetParent()), "flyout-open", sidebar, page, root);
-				shell.FlyoutIsPresented = false;
-				await WaitUntil(() => !IsShown(sidebar()), "flyout-dismissed", sidebar, page, root);
-
-				// Locked again: shown regardless of FlyoutIsPresented.
-				shell.FlyoutBehavior = FlyoutBehavior.Locked;
-				await WaitUntil(() => IsShown(sidebar()) && X(page()!, root()) >= FlyoutWidth, "relocked", sidebar, page, root);
-
-				// A new FlyoutContent replaces the old one.
-				var previous = sidebar()!;
-				var replacement = new Label { Text = "Replacement sidebar" };
-				shell.FlyoutContent = replacement;
-				var replacementWidget = () => (Gtk.Widget?)replacement.Handler?.PlatformView;
-				await WaitUntil(() => IsShown(replacementWidget()) && replacementWidget()!.GetAllocatedWidth() == FlyoutWidth, "replaced", replacementWidget, page, root);
-				Assert.Null(previous.GetParent());
-
-				// Clearing FlyoutWidth goes back to the backend default; a new width applies again.
-				shell.ClearValue(Shell.FlyoutWidthProperty);
-				await WaitUntil(() => replacementWidget()!.GetAllocatedWidth() == Handlers.ShellHandler.DefaultFlyoutWidth
-					&& X(page()!, root()) >= Handlers.ShellHandler.DefaultFlyoutWidth, "width-cleared", replacementWidget, page, root);
-				shell.FlyoutWidth = 300;
-				await WaitUntil(() => replacementWidget()!.GetAllocatedWidth() == 300 && X(page()!, root()) >= 300, "width-300", replacementWidget, page, root);
-
-				// Content whose handler creation sets FlyoutContentTemplate: the templated view stays, the superseded one isn't mounted.
-				var final = new Label { Text = "Final sidebar" };
-				var superseded = new ReplacingView(() => shell.FlyoutContentTemplate = new DataTemplate(() => final)) { Content = new Label { Text = "Superseded sidebar" } };
-				shell.FlyoutContent = superseded;
-				var finalWidget = () => (Gtk.Widget?)final.Handler?.PlatformView;
-				await WaitUntil(() => IsShown(finalWidget()) && finalWidget()!.GetAllocatedWidth() == 300, "reentrant-replaced", finalWidget, page, root);
-				Assert.Null(((Gtk.Widget?)superseded.Handler?.PlatformView)?.GetParent());
-
-				// Without FlyoutContent the list shows Shell's flyout items: FlyoutDisplayOptions, FlyoutItemIsVisible, menu items.
-				var helpClicks = 0;
-				shell = CreateListShell(() => helpClicks++, out var about, out var help);
-				window.Page = shell;
-				var list = () => (Gtk.ListBox?)Find(root(), w => w is Gtk.ListBox l && l.HasCssClass("navigation-sidebar"));
-				var flyoutBox = () => list()?.GetParent();
-				await WaitUntil(() => IsShown(list()) && IsShown(page()) && RowTitles(list()!).SequenceEqual(["Cats", "Dogs", "About", "Help"])
-					&& SelectedTitle(list()!) == "Cats", "list", flyoutBox, page, root);
-				Shell.SetFlyoutItemIsVisible(about, false);
-				await WaitUntil(() => RowTitles(list()!).SequenceEqual(["Cats", "Dogs", "Help"]), "list-item-hidden", flyoutBox, page, root);
-				Shell.SetFlyoutItemIsVisible(about, true);
-				await WaitUntil(() => RowTitles(list()!).SequenceEqual(["Cats", "Dogs", "About", "Help"]), "list-item-shown", flyoutBox, page, root);
-
-				// The list shows the flyout background, the current row keeps its selection style, and clearing restores the list.
-				(byte, byte, byte) red = (200, 30, 30), blue = (30, 30, 200);
-				var listPixel = () => Render(flyoutBox()!, FlyoutWidth / 2, flyoutBox()!.GetAllocatedHeight() - 10);
-				var selectedRowPixel = () => Render(flyoutBox()!, FlyoutWidth - 20, (int)Y(list()!.GetSelectedRow()!, flyoutBox()!) + list()!.GetSelectedRow()!.GetAllocatedHeight() / 2);
-				shell.FlyoutBackgroundColor = null;
-				// Rendered on its own, the flyout has no background left, so only an opaque list fills this point.
-				await WaitUntil(() => RenderPixel(flyoutBox()!, FlyoutWidth / 2, flyoutBox()!.GetAllocatedHeight() - 10) is { A: 255 }, "list-unstyled", flyoutBox, page, root);
-				var themedList = listPixel();
-				shell.FlyoutBackground = new SolidColorBrush(Color.FromRgb(red.Item1, red.Item2, red.Item3));
-				await WaitUntil(() => listPixel() == red, "list-flyout-background", flyoutBox, page, root);
-				output.WriteLine($"themed list {themedList}, selected row {selectedRowPixel()}");
-				Assert.NotEqual(red, selectedRowPixel());
-				shell.FlyoutBackground = null;
-				await WaitUntil(() => listPixel() == themedList
-					&& RenderPixel(flyoutBox()!, FlyoutWidth / 2, flyoutBox()!.GetAllocatedHeight() - 10) is { A: 255 }, "list-background-cleared", flyoutBox, page, root);
-				shell.FlyoutBackgroundColor = Color.FromRgb(blue.Item1, blue.Item2, blue.Item3);
-				await WaitUntil(() => listPixel() == blue, "list-flyout-background-color", flyoutBox, page, root);
-
-				// RightToLeft, set on the Shell or inherited from the window, docks the flyout on the right; live changes apply.
-				var dockedRight = () => RightEdge(flyoutBox()!, root()) == root().GetAllocatedWidth() && IsShown(page())
-					&& RightEdge(page()!, root()) <= X(flyoutBox()!, root());
-				var dockedLeft = () => X(flyoutBox()!, root()) == 0 && IsShown(page()) && X(page()!, root()) >= FlyoutWidth;
-				shell.FlowDirection = FlowDirection.RightToLeft;
-				await WaitUntil(dockedRight, "rtl-locked", flyoutBox, page, root);
-				shell.FlowDirection = FlowDirection.MatchParent;
-				window.FlowDirection = FlowDirection.LeftToRight;
-				await WaitUntil(dockedLeft, "ltr-inherited", flyoutBox, page, root);
-				window.FlowDirection = FlowDirection.RightToLeft;
-				await WaitUntil(dockedRight, "rtl-inherited", flyoutBox, page, root);
-
-				// Flyout: activating a row closes the flyout, also for the current destination and for a menu item.
-				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
-				shell.FlyoutIsPresented = true;
-				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()) && RightEdge(flyoutBox()!, root()) == root().GetAllocatedWidth()
-					&& flyoutBox()!.GetAllocatedWidth() == FlyoutWidth, "list-open-rtl", flyoutBox, page, root);
-				window.FlowDirection = FlowDirection.LeftToRight;
-				await WaitUntil(() => IsShown(flyoutBox()) && X(flyoutBox()!, root()) == 0, "list-open-ltr", flyoutBox, page, root);
-				Row(list()!, "Dogs").Activate();
-				await WaitUntil(() => !shell.FlyoutIsPresented && shell.CurrentItem?.CurrentItem?.Title == "Dogs" && SelectedTitle(list()!) == "Dogs",
-					"list-dogs", flyoutBox, page, root);
-				shell.FlyoutIsPresented = true;
-				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()), "list-reopened", flyoutBox, page, root);
-				Row(list()!, "Dogs").Activate();
-				await WaitUntil(() => !shell.FlyoutIsPresented && !IsShown(list()), "list-current-again", flyoutBox, page, root);
-				shell.FlyoutIsPresented = true;
-				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()), "list-reopened-again", flyoutBox, page, root);
-				Row(list()!, "Help").Activate();
-				await WaitUntil(() => !shell.FlyoutIsPresented && helpClicks == 1 && SelectedTitle(list()!) == "Dogs", "list-menu-item", flyoutBox, page, root);
-
-				// Keyboard: the open flyout takes the focus and keeps keys (Tab, typing, back) from the page behind it;
-				// Escape closes it before the page sees it, and the focus goes back to the page.
-				var gtkWindow = (Gtk.Window)window.Handler!.PlatformView!;
-				var focusIn = (Gtk.Widget? ancestor) => FocusWithin(window, ancestor);
-				var entry = new Entry();
-				await shell.Navigation.PushAsync(new ContentPage { Content = entry });
-				var entryWidget = () => (Gtk.Widget?)entry.Handler?.PlatformView;
-				await WaitUntil(() => IsShown(entryWidget()) && IsShown(page()), "detail-pushed", flyoutBox, page, root);
-				var pageKeys = 0;
-				var pageKeyController = Gtk.EventControllerKey.New();
-				pageKeyController.SetPropagationPhase(Gtk.PropagationPhase.Capture);
-				pageKeyController.OnKeyPressed += (_, _) => { pageKeys++; return false; };
-				page()!.AddController(pageKeyController);
-				entryWidget()!.GrabFocus();
-				await WaitUntil(() => focusIn(entryWidget()), "page-focused", flyoutBox, page, root);
-
-				shell.FlyoutIsPresented = true;
-				await WaitUntil(() => IsShown(flyoutBox()) && focusIn(flyoutBox()), "flyout-focused", flyoutBox, page, root);
-				for (var i = 0; i < 12; i++)
-				{
-					gtkWindow.ChildFocus(Gtk.DirectionType.TabForward);
-					Assert.False(focusIn(page()), "Tab moved the focus to the page behind the open flyout.");
-				}
-				FakeKeys(gtkWindow, XK_x);
-				FakeKeys(gtkWindow, XK_Alt_L, XK_Left);
-				FakeKeys(gtkWindow, XK_Escape);
-				await WaitUntil(() => !shell.FlyoutIsPresented && !IsShown(flyoutBox()) && focusIn(entryWidget()), "escape-closed", flyoutBox, page, root);
-				Assert.Equal(0, pageKeys);
-				Assert.True(string.IsNullOrEmpty(entry.Text), $"Typing reached the page behind the open flyout: '{entry.Text}'.");
-				Assert.Equal(2, shell.Navigation.NavigationStack.Count);
-
-				// With the flyout closed, keys go to the page again.
-				FakeKeys(gtkWindow, XK_Escape);
-				await WaitUntil(() => pageKeys == 1, "escape-to-page", flyoutBox, page, root);
-
-				// The focus stays in the open flyout when its content is replaced or removed, so Escape still closes it.
-				var flyoutEntry = new Entry();
-				shell.FlyoutContent = new ContentView { Content = flyoutEntry };
-				shell.FlyoutIsPresented = true;
-				var flyoutEntryWidget = () => (Gtk.Widget?)flyoutEntry.Handler?.PlatformView;
-				await WaitUntil(() => IsShown(flyoutBox()) && focusIn(flyoutEntryWidget()), "content-entry-focused", flyoutBox, page, root);
-				shell.FlyoutContent = new Label { Text = "Nothing to focus" };
-				await WaitUntil(() => focusIn(flyoutBox()), "content-replaced-focus", flyoutBox, page, root);
-				shell.FlyoutContent = null;
-				await WaitUntil(() => IsShown(list()) && focusIn(list()), "content-removed-focus", flyoutBox, page, root);
-				FakeKeys(gtkWindow, XK_Escape);
-				await WaitUntil(() => !shell.FlyoutIsPresented && !IsShown(flyoutBox()) && focusIn(entryWidget()), "content-changed-escape", flyoutBox, page, root);
-				await shell.Navigation.PopAsync();
-
-				// A disabled MenuItem's row is insensitive and its activation is ignored (no Clicked); it follows IsEnabled live.
-				var helpClickedEvents = 0;
-				help.Clicked += (_, _) => helpClickedEvents++;
-				help.IsEnabled = false;
-				shell.FlyoutIsPresented = true;
-				await WaitUntil(() => IsShown(flyoutBox()) && IsShown(list()) && !Row(list()!, "Help").GetSensitive(), "menu-item-disabled", flyoutBox, page, root);
-				EmitRowActivated(list()!, Row(list()!, "Help"));
-				Assert.Equal(0, helpClickedEvents);
-				Assert.Equal(1, helpClicks);
-				Assert.True(shell.FlyoutIsPresented, "Activating a disabled menu item closed the flyout.");
-				help.IsEnabled = true;
-				await WaitUntil(() => Row(list()!, "Help").GetSensitive(), "menu-item-enabled", flyoutBox, page, root);
-				EmitRowActivated(list()!, Row(list()!, "Help"));
-				await WaitUntil(() => helpClickedEvents == 1 && helpClicks == 2 && !shell.FlyoutIsPresented, "menu-item-activated", flyoutBox, page, root);
-
-				// A disconnected handler no longer reacts to its menu button.
-				shell.FlyoutBehavior = FlyoutBehavior.Flyout;
-				shell.FlyoutIsPresented = false;
-				await WaitUntil(() => toggle() is { } t && t.GetMapped(), "toggle-before-disconnect", sidebar, page, root);
-				var disconnectedToggle = toggle()!;
-				((IElementHandler)shell.Handler!).DisconnectHandler();
-				EmitClicked(disconnectedToggle);
-				Assert.False(shell.FlyoutIsPresented, "The menu button of a disconnected handler still toggles the flyout.");
+				await scenario(new Scenario(output, app, window));
 				Completed = true;
 			}
 			catch (Exception ex)
@@ -256,41 +353,43 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 				((Gtk.Window)window.Handler!.PlatformView!).Close();
 			}
 		}
-
-		async Task WaitUntil(Func<bool> condition, string phase, Func<Gtk.Widget?> flyout, Func<Gtk.Widget?> page, Func<Gtk.Widget> root)
-		{
-			var deadline = DateTime.UtcNow.AddSeconds(5);
-			while (!condition())
-			{
-				if (DateTime.UtcNow > deadline)
-					Assert.Fail($"Timed out at {phase}: flyout {Describe(flyout(), root())}, page {Describe(page(), root())}");
-				var frame = new TaskCompletionSource();
-				GLib.Functions.TimeoutAdd(0, 16, () => { frame.SetResult(); return false; });
-				await frame.Task;
-			}
-			output.WriteLine($"{phase}: flyout {Describe(flyout(), root())}, page {Describe(page(), root())}");
-		}
-
-		static string Describe(Gtk.Widget? widget, Gtk.Widget root) => widget == null ? "none"
-			: $"mapped={widget.GetMapped()} at {X(widget, root)},{Y(widget, root)} size={widget.GetAllocatedWidth()}x{widget.GetAllocatedHeight()}";
 	}
 
-	static Shell CreateListShell(Action helpCommand, out ShellContent about, out MenuItem help)
+	// Like an app that shows its own sidebar: one item with tabs, the sidebar in FlyoutContent.
+	static Shell CreateSidebarShell(TestApplication app)
+	{
+		var item = new FlyoutItem { Route = "main", FlyoutDisplayOptions = FlyoutDisplayOptions.AsSingleItem };
+		foreach (var title in new[] { "Home", "Settings" })
+			item.Items.Add(CreateTab(title));
+		var shell = new Shell
+		{
+			FlyoutBehavior = FlyoutBehavior.Locked,
+			FlyoutIsPresented = true,
+			FlyoutWidth = FlyoutWidth,
+			FlyoutBackground = new SolidColorBrush(Color.FromRgb(200, 30, 30)),
+			FlyoutHeader = app.Header,
+			FlyoutContent = app.Sidebar,
+			FlyoutFooter = app.Footer,
+		};
+		shell.Items.Add(item);
+		return shell;
+	}
+
+	// Shell's own item list: an AsMultipleItems item with two tabs, a ShellContent, a hidden item and a MenuItem.
+	static Shell CreateListShell(TestApplication app)
 	{
 		var animals = new FlyoutItem { Title = "Animals", Route = "animals", FlyoutDisplayOptions = FlyoutDisplayOptions.AsMultipleItems };
 		animals.Items.Add(CreateTab("Cats"));
 		animals.Items.Add(CreateTab("Dogs"));
-		about = new ShellContent { Title = "About", Route = "about", Content = new ContentPage { Content = new Label { Text = "About" } } };
 		var hidden = new FlyoutItem { Title = "Hidden", Route = "hidden" };
 		hidden.Items.Add(CreateTab("Secret"));
 		Shell.SetFlyoutItemIsVisible(hidden, false);
 
 		var shell = new Shell { FlyoutBehavior = FlyoutBehavior.Locked, FlyoutWidth = FlyoutWidth };
 		shell.Items.Add(animals);
-		shell.Items.Add(about);
+		shell.Items.Add(app.About);
 		shell.Items.Add(hidden);
-		help = new MenuItem { Text = "Help", Command = new Command(helpCommand) };
-		shell.Items.Add(help);
+		shell.Items.Add(app.Help);
 		return shell;
 	}
 
@@ -495,33 +594,19 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 
 	public sealed class TestApplication : Application
 	{
+		internal static Func<TestApplication, Shell> CreateShell = CreateSidebarShell;
+
 		// No background of its own, so the flyout background shows through it.
 		public ContentView Sidebar { get; } = new() { Content = new Label { Text = "Sidebar" } };
 		public BoxView Header { get; } = new() { HeightRequest = HeaderHeight, Color = Colors.SteelBlue };
 		public Label Footer { get; } = new() { Text = "Footer" };
+		public ShellContent About { get; } = new() { Title = "About", Route = "about", Content = new ContentPage { Content = new Label { Text = "About" } } };
+		public MenuItem Help { get; }
+		public int HelpCommandRuns { get; private set; }
 
-		protected override Window CreateWindow(IActivationState? activationState)
-		{
-			// Like an app that shows its own sidebar: one item with tabs, the sidebar in FlyoutContent.
-			var item = new FlyoutItem { Route = "main", FlyoutDisplayOptions = FlyoutDisplayOptions.AsSingleItem };
-			foreach (var title in new[] { "Home", "Settings" })
-			{
-				var tab = new Tab { Title = title, Route = title.ToLowerInvariant() };
-				tab.Items.Add(new ShellContent { Content = new ContentPage { Content = new Label { Text = title } } });
-				item.Items.Add(tab);
-			}
-			var shell = new Shell
-			{
-				FlyoutBehavior = FlyoutBehavior.Locked,
-				FlyoutIsPresented = true,
-				FlyoutWidth = FlyoutWidth,
-				FlyoutBackground = new SolidColorBrush(Color.FromRgb(200, 30, 30)),
-				FlyoutHeader = Header,
-				FlyoutContent = Sidebar,
-				FlyoutFooter = Footer,
-			};
-			shell.Items.Add(item);
-			return new Window(shell) { Width = 900, Height = 600 };
-		}
+		public TestApplication() => Help = new MenuItem { Text = "Help", Command = new Command(() => HelpCommandRuns++) };
+
+		protected override Window CreateWindow(IActivationState? activationState) =>
+			new Window(CreateShell(this)) { Width = 900, Height = 600 };
 	}
 }
