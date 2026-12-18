@@ -16,10 +16,13 @@ public partial class ShellHandler
 {
 	const string BackIconName = "go-previous-symbolic";
 	const string BackLabel = "Back";
+	const string DrawerToggleIconName = "open-menu-symbolic";
+	const string DrawerToggleLabel = "Open navigation";
 
 	Gtk.Box? _navBar;
 	Gtk.Separator? _navBarSeparator;
 	Gtk.Button? _backButton;
+	Gtk.Button? _drawerToggleButton;
 	Gtk.Box? _titleHost;
 	Gtk.Label? _titleLabel;
 	Gtk.Box? _toolbarItemsBox;
@@ -48,6 +51,7 @@ public partial class ShellHandler
 	(ImageSource? Icon, string? Text)? _backContentKey;
 	CancellationTokenSource? _backIconCts;
 	CancellationTokenSource? _toolbarIconsCts;
+	CancellationTokenSource? _flyoutIconCts;
 
 	Gtk.Box CreateNavigationBarArea(Gtk.Notebook notebook)
 	{
@@ -61,6 +65,16 @@ public partial class ShellHandler
 		_navBar.SetVisible(false);
 		// MAUI layout panels expand vertically; keep that from propagating so the bar keeps its own height.
 		_navBar.SetVexpand(false);
+
+		// Opens and closes the Flyout behavior's flyout, like the hamburger button on the other platforms.
+		_drawerToggleButton = Gtk.Button.NewFromIconName(DrawerToggleIconName);
+		_drawerToggleButton.AddCssClass("flat");
+		_drawerToggleButton.SetVisible(false);
+		_drawerToggleButton.SetValign(Gtk.Align.Center);
+		_drawerToggleButton.SetTooltipText(DrawerToggleLabel);
+		if (GtkAccessibilityExtensions.SupportsPropertyUpdates)
+			_drawerToggleButton.SetAccessibleText(Gtk.AccessibleProperty.Label, DrawerToggleLabel);
+		_navBar.Append(_drawerToggleButton);
 
 		_backButton = Gtk.Button.New();
 		_backButton.AddCssClass("flat");
@@ -116,6 +130,8 @@ public partial class ShellHandler
 		_navBarGeneration++;
 		UpdateCss(_navBar, "padding: 4px 8px; min-height: 38px;", "NavBarLayout");
 		UpdateCss(_titleLabel, "font-weight: bold;", "NavBarTitleFont");
+		if (_drawerToggleButton != null)
+			_drawerToggleButton.OnClicked += OnDrawerToggleClicked;
 
 		_backKeyController = Gtk.EventControllerKey.New();
 		_backKeyController.OnKeyPressed += OnBackKeyPressed;
@@ -138,6 +154,8 @@ public partial class ShellHandler
 		_navBarGeneration++;
 		_navBarRefreshQueued = false;
 		ObserveNavigationState(null, null, null);
+		if (_drawerToggleButton != null)
+			_drawerToggleButton.OnClicked -= OnDrawerToggleClicked;
 
 		if (_backKeyController != null)
 		{
@@ -154,6 +172,7 @@ public partial class ShellHandler
 
 		CancelAndDispose(ref _backIconCts);
 		CancelAndDispose(ref _toolbarIconsCts);
+		CancelAndDispose(ref _flyoutIconCts);
 		UnregisterNativeElements(_registeredNavBarElements);
 		DetachTitleView();
 		ClearToolbarItems();
@@ -201,6 +220,7 @@ public partial class ShellHandler
 
 		UpdateBarColors(toolbar);
 		UpdateBackButton(toolbar, page);
+		UpdateDrawerToggle(toolbar);
 		UpdateTitle(toolbar, page);
 		UpdateToolbarItems(toolbar);
 	}
@@ -341,6 +361,7 @@ public partial class ShellHandler
 		var iconCss = GetIconColorCss(toolbar);
 		UpdateCss(_backButton, iconCss, "NavBarTextColor");
 		UpdateCss(_overflowButton, iconCss, "NavBarTextColor");
+		UpdateCss(_drawerToggleButton, iconCss, "NavBarTextColor");
 	}
 
 	static string? GetIconColorCss(Toolbar? toolbar)
@@ -377,6 +398,41 @@ public partial class ShellHandler
 
 		if (visible)
 			RegisterNativeElement((object?)page ?? VirtualView, _backButton, "ShellBackButton", _registeredNavBarElements);
+	}
+
+	void UpdateDrawerToggle(Toolbar? toolbar)
+	{
+		if (_drawerToggleButton == null || VirtualView == null)
+			return;
+
+		// ShellToolbar shows the toggle for FlyoutBehavior.Flyout unless the back button takes its place.
+		var visible = toolbar?.DrawerToggleVisible == true;
+		_drawerToggleButton.SetVisible(visible);
+		if (visible)
+			RegisterNativeElement(VirtualView, _drawerToggleButton, "ShellFlyoutToggle", _registeredNavBarElements);
+	}
+
+	/// <summary>The menu button shows Shell.FlyoutIcon, or the theme's menu icon while it's unset or loading.</summary>
+	void UpdateFlyoutIcon()
+	{
+		if (_drawerToggleButton == null)
+			return;
+
+		CancelAndDispose(ref _flyoutIconCts);
+		var image = Gtk.Image.NewFromIconName(DrawerToggleIconName);
+		_drawerToggleButton.SetChild(image);
+		var icon = (((IElementHandler)this).VirtualView as Shell)?.FlyoutIcon;
+		if (icon == null || icon.IsEmpty)
+			return;
+
+		var cts = _flyoutIconCts = new CancellationTokenSource();
+		_ = LoadNavBarIconAsync(icon, image, cts.Token);
+	}
+
+	void OnDrawerToggleClicked(Gtk.Button sender, EventArgs args)
+	{
+		if (VirtualView != null)
+			VirtualView.FlyoutIsPresented = !VirtualView.FlyoutIsPresented;
 	}
 
 	void SetBackButtonContent(ImageSource? icon, string? text)
@@ -575,6 +631,9 @@ public partial class ShellHandler
 
 	bool OnBackKeyPressed(Gtk.EventControllerKey sender, Gtk.EventControllerKey.KeyPressedSignalArgs args)
 	{
+		// The content behind the open flyout doesn't take keyboard input.
+		if (_flyoutModal)
+			return false;
 		var alt = (args.State & Gdk.ModifierType.AltMask) != 0;
 		var otherModifiers = (args.State & (Gdk.ModifierType.ControlMask | Gdk.ModifierType.ShiftMask | Gdk.ModifierType.SuperMask)) != 0;
 		var isBackKey = (alt && !otherModifiers && (args.Keyval == Gdk.Constants.KEY_Left || args.Keyval == Gdk.Constants.KEY_KP_Left))
@@ -584,6 +643,9 @@ public partial class ShellHandler
 
 	void OnBackMousePressed(Gtk.GestureClick sender, Gtk.GestureClick.PressedSignalArgs args)
 	{
+		// Like the keyboard back keys, the mouse back button doesn't navigate the page behind the open flyout.
+		if (_flyoutModal)
+			return;
 		if (TryNavigateBack())
 			sender.SetState(Gtk.EventSequenceState.Claimed);
 	}
