@@ -62,8 +62,7 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	[GtkRuntimeFact]
-	public void RelativeMauiAsset_LoadsPageStylesheetAndFragment()
+	internal static void RelativeMauiAsset_LoadsPageStylesheetAndFragment()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -116,8 +115,7 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	[GtkRuntimeFact]
-	public void RelativeHtmlBase_LoadsPackagedStylesheetAndPreservesSuffix()
+	internal static void RelativeHtmlBase_LoadsPackagedStylesheetAndPreservesSuffix()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -161,8 +159,7 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	[GtkRuntimeFact]
-	public void RejectedPaths_NeverNavigateToFilesOutsidePackage()
+	internal static void RejectedPaths_NeverNavigateToFilesOutsidePackage()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -216,8 +213,7 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	[GtkRuntimeFact]
-	public void ExplicitOutsideFileUrlAndHtmlBase_StillLoad()
+	internal static void ExplicitOutsideFileUrlAndHtmlBase_StillLoad()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -273,8 +269,7 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	[GtkRuntimeFact]
-	public void PackagedPage_CannotReadManagedAssemblyBesideAssets()
+	internal static void PackagedPage_CannotReadManagedAssemblyBesideAssets()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -318,8 +313,7 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	[GtkRuntimeFact]
-	public void HtmlWithoutBase_HasOpaqueOriginAndCannotReadPackage()
+	internal static void HtmlWithoutBase_HasOpaqueOriginAndCannotReadPackage()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -361,8 +355,7 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	[GtkRuntimeFact]
-	public void RemoteOrigin_CannotLoadPackageScriptsDataImagesOrNavigateToPackage()
+	internal static void RemoteOrigin_CannotLoadPackageScriptsDataImagesOrNavigateToPackage()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -424,8 +417,7 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	[GtkRuntimeFact]
-	public void PackagedPage_CannotReadOutsideStylesheets()
+	internal static void PackagedPage_CannotReadOutsideStylesheets()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();

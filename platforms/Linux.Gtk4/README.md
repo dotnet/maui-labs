@@ -88,7 +88,7 @@ file base URLs) outside the package remain the app's responsibility and pass
 through unchanged, as do absolute HTTP(S) addresses. WebKitGTK's default
 `allow-file-access-from-file-urls` setting is left untouched; explicit file
 pages retain access to their relative stylesheets.
-`WebViewPackageTests` exercises this with a real WebKitGTK process on Xvfb,
+`WebViewPackage*Tests` exercise this with real WebKitGTK processes on Xvfb,
 including stylesheets, links, missing files, traversal, and symbolic links.
 
 ### Window sizing
