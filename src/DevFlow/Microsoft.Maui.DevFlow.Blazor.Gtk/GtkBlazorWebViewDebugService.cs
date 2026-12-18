@@ -218,15 +218,23 @@ public class GtkBlazorWebViewDebugService : IDisposable
             }
         }
 
-        internal async Task<string?> EvaluateJavaScriptAsync(string script)
+        internal const string DocumentChangedResult = "__devflow_document_changed__";
+
+        internal async Task<string?> EvaluateJavaScriptAsync(string script, int? expectedDocumentRevision = null)
         {
             if (_disposed || (_webView == null && _evaluateJavaScript == null)) return null;
 
             try
             {
+                // Checked on the UI thread, where load-start signals advance the revision.
+                bool DocumentChanged() => expectedDocumentRevision is int revision
+                    && (revision != Volatile.Read(ref _documentRevision) || !IsReady);
+                if (_evaluateJavaScript != null && DocumentChanged())
+                    return DocumentChangedResult;
                 var evaluation = _evaluateJavaScript != null ? _evaluateJavaScript(script) : DispatchOnUiAsync(async () =>
                 {
                     if (_webView == null) return null;
+                    if (DocumentChanged()) return DocumentChangedResult;
                     return await _webView.EvaluateJavaScriptToStringAsync(script);
                 });
                 return await evaluation.WaitAsync(_lifetimeToken);
@@ -339,6 +347,8 @@ public class GtkBlazorWebViewDebugService : IDisposable
 
         public async Task<string> SendCdpCommandAsync(string cdpJson)
         {
+            // Capture before the readiness check so a request admitted on one document stays bound to it.
+            var documentRevision = Volatile.Read(ref _documentRevision);
             if (!IsReady)
                 return "{\"error\":\"WebView not ready\"}";
 
@@ -373,11 +383,18 @@ public class GtkBlazorWebViewDebugService : IDisposable
                 var readScript = ScriptResources.Load("cdp-read-response.js")
                     .Replace("%CDP_ID%", wireId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-                await EvaluateJavaScriptAsync(sendScript);
+                var navigatedError = $"{{\"id\":{id},\"error\":{{\"message\":\"WebView navigated before the CDP reply arrived\"}}}}";
+                if (await EvaluateJavaScriptAsync(sendScript, documentRevision) == DocumentChangedResult)
+                {
+                    pendingWireId = null;
+                    return navigatedError;
+                }
                 await Task.Delay(50);
 
                 for (int i = 0; i < 60; i++)
                 {
+                    if (documentRevision != Volatile.Read(ref _documentRevision))
+                        return navigatedError;
                     var result = await EvaluateJavaScriptAsync(readScript);
                     var unescaped = UnescapeEvalResult(result);
                     if (!string.IsNullOrEmpty(unescaped) && unescaped != "null")
@@ -388,6 +405,8 @@ public class GtkBlazorWebViewDebugService : IDisposable
                     await Task.Delay(50);
                 }
 
+                if (documentRevision != Volatile.Read(ref _documentRevision))
+                    return navigatedError;
                 return "{\"error\":\"cdp timeout\"}";
             }
             catch (Exception ex)

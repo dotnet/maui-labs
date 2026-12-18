@@ -418,6 +418,32 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                 _chobitsuLoaded = false;
         }
 
+        private CancellationToken CaptureDocumentToken()
+        {
+            lock (_injectGate)
+                return IsActive ? _documentCts.Token : new CancellationToken(canceled: true);
+        }
+
+        private bool IsCurrentDocument(CancellationToken documentToken)
+        {
+            lock (_injectGate)
+                return IsActive && !_isNavigating && !documentToken.IsCancellationRequested && documentToken == _documentCts.Token;
+        }
+
+        // A command whose document was replaced must not reset or replay against the new document.
+        private void ResetReadyState(CancellationToken documentToken)
+        {
+            lock (_injectGate)
+            {
+                if (IsActive && !documentToken.IsCancellationRequested && documentToken == _documentCts.Token)
+                    _chobitsuLoaded = false;
+            }
+        }
+
+        private string DocumentChangedError(int id) => IsActive
+            ? $"{{\"id\":{id},\"error\":{{\"message\":\"WebView navigated before the CDP reply arrived\"}}}}"
+            : "{\"error\":\"WebView is no longer available\"}";
+
         internal void Deactivate()
         {
             if (Interlocked.Exchange(ref _active, 0) == 0)
@@ -576,9 +602,9 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
         }
 
         public Task<string> SendCdpCommandAsync(string cdpJson)
-            => SendCdpCommandCoreAsync(cdpJson, allowRecovery: true);
+            => SendCdpCommandCoreAsync(cdpJson, allowRecovery: true, expectedDocument: null);
 
-        private async Task<string> SendCdpCommandCoreAsync(string cdpJson, bool allowRecovery)
+        private async Task<string> SendCdpCommandCoreAsync(string cdpJson, bool allowRecovery, CancellationToken? expectedDocument)
         {
             int? pendingWireId = null;
             try
@@ -630,6 +656,11 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                         return "{\"error\":\"WebView not ready\"}";
                 }
 
+                var documentToken = CaptureDocumentToken();
+                if (expectedDocument is { } expected && documentToken != expected)
+                    return DocumentChangedError(id);
+                if (!IsReady)
+                    return "{\"error\":\"WebView not ready\"}";
                 var wireId = hasId ? System.Threading.Interlocked.Increment(ref _cdpIdCounter) : id;
                 if (wireId == 0)
                     wireId = System.Threading.Interlocked.Increment(ref _cdpIdCounter);
@@ -642,16 +673,29 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                 var readScript = ScriptResources.Load("cdp-read-response.js")
                     .Replace("%CDP_ID%", wireId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-                var sendResult = await _owner.RunOnMainThreadAsync(async () =>
+                // Validate on the UI thread, which also delivers navigation starts, so a queued send
+                // can never execute on a document that replaced the one this command was bound to.
+                var sent = await _owner.RunOnMainThreadAsync(async () =>
                 {
-                    return await _evalJs(sendScript);
+                    if (!IsCurrentDocument(documentToken))
+                        return false;
+                    await _evalJs(sendScript);
+                    return true;
                 });
+                if (!sent)
+                {
+                    pendingWireId = null;
+                    return DocumentChangedError(id);
+                }
 
                 await Task.Delay(50);
 
                 string? result = null;
                 for (int i = 0; i < 200; i++)
                 {
+                    if (documentToken.IsCancellationRequested)
+                        return DocumentChangedError(id);
+
                     result = await _owner.RunOnMainThreadAsync(async () =>
                     {
                         return await _evalJs(readScript);
@@ -669,6 +713,9 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                     await Task.Delay(50);
                 }
 
+                if (documentToken.IsCancellationRequested)
+                    return DocumentChangedError(id);
+
                 _owner.Log($"[BlazorDevFlow] SendCdpCommand: method={method} no response after polling (10s timeout)");
                 var cancelScript = CdpWireMessage.CreateCancelScript(wireId);
                 try { await _owner.RunOnMainThreadAsync(async () => await _evalJs(cancelScript)); }
@@ -677,13 +724,15 @@ public abstract class BlazorWebViewDebugServiceBase : IDisposable
                 if (allowRecovery)
                 {
                     _owner.Log("[BlazorDevFlow] CDP timeout; resetting and retrying injection once...");
-                    ResetReadyState();
+                    ResetReadyState(documentToken);
                     await InjectDebugScriptAsync();
-                    if (IsReady)
-                        return await SendCdpCommandCoreAsync(cdpJson, allowRecovery: false);
+                    if (IsReady && !documentToken.IsCancellationRequested)
+                        return await SendCdpCommandCoreAsync(cdpJson, allowRecovery: false, expectedDocument: documentToken);
                 }
 
-                ResetReadyState();
+                if (documentToken.IsCancellationRequested)
+                    return DocumentChangedError(id);
+                ResetReadyState(documentToken);
                 return "{\"error\":\"cdp timeout\"}";
             }
             catch (Exception ex)
