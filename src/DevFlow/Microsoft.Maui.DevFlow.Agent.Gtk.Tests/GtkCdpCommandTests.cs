@@ -7,6 +7,35 @@ namespace Microsoft.Maui.DevFlow.Agent.Gtk.Tests;
 public class GtkCdpCommandTests
 {
     [Fact]
+    public async Task SendCdpCommand_EmptyNativePoll_WaitsForMatchingReply()
+    {
+        using var service = new GtkBlazorWebViewDebugService();
+        var polls = 0;
+        var wireId = 0;
+        var bridge = new GtkBlazorWebViewDebugService.GtkWebViewBridge(service, null!, "test", script =>
+        {
+            if (script.Contains("__cdp_pending__"))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(script, @"var id = (-?\d+);");
+                wireId = int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                return Task.FromResult<string?>("__cdp_pending__");
+            }
+            if (script.Contains("hasOwnProperty.call(bridge.replies"))
+                return Task.FromResult<string?>(++polls == 1 ? "null" : $"{{\"id\":{wireId},\"result\":{{\"value\":42}}}}");
+            return Task.FromResult<string?>(script.Contains("typeof chobitsu") ? "loaded" : "{}");
+        });
+        service.AddBridge(bridge);
+        await bridge.InitializeAsync();
+
+        var reply = await bridge.SendCdpCommandAsync("""{"id":123,"method":"Runtime.evaluate","params":{"expression":"6*7"}}""");
+
+        using var result = JsonDocument.Parse(reply);
+        Assert.Equal(2, polls);
+        Assert.Equal(123, result.RootElement.GetProperty("id").GetInt32());
+        Assert.Equal(42, result.RootElement.GetProperty("result").GetProperty("value").GetInt32());
+    }
+
+    [Fact]
     public async Task Initialize_Diagnostics_UseOnlyTheExplicitCallback()
     {
         var stdout = Console.Out;

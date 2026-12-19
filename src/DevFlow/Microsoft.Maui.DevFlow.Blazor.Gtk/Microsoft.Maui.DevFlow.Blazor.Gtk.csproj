@@ -14,6 +14,7 @@
   <ItemGroup>
     <PackageReference Include="System.Text.Json" />
     <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\WebViewNavigation.cs" Link="WebViewNavigation.cs" />
+    <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\CdpWireMessage.cs" Link="CdpWireMessage.cs" />
     <InternalsVisibleTo Include="Microsoft.Maui.DevFlow.Agent.Gtk.Tests" />
     <ProjectReference Include="..\Microsoft.Maui.DevFlow.Agent.Core\Microsoft.Maui.DevFlow.Agent.Core.csproj" />
     <ProjectReference Include="..\..\..\platforms\Linux.Gtk4\src\Linux.Gtk4.BlazorWebView\Linux.Gtk4.BlazorWebView.csproj" />

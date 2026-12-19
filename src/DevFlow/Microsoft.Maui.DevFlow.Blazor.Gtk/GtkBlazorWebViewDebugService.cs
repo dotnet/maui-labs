@@ -218,15 +218,23 @@ public class GtkBlazorWebViewDebugService : IDisposable
             }
         }
 
-        internal async Task<string?> EvaluateJavaScriptAsync(string script)
+        internal const string DocumentChangedResult = "__devflow_document_changed__";
+
+        internal async Task<string?> EvaluateJavaScriptAsync(string script, int? expectedDocumentRevision = null)
         {
             if (_disposed || (_webView == null && _evaluateJavaScript == null)) return null;
 
             try
             {
+                // Checked on the UI thread, where load-start signals advance the revision.
+                bool DocumentChanged() => expectedDocumentRevision is int revision
+                    && (revision != Volatile.Read(ref _documentRevision) || !IsReady);
+                if (_evaluateJavaScript != null && DocumentChanged())
+                    return DocumentChangedResult;
                 var evaluation = _evaluateJavaScript != null ? _evaluateJavaScript(script) : DispatchOnUiAsync(async () =>
                 {
                     if (_webView == null) return null;
+                    if (DocumentChanged()) return DocumentChangedResult;
                     return await _webView.EvaluateJavaScriptToStringAsync(script);
                 });
                 return await evaluation.WaitAsync(_lifetimeToken);
@@ -339,9 +347,12 @@ public class GtkBlazorWebViewDebugService : IDisposable
 
         public async Task<string> SendCdpCommandAsync(string cdpJson)
         {
+            // Capture before the readiness check so a request admitted on one document stays bound to it.
+            var documentRevision = Volatile.Read(ref _documentRevision);
             if (!IsReady)
                 return "{\"error\":\"WebView not ready\"}";
 
+            int? pendingWireId = null;
             try
             {
                 cdpJson = EnsureCommandId(cdpJson, ref _cdpIdCounter);
@@ -360,28 +371,55 @@ public class GtkBlazorWebViewDebugService : IDisposable
                 if (method.StartsWith("Browser."))
                     return HandleBrowserMethod(method, id);
 
-                var escaped = cdpJson.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "\\n").Replace("\r", "\\r");
+                var wireId = Interlocked.Increment(ref _cdpIdCounter);
+                if (wireId == 0)
+                    wireId = Interlocked.Increment(ref _cdpIdCounter);
+                pendingWireId = wireId;
+                var wireJson = CdpWireMessage.WithId(cdpJson, wireId);
+                var escaped = wireJson.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "\\n").Replace("\r", "\\r");
                 var sendScript = ScriptResources.Load("cdp-send-receive.js")
+                    .Replace("%CDP_ID%", wireId.ToString(System.Globalization.CultureInfo.InvariantCulture))
                     .Replace("%CDP_MESSAGE%", escaped);
-                var readScript = ScriptResources.Load("cdp-read-response.js");
+                var readScript = ScriptResources.Load("cdp-read-response.js")
+                    .Replace("%CDP_ID%", wireId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-                await EvaluateJavaScriptAsync(sendScript);
+                var navigatedError = $"{{\"id\":{id},\"error\":{{\"message\":\"WebView navigated before the CDP reply arrived\"}}}}";
+                if (await EvaluateJavaScriptAsync(sendScript, documentRevision) == DocumentChangedResult)
+                {
+                    pendingWireId = null;
+                    return navigatedError;
+                }
                 await Task.Delay(50);
 
                 for (int i = 0; i < 60; i++)
                 {
+                    if (documentRevision != Volatile.Read(ref _documentRevision))
+                        return navigatedError;
                     var result = await EvaluateJavaScriptAsync(readScript);
                     var unescaped = UnescapeEvalResult(result);
-                    if (unescaped != null)
-                        return unescaped;
+                    if (!string.IsNullOrEmpty(unescaped) && unescaped != "null")
+                    {
+                        pendingWireId = null;
+                        return CdpWireMessage.RestoreId(unescaped, wireId, id);
+                    }
                     await Task.Delay(50);
                 }
 
+                if (documentRevision != Volatile.Read(ref _documentRevision))
+                    return navigatedError;
                 return "{\"error\":\"cdp timeout\"}";
             }
             catch (Exception ex)
             {
                 return $"{{\"error\":\"{EscapeJsonString(ex.Message)}\"}}";
+            }
+            finally
+            {
+                if (pendingWireId is int wireId)
+                {
+                    try { await EvaluateJavaScriptAsync(CdpWireMessage.CreateCancelScript(wireId)); }
+                    catch (Exception ex) { _owner.Log($"[BlazorDevFlow.Gtk] CDP cleanup failed: {ex}"); }
+                }
             }
         }
 
