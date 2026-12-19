@@ -59,8 +59,8 @@
           Condition="'$(_LinuxGtk4UseMaui11Contracts)' == 'True'">
     <ItemGroup>
       <ContentWithTargetPath Include="@(MauiProcessedAsset)">
-        <TargetPath Condition="'%(MauiProcessedAsset.Link)' != ''">%(MauiProcessedAsset.Link)</TargetPath>
-        <TargetPath Condition="'%(MauiProcessedAsset.Link)' == ''">%(MauiProcessedAsset.RecursiveDir)%(MauiProcessedAsset.Filename)%(MauiProcessedAsset.Extension)</TargetPath>
+        <TargetPath Condition="'%(MauiProcessedAsset.Link)' != ''">maui-assets/%(MauiProcessedAsset.Link)</TargetPath>
+        <TargetPath Condition="'%(MauiProcessedAsset.Link)' == ''">maui-assets/%(MauiProcessedAsset.RecursiveDir)%(MauiProcessedAsset.Filename)%(MauiProcessedAsset.Extension)</TargetPath>
         <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ContentWithTargetPath>
@@ -83,8 +83,8 @@
     </ContentWithTargetPath>
 
     <ContentWithTargetPath Include="@(MauiAsset)">
-      <TargetPath Condition="'%(LogicalName)' != ''">%(LogicalName)</TargetPath>
-      <TargetPath Condition="'%(LogicalName)' == ''">%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
+      <TargetPath Condition="'%(LogicalName)' != ''">maui-assets/%(LogicalName)</TargetPath>
+      <TargetPath Condition="'%(LogicalName)' == ''">maui-assets/%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </ContentWithTargetPath>
