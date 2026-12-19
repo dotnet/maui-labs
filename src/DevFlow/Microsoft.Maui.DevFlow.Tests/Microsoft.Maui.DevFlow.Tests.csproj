@@ -75,6 +75,7 @@
 
   <ItemGroup>
     <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\WebViewNavigation.cs" Link="WebViewNavigation.cs" />
+    <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\CdpWireMessage.cs" Link="CdpWireMessage.cs" />
     <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\BlazorWebViewDebugServiceBase.cs" Link="BlazorWebViewDebugServiceBase.cs" />
     <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\ChobitsuDebugScript.cs" Link="ChobitsuDebugScript.cs" />
     <Compile Include="..\Microsoft.Maui.DevFlow.Blazor\ScriptResources.cs" Link="ScriptResources.cs" />

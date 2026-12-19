@@ -1,11 +1,25 @@
 #if NET11_0_OR_GREATER
 using System.Runtime.InteropServices;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 
 [Collection("GTK runtime")]
 public sealed class ResourceImageRuntimeTests
 {
+	[GtkRuntimeFact]
+	public void RawMauiAssetImage_LoadsByFileImageSource()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var texture = GtkImageSourceLoader.LoadTextureAsync(
+			new FileImageSource { File = "web/asset-only.png" }, CancellationToken.None).GetAwaiter().GetResult();
+		Assert.NotNull(texture);
+		Assert.Equal(2, texture.GetWidth());
+		Assert.Equal(2, texture.GetHeight());
+	}
+
 	[GtkRuntimeFact]
 	public void ProcessedSvgImages_HaveDistinctExpectedPixels()
 	{
