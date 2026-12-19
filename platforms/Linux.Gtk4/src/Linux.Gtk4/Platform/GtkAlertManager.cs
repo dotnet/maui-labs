@@ -31,7 +31,7 @@ public sealed class GtkAlertManager : IAlertManagerSubscription
 				gtkWindow,
 				arguments.Title ?? "Alert",
 				arguments.Message ?? string.Empty);
-			var responded = false;
+			var dismiss = GtkDialogResponse.CompleteOnClose(dialog, false, arguments.SetResult);
 
 			var buttonBox = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
 			buttonBox.SetHalign(Gtk.Align.End);
@@ -39,58 +39,23 @@ public sealed class GtkAlertManager : IAlertManagerSubscription
 			if (!string.IsNullOrEmpty(arguments.Accept))
 			{
 				var acceptButton = Gtk.Button.NewWithLabel(arguments.Accept);
-				acceptButton.OnClicked += (_, _) =>
-				{
-					if (responded)
-						return;
-
-					responded = true;
-					arguments.SetResult(true);
-					dialog.Close();
-				};
+				acceptButton.OnClicked += (_, _) => dismiss(true);
 				buttonBox.Append(acceptButton);
 			}
 
 			if (!string.IsNullOrEmpty(arguments.Cancel))
 			{
 				var cancelButton = Gtk.Button.NewWithLabel(arguments.Cancel);
-				cancelButton.OnClicked += (_, _) =>
-				{
-					if (responded)
-						return;
-
-					responded = true;
-					arguments.SetResult(false);
-					dialog.Close();
-				};
+				cancelButton.OnClicked += (_, _) => dismiss(false);
 				buttonBox.Append(cancelButton);
 			}
 
 			if (string.IsNullOrEmpty(arguments.Accept) && string.IsNullOrEmpty(arguments.Cancel))
 			{
 				var okButton = Gtk.Button.NewWithLabel("OK");
-				okButton.OnClicked += (_, _) =>
-				{
-					if (responded)
-						return;
-
-					responded = true;
-					arguments.SetResult(false);
-					dialog.Close();
-				};
+				okButton.OnClicked += (_, _) => dismiss(false);
 				buttonBox.Append(okButton);
 			}
-
-			dialog.OnCloseRequest += (_, _) =>
-			{
-				if (!responded)
-				{
-					responded = true;
-					arguments.SetResult(false);
-				}
-
-				return false;
-			};
 
 			box.Append(buttonBox);
 			dialog.Present();
@@ -114,20 +79,12 @@ public sealed class GtkAlertManager : IAlertManagerSubscription
 				gtkWindow,
 				arguments.Title ?? string.Empty,
 				message: null);
-			var responded = false;
+			var dismiss = GtkDialogResponse.CompleteOnClose(dialog, cancel, arguments.SetResult);
 
 			foreach (var buttonText in arguments.Buttons ?? [])
 			{
 				var button = Gtk.Button.NewWithLabel(buttonText);
-				button.OnClicked += (_, _) =>
-				{
-					if (responded)
-						return;
-
-					responded = true;
-					arguments.SetResult(buttonText);
-					dialog.Close();
-				};
+				button.OnClicked += (_, _) => dismiss(buttonText);
 				box.Append(button);
 			}
 
@@ -135,40 +92,13 @@ public sealed class GtkAlertManager : IAlertManagerSubscription
 			{
 				var destructionButton = Gtk.Button.NewWithLabel(arguments.Destruction);
 				destructionButton.AddCssClass("destructive-action");
-				destructionButton.OnClicked += (_, _) =>
-				{
-					if (responded)
-						return;
-
-					responded = true;
-					arguments.SetResult(arguments.Destruction);
-					dialog.Close();
-				};
+				destructionButton.OnClicked += (_, _) => dismiss(arguments.Destruction);
 				box.Append(destructionButton);
 			}
 
 			var cancelButton = Gtk.Button.NewWithLabel(cancel);
-			cancelButton.OnClicked += (_, _) =>
-			{
-				if (responded)
-					return;
-
-				responded = true;
-				arguments.SetResult(cancel);
-				dialog.Close();
-			};
+			cancelButton.OnClicked += (_, _) => dismiss(cancel);
 			box.Append(cancelButton);
-
-			dialog.OnCloseRequest += (_, _) =>
-			{
-				if (!responded)
-				{
-					responded = true;
-					arguments.SetResult(cancel);
-				}
-
-				return false;
-			};
 
 			dialog.Present();
 			return false;
@@ -190,7 +120,7 @@ public sealed class GtkAlertManager : IAlertManagerSubscription
 				gtkWindow,
 				arguments.Title ?? "Prompt",
 				arguments.Message ?? string.Empty);
-			var responded = false;
+			var dismiss = GtkDialogResponse.CompleteOnClose<string?>(dialog, null, value => arguments.SetResult(value!));
 
 			var entry = Gtk.Entry.New();
 			if (!string.IsNullOrEmpty(arguments.Placeholder))
@@ -207,39 +137,9 @@ public sealed class GtkAlertManager : IAlertManagerSubscription
 			var cancelButton = Gtk.Button.NewWithLabel(arguments.Cancel ?? "Cancel");
 			var acceptButton = Gtk.Button.NewWithLabel(arguments.Accept ?? "OK");
 
-			cancelButton.OnClicked += (_, _) =>
-			{
-				if (responded)
-					return;
-
-				responded = true;
-				arguments.SetResult(null!);
-				dialog.Close();
-			};
-
-			void Accept()
-			{
-				if (responded)
-					return;
-
-				responded = true;
-				arguments.SetResult(entry.GetBuffer().GetText());
-				dialog.Close();
-			}
-
-			acceptButton.OnClicked += (_, _) => Accept();
-			entry.OnActivate += (_, _) => Accept();
-
-			dialog.OnCloseRequest += (_, _) =>
-			{
-				if (!responded)
-				{
-					responded = true;
-					arguments.SetResult(null!);
-				}
-
-				return false;
-			};
+			cancelButton.OnClicked += (_, _) => dismiss(null);
+			acceptButton.OnClicked += (_, _) => dismiss(entry.GetBuffer().GetText());
+			entry.OnActivate += (_, _) => dismiss(entry.GetBuffer().GetText());
 
 			buttonBox.Append(cancelButton);
 			buttonBox.Append(acceptButton);
