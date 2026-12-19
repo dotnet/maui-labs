@@ -17,6 +17,11 @@ $ErrorActionPreference = 'Stop'
 if (-not $IsLinux) {
     throw 'Native GTK tests must run on Linux; skipped tests are not runtime evidence.'
 }
+if ($TestClass -eq 'WebViewPackageContextTests') {
+    # This class constructs raw WebContexts before the handler's sandbox preflight runs.
+    # Disable the sandbox only for its isolated testhost, before any child process starts.
+    $env:WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS = '1'
+}
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $project = (Resolve-Path -LiteralPath (Join-Path $repoRoot $TestProject)).Path
