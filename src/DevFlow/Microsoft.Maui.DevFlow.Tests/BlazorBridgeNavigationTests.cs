@@ -158,12 +158,94 @@ public class BlazorBridgeNavigationTests
         Assert.False(bridge.IsReady);
     }
 
+    [Fact]
+    public async Task Navigation_InFlightCommandFailsWithoutReplayOrResettingTheNewDocument()
+    {
+        var sendStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sends = 0;
+        using var service = new TestService(script =>
+        {
+            if (script.Contains("__cdp_pending__"))
+            {
+                Interlocked.Increment(ref sends);
+                sendStarted.TrySetResult();
+                return Task.FromResult<string?>("__cdp_pending__");
+            }
+            if (script.Contains("hasOwnProperty.call(bridge.replies"))
+                return Task.FromResult<string?>(null);
+            return Task.FromResult<string?>("loaded");
+        });
+        var bridge = service.Bridges[0];
+        await bridge.InjectDebugScriptAsync();
+        Assert.True(bridge.IsReady);
+
+        var command = bridge.SendCdpCommandAsync("""{"id":5,"method":"Runtime.evaluate","params":{"expression":"1"}}""");
+        await sendStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        service.StartNavigation();
+        bridge.CompleteNavigation();
+        await bridge.InjectDebugScriptAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        var reply = await command.WaitAsync(TimeSpan.FromSeconds(5));
+        using var doc = System.Text.Json.JsonDocument.Parse(reply);
+        Assert.Equal(5, doc.RootElement.GetProperty("id").GetInt32());
+        Assert.Contains("navigated", doc.RootElement.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal(1, sends);
+        Assert.True(bridge.IsReady);
+    }
+
+    [Fact]
+    public async Task Navigation_QueuedSendIsNotExecutedOnTheReplacementDocument()
+    {
+        var sends = 0;
+        using var service = new TestService(script =>
+        {
+            if (script.Contains("__cdp_pending__"))
+            {
+                Interlocked.Increment(ref sends);
+                return Task.FromResult<string?>("__cdp_pending__");
+            }
+            if (script.Contains("hasOwnProperty.call(bridge.replies"))
+                return Task.FromResult<string?>(null);
+            return Task.FromResult<string?>("loaded");
+        });
+        var bridge = service.Bridges[0];
+        await bridge.InjectDebugScriptAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.DispatchGate = release;
+
+        var command = bridge.SendCdpCommandAsync("""{"id":6,"method":"Runtime.evaluate","params":{"expression":"1"}}""");
+        await service.DispatchEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        service.StartNavigation();
+        bridge.CompleteNavigation();
+        await bridge.InjectDebugScriptAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        release.SetResult();
+
+        var reply = await command.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains("navigated", reply);
+        Assert.Contains("\"id\":6", reply);
+        Assert.Equal(0, sends);
+        Assert.True(bridge.IsReady);
+    }
+
     private sealed class TestService : BlazorWebViewDebugServiceBase
     {
         internal TestService(Func<string, Task<string?>> evaluate)
             => AddWebViewBridge(evaluate, () => { }, _ => { });
 
         internal void StartNavigation() => BeginBridgeNavigation(0);
+
+        internal TaskCompletionSource? DispatchGate;
+        internal readonly TaskCompletionSource DispatchEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<T> RunOnMainThreadAsync<T>(Func<Task<T>> func)
+        {
+            if (Interlocked.Exchange(ref DispatchGate, null) is { } gate)
+            {
+                DispatchEntered.TrySetResult();
+                await gate.Task;
+            }
+            return await func();
+        }
 
         public override void ConfigureHandler() { }
     }

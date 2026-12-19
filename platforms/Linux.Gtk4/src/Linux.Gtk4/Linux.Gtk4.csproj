@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView" />
+    <InternalsVisibleTo Include="Microsoft.Maui.Platforms.Linux.Gtk4.Essentials" />
     <InternalsVisibleTo Include="Microsoft.Maui.Platforms.Linux.Gtk4.Tests" />
   </ItemGroup>
 

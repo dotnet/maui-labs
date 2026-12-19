@@ -6,6 +6,8 @@ public static class GtkWebViewSignals
 		new("load-changed", "LoadChanged");
 	public static readonly GObject.ReturningSignal<WebKit.WebView, LoadFailedArgs, bool> LoadFailed =
 		new("load-failed", "LoadFailed");
+	public static readonly GObject.ReturningSignal<WebKit.WebView, DecidePolicyArgs, bool> DecidePolicy =
+		new("decide-policy", "DecidePolicy");
 	public static readonly GObject.Signal<WebKit.UserContentManager, ScriptMessageArgs> ScriptMessageReceived =
 		new("script-message-received", "ScriptMessageReceived");
 
@@ -33,5 +35,11 @@ public static class GtkWebViewSignals
 	public sealed class ScriptMessageArgs : OwnedArgs
 	{
 		public JavaScriptCore.Value Value => Extract<JavaScriptCore.Value>(Args[1]);
+	}
+
+	public sealed class DecidePolicyArgs : OwnedArgs
+	{
+		public WebKit.PolicyDecision Decision => Extract<WebKit.PolicyDecision>(Args[1]);
+		public WebKit.PolicyDecisionType DecisionType => (WebKit.PolicyDecisionType)Extract<int>(Args[2]);
 	}
 }
