@@ -40,6 +40,7 @@ public class BlazorWebViewHandler : ViewHandler<IBlazorWebView, Gtk.Box>
 		box.SetHexpand(true);
 
 		_blazorWebView = new GtkBlazorWebView(MauiContext!.Services);
+		_blazorWebView.UrlLoading = args => VirtualView?.UrlLoading(args);
 		_blazorWebView.Widget.SetVexpand(true);
 		_blazorWebView.Widget.SetHexpand(true);
 		_blazorWebView.Widget.SetSizeRequest(400, 300); // Minimum size

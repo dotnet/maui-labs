@@ -175,6 +175,10 @@ internal static class GtkImageSourceLoader
 		if (File.Exists(appBasePath))
 			return appBasePath;
 
+		var assetPath = AppPackageFiles.Find(source);
+		if (assetPath != null && File.Exists(assetPath))
+			return assetPath;
+
 		var cwdPath = Path.GetFullPath(source);
 		if (File.Exists(cwdPath))
 			return cwdPath;

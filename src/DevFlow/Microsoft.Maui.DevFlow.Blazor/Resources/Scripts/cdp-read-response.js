@@ -1,8 +1,9 @@
 (function() {
-    if (window.__cdpResponseReady) {
-        var r = window.__cdpResponse;
-        window.__cdpResponse = null;
-        window.__cdpResponseReady = false;
+    var bridge = window.__devflowCdp;
+    var id = %CDP_ID%;
+    if (bridge && Object.prototype.hasOwnProperty.call(bridge.replies, id)) {
+        var r = bridge.replies[id];
+        delete bridge.replies[id];
         return r;
     }
     return null;
