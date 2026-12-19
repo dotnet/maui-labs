@@ -41,6 +41,8 @@ public class BuildContractTests
 		Assert.Contains("_LinuxGtk4UseMaui11Contracts", targetText);
 		Assert.Contains("hicolor/scalable/apps/", targetText);
 		Assert.Contains("MauiProcessedAsset.Link", targetText);
+		Assert.Contains("maui-assets/%(MauiProcessedAsset.Link)", targetText);
+		Assert.Contains("maui-assets/%(LogicalName)", targetText);
 	}
 
 	static XElement? Element(XDocument document, string localName) =>
