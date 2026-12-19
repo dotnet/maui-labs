@@ -13,6 +13,7 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 public class IndicatorViewHandler : GtkViewHandler<IView, Gtk.Box>
 {
 	readonly List<Gtk.DrawingArea> _dots = new();
+	readonly Platform.GtkUiThread _uiThread = new();
 
 	public static IPropertyMapper<IView, IndicatorViewHandler> Mapper =
 		new PropertyMapper<IView, IndicatorViewHandler>(ViewMapper)
@@ -47,17 +48,30 @@ public class IndicatorViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	public static void MapIndicators(IndicatorViewHandler handler, IView view)
 	{
-		handler.RebuildDots(view as IndicatorView);
+		handler.RunOnUiThread(() => handler.RebuildDots(handler.VirtualView as IndicatorView));
 	}
 
 	public static void MapPosition(IndicatorViewHandler handler, IView view)
 	{
-		handler.UpdateSelection(view as IndicatorView);
+		handler.RunOnUiThread(() => handler.UpdateSelection(handler.VirtualView as IndicatorView));
 	}
 
 	public static void MapIndicatorColor(IndicatorViewHandler handler, IView view)
 	{
-		handler.UpdateSelection(view as IndicatorView);
+		handler.RunOnUiThread(() => handler.UpdateSelection(handler.VirtualView as IndicatorView));
+	}
+
+	// Count and Position follow the carousel's collection, which can change on any thread.
+	void RunOnUiThread(Action action)
+	{
+		if (_uiThread.IsCurrent)
+			action();
+		else
+			_uiThread.Post(() =>
+			{
+				if (VirtualView != null)
+					action();
+			});
 	}
 
 	void RebuildDots(IndicatorView? iv)
@@ -93,7 +107,7 @@ public class IndicatorViewHandler : GtkViewHandler<IView, Gtk.Box>
 			int capturedIdx = i;
 			gesture.OnReleased += (s, e) =>
 			{
-				if (iv != null) iv.Position = capturedIdx;
+				if (iv != null) ((IIndicatorView)iv).Position = capturedIdx;
 			};
 			dot.AddController(gesture);
 
