@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.Maui;
 using Microsoft.Maui.Graphics;
@@ -70,6 +71,8 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 	Gtk.EventControllerMotion? _vsmMotion;
 	Gtk.GestureClick? _vsmClick;
 	Gtk.EventControllerFocus? _vsmFocus;
+	static readonly PropertyInfo? s_isItemSelected = typeof(Microsoft.Maui.Controls.VisualElement)
+		.GetProperty("IsItemSelected", BindingFlags.Instance | BindingFlags.NonPublic);
 	bool _isPointerOver;
 	Rect _lastArrangeRect;
 
@@ -219,10 +222,26 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 
 		if (!ve.IsEnabled)
 			Microsoft.Maui.Controls.VisualStateManager.GoToState(ve, "Disabled");
+		else if (s_isItemSelected?.GetValue(ve) is true || IsNet10SelectedIndicator(ve))
+			Microsoft.Maui.Controls.VisualStateManager.GoToState(ve, "Selected");
 		else if (_isPointerOver)
 			Microsoft.Maui.Controls.VisualStateManager.GoToState(ve, "PointerOver");
 		else
 			Microsoft.Maui.Controls.VisualStateManager.GoToState(ve, "Normal");
+	}
+
+	static bool IsNet10SelectedIndicator(Microsoft.Maui.Controls.VisualElement view)
+	{
+		if (s_isItemSelected != null ||
+			view.Parent is not Microsoft.Maui.Controls.Layout layout ||
+			layout.Parent is not Microsoft.Maui.Controls.IndicatorView indicator ||
+			!ReferenceEquals(indicator.IndicatorLayout, layout))
+			return false;
+
+		// MAUI 10 applies Selected directly to indicator children; unlike MAUI 11 it
+		// does not expose IsItemSelected for the GTK event handlers to preserve it.
+		var index = layout.Children.IndexOf(view);
+		return index >= 0 && index == Math.Min(indicator.Position, indicator.MaximumVisible - 1);
 	}
 
 	static void MapFocus(GtkViewHandler<TVirtualView, TPlatformView> handler, TVirtualView view, object? args)
