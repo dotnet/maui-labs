@@ -50,6 +50,9 @@ public partial class SdkManager
         }
     }
 
+    // An absolute path so an elevated process never resolves cmd.exe from the working directory.
+    static string CmdExePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+
     internal static ProcessStartInfo CreatePackageListStartInfo(string sdkManagerPath, string? sdkPath, string? jdkPath, bool? isWindows = null)
     {
         var startInfo = new ProcessStartInfo { FileName = sdkManagerPath };
@@ -57,7 +60,7 @@ public partial class SdkManager
             startInfo.Environment[variable.Key] = variable.Value;
         if ((isWindows ?? OperatingSystem.IsWindows()) && sdkManagerPath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
         {
-            startInfo.FileName = "cmd.exe";
+            startInfo.FileName = CmdExePath;
             // cmd.exe does not use argv quoting. Expand paths once inside quotes, with delayed expansion disabled.
             startInfo.Arguments = "/d /s /v:off /c \"\"%MAUI_SDK_MANAGER_PATH%\" --list \"--sdk_root=%ANDROID_HOME%\"\"";
             startInfo.Environment["MAUI_SDK_MANAGER_PATH"] = sdkManagerPath;
@@ -93,7 +96,7 @@ public partial class SdkManager
                     nameof(package));
             }
 
-            startInfo.FileName = "cmd.exe";
+            startInfo.FileName = CmdExePath;
             // cmd.exe does not use argv quoting. Expand validated package IDs and paths inside quotes, with delayed expansion disabled.
             var sdkRootArgument = string.IsNullOrEmpty(sdkPath) ? string.Empty : " \"--sdk_root=%ANDROID_HOME%\"";
             startInfo.Arguments =

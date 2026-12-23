@@ -65,7 +65,7 @@ public static partial class AndroidCommands
 				if (!useJson && formatter is SpectreOutputFormatter spectre)
 				{
 					// Proactively detect if SDK is in a protected location and request elevation
-					if (TryRequestElevation(androidProvider, formatter, useJson))
+					if (TryRequestElevation(parseResult, androidProvider, formatter, useJson))
 					{
 						formatter.WriteSuccess("Android environment installed successfully (elevated)");
 						return 0;
@@ -238,7 +238,12 @@ public static partial class AndroidCommands
 				formatter.WriteSuccess("Android environment installed successfully");
 				return 0;
 			}
-			catch (UnauthorizedAccessException uaEx) when (PlatformDetector.IsWindows)
+			catch (UnauthorizedAccessException uaEx) when (PlatformDetector.IsWindows && parseResult.GetValue(NoElevateOption) && !ProcessRunner.IsRunningElevated())
+			{
+				// The relaunch below is what --no-elevate forbids; report it instead so the host can elevate itself.
+				return Program.HandleCommandException(formatter, AdministratorAccessRequired(null, uaEx.Message));
+			}
+			catch (UnauthorizedAccessException uaEx) when (PlatformDetector.IsWindows && !parseResult.GetValue(NoElevateOption))
 			{
 				if (!useJson)
 					formatter.WriteWarning("Administrator access required. Requesting elevation...");

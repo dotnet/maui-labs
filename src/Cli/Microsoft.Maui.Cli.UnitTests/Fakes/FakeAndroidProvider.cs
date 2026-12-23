@@ -37,6 +37,18 @@ public class FakeAndroidProvider : IAndroidProvider
 	public bool LicensesAccepted { get; set; }
 	public (string Command, string Arguments)? LicenseAcceptanceCommand { get; set; }
 
+	/// <summary>Licenses returned by <see cref="GetLicensesAsync"/>.</summary>
+	public List<AndroidLicense> Licenses { get; set; } = new();
+
+	/// <summary>License id and dependencies <see cref="AddLicenseInfoAsync"/> adds, keyed by package path.</summary>
+	public Dictionary<string, (string? License, string[]? Dependencies)> PackageLicenseInfo { get; } = new();
+
+	/// <summary>When set, <see cref="AddLicenseInfoAsync"/> throws it (e.g. an unreachable manifest feed).</summary>
+	public Exception? AddLicenseInfoException { get; set; }
+
+	/// <summary>Events the streaming <c>InstallPackagesAsync</c> overload reports instead of one 100% event per package.</summary>
+	public List<AndroidPackageInstallProgress>? InstallProgressEvents { get; set; }
+
 	/// <summary>
 	/// Optional delegate for <see cref="CreateAvdAsync"/>. When set, the delegate
 	/// produces the return value; otherwise a default <see cref="AvdInfo"/> is built
@@ -62,6 +74,15 @@ public class FakeAndroidProvider : IAndroidProvider
 	public List<(string Name, bool ColdBoot, bool Wait, bool NoWindow)> StartedAvds { get; } = new();
 	public List<(string Name, string DeviceProfile, string SystemImage, bool Force)> CreatedAvds { get; } = new();
 	public List<List<string>> InstalledPackageSets { get; } = new();
+
+	/// <summary>The <c>acceptLicenses</c> argument of each <c>InstallPackagesAsync</c> call.</summary>
+	public List<bool> InstallPackagesAcceptLicenses { get; } = new();
+
+	/// <summary>The package scope of each <see cref="GetLicensesAsync"/> call (null = all licenses).</summary>
+	public List<List<string>?> GetLicensesRequests { get; } = new();
+
+	/// <summary>The ids of each <see cref="AcceptLicensesByIdAsync"/> call (null = all licenses).</summary>
+	public List<List<string>?> AcceptedLicenseIds { get; } = new();
 	public List<string> StoppedEmulators { get; } = new();
 	public List<List<string>> UninstalledPackageSets { get; } = new();
 	public int AcceptLicensesCalled { get; private set; }
@@ -174,6 +195,18 @@ public class FakeAndroidProvider : IAndroidProvider
 	public Task<List<SdkPackage>> GetAvailablePackagesAsync(CancellationToken cancellationToken = default)
 		=> Task.FromResult(AvailablePackages);
 
+	public Task<List<SdkPackage>> AddLicenseInfoAsync(IEnumerable<SdkPackage> packages, CancellationToken cancellationToken = default)
+	{
+		if (AddLicenseInfoException is not null)
+			throw AddLicenseInfoException;
+
+		return Task.FromResult(packages
+			.Select(p => PackageLicenseInfo.TryGetValue(p.Path, out var info)
+				? p with { License = info.License, Dependencies = info.Dependencies }
+				: p)
+			.ToList());
+	}
+
 	public Task<string?> GetMostRecentSystemImageAsync(CancellationToken cancellationToken = default)
 	{
 		if (GetMostRecentSystemImageFunc != null)
@@ -185,6 +218,7 @@ public class FakeAndroidProvider : IAndroidProvider
 	public Task InstallPackagesAsync(IEnumerable<string> packages, bool acceptLicenses = false, CancellationToken cancellationToken = default)
 	{
 		InstalledPackageSets.Add(packages.ToList());
+		InstallPackagesAcceptLicenses.Add(acceptLicenses);
 		return Task.CompletedTask;
 	}
 
@@ -192,6 +226,7 @@ public class FakeAndroidProvider : IAndroidProvider
 	{
 		var pkgList = packages.ToList();
 		InstalledPackageSets.Add(pkgList);
+		InstallPackagesAcceptLicenses.Add(acceptLicenses);
 		if (onProgress is not null)
 		{
 			for (var i = 0; i < pkgList.Count; i++)
@@ -204,10 +239,19 @@ public class FakeAndroidProvider : IAndroidProvider
 	{
 		var pkgList = packages.ToList();
 		InstalledPackageSets.Add(pkgList);
+		InstallPackagesAcceptLicenses.Add(acceptLicenses);
 		if (onProgress is not null)
 		{
-			for (var i = 0; i < pkgList.Count; i++)
-				onProgress(new AndroidPackageInstallProgress(pkgList[i], i + 1, pkgList.Count, "Installing", 100));
+			if (InstallProgressEvents is not null)
+			{
+				foreach (var progress in InstallProgressEvents)
+					onProgress(progress);
+			}
+			else
+			{
+				for (var i = 0; i < pkgList.Count; i++)
+					onProgress(new AndroidPackageInstallProgress(pkgList[i], i + 1, pkgList.Count, "Installing", 100));
+			}
 		}
 		return Task.CompletedTask;
 	}
@@ -228,6 +272,19 @@ public class FakeAndroidProvider : IAndroidProvider
 	{
 		AcceptLicensesCalled++;
 		return Task.CompletedTask;
+	}
+
+	public Task<List<AndroidLicense>> GetLicensesAsync(IEnumerable<string>? packages = null, CancellationToken cancellationToken = default)
+	{
+		GetLicensesRequests.Add(packages?.ToList());
+		return Task.FromResult(Licenses);
+	}
+
+	public Task<List<string>> AcceptLicensesByIdAsync(IEnumerable<string>? licenseIds, CancellationToken cancellationToken = default)
+	{
+		var ids = licenseIds?.ToList();
+		AcceptedLicenseIds.Add(ids);
+		return Task.FromResult(ids ?? Licenses.Select(l => l.Id).ToList());
 	}
 
 	public Task<bool> AreLicensesAcceptedAsync(CancellationToken cancellationToken = default)

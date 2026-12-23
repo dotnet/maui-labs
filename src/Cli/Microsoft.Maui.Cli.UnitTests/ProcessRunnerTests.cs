@@ -66,6 +66,19 @@ public class ProcessRunnerTests
 		Assert.Equal("", ProcessRunner.SanitizeArg(""));
 	}
 
+	// Forward slashes keep the paths valid for Path on every OS.
+	[Theory]
+	[InlineData("C:/Program Files/dotnet/dotnet.exe", "C:/tools/maui/maui.dll", true)] // dotnet maui.dll ...
+	[InlineData("/usr/local/share/dotnet/dotnet", "/tools/maui/maui.dll", true)]
+	[InlineData("C:/tools/maui.exe", "C:/tools/maui/maui.dll", false)] // apphost, .NET 8/10 report the dll
+	[InlineData("C:/tools/maui.exe", "C:/tools/maui.exe", false)] // apphost, .NET 11 reports the exe
+	public void GetRelaunchArguments_KeepsTheEntryAssemblyOnlyUnderTheDotnetHost(string processPath, string entryPoint, bool keepsEntryPoint)
+	{
+		string[] commandLine = [entryPoint, "android", "sdk", "install", "platform-tools"];
+
+		Assert.Equal(keepsEntryPoint ? commandLine : commandLine[1..], ProcessRunner.GetRelaunchArguments(processPath, commandLine));
+	}
+
 	[Fact]
 	public async Task RunAsync_CallbackException_DoesNotFailProcess()
 	{

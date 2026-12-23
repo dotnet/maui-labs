@@ -16,6 +16,10 @@ internal sealed record StatusMessageResult
 	[JsonPropertyName("percentage")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public int? Percentage { get; init; }
+
+	[JsonPropertyName("package")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? Package { get; init; }
 }
 
 internal sealed record VersionResult
@@ -86,6 +90,10 @@ internal sealed record CliCommandResult
 	[JsonPropertyName("installed")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string[]? Installed { get; init; }
+
+	[JsonPropertyName("accepted")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string[]? Accepted { get; init; }
 
 	[JsonPropertyName("uninstalled")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -3,6 +3,7 @@
 
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using Microsoft.Maui.Cli.Errors;
 using Microsoft.Maui.Cli.Output;
 using Microsoft.Maui.Cli.Providers.Android;
 using Microsoft.Maui.Cli.Utils;
@@ -28,12 +29,19 @@ public static partial class AndroidCommands
 		Recursive = true
 	};
 
+	internal static readonly Option<bool> NoElevateOption = new("--no-elevate")
+	{
+		Description = "Fail with error E5001 instead of relaunching elevated when the Android SDK location needs administrator access (Windows)",
+		Recursive = true
+	};
+
 	public static Command Create()
 	{
 		var command = new Command("android", "Android SDK and device management");
 
 		command.Add(SdkOption);
 		command.Add(JdkOption);
+		command.Add(NoElevateOption);
 
 		command.Add(CreateInstallCommand());
 		command.Add(CreateJdkCommand());
@@ -225,12 +233,16 @@ public static partial class AndroidCommands
 	/// <summary>
 	/// Checks if the SDK is in a protected location and attempts elevation if needed.
 	/// Returns true if elevation was launched (caller should return), false if no elevation needed.
-	/// Throws UnauthorizedAccessException if elevation was cancelled.
+	/// Throws UnauthorizedAccessException if elevation was cancelled, or a machine-readable
+	/// <see cref="ErrorCodes.AdministratorAccessRequired"/> error when <c>--no-elevate</c> forbids relaunching.
 	/// </summary>
-	static bool TryRequestElevation(IAndroidProvider androidProvider, IOutputFormatter formatter, bool useJson)
+	static bool TryRequestElevation(ParseResult parseResult, IAndroidProvider androidProvider, IOutputFormatter formatter, bool useJson)
 	{
 		if (!PlatformDetector.IsWindows || !androidProvider.SdkPathRequiresElevation || ProcessRunner.IsRunningElevated())
 			return false;
+
+		if (parseResult.GetValue(NoElevateOption))
+			throw AdministratorAccessRequired(androidProvider.SdkPath);
 
 		if (!useJson)
 			formatter.WriteWarning($"Android SDK is in a protected location ({androidProvider.SdkPath}). Administrator access required.");
@@ -241,4 +253,15 @@ public static partial class AndroidCommands
 		throw new UnauthorizedAccessException(
 			$"Administrator access is required for {androidProvider.SdkPath}. Run this command from an administrator terminal, or set ANDROID_HOME or ANDROID_SDK_ROOT to a user-writable location.");
 	}
+
+	// path is null when the denied location isn't known up front; detail then carries the OS message.
+	static MauiToolException AdministratorAccessRequired(string? path, string? detail = null) =>
+		MauiToolException.UserActionRequired(
+			ErrorCodes.AdministratorAccessRequired,
+			$"Administrator access is required{(path is null ? string.Empty : $" for {path}")}, and --no-elevate prevents relaunching elevated.{(detail is null ? string.Empty : $" {detail}")}",
+			[
+				"Run this command from an administrator terminal",
+				"Or set ANDROID_HOME or ANDROID_SDK_ROOT to a user-writable location",
+			],
+			path is null ? null : new Dictionary<string, object> { ["path"] = path });
 }
