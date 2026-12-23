@@ -120,6 +120,44 @@ public class ContextFlyoutRuntimeTests
 		}
 	}
 
+	[GtkRuntimeFact]
+	public void RightClick_ShowsKeyboardAcceleratorsAndRunsTheirItemOnceWhileOpen()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var commands = 0;
+		var rename = new MenuFlyoutItem { Text = "Rename", Command = new Command(() => commands++) };
+		rename.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "R", Modifiers = KeyboardAcceleratorModifiers.Ctrl });
+		var plain = new MenuFlyoutItem { Text = "Plain" };
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { rename, plain });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var accelLabels = Descendants(popover, includeSubmenus: false).OfType<Gtk.Label>().Select(label => label.GetText()).ToArray();
+			Assert.Contains("Ctrl+R", accelLabels);
+
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, 'r');
+			PumpUntil(() => commands == 1, "Ctrl+R did not run the open menu's item.");
+			PumpUntil(() => !HasPopover(widget), "Running the item with its shortcut did not close the context menu.");
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(1, commands);
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
 	static Gtk.Popover RightClick(Gtk.Widget widget, double x, double y)
 	{
 		PumpUntil(widget.GetMapped, "The context menu target was not mapped.");
