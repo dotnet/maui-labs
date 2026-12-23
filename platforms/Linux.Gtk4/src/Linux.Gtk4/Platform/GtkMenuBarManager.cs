@@ -134,6 +134,8 @@ public static class GtkMenuBarManager
 			var actionGroup = Gio.SimpleActionGroup.New();
 			var menuModel = Gio.Menu.New();
 			var shortcuts = Gtk.ShortcutController.New();
+			// Open menus are separate natives; without this the controller ignores keys sent to them.
+			shortcuts.SetPropagationLimit(Gtk.PropagationLimit.None);
 			int actionIndex = 0;
 
 			foreach (var menuBarItem in menus)

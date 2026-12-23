@@ -460,6 +460,62 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 	}
 
 	[GtkRuntimeFact]
+	public void KeyboardAccelerators_WorkWhileTheMenuIsOpenAndRunTheItemOnce()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		int commands = 0, clicks = 0;
+		var item = new MenuFlyoutItem { Text = "Refresh", Command = new Command(() => commands++) };
+		item.Clicked += (_, _) => clicks++;
+		item.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "F5" });
+		item.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "R", Modifiers = KeyboardAcceleratorModifiers.Ctrl });
+		var menu = new MenuBarItem { Text = "View" };
+		menu.Add(item);
+		var page = new ContentPage { Content = new Label { Text = "Open menu" } };
+		page.MenuBarItems.Add(menu);
+		var handler = new Window(page).ToHandler(context);
+		var window = Assert.IsType<Gtk.Window>(handler.PlatformView, exactMatch: false);
+		window.SetDefaultSize(400, 200);
+		window.Present();
+		try
+		{
+			PumpUntil(window.GetMapped, "The window was not mapped.");
+			Drain();
+
+			// Closed menu: both accelerators run the item once.
+			GtkFakeKeyboard.Press(window, 0xffc2 /* F5 */);
+			PumpUntil(() => commands == 1, "F5 did not run the item.");
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, 'r');
+			PumpUntil(() => commands == 2, "Ctrl+R did not run the item.");
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(2, commands);
+
+			var openPopover = Descendants(window).OfType<Gtk.PopoverMenu>().First();
+			foreach (var (name, keys) in new (string, uint[])[] { ("F5", [0xffc2]), ("Ctrl+R", [GtkFakeKeyboard.Control, 'r']) })
+			{
+				commands = clicks = 0;
+				openPopover.Popup();
+				PumpUntil(() => openPopover.GetMapped(), "The menu did not open.");
+				GtkFakeKeyboard.Press(window, keys);
+				PumpUntil(() => commands > 0, $"{name} did not run the item while its menu was open.");
+				Pump(TimeSpan.FromMilliseconds(300));
+				output.WriteLine($"{name} with the menu open: commands={commands}, clicks={clicks}");
+				Assert.Equal(1, commands);
+				Assert.Equal(1, clicks);
+				openPopover.Popdown();
+				Drain();
+			}
+		}
+		finally
+		{
+			handler.DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void KeyboardAccelerator_OnShellPageFollowsTheVisiblePage()
 	{
 		Gtk.Module.Initialize();
