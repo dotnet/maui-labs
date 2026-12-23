@@ -455,6 +455,74 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void FlyoutIsPresented_BindingSurvivesEveryDismissal() => Run(CreateListShell, async t =>
+	{
+		// FlyoutIsPresented bound OneWay: opening and closing from the flyout itself must not clear the binding.
+		var model = new FlyoutModel();
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.BindingContext = model;
+		t.Shell.SetBinding(Shell.FlyoutIsPresentedProperty, nameof(FlyoutModel.IsOpen), BindingMode.OneWay);
+		await t.WaitUntil(() => t.Toggle is { } toggle && toggle.GetMapped() && !IsShown(t.FlyoutBox), "closed");
+
+		async Task ModelOpensAndClosesIt(string phase)
+		{
+			model.IsOpen = true;
+			await t.WaitUntil(() => t.Shell.FlyoutIsPresented && IsShown(t.FlyoutBox), $"{phase}-model-open");
+			model.IsOpen = false;
+			await t.WaitUntil(() => !t.Shell.FlyoutIsPresented && !IsShown(t.FlyoutBox), $"{phase}-model-closed");
+		}
+
+		// The menu button opens and closes it.
+		EmitClicked(t.Toggle!);
+		await t.WaitUntil(() => t.Shell.FlyoutIsPresented && IsShown(t.FlyoutBox), "toggle-open");
+		EmitClicked(t.Toggle!);
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented, "toggle-closed");
+		await ModelOpensAndClosesIt("toggle");
+
+		// Escape.
+		model.IsOpen = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && t.FocusIn(t.FlyoutBox), "escape-open");
+		FakeKeys(t.GtkWindow, XK_Escape);
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented, "escape-closed");
+		model.IsOpen = false;
+		await ModelOpensAndClosesIt("escape");
+
+		// A click on the dimmed page.
+		model.IsOpen = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox), "scrim-open");
+		FakeButton(t.GtkWindow, 600, 300, 1);
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented, "scrim-closed");
+		model.IsOpen = false;
+		await ModelOpensAndClosesIt("scrim");
+
+		// A menu item.
+		model.IsOpen = true;
+		await t.WaitUntil(() => IsShown(t.List), "menu-open");
+		EmitRowActivated(t.List!, Row(t.List!, "Help"));
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented && t.App.HelpCommandRuns == 1, "menu-closed");
+		model.IsOpen = false;
+		await ModelOpensAndClosesIt("menu");
+	});
+
+	sealed class FlyoutModel : System.ComponentModel.INotifyPropertyChanged
+	{
+		bool _isOpen;
+
+		public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+		public bool IsOpen
+		{
+			get => _isOpen;
+			set
+			{
+				if (_isOpen == value) return;
+				_isOpen = value;
+				PropertyChanged?.Invoke(this, new(nameof(IsOpen)));
+			}
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void DisabledMenuItem_IsNotActivated() => Run(CreateListShell, async t =>
 	{
 		var app = (TestApplication)t.App;

@@ -313,7 +313,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (!IsCurrentShell(shell))
 			return;
 		if (element is IMenuItemController && ((IFlyoutView)shell).FlyoutBehavior == FlyoutBehavior.Flyout)
-			shell.FlyoutIsPresented = false;
+			SetFlyoutIsPresented(shell, false);
 		UpdateFlyoutSelection();
 	}
 
@@ -321,8 +321,15 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	{
 		sender.SetState(Gtk.EventSequenceState.Claimed);
 		if (VirtualView != null && ((IFlyoutView)VirtualView).FlyoutBehavior == FlyoutBehavior.Flyout)
-			VirtualView.FlyoutIsPresented = false;
+			SetFlyoutIsPresented(VirtualView, false);
 	}
+
+	/// <summary>
+	/// Like Shell and the other platforms' renderers, sets FlyoutIsPresented from the platform side, so a OneWay binding on it
+	/// keeps working after the flyout opens or closes itself.
+	/// </summary>
+	internal static void SetFlyoutIsPresented(Shell shell, bool presented) =>
+		((IElementController)shell).SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, presented);
 
 	void OnNotebookPageSwitched(Gtk.Notebook sender, Gtk.Notebook.SwitchPageSignalArgs args)
 	{
@@ -786,7 +793,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (!_flyoutModal || args.Keyval != Gdk.Constants.KEY_Escape || ((IElementHandler)this).VirtualView is not Shell shell)
 			return false;
 
-		shell.FlyoutIsPresented = false;
+		SetFlyoutIsPresented(shell, false);
 		return true;
 	}
 

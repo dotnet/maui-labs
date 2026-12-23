@@ -446,7 +446,7 @@ public partial class ShellHandler
 	void OnDrawerToggleClicked(Gtk.Button sender, EventArgs args)
 	{
 		if (VirtualView != null)
-			VirtualView.FlyoutIsPresented = !VirtualView.FlyoutIsPresented;
+			SetFlyoutIsPresented(VirtualView, !VirtualView.FlyoutIsPresented);
 	}
 
 	void SetBackButtonContent(ImageSource? icon, string? text)
