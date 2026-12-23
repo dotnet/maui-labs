@@ -13,7 +13,7 @@ static class ShellFlyoutRegistration
     public static void Register() => ScenarioRegistry.Register(
         new("shell-flyout", ExpectedCases: 16,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 128));
+            ExpectedAssertions: 131));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -395,6 +395,25 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Record("page-disabled-cleared");
         Require(await WaitFor(IsOpen) && _shell.FlyoutIsPresented,
             "after a page-level Disabled override ends, the sidebar the user had open is open again");
+
+        // A FlyoutIsPresented the app sets while the override lasts is its latest request, so that's what returns.
+        Shell.SetFlyoutBehavior(page, FlyoutBehavior.Locked);
+        await Settle();
+        _shell.FlyoutIsPresented = false;
+        await Settle();
+        Require(IsOpen() && _shell.FlyoutIsPresented, "FlyoutIsPresented=false set during a Locked page override is written back");
+        page.ClearValue(Shell.FlyoutBehaviorProperty);
+        await Settle();
+        Require(await WaitFor(IsClosed) && !_shell.FlyoutIsPresented,
+            "after the override ends, the app's FlyoutIsPresented=false from during it applies, not the earlier open state");
+        Shell.SetFlyoutBehavior(page, FlyoutBehavior.Disabled);
+        await Settle();
+        _shell.FlyoutIsPresented = true;
+        await Settle();
+        page.ClearValue(Shell.FlyoutBehaviorProperty);
+        await Settle();
+        Require(await WaitFor(IsOpen) && _shell.FlyoutIsPresented,
+            "after a Disabled page override ends, the app's FlyoutIsPresented=true from during it applies, not the earlier closed state");
         _context.Pass("page-override");
     }
 

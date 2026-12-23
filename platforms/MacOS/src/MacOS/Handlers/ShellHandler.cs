@@ -967,14 +967,21 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, forced);
 	}
 
+
 	public static void MapIsPresented(ShellHandler handler, Shell shell)
 	{
 		// A Locked sidebar stays open and a Disabled one hidden, so a FlyoutIsPresented set from code is written
-		// back to match the screen rather than left to drift (e.g. in a two-way binding).
+		// back to match the screen rather than left to drift (e.g. in a two-way binding). While a page override
+		// borrows the sidebar, a value the app sets is still its request for when the override ends. The property
+		// otherwise always holds the forced value then (MAUI applies the write-back after the app's change, so its
+		// echo can't be told apart by timing), so any other value is the app's.
 		var behavior = ((IFlyoutView)shell).FlyoutBehavior;
-		if (behavior != FlyoutBehavior.Flyout && shell.FlyoutIsPresented != (behavior == FlyoutBehavior.Locked))
+		var forced = behavior == FlyoutBehavior.Locked;
+		if (behavior != FlyoutBehavior.Flyout && shell.FlyoutIsPresented != forced)
 		{
-			shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, behavior == FlyoutBehavior.Locked);
+			if (handler._presentedBeforeOverride != null)
+				handler._presentedBeforeOverride = shell.FlyoutIsPresented;
+			shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, forced);
 			return;
 		}
 		handler.UpdateSidebarPresentation(shell);
