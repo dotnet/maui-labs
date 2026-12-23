@@ -777,7 +777,7 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		handler._contextFlyout = handler.PlatformView is { } widget &&
 			view is Microsoft.Maui.Controls.BindableObject bindable &&
 			Microsoft.Maui.Controls.FlyoutBase.GetContextFlyout(bindable) is Microsoft.Maui.Controls.MenuFlyout menu
-				? new GtkContextFlyout(widget, menu)
+				? new GtkContextFlyout(widget, menu, handler.MauiContext?.Services.GetService(typeof(IGtkFontManager)) as IGtkFontManager)
 				: null;
 	}
 }
