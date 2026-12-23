@@ -525,8 +525,6 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	int EmptyRowHeight(int width = 0)
 	{
 		var height = PlatformView?.GetAllocatedHeight() ?? 0;
-		if (IsHorizontal)
-			return Math.Max(height, 0);
 		if (width <= 0)
 			width = _listView?.GetAllocatedWidth() ?? 400;
 		if (width <= 0)
@@ -547,12 +545,12 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		{
 			var viewport = GetItemsViewport();
 			var row = box.GetParent();
-			var rowWidth = row == null ? 0 : GetInsets(row, horizontal: true);
-			var rowHeight = row == null ? 0 : GetInsets(row, horizontal: false);
+			var rowWidth = row == null ? 0 : MeasureRowInsets(row, box, Gtk.Orientation.Horizontal, -1);
+			var rowHeight = row == null ? 0 : MeasureRowInsets(row, box, Gtk.Orientation.Vertical, -1);
 			var availableWidth = viewport.Width - rowWidth;
 			if (VirtualView is CollectionView collection)
-				availableWidth -= SpecialRowWidth(collection, HeaderRow, viewport.Height, rowWidth)
-					+ SpecialRowWidth(collection, FooterRow, viewport.Height, rowWidth);
+				availableWidth -= SpecialRowWidth(collection, HeaderRow, viewport.Height)
+					+ SpecialRowWidth(collection, FooterRow, viewport.Height);
 			box.SetSizeRequest(Math.Max(availableWidth, 0), Math.Max(viewport.Height - rowHeight, 0));
 			return;
 		}
@@ -567,17 +565,14 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			height > 0 ? (int)Math.Floor(height) : Math.Max(PlatformView?.GetAllocatedHeight() ?? 0, 1));
 	}
 
-	static int GetInsets(Gtk.Widget widget, bool horizontal)
+	static int MeasureRowInsets(Gtk.Widget row, Gtk.Widget child, Gtk.Orientation orientation, int forSize)
 	{
-		var style = widget.GetStyleContext();
-		style.GetPadding(out var padding);
-		style.GetBorder(out var border);
-		style.GetMargin(out var margin);
-		return horizontal ? padding.Left + padding.Right + border.Left + border.Right + margin.Left + margin.Right
-			: padding.Top + padding.Bottom + border.Top + border.Bottom + margin.Top + margin.Bottom;
+		row.Measure(orientation, forSize, out var rowMinimum, out _, out _, out _);
+		child.Measure(orientation, forSize, out var childMinimum, out _, out _, out _);
+		return Math.Max(rowMinimum - childMinimum, 0);
 	}
 
-	int SpecialRowWidth(CollectionView collection, SpecialRow row, int height, int rowInsets)
+	int SpecialRowWidth(CollectionView collection, SpecialRow row, int height)
 	{
 		if (_specialViews.TryGetValue(row, out var entry))
 		{
@@ -587,18 +582,18 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 				nativeRow.Measure(Gtk.Orientation.Horizontal, height, out _, out var rowWidth, out _, out _);
 				return rowWidth;
 			}
-			return Math.Max((int)Math.Ceiling(((IView)entry.View).Measure(double.PositiveInfinity, height).Width), 20) + rowInsets;
+			return Math.Max((int)Math.Ceiling(((IView)entry.View).Measure(double.PositiveInfinity, height).Width), 20);
 		}
 		var (content, _) = GetSpecialRowContent(collection, row);
 		if (content == null || content is View)
 			return 0;
 		using var label = CreateItemLabel(content.ToString() ?? string.Empty);
 		label.Measure(Gtk.Orientation.Horizontal, height, out _, out var naturalWidth, out _, out _);
-		return naturalWidth + rowInsets;
+		return naturalWidth;
 	}
 
 	void OnViewportChanged(Gtk.Adjustment sender, EventArgs args) =>
-		OnViewportAllocated(PlatformView.GetAllocatedWidth(), PlatformView.GetAllocatedHeight());
+		_viewportObserver?.Invalidate();
 
 	int SpecialRowHeight(CollectionView collectionView, SpecialRow row, int width)
 	{
@@ -1271,12 +1266,10 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			// Replace existing requests/observers for the new scrolling axis.
 			foreach (var entry in handler._realizedViews.Values.ToArray())
 				handler.SizeRowView(entry.View);
-			foreach (var (row, entry) in handler._specialViews)
+			foreach (var (row, entry) in handler._specialViews.Where(pair => pair.Value.Item != null))
 			{
-				if (entry.Item is not { } item)
-					continue;
 				if (row == EmptyRow)
-					handler.BindSpecialRow(collectionView, row, item);
+					handler.BindSpecialRow(collectionView, row, entry.Item!);
 				else
 					handler.SizeRowView(entry.View);
 			}

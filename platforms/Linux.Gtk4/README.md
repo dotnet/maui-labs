@@ -131,7 +131,10 @@ Templated group headers retain their measured extent instead of default header
 sizing. In horizontal lists, EmptyView fills the usable scrolling viewport minus
 the header/footer widths and native row insets, so all three fit in one viewport.
 Adjustment page sizes account for non-overlay scrollbars; changes are observed
-even without a window resize. EmptyView also tracks orientation changes.
+even without a window resize. Adjustment notifications only invalidate deferred
+tick work, avoiding size requests inside GTK's layout pass. Row overhead is
+measured from the row and its child, without deprecated style-context insets.
+EmptyView also tracks orientation changes.
 Horizontal lists in auto-height parents still use the existing 50-pixel fallback
 when no `HeightRequest` is set; deriving an intrinsic height from virtualized
 items is a separate sizing follow-up.

@@ -15,7 +15,18 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class CollectionViewHandlerTests(ITestOutputHelper output)
 {
 	[GtkRuntimeFact]
-	public void HorizontalGroupHeaderTemplate_PreservesMeasuredWidthAndHeight()
+	public void HorizontalGroupHeaderTemplate_PreservesMeasuredWidth()
+	{
+		VerifyGroupHeaderTemplate(ItemsLayoutOrientation.Horizontal);
+	}
+
+	[GtkRuntimeFact]
+	public void VerticalGroupHeaderTemplate_PreservesMeasuredHeight()
+	{
+		VerifyGroupHeaderTemplate(ItemsLayoutOrientation.Vertical);
+	}
+
+	void VerifyGroupHeaderTemplate(ItemsLayoutOrientation orientation)
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -23,7 +34,7 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 		var headers = new List<Grid>();
 		var collection = new CollectionView
 		{
-			ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal),
+			ItemsLayout = new LinearItemsLayout(orientation),
 			IsGrouped = true,
 			ItemsSource = new[] { new[] { "First" }, new[] { "Second" } },
 			GroupHeaderTemplate = new DataTemplate(() =>
@@ -53,15 +64,65 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 				var widget = (Gtk.Widget)header.Handler!.PlatformView!;
 				widget.GetSizeRequest(out var width, out var height);
 				output.WriteLine($"Header request={width}x{height}, allocated={widget.GetAllocatedWidth()}x{widget.GetAllocatedHeight()}.");
-				Assert.True(width >= 160, "The group header's measured width must not be overwritten by default-header sizing.");
-				Assert.True(widget.GetAllocatedHeight() >= 70, "Template content must not be forced into the default 36-pixel header.");
+				if (orientation == ItemsLayoutOrientation.Horizontal)
+					Assert.True(width >= 160, "The group header's measured width must not be overwritten by default-header sizing.");
+				else
+				{
+					Assert.True(height >= 70, "The template's measured height request must not be overwritten by default-header sizing.");
+					Assert.True(widget.GetAllocatedHeight() >= 70, "The vertical template must not be forced into the default 36-pixel header.");
+				}
 			}
-			WaitUntil(() => headers.All(header => header.Width >= 160 && header.Height >= 70));
+			WaitUntil(() => headers.All(header => orientation == ItemsLayoutOrientation.Horizontal ? header.Width >= 160 : header.Height >= 70));
 		}
 		finally
 		{
 			window.SetChild(null);
 			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void ViewportChanged_DefersEmptyRowSizing_UntilTheNextTick()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var collection = new CollectionView { ItemsLayout = LinearItemsLayout.Horizontal, EmptyView = new Grid() };
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(400, 240);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			Gtk.Widget? row = null;
+			WaitUntil(() =>
+			{
+				row = FindWidgetWithCssClass(handler.PlatformView, "maui-collectionview-empty-row");
+				return row?.GetAllocatedWidth() > 300;
+			});
+			row!.GetSizeRequest(out var beforeWidth, out var beforeHeight);
+			var adjustment = handler.PlatformView.GetHadjustment();
+			var changedPageSize = adjustment.GetPageSize() - 40;
+			adjustment.SetPageSize(changedPageSize);
+			row.GetSizeRequest(out var immediateWidth, out var immediateHeight);
+			Assert.Equal((beforeWidth, beforeHeight), (immediateWidth, immediateHeight));
+			WaitUntil(() =>
+			{
+				row.GetSizeRequest(out var width, out _);
+				return width < beforeWidth;
+			}, () => "Adjustment changes must invalidate deferred viewport work even when the widget allocation is unchanged.");
+			((IElementHandler)handler).DisconnectHandler();
+			adjustment.SetPageSize(changedPageSize - 20);
+		}
+		finally
+		{
+			window.SetChild(null);
+			if (collection.Handler != null)
+				((IElementHandler)handler).DisconnectHandler();
 			window.Destroy();
 		}
 	}
@@ -123,6 +184,7 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 					return false;
 				row.GetSizeRequest(out var requestedWidth, out var requestedHeight);
 				return empty.Width > 100 && empty.Width == requestedWidth && empty.Height == requestedHeight &&
+					requestedHeight >= handler.PlatformView.GetAllocatedHeight() - 30 &&
 					empty.Width < handler.PlatformView.GetAllocatedWidth() - 160 &&
 					handler.PlatformView.GetHadjustment().GetUpper() <= handler.PlatformView.GetHadjustment().GetPageSize() + 1;
 			}, () =>
