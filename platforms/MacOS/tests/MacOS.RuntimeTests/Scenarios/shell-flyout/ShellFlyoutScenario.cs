@@ -10,9 +10,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 14,
+        new("shell-flyout", ExpectedCases: 15,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 115));
+            ExpectedAssertions: 122));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -271,6 +271,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         await VerifyExplicitToggle();
         await VerifyKeyWindowTarget((Application)window.Parent!);
         await VerifyRebind(split);
+        await VerifyRebindWidth(split);
         await VerifyFixedWidthSidebar((Application)window.Parent!);
         await VerifyCustomSidebar((Application)window.Parent!);
         await VerifyWidthPin((Application)window.Parent!);
@@ -498,6 +499,46 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _shell.FlyoutIsPresented = true;
         Require(await WaitFor(IsOpen), "the rebound window's Shell follows FlyoutIsPresented again");
         _context.Pass("rebind");
+    }
+
+    // A rebound Shell gets its own width settings, not a width held for the previous one or its resizability.
+    async Task VerifyRebindWidth(NSSplitViewController split)
+    {
+        var handler = (Microsoft.Maui.Platforms.MacOS.Handlers.ShellHandler)_shell.Handler!;
+        var fixedShell = CreateShell(FlyoutBehavior.Flyout);
+        MacOSShell.SetIsSidebarResizable(fixedShell, false);
+        fixedShell.FlyoutWidth = 260;
+        handler.SetVirtualView(fixedShell);
+        await Settle();
+        Require(IsClosed(), "rebinding to an unpresented fixed-width Shell collapses the sidebar");
+        fixedShell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen) && Math.Abs(SidebarWidth() - 260) < 1,
+            $"the rebound fixed-width Shell opens at its FlyoutWidth (actual {SidebarWidth()})");
+        split.SplitView.SetPositionOfDivider(200, 0);
+        await Settle();
+        Require(Math.Abs(SidebarWidth() - 260) < 1,
+            $"the rebound Shell's IsSidebarResizable=false applies (actual {SidebarWidth()} after a drag to 200)");
+        fixedShell.FlyoutIsPresented = false;
+        Require(await WaitFor(IsClosed), "the fixed-width sidebar collapses");
+        fixedShell.FlyoutWidth = 270;
+        await Settle();
+
+        var plain = CreateShell(FlyoutBehavior.Flyout);
+        handler.SetVirtualView(plain);
+        await Settle();
+        Record("rebind-plain");
+        split.ToggleSidebar(split);
+        Require(await WaitFor(IsOpen) && Math.Abs(SidebarWidth() - 300) < 1,
+            $"rebinding to a Shell with the default FlyoutWidth opens at 300, not the width held for the previous Shell (actual {SidebarWidth()})");
+        split.SplitView.SetPositionOfDivider(220, 0);
+        await Settle();
+        Require(Math.Abs(SidebarWidth() - 220) < 1,
+            $"the rebound default Shell's sidebar is resizable again (actual {SidebarWidth()} after a drag to 220)");
+        handler.SetVirtualView(_shell);
+        await Settle();
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen), "rebinding back shows the window's Shell");
+        _context.Pass("rebind-width");
     }
 
     // MacOSShell.IsSidebarResizable=false pins the sidebar to FlyoutWidth, including runtime changes.

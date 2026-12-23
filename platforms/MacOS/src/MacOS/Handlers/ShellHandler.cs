@@ -60,11 +60,12 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	Page? _currentPage;
 	int _pageRenderGeneration;
 	Shell? _shell;
-	nfloat _flyoutWidth = 300;
+	nfloat _flyoutWidth = DefaultSidebarWidth;
 	bool _sidebarResizable = true;
 	// A FlyoutWidth set while the sidebar is collapsed (see SetSidebarWidth).
 	nfloat? _pendingSidebarWidth;
 	NSTimer? _sidebarWidthReleaseTimer;
+	static readonly nfloat DefaultSidebarWidth = 300;
 	static readonly nfloat MinimumSidebarWidth = 150;
 	static readonly nfloat MaximumSidebarWidth = 400;
 
@@ -96,6 +97,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			DisconnectShellEvents();
 			_flyoutBehavior = null;
 			_presentedBeforeOverride = null;
+			ResetSidebarWidth(view as Shell);
 		}
 		base.SetVirtualView(view);
 		ConnectShellEvents();
@@ -1017,6 +1019,18 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			_updatingSidebarCollapse = false;
 		}
 		ReleaseSidebarWidthAfterReopen();
+	}
+
+	// A rebound Shell starts from its own width settings: a width held for the previous Shell and its
+	// IsSidebarResizable don't carry over, and a Shell without a FlyoutWidth gets the default width.
+	void ResetSidebarWidth(Shell? shell)
+	{
+		StopSidebarWidthRelease();
+		_pendingSidebarWidth = null;
+		_flyoutWidth = shell is { FlyoutWidth: > 0 } ? (nfloat)shell.FlyoutWidth : DefaultSidebarWidth;
+		_sidebarResizable = shell == null || MacOSShell.GetIsSidebarResizable(shell);
+		ApplySidebarThicknessLimits();
+		SetSidebarWidth(_flyoutWidth);
 	}
 
 	// AppKit reopens a collapsed sidebar at the width its hidden view has, and repositioning the divider would
