@@ -11,7 +11,7 @@ static class Registration
     [ModuleInitializer]
     public static void Register() =>
         ScenarioRegistry.Register(new("hybrid-web-view", 1, context => new HybridWebViewScenario().CreateDelegate(context),
-            ExpectedAssertions: 28));
+            ExpectedAssertions: 30));
 }
 
 sealed class HybridWebViewScenario : MauiRuntimeScenario
@@ -71,6 +71,25 @@ sealed class HybridWebViewScenario : MauiRuntimeScenario
             "JavaScript fetch invokes the configured .NET target and deserializes its result.");
         evidence.Assert(await Invoke(view, "echoAsync", "sample") == "js:sample",
             ".NET InvokeJavaScriptAsync awaits and deserializes an async JS function.");
+
+        const string unicode = "✨ 你好";
+        var unicodeResults = new Dictionary<string, string?>();
+        foreach (var method in new[] { "callDotNet", "echoAsync" })
+        {
+            try
+            {
+                unicodeResults[method] = await Invoke(view, method, unicode);
+            }
+            catch (Exception ex)
+            {
+                unicodeResults[method] = $"{ex.GetType().Name}: {ex.Message}";
+            }
+        }
+        evidence.WriteJson("unicode-invocations.json", unicodeResults);
+        evidence.Assert(unicodeResults["callDotNet"] == $"dotnet:{unicode}",
+            "JavaScript invokes .NET with a non-Latin-1 argument and receives its exact Unicode result.");
+        evidence.Assert(unicodeResults["echoAsync"] == $"js:{unicode}",
+            ".NET invokes JavaScript and receives its exact non-Latin-1 return value.");
 
         var lexicalResults = new Dictionary<string, string?>();
         foreach (var method in new[] { "computeTotal", "api.add" })

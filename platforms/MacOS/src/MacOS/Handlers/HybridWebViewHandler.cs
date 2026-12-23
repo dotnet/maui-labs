@@ -28,6 +28,8 @@ internal sealed class HybridWebViewHandler()
     static readonly Regex JavaScriptMethod = new(
         @"\A[$A-Z_a-z][$0-9A-Z_a-z]*(?:\.[$A-Z_a-z][$0-9A-Z_a-z]*)*\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    static readonly Regex RequestBodyHeader = new(@",\s*'X-Maui-Request-Body':\s*[A-Za-z_]+",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     static readonly CommandMapper<IHybridWebView, HybridWebViewHandler> Commands = new(ViewCommandMapper)
     {
@@ -321,8 +323,17 @@ internal sealed class HybridWebViewHandler()
                 if (path == BridgeScript)
                 {
                     using var script = typeof(IHybridWebView).Assembly.GetManifestResourceStream(BridgeScript);
-                    Finish(task, key, script == null ? 404 : 200,
-                        script == null ? null : NSData.FromStream(script), "application/javascript");
+                    if (script == null)
+                    {
+                        Finish(task, key, 404);
+                        return;
+                    }
+
+                    using var reader = new StreamReader(script);
+                    // MAUI copies POST bodies into a header for Android. WebKit fetch rejects non-Latin-1
+                    // header values; AppKit reads the body, so it does not need this redundant header.
+                    var javascript = RequestBodyHeader.Replace(reader.ReadToEnd(), "");
+                    Finish(task, key, 200, NSData.FromString(javascript), "application/javascript");
                     return;
                 }
 

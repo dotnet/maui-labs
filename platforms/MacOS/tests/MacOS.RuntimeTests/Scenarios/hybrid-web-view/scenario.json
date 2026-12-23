@@ -1,8 +1,8 @@
 {
   "name": "hybrid-web-view",
   "expectedCases": 1,
-  "expectedAssertions": 28,
-  "evidence": ["assertions.txt", "lexical-methods.json"],
+  "expectedAssertions": 30,
+  "evidence": ["assertions.txt", "lexical-methods.json", "unicode-invocations.json"],
   "baseline": {
     "source": "platforms/MacOS/src/MacOS/Hosting/AppHostBuilderExtensions.cs",
     "replace": {

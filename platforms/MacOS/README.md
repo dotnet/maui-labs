@@ -142,6 +142,8 @@ assertions as `appkit-runtime-shell-sections-default`. See the
   app-defined resource interception and platform-specific initialization event data are not supported on AppKit.
   Invocation names are ASCII JavaScript identifiers or dotted identifier paths (including `$` and `_`); they resolve
   global `const`/`let` bindings as well as `window` properties. Arbitrary JavaScript expressions are rejected.
+  The served MAUI script omits Android's redundant body-copy header so non-Latin-1 invocation arguments
+  work with WebKit's fetch; the AppKit bridge reads the UTF-8 POST body.
 - A relative `WebView.Source` (or a `file:` URL, with its query and fragment) loads from the app package (the bundle's
   `Resources`, where `MauiAsset` files go) with read access to it; paths are resolved with symbolic links followed and
   nothing else loads unless the app adds a directory of its own with
