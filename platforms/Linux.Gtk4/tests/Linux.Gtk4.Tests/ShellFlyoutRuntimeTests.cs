@@ -91,6 +91,39 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void FlyoutBackdrop_ColorsTheScrim() => Run(CreateSidebarShell, async t =>
+	{
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.FlyoutIsPresented = false;
+		await t.WaitUntil(() => IsShown(t.Page) && !IsShown(t.FlyoutBox) && Render(t.Root, 600, 300) != null, "closed");
+		var page = Render(t.Root, 600, 300);
+		t.Shell.FlyoutIsPresented = true;
+		// The default backdrop dims the page.
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && Render(t.Root, 600, 300) is { } p && p != page, "open-default");
+		var dimmed = Render(t.Root, 600, 300);
+		t.Output.WriteLine($"page {page}, dimmed {dimmed}");
+
+		// Like the other platforms: Brush.Transparent turns the dim off, a brush paints the backdrop.
+		t.Shell.FlyoutBackdrop = Brush.Transparent;
+		await t.WaitUntil(() => Render(t.Root, 600, 300) == page, "transparent");
+		t.Shell.FlyoutBackdrop = new SolidColorBrush(Color.FromRgb(200, 30, 30));
+		await t.WaitUntil(() => Render(t.Root, 600, 300) == (200, 30, 30), "solid");
+		t.Shell.FlyoutBackdrop = new LinearGradientBrush(
+			[new GradientStop(Color.FromRgb(30, 200, 30), 0), new GradientStop(Color.FromRgb(30, 200, 30), 1)], new Point(0, 0), new Point(1, 0));
+		await t.WaitUntil(() => Render(t.Root, 600, 300) == (30, 200, 30), "gradient");
+
+		// A page's own FlyoutBackdrop wins over the Shell's while it's shown.
+		Shell.SetFlyoutBackdrop(t.Shell.CurrentPage, new SolidColorBrush(Color.FromRgb(30, 30, 200)));
+		await t.WaitUntil(() => Render(t.Root, 600, 300) == (30, 30, 200), "page-backdrop");
+		t.Shell.CurrentPage.ClearValue(Shell.FlyoutBackdropProperty);
+		await t.WaitUntil(() => Render(t.Root, 600, 300) == (30, 200, 30), "page-backdrop-cleared");
+
+		// Clearing it brings the default dim back.
+		t.Shell.ClearValue(Shell.FlyoutBackdropProperty);
+		await t.WaitUntil(() => Render(t.Root, 600, 300) == dimmed, "default-again");
+	});
+
+	[GtkRuntimeFact]
 	public void FlyoutContent_Replaced_ShowsOnlyTheCurrentView() => Run(CreateSidebarShell, async t =>
 	{
 		t.Flyout = () => (Gtk.Widget?)t.Sidebar.Handler?.PlatformView;

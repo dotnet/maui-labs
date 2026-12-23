@@ -212,8 +212,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			{
 				_displayCssProvider = Gtk.CssProvider.New();
 				_displayCssProvider.LoadFromString(
-					"paned.maui-shell-paned > *:not(.maui-shell-flyout) { background: none; background-image: none; }\n" +
-					".maui-shell-flyout-scrim { background-color: alpha(black, 0.32); }");
+					"paned.maui-shell-paned > *:not(.maui-shell-flyout) { background: none; background-image: none; }");
 				Gtk.StyleContext.AddProviderForDisplay(display, _displayCssProvider,
 					Gtk.Constants.STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 
@@ -222,6 +221,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 				_flyoutDefaultsCssProvider = Gtk.CssProvider.New();
 				_flyoutDefaultsCssProvider.LoadFromString(
 					".maui-shell-flyout { background-color: @theme_bg_color; }\n" +
+					// The default FlyoutBackdrop.
+					".maui-shell-flyout-scrim { background-color: alpha(black, 0.32); }\n" +
 					// The current destination's row, apart from the selection that the keyboard moves: a bar on its start edge.
 					$".maui-shell-flyout row.{CurrentFlyoutRowCssClass} {{ box-shadow: inset 3px 0 @theme_selected_bg_color; }}\n" +
 					$".maui-shell-flyout row.{CurrentFlyoutRowCssClass}:dir(rtl) {{ box-shadow: inset -3px 0 @theme_selected_bg_color; }}\n" +
@@ -999,20 +1000,28 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		if (handler._flyoutBox == null) return;
 
 		// Like the other platforms, a FlyoutBackground brush takes precedence over FlyoutBackgroundColor.
-		Paint? paint = Brush.IsNullOrEmpty(shell.FlyoutBackground) ? null : shell.FlyoutBackground;
-		var css = paint switch
-		{
-			SolidPaint { Color: { } color } => $"background-color: {ToGtkColor(color)}; background-image: none;",
-			LinearGradientPaint linear => BuildLinearGradientCss(linear),
-			RadialGradientPaint radial => BuildRadialGradientCss(radial),
-			_ => shell.FlyoutBackgroundColor is { } color
-				? $"background-color: {ToGtkColor(color)}; background-image: none;"
-				: null,
-		};
+		var css = BuildBrushCss(shell.FlyoutBackground) ?? (shell.FlyoutBackgroundColor is { } color
+			? $"background-color: {ToGtkColor(color)}; background-image: none;"
+			: null);
 		handler.UpdateCss(handler._flyoutBox, css);
 		// The themed list is opaque; let the flyout background show through it. Its rows keep their hover and selection style.
 		handler.UpdateCss(handler._flyoutListBox, css == null ? null : "background: none;", "FlyoutListBackground");
 	}
+
+	static string? BuildBrushCss(Brush? brush) => (Brush.IsNullOrEmpty(brush) ? null : (Paint)brush!) switch
+	{
+		SolidPaint { Color: { } color } => $"background-color: {ToGtkColor(color)}; background-image: none;",
+		LinearGradientPaint linear => BuildLinearGradientCss(linear),
+		RadialGradientPaint radial => BuildRadialGradientCss(radial),
+		_ => null,
+	};
+
+	/// <summary>
+	/// Like iOS and Android, the scrim behind the open flyout shows the effective FlyoutBackdrop of the displayed page (or
+	/// the Shell): a brush paints it, Brush.Transparent turns the dim off, and an unset backdrop keeps the default dim.
+	/// </summary>
+	internal void UpdateFlyoutBackdrop(Brush? backdrop) =>
+		UpdateCss(_flyoutScrim, BuildBrushCss(backdrop), nameof(Shell.FlyoutBackdrop));
 
 	public static void MapFlyoutBehavior(ShellHandler handler, Shell shell)
 	{

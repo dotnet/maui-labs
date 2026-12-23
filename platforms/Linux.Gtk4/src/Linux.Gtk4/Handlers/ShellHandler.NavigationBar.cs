@@ -314,6 +314,7 @@ public partial class ShellHandler
 		{
 			_appearanceShell = null;
 			UpdateTabBarAppearance(null);
+			UpdateFlyoutBackdrop(null);
 		}
 	}
 
@@ -332,8 +333,12 @@ public partial class ShellHandler
 	sealed class NavigationBarAppearanceObserver(ShellHandler handler) : IAppearanceObserver
 	{
 		// The navigation bar reads its colors from the Toolbar that Shell updates for observed
-		// pivots; the tab bar (a Gtk.Notebook) is styled from the appearance directly.
-		public void OnAppearanceChanged(ShellAppearance? appearance) => handler.UpdateTabBarAppearance(appearance);
+		// pivots; the tab bar (a Gtk.Notebook) and the flyout backdrop are styled from the appearance directly.
+		public void OnAppearanceChanged(ShellAppearance? appearance)
+		{
+			handler.UpdateTabBarAppearance(appearance);
+			handler.UpdateFlyoutBackdrop(appearance?.FlyoutBackdrop);
+		}
 	}
 
 	void OnBackCommandCanExecuteChanged(object? sender, EventArgs e) => ScheduleNavigationBarRefresh();
