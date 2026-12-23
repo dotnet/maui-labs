@@ -67,6 +67,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **Brushes & Gradients** — SolidColorBrush, LinearGradientBrush, RadialGradientBrush via CSS gradients.
 - **MenuBar** — `MenuBarItem` / `MenuFlyoutItem` via `Gtk.PopoverMenuBar`, integrated into Window and NavigationPage handlers via `GtkMenuBarManager` (not a standalone handler). Item text, enabled state, and menu collections refresh on the next GTK main-loop turn; commands execute once per activation.
 - **Tooltips & Context Menus** — `ToolTipProperties.Text` and native right-click `MenuFlyout` menus via `Gtk.PopoverMenu`, with disabled items, separators, and submenus.
+- **Shell flyout** — Follows `FlyoutBehavior` for any number of items: `Locked` docks the flyout beside the content, `Flyout` adds a menu button (`FlyoutIcon`, or the theme's menu icon) to the navigation bar and shows the flyout over the content while `FlyoutIsPresented` is true, dimmed by `FlyoutBackdrop` (it takes the keyboard focus; a click outside or Escape closes it and gives the focus back; a binding on `FlyoutIsPresented` keeps working), and `Disabled` hides it. The flyout uses the theme background unless `FlyoutBackground`/`FlyoutBackgroundColor` is set. The item list follows Shell's flyout items (`FlyoutDisplayOptions`, `FlyoutItemIsVisible`, menu items; live titles; disabled items are insensitive), scrolls per `FlyoutVerticalScrollMode`, marks the current destination and lets Up/Down move the selection; `FlyoutContent`/`FlyoutContentTemplate` replace it. `FlyoutHeader`, `FlyoutFooter`, `FlyoutWidth` and a right-to-left `FlowDirection` apply.
 - **Theming** — Automatic light/dark theme detection via `GtkThemeManager`.
 - **Lifecycle Events** — `ConfigureLifecycleEvents().AddGtk()` hooks for `OnWindowCreated` and `OnMauiApplicationCreated`.
 - **Desktop integration** — App icons via hicolor icon theme, `.desktop` file generation, `MauiImage`/`MauiFont`/`MauiAsset` resource processing.
@@ -175,6 +176,15 @@ The test uses a process-specific GTK application ID so concurrent net10/net11
 test hosts cannot forward activation to each other on the shared D-Bus session.
 It asserts that its own application completes with exactly one activation and
 does not require a DevFlow broker.
+
+`ShellFlyoutRuntimeTests` has one fact per flyout scenario: `FlyoutBehavior` switching
+with `FlyoutContent`, header and footer, replacing content, `FlyoutWidth`, the item list
+(items, live titles, scrolling, background, keyboard selection, disabled items), the
+default background and `FlyoutBackdrop` over the page, a `FlyoutIsPresented` binding, a view
+moving between parts, `FlowDirection`, the keyboard and back input while the flyout is open, `FlyoutIcon`
+and a disconnected handler. It sends real key and button presses through XTest, so it
+needs the X11 backend (`GDK_BACKEND=x11`) and `libXtst`. It runs with
+`RUN_GTK_RUNTIME_TESTS=1` and `--filter FullyQualifiedName~ShellFlyoutRuntimeTests`.
 
 ### Handler styling
 

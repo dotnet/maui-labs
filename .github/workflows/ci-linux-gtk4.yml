@@ -244,7 +244,7 @@ jobs:
       fail-fast: false
       matrix:
         # Each class gets its own process: GTK initialization is thread-affine.
-        test-class: [CarouselViewHandlerTests, CollectionViewHandlerTests, GtkBlazorWebViewLifetimeTests, BlazorLinkNavigationTests, EntryTextTests, PickerSelectionTests, GtkSignalLifetimeTests, GtkSynchronizationContextTests, ContextFlyoutRuntimeTests, ContentViewTransformTests, ContentViewClippingTests, ContentViewRootLayoutTests, GtkRootLayoutDriverTests, WindowSizingTests, GtkTransformTests, StartupLayoutTests, ResourceImageRuntimeTests, ResourceFontRuntimeTests, ModalNavigationRuntimeTests, GtkViewRenderingTests, WebViewPackageTests, WebViewPackageNavigationTests, WebViewPackageHtmlBaseTests, WebViewPackagePathTests, WebViewPackageExplicitFileTests, WebViewPackageAssemblyIsolationTests, WebViewPackageOpaqueHtmlTests, WebViewPackageRemoteOriginTests, WebViewPackageStylesheetIsolationTests, WebViewPackageLifetimeTests, WebViewPackageContextTests, ShapeGradientTests, ShellTabBarVisibilityRuntimeTests, MenuBarRuntimeTests, AlertManagerRuntimeTests, SwipeViewHandlerTests]
+        test-class: [CarouselViewHandlerTests, CollectionViewHandlerTests, GtkBlazorWebViewLifetimeTests, BlazorLinkNavigationTests, EntryTextTests, PickerSelectionTests, GtkSignalLifetimeTests, GtkSynchronizationContextTests, ContextFlyoutRuntimeTests, ContentViewTransformTests, ContentViewClippingTests, ContentViewRootLayoutTests, GtkRootLayoutDriverTests, WindowSizingTests, GtkTransformTests, StartupLayoutTests, ResourceImageRuntimeTests, ResourceFontRuntimeTests, ModalNavigationRuntimeTests, GtkViewRenderingTests, WebViewPackageTests, WebViewPackageNavigationTests, WebViewPackageHtmlBaseTests, WebViewPackagePathTests, WebViewPackageExplicitFileTests, WebViewPackageAssemblyIsolationTests, WebViewPackageOpaqueHtmlTests, WebViewPackageRemoteOriginTests, WebViewPackageStylesheetIsolationTests, WebViewPackageLifetimeTests, WebViewPackageContextTests, ShapeGradientTests, ShellTabBarVisibilityRuntimeTests, MenuBarRuntimeTests, AlertManagerRuntimeTests, SwipeViewHandlerTests, ShellFlyoutRuntimeTests]
         maui: ['']
         include:
           - test-class: AlertManagerRuntimeTests
@@ -280,7 +280,7 @@ jobs:
         with:
           global-json-file: global.json
       - name: Install GTK and isolated display
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-1 libwebkitgtk-6.0-4 xvfb dbus-x11 xdotool
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-1 libwebkitgtk-6.0-4 libxtst6 xvfb dbus-x11 xdotool
       - name: Run native regression tests
         shell: pwsh
         env:
