@@ -252,7 +252,9 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Record("flyout-again");
         Require(IsClosed() && FindToggle() is { } again && IsLeading(again),
             "switching back to Flyout keeps the unpresented sidebar collapsed and restores the toggle");
-        Require(SidebarCommands().Count == 1, "switching back to Flyout restores View > Show Sidebar");
+        // The menu command follows the key window; another app may have been activated meanwhile.
+        await MakeKeyAsync(_window);
+        Require(SidebarCommands().Count == 1, $"switching back to Flyout restores View > Show Sidebar ({KeyState()})");
         _shell.FlyoutIsPresented = true;
         Require(await WaitFor(IsOpen), "a live Flyout switch still follows FlyoutIsPresented");
 
