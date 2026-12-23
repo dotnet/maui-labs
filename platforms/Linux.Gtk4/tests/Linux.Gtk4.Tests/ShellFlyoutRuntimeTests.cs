@@ -542,6 +542,30 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void AllRowsDisabled_ThenOneEnabled_TheKeyboardReachesIt() => Run(CreateListShell, async t =>
+	{
+		string? Focused() => t.GtkWindow.GetFocus() is Gtk.ListBoxRow row ? RowTitle(row) : null;
+		var animals = t.Shell.Items[0];
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		animals.IsEnabled = false;
+		t.App.About.IsEnabled = false;
+		t.App.Help.IsEnabled = false;
+
+		// No row can take the focus: it falls back to something in the flyout that isn't a row.
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.List) && Rows(t.List!).All(row => !row.GetSensitive()) && t.FocusIn(t.FlyoutBox), "all-disabled");
+		t.Output.WriteLine($"fallback focus: {t.GtkWindow.GetFocus()?.GetType().Name}");
+
+		// Enabling rows while it's open moves the focus to the selected row, and the keyboard moves on from there.
+		animals.IsEnabled = true;
+		await t.WaitUntil(() => Focused() == "Cats" && SelectedTitle(t.List!) == "Cats", "enabled");
+		FakeKeys(t.GtkWindow, XK_Down);
+		await t.WaitUntil(() => Focused() == "Dogs", "down");
+		FakeKeys(t.GtkWindow, XK_Escape);
+		await t.WaitUntil(() => !t.Shell.FlyoutIsPresented, "escape");
+	});
+
+	[GtkRuntimeFact]
 	public void ItemList_RebuiltWhileOpen_FocusIsOnTheSelectedRow() => Run(CreateListShell, async t =>
 	{
 		string? Focused() => t.GtkWindow.GetFocus() is Gtk.ListBoxRow row ? RowTitle(row) : null;

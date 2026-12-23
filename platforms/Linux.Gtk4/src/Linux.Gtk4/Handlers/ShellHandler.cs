@@ -452,7 +452,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		var focusWasInList = IsFocusInList();
 		for (var index = 0; index < _flyoutRowElements.Count; index++)
 			_flyoutListBox.GetRowAtIndex(index)?.SetSensitive(IsFlyoutElementEnabled(_flyoutRowElements[index]));
-		if (_flyoutListBox.GetSelectedRow() is { } selected && !selected.GetSensitive())
+		// A disabled selected row, or no selection because no row was enabled, gets a new selection.
+		if (_flyoutListBox.GetSelectedRow() is not { } selected || !selected.GetSensitive())
 			UpdateFlyoutSelection();
 		if (restoreFocus)
 			RestoreFlyoutFocus(focusWasInList);
@@ -464,15 +465,26 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	/// GTK drops the focus from a row that is removed or made insensitive. In the open flyout it goes to the selected row
 	/// when it was in the list (or back into the flyout), so the keyboard, Escape included, keeps working.
 	/// </summary>
+	/// <remarks>
+	/// With no row to focus (all of them disabled), the focus falls back to the flyout's list containers or the flyout
+	/// itself; once a row can take it, it moves to the selected row so Up/Down work again.
+	/// </remarks>
 	void RestoreFlyoutFocus(bool focusWasInList)
 	{
-		if (!_flyoutModal || IsFocusInFlyout()) return;
-		if (focusWasInList && _flyoutListBox?.GetSelectedRow() is { } selected && selected.GrabFocus()) return;
-		FocusFlyout();
+		if (!_flyoutModal) return;
+		var onFallback = IsFocusOnFlyoutFallback();
+		if (IsFocusInFlyout() && !onFallback) return;
+		if ((focusWasInList || onFallback) && _flyoutListBox?.GetSelectedRow() is { } selected && selected.GetSensitive() && selected.GrabFocus())
+			return;
+		if (!onFallback)
+			FocusFlyout();
 	}
 
 	bool IsFocusInFlyout() =>
 		_flyoutBox?.GetRoot()?.GetFocus() is { } focus && focus != _flyoutBox && focus.IsAncestor(_flyoutBox);
+
+	bool IsFocusOnFlyoutFallback() => _flyoutBox?.GetRoot()?.GetFocus() is { } focus
+		&& (focus == _flyoutBox || focus == _flyoutListScroller || focus == _flyoutListScroller?.GetChild() || focus == _flyoutListBox);
 
 	void ObserveFlyoutRowSource(BindableObject source)
 	{
