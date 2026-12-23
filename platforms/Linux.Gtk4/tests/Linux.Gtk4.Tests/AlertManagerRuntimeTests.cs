@@ -49,6 +49,9 @@ public sealed class AlertManagerRuntimeTests
 				await CheckDialog("Close alert", page.DisplayAlertAsync("Close alert", "Continue?", "Yes", "No"), null, false);
 				await CheckDialog("Prompt", page.DisplayPromptAsync("Prompt", "Name?", initialValue: "Maui"), "OK", "Maui");
 				await CheckDialog<string?>("Close prompt", page.DisplayPromptAsync("Close prompt", "Name?"), null, null);
+				await CheckDialog("Destroy sheet", page.DisplayActionSheetAsync("Destroy sheet", "Cancel", null, "A"), null, "Cancel", destroy: true);
+				await CheckDialog("Destroy alert", page.DisplayAlertAsync("Destroy alert", "Continue?", "Yes", "No"), null, false, destroy: true);
+				await CheckDialog<string?>("Destroy prompt", page.DisplayPromptAsync("Destroy prompt", "Name?"), null, null, destroy: true);
 				Completed = true;
 			}
 			catch (Exception ex)
@@ -61,7 +64,7 @@ public sealed class AlertManagerRuntimeTests
 				app.Quit();
 			}
 
-			async Task CheckDialog<T>(string title, Task<T> result, string? buttonLabel, T expected)
+			async Task CheckDialog<T>(string title, Task<T> result, string? buttonLabel, T expected, bool destroy = false)
 			{
 				Gtk.Window? dialog = null;
 				GLib.Functions.TimeoutAdd(0, 16, () =>
@@ -71,7 +74,9 @@ public sealed class AlertManagerRuntimeTests
 						return true;
 
 					dialog = active;
-					if (buttonLabel is null)
+					if (destroy)
+						dialog.Destroy();
+					else if (buttonLabel is null)
 						dialog.Close();
 					else
 						FindButton(dialog, buttonLabel)?.Activate();
