@@ -202,6 +202,21 @@ and a disconnected handler. It sends real key and button presses through XTest, 
 needs the X11 backend (`GDK_BACKEND=x11`) and `libXtst`. It runs with
 `RUN_GTK_RUNTIME_TESTS=1` and `--filter FullyQualifiedName~ShellFlyoutRuntimeTests`.
 
+### Handler mapper customization
+
+For `ActivityIndicator`, `Editor`, `Entry`, `Label`, `Slider`, and `Switch`, register
+new custom property keys on the standard `Microsoft.Maui.Handlers` mapper with
+`AppendToMapping`, and new commands on the standard `CommandMapper`. These can be
+registered before or after `UseMauiAppLinuxGtk4`. The callback receives the actual
+GTK handler; pattern-match its `PlatformView` to the appropriate native type.
+Use `UpdateValue(key)` to rerun a custom property mapping.
+
+GTK still owns its existing keys. `Entry.Text` and `Slider.Value` also run the
+standard mapper after the GTK update because MAUI's default implementations
+are no-ops here. A `ModifyMapping` callback for those keys adds behavior but
+cannot suppress or replace the GTK update. To replace a native mapping, or
+customize a control not listed here, use the backend's own mapper.
+
 ### Handler styling
 
 `SwipeView` measures and arranges its content with MAUI's content layout, including

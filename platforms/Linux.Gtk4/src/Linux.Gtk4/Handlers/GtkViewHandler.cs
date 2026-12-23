@@ -63,7 +63,8 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		};
 
 	protected GtkViewHandler(IPropertyMapper mapper, CommandMapper? commandMapper = null)
-		: base(mapper, commandMapper ?? ViewCommandMapper)
+		: base(MauiMapperBridge<TVirtualView>.Properties(mapper),
+			MauiMapperBridge<TVirtualView>.Commands(commandMapper ?? ViewCommandMapper))
 	{
 	}
 
