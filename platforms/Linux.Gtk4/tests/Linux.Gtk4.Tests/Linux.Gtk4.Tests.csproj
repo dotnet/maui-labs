@@ -19,6 +19,7 @@
                       BaseSize="128,128" />
   </ItemGroup>
   <ItemGroup>
+    <MauiAsset Include="Resources\Raw\hybrid-test\**" LogicalName="hybrid-test/%(RecursiveDir)%(Filename)%(Extension)" />
     <MauiAsset Include="Resources\Raw\web\**" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
