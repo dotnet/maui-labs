@@ -112,6 +112,6 @@
     "@types/vscode": "~1.134.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
-    "typescript": "^7.1.2"
+    "typescript": "7.0.2"
   }
 }
