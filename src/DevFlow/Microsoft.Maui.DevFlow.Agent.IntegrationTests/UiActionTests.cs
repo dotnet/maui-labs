@@ -341,7 +341,7 @@ public class UiActionTests : IntegrationTestBase
     [Fact]
     public async Task Gesture_UnknownType_IsRejected()
     {
-        using var response = await PostRawAsync("/api/v1/ui/actions/gesture", new { type = "wiggle" });
+        using var response = await PostRawOnceAsync("/api/v1/ui/actions/gesture", new { type = "wiggle" });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
         if (TestFramework.IsNative)
@@ -804,36 +804,81 @@ public class UiActionTests : IntegrationTestBase
     public async Task Tap_Gesture_UsesGestureEnvelopeAndReachesTheApp()
     {
         await NavigateToPageAsync("//interactions", "TestButton");
-        var target = await FindElementAsync("TestButton");
 
         if (TestFramework.IsNative)
         {
+            var target = await FindElementAsync("TestButton");
             var result = await PostJsonAsync("/api/v1/ui/actions/gesture", new { type = "tap", elementId = target.Id });
             Assert.True(result.GetProperty("success").GetBoolean());
             Assert.Equal("Gesture performed", result.GetProperty("message").GetString());
+
+            await SettleAsync();
+            var status = await FindElementAsync("StatusLabel");
+            Assert.Contains("button", status.Text!, StringComparison.OrdinalIgnoreCase);
         }
         else
         {
-            var result = await Client.GestureDetailedAsync(
-                "tap",
-                target.Id,
-                captureEpoch: target.CaptureEpoch,
-                registryGeneration: target.RegistryGeneration);
+            // Earlier tests may already have left "button: TestButton" in the label, so reset it
+            // first: only this tap can then produce the expected text.
+            const string awaitingTap = "last action: awaiting gesture tap";
+            Assert.True(await Client.SetPropertyAsync("StatusLabel", "Text", awaitingTap));
+            await WaitForAsync(async () => (await FindElementAsync("StatusLabel")).Text == awaitingTap);
+            await SettleAsync();
 
+            var (statusCode, body) = await PostCaptureBoundTapAsync(await FindElementAsync("TestButton"));
+            if (statusCode == HttpStatusCode.Conflict && ReadReason(body) == "stale-capture-epoch")
+            {
+                // Any layout or property change in the window after the query invalidates the
+                // capture, and the agent refuses it before acting. Confirm nothing was tapped, then
+                // re-query and try exactly once more.
+                Assert.Equal(awaitingTap, (await FindElementAsync("StatusLabel")).Text);
+                (statusCode, body) = await PostCaptureBoundTapAsync(await FindElementAsync("TestButton"));
+            }
+
+            Assert.True(statusCode == HttpStatusCode.OK, $"HTTP {(int)statusCode}: {body}");
+            var result = JsonSerializer.Deserialize<GestureResult>(body)!;
             Assert.True(result.Success, result.Error);
             Assert.Equal("tap", result.Type);
             Assert.Equal("action", result.HandledBy);
-        }
 
-        await SettleAsync();
-        var status = await FindElementAsync("StatusLabel");
-        Assert.Contains("button", status.Text!, StringComparison.OrdinalIgnoreCase);
+            await WaitForAsync(async () => (await FindElementAsync("StatusLabel")).Text != awaitingTap);
+            Assert.Equal("last action: button: TestButton", (await FindElementAsync("StatusLabel")).Text);
+        }
+    }
+
+    private async Task<(HttpStatusCode StatusCode, string Body)> PostCaptureBoundTapAsync(ElementInfo target)
+    {
+        using var response = await PostRawOnceAsync("/api/v1/ui/actions/gesture", new
+        {
+            type = "tap",
+            elementId = target.Id,
+            captureEpoch = target.CaptureEpoch,
+            registryGeneration = target.RegistryGeneration,
+        });
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private static string? ReadReason(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("reason", out var reason)
+                && reason.ValueKind == JsonValueKind.String
+                    ? reason.GetString()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     [Fact]
     public async Task Tap_Gesture_WithoutTarget_IsRejectedConsistently()
     {
-        using var response = await PostRawAsync("/api/v1/ui/actions/gesture", new { type = "tap" });
+        using var response = await PostRawOnceAsync("/api/v1/ui/actions/gesture", new { type = "tap" });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
