@@ -6,6 +6,7 @@ using Microsoft.Maui;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Platforms.MacOS.Handlers;
 using Microsoft.Maui.Platforms.MacOS.Platform;
 
 namespace MacOS.RuntimeTests.Scenarios.ShellFlyoutBackground;
@@ -13,8 +14,8 @@ namespace MacOS.RuntimeTests.Scenarios.ShellFlyoutBackground;
 static class Registration
 {
     [ModuleInitializer]
-    public static void Register() => ScenarioRegistry.Register(new("shell-flyout-background", 5,
-        context => new ShellFlyoutBackgroundScenario().CreateDelegate(context), ExpectedAssertions: 12));
+    public static void Register() => ScenarioRegistry.Register(new("shell-flyout-background", 7,
+        context => new ShellFlyoutBackgroundScenario().CreateDelegate(context), ExpectedAssertions: 15));
 }
 
 // Shell.FlyoutBackgroundColor and FlyoutBackground paint the whole sidebar column, including the strip under the
@@ -24,6 +25,7 @@ sealed class ShellFlyoutBackgroundScenario : MauiRuntimeScenario
     const string SidebarColorKey = "SidebarColor";
     static readonly Color Light = Color.FromRgb(0xFF, 0xD6, 0xE8);
     static readonly Color Dark = Color.FromRgb(0x12, 0x3A, 0x20);
+    static readonly Color Recolored = Color.FromRgb(0x20, 0x40, 0xA0);
     readonly Shell _shell = CreateShell(FlyoutBehavior.Locked, nativeSidebar: false);
     RuntimeTestContext _context = null!;
     Window? _nextWindow;
@@ -82,6 +84,20 @@ sealed class ShellFlyoutBackgroundScenario : MauiRuntimeScenario
         context.Assert(gradient.Body is { B: > 150, R: < 100 }, $"The gradient ends blue at the bottom of the sidebar ({gradient.Body}).");
         context.Pass("gradient");
 
+        // MAUI raises these changes on the brush, not on Shell.FlyoutBackground.
+        ((GradientBrush)_shell.FlyoutBackground).GradientStops.Clear();
+        var emptied = await Measure(nativeWindow, "gradient-emptied");
+        context.Assert(Matches(emptied.Strip, Dark) && Matches(emptied.Body, Dark),
+            $"Emptying the assigned gradient's stops falls back to FlyoutBackgroundColor ({emptied.Strip}, {emptied.Body}).");
+        var solid = new SolidColorBrush(Colors.Orange);
+        _shell.FlyoutBackground = solid;
+        await Measure(nativeWindow, "solid-brush");
+        solid.Color = Recolored;
+        var recolored = await Measure(nativeWindow, "solid-brush-recolored");
+        context.Assert(Matches(recolored.Strip, Recolored) && Matches(recolored.Body, Recolored),
+            $"Changing the assigned SolidColorBrush's Color repaints the sidebar ({recolored.Strip}, {recolored.Body}).");
+        context.Pass("brush-in-place");
+
         _shell.ClearValue(Shell.FlyoutBackgroundProperty);
         // Setting a value replaces the DynamicResource, which ClearValue alone would leave in place.
         _shell.FlyoutBackgroundColor = null;
@@ -115,7 +131,34 @@ sealed class ShellFlyoutBackgroundScenario : MauiRuntimeScenario
         application.CloseWindow(other);
         await Settle(nativeWindow);
         context.Pass("native-flyout");
+
+        // A disconnected handler reused for another Shell builds a new sidebar, which must get its own background.
+        var first = CreateShell(FlyoutBehavior.Locked, nativeSidebar: false);
+        first.FlyoutBackgroundColor = Light;
+        var handler = new ShellHandler();
+        handler.SetMauiContext(window.Handler.MauiContext!);
+        handler.SetVirtualView(first);
+        var firstSidebar = SidebarOf(handler.PlatformView);
+        ((IElementHandler)handler).DisconnectHandler();
+        var second = CreateShell(FlyoutBehavior.Locked, nativeSidebar: false);
+        second.FlyoutBackgroundColor = Recolored;
+        handler.SetVirtualView(second);
+        var secondSidebar = SidebarOf(handler.PlatformView);
+        var painted = secondSidebar.Subviews.Any(view => !view.Hidden && view.Layer?.BackgroundColor is { } color &&
+            Matches(new((int)Math.Round(color.Components[0] * 255), (int)Math.Round(color.Components[1] * 255),
+                (int)Math.Round(color.Components[2] * 255)), Recolored, 1));
+        context.Assert(!ReferenceEquals(firstSidebar, secondSidebar) && painted,
+            "A reconnected handler paints the second Shell's FlyoutBackgroundColor in its new sidebar.");
+        ((IElementHandler)handler).DisconnectHandler();
+        context.Pass("reconnect");
     }
+
+    static NSVisualEffectView SidebarOf(NSView view) => FindSidebar(view)
+        ?? throw new InvalidOperationException("The Shell has no sidebar effect view.");
+
+    static NSVisualEffectView? FindSidebar(NSView view) => view is NSVisualEffectView { Material: NSVisualEffectMaterial.Sidebar } sidebar
+        ? sidebar
+        : view.Subviews.Select(FindSidebar).FirstOrDefault(found => found != null);
 
     // The strip is the sidebar's part of the title bar, right of the traffic lights and the toggle-sidebar button;
     // the body is the bottom of the sidebar, below the FlyoutContent or the outline's rows.

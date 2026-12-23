@@ -44,6 +44,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	NSSplitViewItem? _sidebarSplitItem;
 	NSView? _sidebarView;
 	NSView? _sidebarBackground;
+	Brush? _flyoutBrush;
 	NSView? _contentView;
 	NSObject? _contentFrameChangedObserver;
 	NSObject? _sidebarFrameChangedObserver;
@@ -267,6 +268,10 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		AttachFlyoutPart(ref _flyoutContent, ref _nativeFlyoutContent, null);
 		AttachFlyoutPart(ref _flyoutHeader, ref _nativeFlyoutHeader, null);
 		AttachFlyoutPart(ref _flyoutFooter, ref _nativeFlyoutFooter, null);
+		// A reconnected handler creates a new sidebar, so the background view must be created again in it.
+		ObserveFlyoutBrush(null);
+		_sidebarBackground?.RemoveFromSuperview();
+		_sidebarBackground = null;
 		base.DisconnectHandler(platformView);
 	}
 
@@ -912,6 +917,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	// content that fills the whole column, including the strip under the title bar. Without one the material shows.
 	void UpdateFlyoutBackground(Shell shell)
 	{
+		ObserveFlyoutBrush(shell.FlyoutBackground);
 		if (_sidebarView == null)
 			return;
 
@@ -936,6 +942,35 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		}
 		_sidebarBackground.Hidden = false;
 		MacOSViewHandler<IView, NSView>.UpdateBackground(_sidebarBackground, background);
+	}
+
+	// Shell doesn't raise FlyoutBackground when the assigned brush itself changes (a SolidColorBrush's Color, or a
+	// gradient's stops or points), unlike VisualElement.Background, so the handler follows the brush it shows.
+	void ObserveFlyoutBrush(Brush? brush)
+	{
+		if (ReferenceEquals(brush, Brush.Default))
+			brush = null;
+		if (ReferenceEquals(_flyoutBrush, brush))
+			return;
+		if (_flyoutBrush != null)
+		{
+			_flyoutBrush.PropertyChanged -= OnFlyoutBrushChanged;
+			if (_flyoutBrush is GradientBrush oldGradient)
+				oldGradient.InvalidateGradientBrushRequested -= OnFlyoutBrushChanged;
+		}
+		_flyoutBrush = brush;
+		if (brush != null)
+		{
+			brush.PropertyChanged += OnFlyoutBrushChanged;
+			if (brush is GradientBrush gradient)
+				gradient.InvalidateGradientBrushRequested += OnFlyoutBrushChanged;
+		}
+	}
+
+	void OnFlyoutBrushChanged(object? sender, EventArgs e)
+	{
+		if (VirtualView is { } shell)
+			UpdateFlyoutBackground(shell);
 	}
 
 	public static void MapFlyoutHeader(ShellHandler handler, Shell shell)
