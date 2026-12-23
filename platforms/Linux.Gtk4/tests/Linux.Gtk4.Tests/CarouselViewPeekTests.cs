@@ -109,6 +109,214 @@ public class CarouselViewPeekTests
 		});
 	}
 
+	[GtkRuntimeFact]
+	public void ItemLayoutInvalidation_RearrangesAVisiblePageThatKeepsItsSize()
+	{
+		var stacks = new List<VerticalStackLayout>();
+		var added = new Entry();
+		WithCarousel(2, carousel =>
+		{
+			carousel.Loop = false;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemTemplate = new DataTemplate(() =>
+			{
+				var stack = new VerticalStackLayout { Children = { new Entry() } };
+				stacks.Add(stack);
+				return stack;
+			});
+		}, carousel =>
+		{
+			AwaitFirstTemplateRoot(carousel, stacks);
+			Assert.Equal(2, stacks.Count);
+			Settle();
+
+			// The page keeps its 320 x 120 size; only its content grows.
+			stacks[1].Children.Add(added);
+			var native = (Gtk.Widget)added.Handler!.PlatformView!;
+			var timeout = Stopwatch.StartNew();
+			while (timeout.Elapsed < TimeSpan.FromSeconds(5) && !(native.GetMapped() && native.GetAllocatedWidth() >= 200))
+			{
+				while (GLib.MainContext.Default().Pending())
+					GLib.MainContext.Default().Iteration(false);
+				Thread.Sleep(10);
+			}
+			var outer = (Gtk.Widget)carousel.Handler!.PlatformView!;
+			var origin = Graphene.Point.Alloc();
+			origin.Init(0, 0);
+			var first = (Gtk.Widget)((Entry)stacks[1].Children[0]).Handler!.PlatformView!;
+			Assert.True(first.ComputePoint(outer, origin, out var firstPosition));
+			Assert.True(native.ComputePoint(outer, origin, out var addedPosition));
+			Assert.True(native.GetMapped() && native.GetAllocatedWidth() >= 200 && addedPosition.Y >= firstPosition.Y + first.GetAllocatedHeight() - Tolerance,
+				$"The child added to a visible page was never arranged; it is {native.GetAllocatedWidth()} x {native.GetAllocatedHeight()} at y={addedPosition.Y} (first entry y={firstPosition.Y}, h={first.GetAllocatedHeight()}).");
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChange_DuringASlide_KeepsTheSlideAndLandsOnTheSelectedItem()
+	{
+		var items = new System.Collections.ObjectModel.ObservableCollection<string>(new[] { "A", "B", "C", "D" });
+		WithCarousel(0, carousel =>
+		{
+			carousel.Loop = false;
+			carousel.ItemsSource = items;
+		}, carousel =>
+		{
+			AwaitPages(carousel, "first item shown", pages => pages[0].Shown && Near(pages[0].X, 0));
+			var handler = (Handlers.CarouselViewHandler)carousel.Handler!;
+
+			carousel.Position = 3;
+			Assert.True(handler.IsSliding, "Selecting an item slides to it.");
+			items.Add("E");
+			Assert.True(handler.IsSliding, "Adding an item to the end ended the slide.");
+			items.Insert(0, "Z");
+			Assert.True(handler.IsSliding, "Inserting an item before the selection ended the slide.");
+
+			// Pages are listed in the order their views were created, which isn't the order of the items.
+			int selected = ((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>().ToList().FindIndex(e => (string?)e.BindingContext == "D");
+			AwaitPages(carousel, "the selected item at rest", pages =>
+				pages.Length == 6 && pages[selected].Shown && Near(pages[selected].X, 0) && pages.Count(p => p.Shown) == 1);
+			Assert.Equal(4, carousel.Position);
+			Assert.Equal("D", carousel.CurrentItem);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void KeyboardFocus_InANeighbourPage_BringsThatPageIntoView()
+	{
+		Entry? second = null;
+		WithCarousel(3, carousel =>
+		{
+			carousel.Loop = false;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+		}, carousel =>
+		{
+			AwaitPages(carousel, "second item peeking", pages => pages.Length == 3 && pages[1].Shown);
+			second = ((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>().ElementAt(1);
+
+			// Tab can land on a control in the peeking sliver; that page must come into view rather than keep a
+			// focused control that is mostly clipped.
+			((Gtk.Widget)second.Handler!.PlatformView!).GrabFocus();
+			var timeout = Stopwatch.StartNew();
+			while (timeout.Elapsed < TimeSpan.FromSeconds(5) && carousel.Position != 1)
+			{
+				while (GLib.MainContext.Default().Pending())
+					GLib.MainContext.Default().Iteration(false);
+				Thread.Sleep(10);
+			}
+			Assert.Equal(1, carousel.Position);
+			AwaitPages(carousel, "the focused page at the leading inset", pages => Near(pages[1].X, 40));
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void TwoItemLoop_ShowsTheRepeatedNeighbourOnBothSidesAndKeepsTheSwipeDirection()
+	{
+		WithCarousel(2, carousel =>
+		{
+			carousel.Loop = true;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+		}, carousel =>
+		{
+			AwaitPages(carousel, "the other item peeking on the right", pages => Near(pages[0].X, 40) && pages[1].Shown && Near(pages[1].X, 290));
+			var container = ((Gtk.Widget)carousel.Handler!.PlatformView!).GetFirstChild()!;
+			Assert.Contains(-210, Ghosts(carousel, container), new NearComparer());
+
+			var outer = (Gtk.Widget)carousel.Handler!.PlatformView!;
+			using var controllers = outer.ObserveControllers();
+			var gesture = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
+				.Select(i => controllers.GetObject((uint)i)).OfType<Gtk.GestureSwipe>());
+			var handler = (Handlers.CarouselViewHandler)carousel.Handler!;
+
+			// A backwards swipe brings the other item in from the left.
+			GtkSignalAssertions.EmitPointerSignal(gesture, Gtk.GestureSwipe.GetGType(), "swipe", 200, 0);
+			Assert.Equal(1, carousel.Position);
+			var samples = new List<double>();
+			var timeout = Stopwatch.StartNew();
+			while (timeout.Elapsed < TimeSpan.FromSeconds(5) && handler.IsSliding)
+			{
+				while (GLib.MainContext.Default().Pending())
+					GLib.MainContext.Default().Iteration(false);
+				var pages = Boxes(carousel);
+				if (pages[1].Shown)
+					samples.Add(pages[1].X);
+				Thread.Sleep(5);
+			}
+			Assert.DoesNotContain(samples, x => x > 40 + Tolerance && x < 290 - Tolerance);
+			AwaitPages(carousel, "the other item at rest", pages => Near(pages[1].X, 40) && Near(pages[0].X, 290));
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void RightToLeft_MirrorsTheStripAndTheSwipeDirection()
+	{
+		WithCarousel(3, carousel =>
+		{
+			carousel.Loop = false;
+			carousel.FlowDirection = FlowDirection.RightToLeft;
+			carousel.PeekAreaInsets = new Thickness(20, 0, 60, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+		}, carousel =>
+		{
+			// The first item rests at the leading (right) inset and the next one peeks in from the left.
+			AwaitPages(carousel, "mirrored first item with the next one on the left", pages =>
+				Near(pages[0].X, 60) && Near(pages[0].Width, 240) && pages[1].Shown && Near(pages[1].X, -190) && !pages[2].Shown);
+
+			var outer = (Gtk.Widget)carousel.Handler!.PlatformView!;
+			using var controllers = outer.ObserveControllers();
+			var gesture = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
+				.Select(i => controllers.GetObject((uint)i)).OfType<Gtk.GestureSwipe>());
+
+			GtkSignalAssertions.EmitPointerSignal(gesture, Gtk.GestureSwipe.GetGType(), "swipe", 200, 0);
+			Assert.Equal(1, carousel.Position);
+			AwaitPages(carousel, "the next item snapped to the leading inset", pages =>
+				Near(pages[1].X, 60) && pages[0].Shown && Near(pages[0].X, 310));
+		});
+	}
+
+	static void Settle()
+	{
+		for (int i = 0; i < 40; i++)
+		{
+			while (GLib.MainContext.Default().Pending())
+				GLib.MainContext.Default().Iteration(false);
+			Thread.Sleep(10);
+		}
+	}
+
+	static void AwaitFirstTemplateRoot(CarouselView carousel, List<VerticalStackLayout> stacks)
+	{
+		var timeout = Stopwatch.StartNew();
+		while (timeout.Elapsed < TimeSpan.FromSeconds(5) && !(stacks.Count == 2 && stacks[1].Handler?.PlatformView is Gtk.Widget w && w.GetMapped() && w.GetAllocatedWidth() >= 200))
+		{
+			while (GLib.MainContext.Default().Pending())
+				GLib.MainContext.Default().Iteration(false);
+			Thread.Sleep(10);
+		}
+	}
+
+	// Pictures the carousel draws for an item that has to appear a second time, such as the other item of a two-item loop.
+	static List<double> Ghosts(CarouselView carousel, Gtk.Widget container)
+	{
+		var outer = (Gtk.Widget)carousel.Handler!.PlatformView!;
+		var origin = Graphene.Point.Alloc();
+		origin.Init(0, 0);
+		var xs = new List<double>();
+		for (var child = container.GetFirstChild(); child != null; child = child.GetNextSibling())
+		{
+			if (child is Gtk.Picture picture && picture.GetMapped() && picture.GetAllocatedWidth() > 0 && picture.ComputePoint(outer, origin, out var position))
+				xs.Add(position.X);
+		}
+		return xs;
+	}
+
+	sealed class NearComparer : IEqualityComparer<double>
+	{
+		public bool Equals(double x, double y) => Math.Abs(x - y) <= Tolerance;
+		public int GetHashCode(double value) => 0;
+	}
+
 	static bool Near(double value, double expected) => Math.Abs(value - expected) <= Tolerance;
 
 	static PageBox[] Boxes(CarouselView carousel)
@@ -155,7 +363,7 @@ public class CarouselViewPeekTests
 			WidthRequest = 320,
 			HeightRequest = 120,
 			Loop = false,
-			ItemsSource = Enumerable.Range(0, count).Select(i => $"Item {i}").ToArray(),
+			ItemsSource = count == 0 ? null : Enumerable.Range(0, count).Select(i => $"Item {i}").ToArray(),
 			ItemTemplate = new DataTemplate(() =>
 			{
 				var entry = new Entry();

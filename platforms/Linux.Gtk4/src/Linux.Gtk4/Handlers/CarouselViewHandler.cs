@@ -40,6 +40,14 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	double _slideTo;
 	double _slideTarget;
 	long _slideStart;
+	// What a slide is relative to, so it can follow the pages when the collection changes under it.
+	RealizedPage? _slideAnchor;
+	double _slideAnchorOffset;
+	double _slideEased;
+	int _slideDirection;
+	int _arrangeDepth;
+	bool _layoutPosted;
+	bool _placing;
 	readonly Platform.GtkUiThread _uiThread = new();
 	NotifyCollectionChangedEventHandler? _collectionChangedHandler;
 
@@ -79,6 +87,12 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		/// </summary>
 		public Gtk.Widget Widget { get; } = CreatePageHost(content);
 		public (int Width, int Height) PlacedSize { get; set; }
+		/// <summary>The item's layout was invalidated since it was last arranged.</summary>
+		public bool Stale { get; set; }
+		public EventHandler? Invalidated { get; set; }
+		public Gtk.EventControllerFocus? FocusController { get; set; }
+		/// <summary>A picture of this page, where a two-item loop shows the other item a second time.</summary>
+		public Gtk.Picture? Ghost { get; set; }
 	}
 
 	public static IPropertyMapper<IView, CarouselViewHandler> Mapper =
@@ -93,6 +107,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			["PeekAreaInsets"] = MapPeekAreaInsets,
 			["ItemTemplate"] = MapItemsSource,
 			["ItemsLayout"] = MapItemsLayout,
+			[nameof(IView.FlowDirection)] = MapFlowDirection,
 		};
 
 	public CarouselViewHandler() : base(Mapper) { }
@@ -161,7 +176,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		if (speed <= MinimumSwipeVelocity || speed <= Math.Abs(crossAxisVelocity))
 			return;
 
-		bool forward = velocity < 0;
+		bool forward = (velocity < 0) != IsMirrored(cv);
 		int newPos = forward ? _currentPosition + 1 : _currentPosition - 1;
 
 		if (cv.Loop)
@@ -171,7 +186,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 		if (newPos != _currentPosition)
 		{
-			SelectIndex(newPos, animate: true);
+			SelectIndex(newPos, animate: true, forward ? 1 : -1);
 			PublishSelection(cv);
 		}
 	}
@@ -304,15 +319,15 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	}
 
 	/// <summary>Shows the page at <paramref name="index"/> without publishing Position or CurrentItem.</summary>
-	void SelectIndex(int index, bool animate)
+	void SelectIndex(int index, bool animate, int direction = 0)
 	{
 		if (_pages.Count == 0)
 			return;
 
 		index = Math.Clamp(index, 0, _pages.Count - 1);
-		bool changed = index != _currentPosition;
+		int previous = _currentPosition;
 		_currentPosition = index;
-		ScrollToCurrentPage(animate && changed);
+		ScrollToCurrentPage(animate && index != previous, direction, index > previous ? 1 : -1);
 	}
 
 	/// <summary>
@@ -454,6 +469,16 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	}
 
 	public static void MapLoop(CarouselViewHandler handler, IView view) => handler.LayoutPages();
+
+	public static void MapFlowDirection(CarouselViewHandler handler, IView view)
+	{
+		ViewMapper.UpdateProperty(handler, view, nameof(IView.FlowDirection));
+		handler.LayoutPages();
+	}
+
+	/// <summary>A horizontal strip is mirrored, with its leading inset on the right, in a right-to-left flow.</summary>
+	bool IsMirrored(CarouselView cv)
+		=> !_isVertical && ((IVisualElementController)cv).EffectiveFlowDirection.HasFlag(EffectiveFlowDirection.RightToLeft);
 	public static void MapIsBounceEnabled(CarouselViewHandler handler, IView view) { }
 	public static void MapIsSwipeEnabled(CarouselViewHandler handler, IView view) { }
 
@@ -625,7 +650,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		var previous = previousIndex < 0 ? null : oldPages[previousIndex];
 
 		foreach (var page in created)
+		{
 			_strip!.AddChild(page.Widget);
+			AttachFocus(page);
+		}
 		_pages.Clear();
 		_pages.AddRange(newPages);
 
@@ -652,7 +680,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		// Layout runs app code (MeasureOverride) that may disconnect the carousel. Everything above is
 		// already committed, so the pages that were removed are still released below either way. Neither the
 		// first page nor a replaced selection slides.
-		ScrollToCurrentPage(animate: false);
+		if (_slideTick != 0 && selected != null && ReferenceEquals(selected, previous))
+			RetargetSlide(selected);
+		else
+			ScrollToCurrentPage(animate: false);
 		foreach (var page in removed)
 			ReleasePageView(page);
 		return true;
@@ -773,7 +804,70 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			}
 		}
 
-		return new RealizedPage(cv, item, realizedView, pageWidget ?? CreateFallbackPage(item));
+		var page = new RealizedPage(cv, item, realizedView, pageWidget ?? CreateFallbackPage(item));
+		if (realizedView != null)
+		{
+			page.Invalidated = (_, _) => OnPageInvalidated(page);
+			realizedView.MeasureInvalidated += page.Invalidated;
+		}
+		return page;
+	}
+
+	/// <summary>
+	/// An item's layout changed. Its size here doesn't, so nothing else would arrange it again: mark it
+	/// and lay the strip out once the change has finished.
+	/// </summary>
+	void OnPageInvalidated(RealizedPage page)
+	{
+		if (_arrangeDepth > 0)
+			return;
+
+		page.Stale = true;
+		if (_layoutPosted)
+			return;
+
+		_layoutPosted = true;
+		_uiThread.Post(() =>
+		{
+			_layoutPosted = false;
+			LayoutPages();
+		});
+	}
+
+	void AttachFocus(RealizedPage page)
+	{
+		page.FocusController = Gtk.EventControllerFocus.New();
+		page.FocusController.OnEnter += OnPageFocusEnter;
+		page.Widget.AddController(page.FocusController);
+	}
+
+	void DetachFocus(RealizedPage page)
+	{
+		if (page.FocusController == null)
+			return;
+
+		page.FocusController.OnEnter -= OnPageFocusEnter;
+		page.Widget.RemoveController(page.FocusController);
+		page.FocusController = null;
+	}
+
+	/// <summary>
+	/// Tab can reach a control in the sliver of a neighbouring page. That page comes into view instead of
+	/// keeping a focused control that is mostly clipped. GTK also moves focus on its own when the page that
+	/// had it is hidden by a slide or a layout pass; that is not a request to go back.
+	/// </summary>
+	void OnPageFocusEnter(Gtk.EventControllerFocus sender, EventArgs args)
+	{
+		if (_reconciling || _placing || _slideTick != 0 || VirtualView is not CarouselView cv)
+			return;
+
+		var host = sender.GetWidget()?.Handle.DangerousGetHandle();
+		int index = _pages.FindIndex(page => page.Widget.Handle.DangerousGetHandle() == host);
+		if (index < 0 || index == _currentPosition)
+			return;
+
+		SelectIndex(index, animate: true);
+		PublishSelection(cv);
 	}
 
 	int FindNearestItemIndex(object item, int position)
@@ -824,16 +918,24 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		if (width <= 0 || height <= 0)
 			return;
 		var generation = LayoutGeneration;
-		mauiView.InvalidateMeasure();
-		if (generation != LayoutGeneration || !_itemAllocations.ContainsKey(nativeWidget))
-			return;
-		var view = (IView)mauiView;
-		view.Measure(width, height);
-		if (generation != LayoutGeneration || !_itemAllocations.ContainsKey(nativeWidget))
-			return;
-		view.Arrange(new Rect(0, 0, width, height));
-		if (generation == LayoutGeneration && _itemAllocations.ContainsKey(nativeWidget))
-			nativeWidget.SetSizeRequest(-1, -1);
+		_arrangeDepth++;
+		try
+		{
+			mauiView.InvalidateMeasure();
+			if (generation != LayoutGeneration || !_itemAllocations.ContainsKey(nativeWidget))
+				return;
+			var view = (IView)mauiView;
+			view.Measure(width, height);
+			if (generation != LayoutGeneration || !_itemAllocations.ContainsKey(nativeWidget))
+				return;
+			view.Arrange(new Rect(0, 0, width, height));
+			if (generation == LayoutGeneration && _itemAllocations.ContainsKey(nativeWidget))
+				nativeWidget.SetSizeRequest(-1, -1);
+		}
+		finally
+		{
+			_arrangeDepth--;
+		}
 	}
 
 	/// <summary>The PeekAreaInsets that narrow a page along each axis; only the scroll axis counts.</summary>
@@ -868,30 +970,93 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		int pageWidth = (int)Math.Round(_isVertical ? width : itemMain);
 		int pageHeight = (int)Math.Round(_isVertical ? itemMain : height);
 
+		bool wasPlacing = _placing;
+		_placing = true;
+		try
+		{
+			PlacePages(cv, width, height, lead, itemMain, stride, viewportMain, pageWidth, pageHeight);
+		}
+		finally
+		{
+			_placing = wasPlacing;
+		}
+	}
+
+	void PlacePages(CarouselView cv, double width, double height, double lead, double itemMain, double stride,
+		double viewportMain, int pageWidth, int pageHeight)
+	{
+		bool loop = cv.Loop;
+		bool mirrored = IsMirrored(cv);
+		bool repeatsNeighbour = loop && _pages.Count == 2;
+		bool InViewport(double offset) => offset < viewportMain && offset + itemMain > 0;
+		(double X, double Y) Position(double offset) => _isVertical ? (0, offset) : (mirrored ? width - offset - itemMain : offset, 0);
+
 		for (int i = 0; i < _pages.Count; i++)
 		{
 			var page = _pages[i];
-			double offset = lead + OffsetFromShown(i, cv.Loop) * stride;
-			bool show = offset < viewportMain && offset + itemMain > 0 && (page.View?.IsVisible ?? true);
+			double relative = OffsetFromShown(i, loop);
+			double offset = lead + relative * stride;
+			// With two items a loop has to show the other item on both sides, so it is also drawn a second
+			// time on the side its own widget isn't.
+			double repeatedOffset = lead + (relative > 0 ? relative - 2 : relative + 2) * stride;
+			bool repeated = repeatsNeighbour && InViewport(repeatedOffset);
+			bool show = (InViewport(offset) || repeated) && (page.View?.IsVisible ?? true);
 			if (page.Widget.GetVisible() != show)
 				page.Widget.SetVisible(show);
 			if (show)
-				PlacePage(page, _isVertical ? 0 : offset, _isVertical ? offset : 0, pageWidth, pageHeight);
+			{
+				var (x, y) = Position(offset);
+				PlacePage(page, x, y, pageWidth, pageHeight);
+			}
+
+			var (repeatX, repeatY) = Position(repeatedOffset);
+			PlaceRepeat(page, repeated && show, repeatX, repeatY, pageWidth, pageHeight);
 		}
 	}
 
 	void PlacePage(RealizedPage page, double x, double y, int width, int height)
 	{
-		if (page.PlacedSize == (width, height))
+		if (page.PlacedSize == (width, height) && !page.Stale)
 		{
 			_strip!.MoveChild(page.Widget, x, y);
 			return;
 		}
 
 		page.PlacedSize = (width, height);
+		page.Stale = false;
 		if (page.View is { } view)
 			ArrangeRealizedPage(view, page.Content, width, height);
 		_strip!.SetChildBounds(page.Widget, x, y, width, height);
+	}
+
+	void PlaceRepeat(RealizedPage page, bool show, double x, double y, int width, int height)
+	{
+		if (!show)
+		{
+			RemoveRepeat(page);
+			return;
+		}
+
+		if (page.Ghost == null)
+		{
+			page.Ghost = Gtk.Picture.NewForPaintable(Gtk.WidgetPaintable.New(page.Widget));
+			page.Ghost.SetCanTarget(false);
+			page.Ghost.SetFocusable(false);
+			page.Ghost.SetCanShrink(true);
+			page.Ghost.SetContentFit(Gtk.ContentFit.Fill);
+			_strip!.AddChild(page.Ghost);
+		}
+		_strip!.SetChildBounds(page.Ghost, x, y, width, height);
+	}
+
+	void RemoveRepeat(RealizedPage page)
+	{
+		if (page.Ghost == null)
+			return;
+
+		if (_strip != null && ReferenceEquals(page.Ghost.GetParent(), _strip))
+			_strip.RemoveChild(page.Ghost);
+		page.Ghost = null;
 	}
 
 	/// <summary>How many pages the page at <paramref name="index"/> is after the shown one; negative when before.</summary>
@@ -907,7 +1072,9 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	internal Gtk.Widget? ShownPage => _pages.Count == 0 ? null : _pages[Math.Clamp(_currentPosition, 0, _pages.Count - 1)].Widget;
 
 	/// <summary>Moves the strip to the shown page, sliding there when it can be seen.</summary>
-	void ScrollToCurrentPage(bool animate)
+	/// <param name="direction">The way a swipe asked to go: 1 forward, -1 back, 0 the shortest way.</param>
+	/// <param name="tieDirection">The way to go when both ways around a loop are equally short.</param>
+	void ScrollToCurrentPage(bool animate, int direction = 0, int tieDirection = 1)
 	{
 		StopSliding();
 		if (_pages.Count == 0)
@@ -917,8 +1084,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 
 		int target = Math.Clamp(_currentPosition, 0, _pages.Count - 1);
-		var cv = VirtualView as CarouselView;
-		double distance = cv == null ? target - _scroll : OffsetFromShown(target, cv.Loop);
+		double distance = Distance(_scroll, target, direction, tieDirection);
 		if (!animate || _strip == null || !_strip.GetMapped() || Math.Abs(distance) < 1e-6)
 		{
 			_scroll = target;
@@ -926,8 +1092,53 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			return;
 		}
 
-		(_slideFrom, _slideTo, _slideTarget, _slideStart) = (_scroll, _scroll + distance, target, 0);
+		int anchor = (int)Math.Clamp(Math.Round(_scroll), 0, _pages.Count - 1);
+		(_slideAnchor, _slideAnchorOffset) = (_pages[anchor], _scroll - anchor);
+		(_slideFrom, _slideTo, _slideTarget, _slideStart, _slideEased, _slideDirection) = (_scroll, _scroll + distance, target, 0, 0, direction);
 		_slideTick = _strip.AddTickCallback((_, clock) => OnSlideTick(clock.GetFrameTime()));
+	}
+
+	/// <summary>How far the strip travels from <paramref name="from"/> to <paramref name="target"/>.</summary>
+	double Distance(double from, int target, int direction, int tieDirection)
+	{
+		if (VirtualView is not CarouselView { Loop: true })
+			return target - from;
+
+		int count = _pages.Count;
+		double forward = (target - from) % count;
+		if (forward < 0)
+			forward += count;
+		if (forward < 1e-6)
+			return 0;
+		if (direction != 0)
+			return direction > 0 ? forward : forward - count;
+		if (Math.Abs(forward - count / 2.0) < 1e-6)
+			return tieDirection >= 0 ? forward : forward - count;
+		return forward < count / 2.0 ? forward : forward - count;
+	}
+
+	/// <summary>
+	/// The collection changed during a slide that is still going to the same page: carry on from the same
+	/// place, now that the pages may have different indexes.
+	/// </summary>
+	void RetargetSlide(RealizedPage selected)
+	{
+		int target = _pages.IndexOf(selected);
+		int anchor = _slideAnchor == null ? -1 : _pages.IndexOf(_slideAnchor);
+		double from = anchor >= 0 ? anchor + _slideAnchorOffset : Math.Clamp(_scroll, 0, _pages.Count - 1);
+		double distance = Distance(from, target, _slideDirection, 1);
+		if (Math.Abs(distance) < 1e-6)
+		{
+			ScrollToCurrentPage(animate: false);
+			return;
+		}
+
+		(_slideFrom, _slideTo, _slideTarget) = (from, from + distance, target);
+		_slideAnchorOffset = anchor >= 0 ? _slideAnchorOffset : from - Math.Round(from);
+		if (anchor < 0)
+			_slideAnchor = _pages[(int)Math.Clamp(Math.Round(from), 0, _pages.Count - 1)];
+		_scroll = _slideFrom + (_slideTo - _slideFrom) * _slideEased;
+		LayoutPages();
 	}
 
 	bool OnSlideTick(long frameTime)
@@ -939,10 +1150,13 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			_slideStart = frameTime;
 		double progress = Math.Clamp((double)(frameTime - _slideStart) / SlideDurationMicroseconds, 0, 1);
 		bool done = progress >= 1;
-		double eased = 1 - Math.Pow(1 - progress, 3);
-		_scroll = done ? _slideTarget : _slideFrom + (_slideTo - _slideFrom) * eased;
+		_slideEased = 1 - Math.Pow(1 - progress, 3);
+		_scroll = done ? _slideTarget : _slideFrom + (_slideTo - _slideFrom) * _slideEased;
 		if (done)
+		{
 			_slideTick = 0;
+			_slideAnchor = null;
+		}
 		LayoutPages();
 		return !done;
 	}
@@ -954,6 +1168,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 		_strip?.RemoveTickCallback(_slideTick);
 		_slideTick = 0;
+		_slideAnchor = null;
 	}
 
 	View? GetCurrentPageView()
@@ -1010,7 +1225,11 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		var pages = _pages.ToList();
 		_pages.Clear();
 		foreach (var page in pages)
+		{
+			DetachFocus(page);
+			page.Ghost = null;
 			ReleasePageView(page);
+		}
 	}
 
 	/// <summary>Takes a page out of the strip; its view is released separately.</summary>
@@ -1018,6 +1237,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	{
 		if (_itemAllocations.Remove(page.Content, out var observer))
 			observer.Dispose();
+		DetachFocus(page);
+		RemoveRepeat(page);
 		// A disconnect while layout ran may have removed it already.
 		if (_strip != null && ReferenceEquals(page.Widget.GetParent(), _strip))
 			_strip.RemoveChild(page.Widget);
@@ -1035,6 +1256,9 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	{
 		if (page.View is not { } view)
 			return;
+		if (page.Invalidated != null)
+			view.MeasureInvalidated -= page.Invalidated;
+		page.Invalidated = null;
 		page.Owner.RemoveLogicalChild(view);
 		view.DisconnectHandlers();
 	}

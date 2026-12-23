@@ -225,7 +225,10 @@ only the items that reach into the viewport are shown. Like iOS and Android, `Pe
 each item by the leading and trailing inset along the scroll axis (`Left`/`Right`, or `Top`/`Bottom`
 for a vertical `LinearItemsLayout`) so the neighbouring items show in the insets, and
 `LinearItemsLayout.ItemSpacing` separates items. Swipes and position changes slide to the next item,
-and with `Loop` the neighbours wrap around the ends.
+and with `Loop` the neighbours wrap around the ends (a two-item loop shows the other item on both
+sides, drawing it a second time as a picture). A right-to-left `FlowDirection` mirrors the strip and the
+swipe direction. Moving keyboard focus into a neighbouring item brings that item into view, and an item
+whose layout changes is arranged again without a resize.
 
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
 scale, rotation, anchors, and MAUI-arranged offsets use the same native allocation
