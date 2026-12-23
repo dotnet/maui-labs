@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Handlers;
@@ -421,6 +422,10 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	/// leads to the MenuItem, so its public MenuItem property is read by reflection, only to follow changes while the list is
 	/// shown. Without it the rows still update when the list is rebuilt or the flyout opens.
 	/// </summary>
+	// The trimmer can't see this lookup on a non-public type; DynamicDependency keeps MenuShellItem's public properties.
+	[DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, "Microsoft.Maui.Controls.MenuShellItem", "Microsoft.Maui.Controls")]
+	[UnconditionalSuppressMessage("Trimming", "IL2075",
+		Justification = "MenuShellItem's public properties are preserved by the DynamicDependency above; a missing property returns null.")]
 	static MenuItem? GetWrappedMenuItem(Element element) => element is MenuItem || element is not IMenuItemController ? null
 		: element.GetType().GetProperty(nameof(MenuItem), typeof(MenuItem))?.GetValue(element) as MenuItem;
 
@@ -529,12 +534,13 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		}
 		for (var rowIndex = 0; rowIndex < _flyoutRowElements.Count; rowIndex++)
 		{
-			if (_flyoutListBox.GetRowAtIndex(rowIndex) is not { } candidate)
-				continue;
-			if (rowIndex == index)
-				candidate.AddCssClass(CurrentFlyoutRowCssClass);
-			else
-				candidate.RemoveCssClass(CurrentFlyoutRowCssClass);
+			if (_flyoutListBox.GetRowAtIndex(rowIndex) is { } candidate)
+			{
+				if (rowIndex == index)
+					candidate.AddCssClass(CurrentFlyoutRowCssClass);
+				else
+					candidate.RemoveCssClass(CurrentFlyoutRowCssClass);
+			}
 		}
 
 		var wasUpdatingSelection = _updatingSelection;
