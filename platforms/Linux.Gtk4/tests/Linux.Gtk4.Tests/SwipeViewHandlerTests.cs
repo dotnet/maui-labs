@@ -235,6 +235,76 @@ public class SwipeViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
+	public void SwipeItemView_InvokingHidesItself_RespectsCloseBehavior()
+	{
+		foreach (var behavior in new[] { SwipeBehaviorOnInvoked.Auto, SwipeBehaviorOnInvoked.RemainOpen })
+		{
+			SwipeItemView? action = null;
+			var calls = 0;
+			action = new SwipeItemView
+			{
+				Content = new Label { WidthRequest = 80 },
+				Command = new Command(() => { calls++; action!.IsVisible = false; }),
+			};
+			VerifyRebuildingInvocation(action, behavior, () => calls, expectedWidth: 90);
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void SwipeItemView_InvokingChangesBackground_RespectsCloseBehavior()
+	{
+		foreach (var behavior in new[] { SwipeBehaviorOnInvoked.Auto, SwipeBehaviorOnInvoked.RemainOpen })
+		{
+			SwipeItemView? action = null;
+			var child = new BoxView { WidthRequest = 80 };
+			var calls = 0;
+			action = new SwipeItemView
+			{
+				Content = child,
+				Command = new Command(() =>
+				{
+					calls++;
+					child.WidthRequest = 140;
+					action!.BackgroundColor = Colors.Red;
+				}),
+			};
+			VerifyRebuildingInvocation(action, behavior, () => calls, expectedWidth: 230);
+		}
+	}
+
+	static void VerifyRebuildingInvocation(SwipeItemView action, SwipeBehaviorOnInvoked behavior, Func<int> calls, int expectedWidth)
+	{
+		var swipe = new SwipeView
+		{
+			Content = new Label { Text = "Inbox" },
+			LeftItems = new SwipeItems([action, new SwipeItem { Text = "Other" }])
+			{
+				SwipeBehaviorOnInvoked = behavior,
+			},
+		};
+		WithSwipeView(swipe, widget =>
+		{
+			swipe.Open(OpenSwipeItem.LeftItems);
+			var actionWidget = Assert.IsAssignableFrom<Gtk.Widget>(action.Handler?.PlatformView);
+			foreach (var click in Controllers<Gtk.GestureClick>(actionWidget))
+				GtkSignalAssertions.EmitPointerSignal(click, Gtk.GestureClick.GetGType(), "released", 15, 15, pressCount: 1);
+			WaitUntil(() => calls() == 1);
+			PumpEvents();
+			Assert.Equal(behavior == SwipeBehaviorOnInvoked.RemainOpen, ((ISwipeView)swipe).IsOpen);
+			if (behavior == SwipeBehaviorOnInvoked.RemainOpen)
+			{
+				double offset = 0;
+				swipe.SwipeChanging += (_, e) => offset = e.Offset;
+				var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+				Drag(drag, "drag-begin", 0, 0);
+				Drag(drag, "drag-update", -10, 0);
+				Assert.Equal(expectedWidth - 10, offset);
+				Drag(drag, "drag-end", -10, 0);
+			}
+		});
+	}
+
+	[GtkRuntimeFact]
 	public void Drag_StartsOnlyAfterHorizontalSlopAndKeepsTheAxis()
 	{
 		var swipe = new SwipeView

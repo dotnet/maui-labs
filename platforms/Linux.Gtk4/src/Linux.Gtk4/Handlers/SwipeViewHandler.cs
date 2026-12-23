@@ -454,7 +454,7 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 				if (attached && ReferenceEquals(VirtualView, swipe) && item.IsEnabled)
 				{
 					((ISwipeItem)item).OnInvoked();
-					if (attached && ReferenceEquals(VirtualView, swipe) && items.SwipeBehaviorOnInvoked != SwipeBehaviorOnInvoked.RemainOpen)
+					if (ReferenceEquals(((IElementHandler)this).VirtualView, swipe) && items.SwipeBehaviorOnInvoked != SwipeBehaviorOnInvoked.RemainOpen)
 						SetOpenOffset(swipe, 0);
 				}
 				return false;
