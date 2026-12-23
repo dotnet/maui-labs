@@ -310,21 +310,64 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 	}
 
 	[GtkRuntimeFact]
-	public void GridItemSpacing_CurrentlyUsesNativeThemeGaps_InBothOrientations()
+	public void GridLayoutChanges_OnlySpanReconfiguresNativeColumns()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
 		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
-		var roots = new List<Grid>();
+		var layout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+		var collection = new CollectionView { ItemsLayout = layout, ItemsSource = new[] { "One", "Two" } };
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		handler.SetVirtualView(collection);
+		var grid = Assert.IsType<Gtk.GridView>(handler.PlatformView.GetChild());
+		var notifications = 0;
+		void OnNotify(GObject.Object sender, GObject.Object.NotifySignalArgs args)
+		{
+			if (args.Pspec.GetName() == "min-columns")
+				notifications++;
+		}
+		grid.OnNotify += OnNotify;
+		try
+		{
+			layout.HorizontalItemSpacing = 20;
+			layout.VerticalItemSpacing = 30;
+			Assert.Equal(0, notifications);
+			layout.Span = 3;
+			Assert.True(notifications > 0);
+			Assert.Equal(3u, grid.GetMinColumns());
+		}
+		finally
+		{
+			grid.OnNotify -= OnNotify;
+			((IElementHandler)handler).DisconnectHandler();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void EmptyVerticalGrid_WithHeaderAndFooter_FitsBothAxes_AndRestoresSpanWhenPopulated()
+	{
+		VerifyEmptyGridBothAxes(ItemsLayoutOrientation.Vertical);
+	}
+
+	[GtkRuntimeFact]
+	public void EmptyHorizontalGrid_WithHeaderAndFooter_FitsBothAxes_AndRestoresSpanWhenPopulated()
+	{
+		VerifyEmptyGridBothAxes(ItemsLayoutOrientation.Horizontal);
+	}
+
+	void VerifyEmptyGridBothAxes(ItemsLayoutOrientation orientation)
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var empty = new Grid { Children = { new Label { Text = "No items", HeightRequest = 36 } } };
 		var collection = new CollectionView
 		{
-			ItemsSource = new[] { "One", "Two", "Three", "Four" },
-			ItemTemplate = new DataTemplate(() =>
-			{
-				var root = new Grid { Children = { new Label { Text = "Item", WidthRequest = 80, HeightRequest = 40 } } };
-				roots.Add(root);
-				return root;
-			}),
+			Header = new Grid { Children = { new Label { Text = "Header", HeightRequest = 40 } } },
+			Footer = new Grid { Children = { new Label { Text = "Footer", HeightRequest = 40 } } },
+			EmptyView = empty,
+			ItemsSource = new[] { "One", "Two" },
 		};
 		var handler = new CollectionViewHandler();
 		handler.SetMauiContext(new GtkMauiContext(app.Services));
@@ -332,31 +375,30 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 		try
 		{
 			handler.SetVirtualView(collection);
-			window.SetDefaultSize(500, 300);
+			window.SetDefaultSize(600, 360);
 			window.SetChild(handler.PlatformView);
 			window.Present();
-			foreach (var orientation in new[] { ItemsLayoutOrientation.Vertical, ItemsLayoutOrientation.Horizontal })
+			foreach (var span in new[] { 1, 2, 3 })
 			{
-				collection.ItemsLayout = new GridItemsLayout(2, orientation) { HorizontalItemSpacing = 80, VerticalItemSpacing = 60 };
-				var point = Graphene.Point.Alloc();
-				point.Init(0, 0);
-				var rectangles = new List<Rect>();
-				WaitUntil(() =>
-				{
-					rectangles.Clear();
-					foreach (var root in roots.Where(root => root.Parent == collection))
-						if (root.Handler?.PlatformView is Gtk.Widget widget && widget.GetMapped() && widget.GetAllocatedWidth() > 0 &&
-							widget.ComputePoint(handler.PlatformView, point, out var origin))
-							rectangles.Add(new Rect(origin.X, origin.Y, widget.GetAllocatedWidth(), widget.GetAllocatedHeight()));
-					return rectangles.Count == 4;
-				});
-				var byX = rectangles.OrderBy(rect => rect.Y).ThenBy(rect => rect.X).ToArray();
-				var byY = rectangles.OrderBy(rect => rect.X).ThenBy(rect => rect.Y).ToArray();
-				var horizontalGap = byX[1].Left - byX[0].Right;
-				var verticalGap = byY[1].Top - byY[0].Bottom;
-				output.WriteLine($"{orientation}: native gaps={horizontalGap}x{verticalGap}; requested=80x60 (not mapped).");
-				Assert.InRange(horizontalGap, 0, 79);
-				Assert.InRange(verticalGap, 0, 59);
+				collection.ItemsLayout = new GridItemsLayout(span, orientation);
+				collection.ItemsSource = Array.Empty<string>();
+				var grid = Assert.IsType<Gtk.GridView>(handler.PlatformView.GetChild());
+				var h = handler.PlatformView.GetHadjustment();
+				var v = handler.PlatformView.GetVadjustment();
+				var frames = 0;
+				grid.AddTickCallback((_, _) => ++frames < 4);
+				WaitUntil(() => frames >= 4);
+				WaitUntil(() => empty.Handler?.PlatformView is Gtk.Widget widget && widget.GetMapped() &&
+					empty.Width > 100 && empty.Height >= 36 &&
+					h.GetPageSize() > 0 && v.GetPageSize() > 0 &&
+					h.GetUpper() <= h.GetPageSize() && v.GetUpper() <= v.GetPageSize(),
+					() => $"{orientation}, span={span}: h={h.GetUpper()}/{h.GetPageSize()}, v={v.GetUpper()}/{v.GetPageSize()}.");
+				Assert.Equal(1u, grid.GetMinColumns());
+				Assert.Equal(1u, grid.GetMaxColumns());
+				output.WriteLine($"{orientation}, span={span}: empty={empty.Bounds}, h={h.GetUpper()}/{h.GetPageSize()}, v={v.GetUpper()}/{v.GetPageSize()}.");
+				collection.ItemsSource = new[] { "One", "Two" };
+				Assert.Equal((uint)span, grid.GetMinColumns());
+				Assert.Equal((uint)span, grid.GetMaxColumns());
 			}
 		}
 		finally

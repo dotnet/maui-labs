@@ -143,16 +143,15 @@ items is a separate sizing follow-up.
 `GridItemsLayout` uses a virtualized `Gtk.GridView`: `Span` sets the number of
 columns for a vertical grid or rows for a horizontal grid, including live span
 changes. Selection, templates, and ScrollTo share the list's model/factory path.
-Header, footer, empty-view, and group-header rows currently occupy individual
-grid cells rather than spanning all columns/rows.
-EmptyView measurement and native requests are bounded to one cell on the grid's
-cross axis, including centered content, live Span changes, and viewport resizing.
-Supplementary cell extents are refreshed on resizing so they cannot pin an old
-cross-axis size.
+When there are no data rows, the grid uses one column (or one row horizontally)
+so Header, EmptyView and Footer use the full cross axis and fit together in the
+usable viewport. The requested Span is restored when items return. With data,
+supplementary headers and footers still occupy individual grid cells rather
+than spanning all columns/rows.
 `HorizontalItemSpacing` and `VerticalItemSpacing` are not mapped yet; GTK's theme
-controls the native inter-cell gaps (6 logical pixels with Adwaita in the native
-regression). Explicit spacing is a known limitation, not supported layout parity.
-Only grid layouts are observed for live changes; static linear-layout singletons
+controls the native inter-cell gaps. Explicit spacing is a known limitation,
+not supported layout parity.
+Only grid Span changes are observed; static linear-layout singletons
 do not retain handlers through a `PropertyChanged` subscription. Switching
 between native grid and list widgets preserves selection. The first vertical
 grid template measure uses the cell width, and native grid accessibility uses
