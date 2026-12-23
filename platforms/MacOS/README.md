@@ -189,18 +189,31 @@ A custom shape that throws while a border resizes is logged instead of terminati
 
 ## Handler mapper customization
 
-For `ActivityIndicator`, `Editor`, `Entry`, `Label`, `Slider`, and `Switch`, register
-new custom property keys on the standard `Microsoft.Maui.Handlers` mapper with
-`AppendToMapping`, and new commands on the standard `CommandMapper`. These can be
-registered before or after `UseMauiAppMacOS`. The callback receives the actual
-AppKit handler; pattern-match its `PlatformView` to the appropriate native type.
-Use `UpdateValue(key)` to rerun a custom property mapping.
+Register new keys with `AppendToMapping` on the standard `Microsoft.Maui.Handlers`
+mapper for `ActivityIndicator`, `CheckBox`, `DatePicker`, `Editor`, `Entry`, `Label`,
+`RadioButton`, `Slider`, `Switch`, and `TimePicker`. These registrations can run
+before or after `UseMauiAppMacOS`. The callback receives the actual AppKit handler;
+pattern-match `PlatformView` to the native type. Use `UpdateValue(key)` to rerun a
+custom mapping.
+
+The same controls also support new standard command keys, except for `CheckBox`
+(whose stock command mapper casts to MAUI's concrete `CheckBoxHandler`) and
+`DatePicker` (whose stock command mapper expects an `IPicker` view). Use the
+backend command mappers for native commands.
 
 AppKit still owns its existing keys. `Entry.Text` and `Slider.Value` also run the
 standard mapper after the AppKit update because MAUI's default implementations
-are no-ops here. A `ModifyMapping` callback for those keys adds behavior but
-cannot suppress or replace the AppKit update. To replace a native mapping, or
-customize a control not listed here, use the backend's own mapper.
+are no-ops here. Register `Entry.Text` customizations after `UseMauiAppMacOS`
+because MAUI Controls replaces its stock Text mapping during hosting.
+`ModifyMapping` on either key adds behavior but cannot suppress or replace the
+AppKit update. Toggling `Entry.IsPassword` reapplies the forwarded keys and
+AppKit Entry mapper's appended keys to the replacement text field.
+
+`Picker`, `ProgressBar`, and `Stepper` use stock property mappers that cast to
+concrete MAUI handlers despite their interface-typed public mapper fields.
+`Button`, `Image`, and `ImageButton` depend on stock image-loading services or
+handler contracts. For these controls, and to replace an existing AppKit mapping,
+use the backend's own mapper.
 
 ## Prerequisites
 

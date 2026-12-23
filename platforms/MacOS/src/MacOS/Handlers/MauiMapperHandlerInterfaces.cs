@@ -31,3 +31,23 @@ public partial class EditorHandler : IEditorHandler
 {
     object IEditorHandler.PlatformView => PlatformView;
 }
+
+public partial class CheckBoxHandler : ICheckBoxHandler
+{
+    object ICheckBoxHandler.PlatformView => PlatformView;
+}
+
+public partial class DatePickerHandler : IDatePickerHandler
+{
+    object IDatePickerHandler.PlatformView => PlatformView;
+}
+
+public partial class TimePickerHandler : ITimePickerHandler
+{
+    object ITimePickerHandler.PlatformView => PlatformView;
+}
+
+public partial class RadioButtonHandler : IRadioButtonHandler
+{
+    object IRadioButtonHandler.PlatformView => PlatformView;
+}
