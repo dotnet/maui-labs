@@ -320,6 +320,22 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void ItemList_RowsFollowTitleAndTextChanges() => Run(CreateListShell, async t =>
+	{
+		await t.WaitUntil(() => IsShown(t.List) && RowTitles(t.List!).SequenceEqual(["Cats", "Dogs", "About", "Help"]), "list");
+		var rows = Rows(t.List!).ToArray();
+
+		// A ShellSection's and a ShellContent's Title and a MenuItem's Text change at runtime (e.g. localisation).
+		t.Shell.Items[0].Items[1].Title = "Puppies";
+		t.App.About.Title = "Info";
+		t.App.Help.Text = "Support";
+		await t.WaitUntil(() => RowTitles(t.List!).SequenceEqual(["Cats", "Puppies", "Info", "Support"]), "renamed");
+		// Updated in place: same rows, so the selection and focus stay.
+		Assert.Equal(rows, Rows(t.List!).ToArray());
+		Assert.Equal("Cats", SelectedTitle(t.List!));
+	});
+
+	[GtkRuntimeFact]
 	public void ItemList_ShowsTheFlyoutBackground() => Run(CreateListShell, async t =>
 	{
 		await t.WaitUntil(() => IsShown(t.List) && t.List!.GetSelectedRow() != null, "list");

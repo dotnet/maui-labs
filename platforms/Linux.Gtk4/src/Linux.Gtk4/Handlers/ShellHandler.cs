@@ -387,13 +387,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		{
 			foreach (var element in group)
 			{
-				var title = element switch
-				{
-					BaseShellItem item => item.Title,
-					MenuItem menuItem => menuItem.Text,
-					_ => null,
-				};
-				var label = Gtk.Label.New(title ?? $"Item {_flyoutRowElements.Count + 1}");
+				var label = Gtk.Label.New(GetFlyoutRowTitle(element, _flyoutRowElements.Count));
 				label.SetXalign(0);
 				label.SetMarginStart(12);
 				label.SetMarginEnd(12);
@@ -406,7 +400,8 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 				if (row != null)
 					RegisterNativeElement(element, row, "ShellFlyout", _registeredFlyoutElements);
 
-				// The row follows IsEnabled of its element, the Shell items above it, and a wrapped MenuItem.
+				// The row follows Title/Text and IsEnabled of its element, IsEnabled of the Shell items above it, and a
+				// wrapped MenuItem.
 				for (Element? source = element; source is BaseShellItem or MenuItem; source = source.Parent)
 					ObserveFlyoutRowSource(source);
 				if (GetWrappedMenuItem(element) is { } wrappedMenuItem)
@@ -486,6 +481,25 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	{
 		if (e.PropertyName == BaseShellItem.IsEnabledProperty.PropertyName || e.PropertyName == MenuItem.IsEnabledProperty.PropertyName)
 			UpdateFlyoutRowSensitivity();
+		else if (e.PropertyName == BaseShellItem.TitleProperty.PropertyName || e.PropertyName == MenuItem.TextProperty.PropertyName)
+			UpdateFlyoutRowTitles();
+	}
+
+	static string GetFlyoutRowTitle(Element element, int index) => element switch
+	{
+		BaseShellItem item => item.Title,
+		MenuItem menuItem => menuItem.Text,
+		_ => null,
+	} ?? $"Item {index + 1}";
+
+	// Shell rebuilds the list only when its items change, not their titles, so the rows are updated in place.
+	void UpdateFlyoutRowTitles()
+	{
+		for (var index = 0; index < _flyoutRowElements.Count; index++)
+		{
+			if (_flyoutListBox?.GetRowAtIndex(index)?.GetChild() is Gtk.Label label)
+				label.SetText(GetFlyoutRowTitle(_flyoutRowElements[index], index));
+		}
 	}
 
 	void ClearFlyoutRowSources()
