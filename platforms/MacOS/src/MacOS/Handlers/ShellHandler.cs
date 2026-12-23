@@ -48,6 +48,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	IDisposable? _sidebarCollapsedObserver;
 	bool _updatingSidebarCollapse;
 	FlyoutBehavior? _flyoutBehavior;
+	FlyoutBehavior? _shellFlyoutBehavior;
 	// FlyoutIsPresented from before a page-level FlyoutBehavior override, restored when it ends.
 	bool? _presentedBeforeOverride;
 	View? _flyoutContent;
@@ -96,6 +97,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 				ShellSidebarChromeRefresh.Unregister(_shell, this);
 			DisconnectShellEvents();
 			_flyoutBehavior = null;
+			_shellFlyoutBehavior = null;
 			_presentedBeforeOverride = null;
 			ResetSidebarWidth(view as Shell);
 		}
@@ -933,6 +935,13 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		var previous = handler._flyoutBehavior;
 		var changed = behavior != previous;
 		handler._flyoutBehavior = behavior;
+		// Shell maps FlyoutBehavior when its own value changes even if a page override keeps the effective one.
+		// Once the Shell itself forces Locked or Disabled, ShellFlyoutRenderer's write-back applies instead of the
+		// page override's restore.
+		var shellBehavior = shell.FlyoutBehavior;
+		if (shellBehavior != handler._shellFlyoutBehavior && shellBehavior != FlyoutBehavior.Flyout)
+			handler._presentedBeforeOverride = null;
+		handler._shellFlyoutBehavior = shellBehavior;
 		if (changed)
 			handler.UpdatePresentedForBehavior(shell, previous, behavior);
 		handler.UpdateSidebarPresentation(shell);

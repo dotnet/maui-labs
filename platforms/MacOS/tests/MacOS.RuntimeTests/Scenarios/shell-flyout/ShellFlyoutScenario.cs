@@ -13,7 +13,7 @@ static class ShellFlyoutRegistration
     public static void Register() => ScenarioRegistry.Register(
         new("shell-flyout", ExpectedCases: 16,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 131));
+            ExpectedAssertions: 133));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -414,6 +414,23 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         await Settle();
         Require(await WaitFor(IsOpen) && _shell.FlyoutIsPresented,
             "after a Disabled page override ends, the app's FlyoutIsPresented=true from during it applies, not the earlier closed state");
+
+        // Once the Shell itself is Disabled, ShellFlyoutRenderer's semantics apply: Disabled closed the flyout, and
+        // the open state from before the page override no longer returns, even though the effective behavior stayed
+        // Disabled until the Shell switched back.
+        Shell.SetFlyoutBehavior(page, FlyoutBehavior.Disabled);
+        await Settle();
+        _shell.FlyoutBehavior = FlyoutBehavior.Disabled;
+        await Settle();
+        page.ClearValue(Shell.FlyoutBehaviorProperty);
+        await Settle();
+        _shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+        await Settle();
+        Record("page-then-shell-disabled");
+        Require(IsClosed() && !_shell.FlyoutIsPresented,
+            "a Shell-level Disabled during a page override ends it: back to Flyout, the sidebar stays closed");
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen), "FlyoutIsPresented=true reopens it");
         _context.Pass("page-override");
     }
 
