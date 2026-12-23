@@ -778,8 +778,13 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
     // A click sends the item's action up the window's responder chain; activation-independent, unlike SendAction.
     async Task Click(NSToolbarItem item)
     {
-        Require((_window.FirstResponder ?? _window).TryToPerformwith(item.Action!, item),
-            $"the window's responder chain handles {item.Action?.Name}");
+        var responder = _window.FirstResponder ?? _window;
+#if NET11_0_OR_GREATER
+        var handled = responder.TryToPerformWith(item.Action!, item);
+#else
+        var handled = responder.TryToPerformwith(item.Action!, item);
+#endif
+        Require(handled, $"the window's responder chain handles {item.Action?.Name}");
         await Settle();
     }
 
