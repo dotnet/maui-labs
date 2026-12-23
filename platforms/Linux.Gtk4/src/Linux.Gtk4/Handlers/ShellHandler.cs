@@ -937,15 +937,18 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	}
 
 	/// <summary>
-	/// Shell removes a part's view from its logical children when that part changes, even while another part still holds
-	/// the view (it moved, e.g. from the footer to FlyoutContent), which would drop its inherited BindingContext. Views a
-	/// part still holds stay the Shell's logical children until the last part releases them.
+	/// Shell adds a part's view to its logical children for every part that takes it and removes one entry (and the view's
+	/// Parent) when a part releases it, so a view that moved (e.g. from the footer to FlyoutContent) loses its Parent, and
+	/// with it its inherited BindingContext, while a part still holds it and its other entry is still there. Its Parent is
+	/// restored without adding another entry, so the last part's release removes the view from the logical children.
 	/// </summary>
 	static void KeepFlyoutPartsParented(Shell shell, IShellController controller)
 	{
 		foreach (var view in new[] { controller.FlyoutHeader, controller.FlyoutContent, controller.FlyoutFooter }.OfType<View>().Distinct())
 		{
-			if (view.Parent == null)
+			if (view.Parent == null && ((IElementController)shell).LogicalChildren.Contains(view))
+				view.Parent = shell;
+			else if (view.Parent == null)
 				shell.AddLogicalChild(view);
 		}
 	}

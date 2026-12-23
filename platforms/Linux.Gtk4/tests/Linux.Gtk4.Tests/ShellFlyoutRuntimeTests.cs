@@ -196,6 +196,7 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		Assert.Same(native, widget());
 		Assert.Same(t.Shell, moving.Parent);
 		Assert.Same(model, moving.BindingContext);
+		Assert.Equal(1, LogicalChildEntries(t.Shell, moving));
 		model.Name = "Grace";
 		await t.WaitUntil(() => nameShown("Grace"), "binding-in-content");
 
@@ -206,6 +207,7 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		Assert.Same(handler, moving.Handler);
 		Assert.Same(native, widget());
 		Assert.Same(t.Shell, moving.Parent);
+		Assert.Equal(1, LogicalChildEntries(t.Shell, moving));
 		model.Name = "Linus";
 		await t.WaitUntil(() => nameShown("Linus"), "binding-in-footer");
 
@@ -216,7 +218,49 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		// Released by the last part: no longer the Shell's child, and disconnected.
 		t.Shell.FlyoutFooter = null;
 		await t.WaitUntil(() => moving.Handler == null && moving.Parent == null, "released");
+		Assert.Equal(0, LogicalChildEntries(t.Shell, moving));
 	});
+
+	[GtkRuntimeFact]
+	public void FlyoutPart_MoveCycles_LeaveNoStaleLogicalChildren() => Run(CreateSidebarShell, async t =>
+	{
+		await t.WaitUntil(() => IsShown(t.FlyoutBox), "shown");
+		t.Shell.FlyoutContent = null;
+		t.Shell.FlyoutFooter = null;
+		await t.WaitUntil(() => IsShown(t.List), "list");
+		var baseline = ((IElementController)t.Shell).LogicalChildren.Count;
+
+		// Fresh views moved footer -> content -> footer and released, five times: each is the Shell's logical child exactly
+		// once while a part holds it, and not at all afterwards.
+		for (var cycle = 1; cycle <= 5; cycle++)
+		{
+			var view = new Label { Text = $"Moving {cycle}" };
+			var widget = () => (Gtk.Widget?)view.Handler?.PlatformView;
+			t.Shell.FlyoutFooter = view;
+			await t.WaitUntil(() => IsShown(widget()), $"cycle{cycle}-footer");
+			Assert.Equal(1, LogicalChildEntries(t.Shell, view));
+
+			t.Shell.FlyoutContent = view;
+			t.Shell.FlyoutFooter = null;
+			await t.WaitUntil(() => IsShown(widget()) && !IsShown(t.List), $"cycle{cycle}-content");
+			Assert.Same(t.Shell, view.Parent);
+			Assert.Equal(1, LogicalChildEntries(t.Shell, view));
+
+			t.Shell.FlyoutFooter = view;
+			t.Shell.FlyoutContent = null;
+			await t.WaitUntil(() => IsShown(widget()) && IsShown(t.List), $"cycle{cycle}-footer-again");
+			Assert.Same(t.Shell, view.Parent);
+			Assert.Equal(1, LogicalChildEntries(t.Shell, view));
+
+			t.Shell.FlyoutFooter = null;
+			await t.WaitUntil(() => view.Handler == null && view.Parent == null, $"cycle{cycle}-released");
+			Assert.Equal(0, LogicalChildEntries(t.Shell, view));
+		}
+		Assert.Equal(baseline, ((IElementController)t.Shell).LogicalChildren.Count);
+	});
+
+	static int LogicalChildEntries(Shell shell, Element view) =>
+		((IElementController)shell).LogicalChildren.Count(child => ReferenceEquals(child, view));
 
 	sealed class NameModel : System.ComponentModel.INotifyPropertyChanged
 	{
