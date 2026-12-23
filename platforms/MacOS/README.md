@@ -190,15 +190,19 @@ A custom shape that throws while a border resizes is logged instead of terminati
 ## Maps
 
 .NET MAUI's `Map` (`Microsoft.Maui.Controls.Maps`) works with no extra setup: the backend package depends on it and
-registers AppKit handlers for `Map` (an `MKMapView`) and `Pin` (an `MKPointAnnotation`), also when the app calls
-`UseMauiMaps()` before or after `UseMauiAppMacOS`; a handler the app registers for `Map` or `Pin`, or for `IMap` or
-`IMapPin`, is kept. As on iOS, `MapType`, `IsShowingUser`, `IsScrollEnabled`, `IsZoomEnabled`, `IsTrafficEnabled`,
-`MoveToRegion` (also from a page's constructor) and `VisibleRegion` are mapped, and pins show their `Label`, `Address`
-and `Location` and follow changes. `IsShowingUser` asks for when-in-use location access, so the app's `Info.plist` needs
+registers AppKit handlers for `Map` (an `MKMapView`), `Pin` (an `MKPointAnnotation`) and the `Polyline`, `Polygon` and
+`Circle` map elements (`MKOverlay`s), also when the app calls `UseMauiMaps()` before or after `UseMauiAppMacOS`; a
+handler the app registers for one of these controls, or for `IMap`, `IMapPin` or `IMapElement`, is kept. As on iOS,
+`MapType`, `IsShowingUser`, `IsScrollEnabled`, `IsZoomEnabled`, `IsTrafficEnabled`, `MoveToRegion` (also from a page's
+constructor) and `VisibleRegion` are mapped; pins show their `Label`, `Address` and `Location`, and elements their
+geometry, `StrokeColor`, `StrokeWidth`, `FillColor` and `IsVisible`, following changes. A click on the map raises
+`MapClicked` with its location and the topmost element's `Clicked` event (a polyline counts within 44 points), a click
+on a pin raises `MarkerClicked`, and the pin's callout, a popover with its label and address since AppKit's
+`MKMarkerAnnotationView` shows none, raises `InfoWindowClicked`; `HideInfoWindow`, `ShowInfoWindow()` and
+`HideInfoWindow()` work as on iOS. `IsShowingUser` asks for when-in-use location access, so the app's `Info.plist` needs
 `NSLocationWhenInUseUsageDescription` and `NSLocationUsageDescription` (macOS's location prompt reads the latter first
-and falls back to the former). A map sizes like a `WebView`. Map elements, clicks and callouts, clustering, pin images
-and `MapStyle` are not mapped yet. The backend's own `MapView` control is unchanged. The `maps` native scenario covers
-this.
+and falls back to the former). A map sizes like a `WebView`. Clustering, pin images, `MapLongClicked` and `MapStyle` are
+not mapped. The backend's own `MapView` control is unchanged. The `maps` and `map-overlays` native scenarios cover this.
 
 ## Prerequisites
 

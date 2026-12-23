@@ -501,7 +501,7 @@ Full Blazor Hybrid support via the `Microsoft.Maui.Platforms.MacOS.BlazorWebView
 
 ## 25. Map (Microsoft.Maui.Controls.Maps) and MapView
 
-.NET MAUI's `Map` and `Pin` get the backend's handlers whether or not the app calls `UseMauiMaps()`, and
+.NET MAUI's `Map`, `Pin` and `MapElement` get the backend's handlers whether or not the app calls `UseMauiMaps()`, and
 in either order with `UseMauiAppMacOS`; handlers the app registers for these controls or their interfaces are kept. They follow MAUI's
 iOS handlers.
 
@@ -510,7 +510,10 @@ iOS handlers.
 | [x] **MapHandler** | ✅ | `MKMapView`; MapType, IsShowingUser (requests when-in-use location access; Info.plist needs `NSLocationWhenInUseUsageDescription` and `NSLocationUsageDescription`), IsScrollEnabled, IsZoomEnabled, IsTrafficEnabled; sizes like `WebView` |
 | [x] **Region** | ✅ | `MoveToRegion` (animated or not, also before the map is laid out) → `SetRegion`; `VisibleRegion` from `regionDidChangeAnimated` |
 | [x] **Pins** | ✅ | `MapPinHandler` → `MKPointAnnotation` (Label, Address, Location, live); pins added and removed individually |
-| [ ] **Map elements, clicks, callouts, clustering, pin ImageSource, MapStyle** | ❌ | Not mapped yet (MapStyle is unsupported on iOS too) |
+| [x] **Map elements** | ✅ | `MapElementHandler` → `MKPolylineRenderer`/`MKPolygonRenderer`/`MKCircleRenderer` (StrokeColor, StrokeWidth, FillColor, IsVisible); geometry changes replace the overlay in place |
+| [x] **Clicks** | ✅ | `NSClickGestureRecognizer` → `MapClicked` (clicked coordinate) and the topmost element's `Clicked`; pin selection → `MarkerClicked` (`HideInfoWindow` deselects) |
+| [x] **Callouts** | ✅ | `NSPopover` with the pin's Label and Address (`MKMarkerAnnotationView` has no callout on macOS) → `InfoWindowClicked`; `ShowInfoWindow`/`HideInfoWindow` select and deselect |
+| [ ] **Clustering, pin ImageSource, MapLongClicked, MapStyle** | ❌ | Not mapped (MapStyle is unsupported on iOS too) |
 
 The backend's own `MapView` control:
 

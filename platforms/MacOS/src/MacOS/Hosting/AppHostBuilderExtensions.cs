@@ -45,6 +45,7 @@ public static partial class AppHostBuilderExtensions
             var mapHandlers = typeof(Microsoft.Maui.Maps.Handlers.MapHandler).Assembly;
             handlers.AddFallbackHandler<Microsoft.Maui.Controls.Maps.Map, Microsoft.Maui.Maps.IMap, MapHandler>(maps, mapHandlers);
             handlers.AddFallbackHandler<Microsoft.Maui.Controls.Maps.Pin, Microsoft.Maui.Maps.IMapPin, MapPinHandler>(maps, mapHandlers);
+            handlers.AddFallbackHandler<Microsoft.Maui.Controls.Maps.MapElement, Microsoft.Maui.Maps.IMapElement, MapElementHandler>(maps, mapHandlers);
             return handlers;
         }));
     }

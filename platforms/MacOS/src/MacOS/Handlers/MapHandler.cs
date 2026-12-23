@@ -12,7 +12,8 @@ namespace Microsoft.Maui.Platforms.MacOS.Handlers;
 
 /// <summary>
 /// The .NET MAUI Maps <c>Map</c> (Microsoft.Maui.Controls.Maps) on an AppKit MKMapView, following .NET MAUI's iOS
-/// MapHandler: map type, user location, scroll, zoom and traffic, pins, MoveToRegion and VisibleRegion.
+/// MapHandler: map type, user location, scroll, zoom and traffic, pins and their callouts, map elements, clicks,
+/// MoveToRegion and VisibleRegion.
 /// </summary>
 public partial class MapHandler : MacOSViewHandler<IMap, MKMapView>, IMapHandler
 {
@@ -25,12 +26,18 @@ public partial class MapHandler : MacOSViewHandler<IMap, MKMapView>, IMapHandler
             [nameof(IMap.IsTrafficEnabled)] = MapIsTrafficEnabled,
             [nameof(IMap.IsZoomEnabled)] = MapIsZoomEnabled,
             [nameof(IMap.Pins)] = MapPins,
+            [nameof(IMap.Elements)] = MapElements,
         };
 
     public static readonly CommandMapper<IMap, MapHandler> CommandMapper =
         new(ViewCommandMapper)
         {
             [nameof(IMap.MoveToRegion)] = MapMoveToRegion,
+            [nameof(IMapHandler.UpdateMapElement)] = MapUpdateMapElement,
+#if NET11_0_OR_GREATER
+            [nameof(IMap.ShowInfoWindow)] = MapShowInfoWindow,
+            [nameof(IMap.HideInfoWindow)] = MapHideInfoWindow,
+#endif
         };
 
     readonly HashSet<IMapPin> _pins = new(ReferenceEqualityComparer.Instance);
@@ -58,10 +65,13 @@ public partial class MapHandler : MacOSViewHandler<IMap, MKMapView>, IMapHandler
         base.ConnectHandler(platformView);
         _mapDelegate = new MapDelegate(this);
         platformView.Delegate = _mapDelegate;
+        AddClickRecognizer(platformView);
     }
 
     protected override void DisconnectHandler(MKMapView platformView)
     {
+        RemoveClickRecognizer(platformView);
+        RemoveMapElements(platformView, [.. _elements]);
         RemovePins(platformView, [.. _pins]);
         platformView.ShowsUserLocation = false;
         platformView.Delegate = null!;
@@ -129,11 +139,6 @@ public partial class MapHandler : MacOSViewHandler<IMap, MKMapView>, IMapHandler
 #endif
         if (arg is MapSpan span)
             handler.MoveToRegion(span, animated: true);
-    }
-
-    // Map elements (Polyline, Polygon, Circle) aren't drawn yet.
-    public void UpdateMapElement(IMapElement element)
-    {
     }
 
     void MoveToRegion(MapSpan span, bool animated)
@@ -214,5 +219,14 @@ public partial class MapHandler : MacOSViewHandler<IMap, MKMapView>, IMapHandler
 
         public override void DidUpdateUserLocation(MKMapView mapView, MKUserLocation userLocation) =>
             Handler?.OnUserLocationUpdated(userLocation);
+
+        public override MKOverlayRenderer OverlayRenderer(MKMapView mapView, IMKOverlay overlay) =>
+            Handler?.GetRenderer(overlay) ?? new MKOverlayRenderer(overlay);
+
+        public override void DidSelectAnnotationView(MKMapView mapView, MKAnnotationView view) =>
+            Handler?.OnAnnotationSelected(mapView, view);
+
+        public override void DidDeselectAnnotationView(MKMapView mapView, MKAnnotationView view) =>
+            Handler?.CloseCallout();
     }
 }
