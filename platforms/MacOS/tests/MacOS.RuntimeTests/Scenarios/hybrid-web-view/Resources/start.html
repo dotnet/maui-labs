@@ -5,11 +5,30 @@
 <script src="_framework/hybridwebview.js"></script>
 <p>AppKit hybrid fixture</p>
 <script>
+    const computeTotal = value => 'total:' + value;
+    const api = { add: value => 'added:' + value };
     window.addEventListener('HybridWebViewMessageReceived', e => {
         HybridWebView.SendRawMessage('reply:' + e.detail.message);
     });
     window.echoAsync = async value => 'js:' + value;
     window.callDotNet = value => HybridWebView.InvokeDotNet('Echo', [value]);
+    window.throwFromJavaScript = async () => { throw new TypeError('javascript fixture exploded'); };
+    window.callThrowingDotNet = async () => {
+        try {
+            await HybridWebView.InvokeDotNet('Throw');
+            return 'unexpected success';
+        } catch (error) {
+            return error.message;
+        }
+    };
+    window.returnNull = () => null;
+    window.returnUndefined = () => undefined;
+    let pendingCount = 0;
+    window.neverComplete = () => {
+        if (++pendingCount === 2)
+            HybridWebView.SendRawMessage('pending:2');
+        return new Promise(() => {});
+    };
     window.probeInvokeRoute = async () => {
         const path = '/__hwvInvokeDotNet';
         const results = await Promise.all([

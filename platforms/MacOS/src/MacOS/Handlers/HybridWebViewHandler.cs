@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using CoreFoundation;
 using CoreGraphics;
 using Foundation;
@@ -23,6 +24,10 @@ internal sealed class HybridWebViewHandler()
     const string MessageHandler = "webwindowinterop";
     const string BridgeScript = "_framework/hybridwebview.js";
     const string InvokePath = "__hwvInvokeDotNet";
+
+    static readonly Regex JavaScriptMethod = new(
+        @"\A[$A-Z_a-z][$0-9A-Z_a-z]*(?:\.[$A-Z_a-z][$0-9A-Z_a-z]*)*\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     static readonly CommandMapper<IHybridWebView, HybridWebViewHandler> Commands = new(ViewCommandMapper)
     {
@@ -149,17 +154,16 @@ internal sealed class HybridWebViewHandler()
         {
             if (!IsAppOrigin(webView.Url?.AbsoluteString))
                 throw new InvalidOperationException("The HybridWebView page is not loaded.");
+            if (!JavaScriptMethod.IsMatch(request.MethodName))
+                throw new ArgumentException("The JavaScript method must be an identifier or dotted identifier path.",
+                    nameof(request.MethodName));
 
             var parameters = request.ParamValues?.Select((value, index) => value == null
                 ? "null"
                 : JsonSerializer.Serialize(value, request.ParamJsonTypeInfos![index]!)) ?? [];
-            var method = Quote(request.MethodName);
-            await webView.EvaluateJavaScriptAsync($$"""
-                (() => {
-                    const fn = {{method}}.split('.').reduce((scope, name) => scope?.[name], globalThis);
-                    return window.HybridWebView.__InvokeJavaScript({{Quote(id)}}, fn, [{{string.Join(", ", parameters)}}]);
-                })(); true
-                """);
+            // Global evaluation also resolves lexical bindings (const/let), which are not window properties.
+            var script = $"window.HybridWebView.__InvokeJavaScript({Quote(id)}, {request.MethodName}, [{string.Join(", ", parameters)}])";
+            await webView.EvaluateJavaScriptAsync($"eval({Quote(script)}); true");
             var json = await callback.Task;
             request.TrySetResult(json is "null" or "undefined" || request.ReturnTypeJsonTypeInfo == null
                 ? null : JsonSerializer.Deserialize(json, request.ReturnTypeJsonTypeInfo));

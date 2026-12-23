@@ -140,6 +140,8 @@ assertions as `appkit-runtime-shell-sections-default`. See the
   under an app-local `app://` origin. The standard MAUI bridge provides raw messages, script evaluation, and typed
   invocation in both directions. The desktop MAUI assemblies don't expose a usable `WebResourceRequested` contract;
   app-defined resource interception and platform-specific initialization event data are not supported on AppKit.
+  Invocation names are ASCII JavaScript identifiers or dotted identifier paths (including `$` and `_`); they resolve
+  global `const`/`let` bindings as well as `window` properties. Arbitrary JavaScript expressions are rejected.
 - A relative `WebView.Source` (or a `file:` URL, with its query and fragment) loads from the app package (the bundle's
   `Resources`, where `MauiAsset` files go) with read access to it; paths are resolved with symbolic links followed and
   nothing else loads unless the app adds a directory of its own with
