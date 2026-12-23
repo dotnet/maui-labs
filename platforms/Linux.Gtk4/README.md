@@ -124,6 +124,22 @@ the parent, and `BackgroundColor` / `Background` brushes paint behind the items.
 Item templates retain their own backgrounds and GTK retains its selection styling.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.
+Horizontal linear CollectionView templates are measured without a width bound
+and publish that width to GTK, so cards do not overlap. Changing orientation
+remeasures the templates along the new scrolling axis.
+Templated group headers retain their measured extent instead of default header
+sizing. In horizontal lists, EmptyView fills the usable scrolling viewport minus
+the header/footer widths and native row insets, so all three fit in one viewport.
+Adjustment page sizes account for non-overlay scrollbars; changes are observed
+even without a window resize. Adjustment notifications only invalidate deferred
+tick work, avoiding size requests inside GTK's layout pass. Row overhead is
+measured from the row and its child, without deprecated style-context insets.
+EmptyView also tracks orientation changes.
+String Header/Footer values are measured through their bound native rows too,
+so theme padding is included in the reserved scrolling extent in either orientation.
+Horizontal lists in auto-height parents still use the existing 50-pixel fallback
+when no `HeightRequest` is set; deriving an intrinsic height from virtualized
+items is a separate sizing follow-up.
 
 The existing native sizing host covers initial sizing, minimum sizes, nested
 layouts, scrolling, NavigationPage/Shell frames and events, independent windows,
@@ -779,7 +795,8 @@ realizes them.
 The native CI job also builds the DevFlow-enabled sample and runs
 `tests/devflow_collectionview_smoke.py` under dbus/Xvfb. It verifies the owned
 process identity before mutation, checks a CollectionView background pixel through
-the native list, and asserts both command outcomes, then uploads
+the native list, asserts both command outcomes and checks that horizontal contact
+cards do not overlap, then uploads
 the application log, query/tap JSON, tree and screenshot as
 `gtk-collectionview-devflow-evidence`.
 

@@ -220,6 +220,24 @@ with (output / "app.log").open("w", encoding="utf-8") as log:
             assert property_read["value"] == name, property_read
             save(name + "-property-read.json", property_read)
 
+        def set_horizontal_layout():
+            collection = wait_for(lambda: query(type="CollectionView"), "CollectionView")[0]
+            return request("ui/elements/" + collection["id"] + "/properties/ItemsLayout",
+                           {"value": "HorizontalList", "captureEpoch": collection["captureEpoch"]}, "PUT")
+
+        with_capture_retry(set_horizontal_layout, "set horizontal layout")
+
+        def horizontal_cards():
+            alice = query(automationId="Alice Johnson")
+            bob = query(automationId="Bob Smith")
+            if not alice or not bob:
+                return None
+            first, second = alice[0]["windowBounds"], bob[0]["windowBounds"]
+            return [alice[0], bob[0]] if (first["width"] > 0 and
+                second["x"] >= first["x"] + first["width"] and abs(first["y"] - second["y"]) <= 1) else None
+
+        save("horizontal-cards.json", wait_for(horizontal_cards, "non-overlapping horizontal contact cards"))
+
         save("tree.json", with_retry(
             lambda: request("ui/tree?depth=20"), READ_RETRYABLE_REASONS, "final tree capture"))
         deadline = time.monotonic() + 10
