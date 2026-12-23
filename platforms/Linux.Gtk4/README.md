@@ -129,6 +129,9 @@ when that many data items remain after the last visible item. The event fires
 once per approach to the end and is re-armed when the items change or the user
 scrolls away. Headers, footers, group headers and EmptyView do not count as data.
 Notifications run after GTK layout so commands can safely append items.
+Only scrolling (a change to a native scroll adjustment value) evaluates the
+threshold; initial layout, threshold changes and item changes alone do not load
+another page. Item changes still re-arm the next scroll notification.
 Item templates retain their own backgrounds and GTK retains its selection styling.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.

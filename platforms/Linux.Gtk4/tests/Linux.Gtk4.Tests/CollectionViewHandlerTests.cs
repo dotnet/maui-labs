@@ -79,6 +79,9 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 				ScrollToEnd();
 				Assert.Equal(0, events);
 				collection.RemainingItemsThreshold = 0;
+				PumpFrames();
+				Assert.Equal(0, events);
+				adjustment.SetValue(adjustment.GetValue() - 1);
 				WaitUntil(() => events == 1, () => $"Expected threshold event for {orientation}, grid={grid}, templated={templated}.");
 				Assert.Equal(1, commands);
 				adjustment.SetValue(adjustment.GetValue() - 1);
@@ -113,6 +116,9 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 				PumpFrames();
 				Assert.Equal(3, events);
 				collection.RemainingItemsThreshold = 5;
+				PumpFrames();
+				Assert.Equal(3, events);
+				adjustment.SetValue(adjustment.GetValue() + 1);
 				WaitUntil(() => events == 4);
 				Assert.Equal(4, commands);
 				adjustment.SetValue(0);
@@ -149,12 +155,67 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 	}
 
 	[GtkRuntimeFact]
-	public void RemainingItemsThreshold_CommandCanAppendSynchronously_WithoutReenteringGtkFactory()
+	public void RemainingItemsThreshold_ShortList_DoesNotFireOnLayoutOrItemsChange()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
 		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
 		var source = new System.Collections.ObjectModel.ObservableCollection<string> { "First" };
+		var events = 0;
+		var collection = new CollectionView { ItemsSource = source, RemainingItemsThreshold = 5 };
+		collection.RemainingItemsThresholdReached += (_, _) => events++;
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(400, 240);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			PumpLayout();
+			Assert.Equal(0, events);
+			source.Add("Second");
+			PumpLayout();
+			Assert.Equal(0, events);
+			collection.RemainingItemsThreshold = 0;
+			window.SetDefaultSize(420, 260);
+			PumpLayout();
+			Assert.Equal(0, events);
+			collection.ItemsSource = Enumerable.Range(0, 30).Select(i => $"Long list {i}").ToArray();
+			PumpLayout();
+			Assert.Equal(0, events);
+			var adjustment = handler.PlatformView.GetVadjustment();
+			adjustment.SetValue(adjustment.GetUpper() - adjustment.GetPageSize());
+			WaitUntil(() => events == 1);
+			collection.ItemsSource = source;
+			PumpLayout();
+			Assert.Equal(1, events);
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		void PumpLayout()
+		{
+			var frames = 0;
+			handler.PlatformView.AddTickCallback((_, _) => ++frames < 6);
+			WaitUntil(() => frames >= 6);
+			PumpThroughSentinel();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RemainingItemsThreshold_CommandCanAppendSynchronously_WithoutReenteringGtkFactory()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var source = new System.Collections.ObjectModel.ObservableCollection<string>(
+			Enumerable.Range(0, 20).Select(i => $"Initial {i}"));
 		var commands = 0;
 		var events = 0;
 		var collection = new CollectionView
@@ -180,12 +241,16 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 			window.SetDefaultSize(400, 240);
 			window.SetChild(handler.PlatformView);
 			window.Present();
-			WaitUntil(() => commands == 1 && handler.PlatformView.GetVadjustment().GetUpper() > 1000);
+			WaitUntil(() => handler.PlatformView.GetVadjustment().GetUpper() > 1000);
+			PumpThroughSentinel();
+			Assert.Equal(0, commands);
+			var adjustment = handler.PlatformView.GetVadjustment();
+			collection.ScrollTo(source.Count - 1, position: ScrollToPosition.End, animate: false);
+			WaitUntil(() => commands == 1);
 			PumpThroughSentinel();
 			Assert.Equal(1, events);
-			Assert.Equal(31, source.Count);
-			var adjustment = handler.PlatformView.GetVadjustment();
-			adjustment.SetValue(adjustment.GetUpper() - adjustment.GetPageSize());
+			Assert.Equal(50, source.Count);
+			collection.ScrollTo(source.Count - 1, position: ScrollToPosition.End, animate: false);
 			WaitUntil(() => commands == 2);
 			Assert.Equal(2, events);
 			((IElementHandler)handler).DisconnectHandler();
