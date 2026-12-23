@@ -1160,6 +1160,6 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 
 	public static void MapFlyoutIcon(ShellHandler handler, Shell shell)
 	{
-		handler.UpdateFlyoutIcon();
+		handler.UpdateDrawerToggleIcon(shell.FlyoutIcon);
 	}
 }
