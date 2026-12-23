@@ -62,6 +62,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **ControlTemplate** — Full ContentPresenter and TemplatedView support via `IContentView` handler mapping.
 - **Font icons** — Embedded fonts are registered process-locally with fontconfig/Pango (no persistent user-font copy), with FontImageSource rendering via Cairo.
 - **FormattedText** — Rich text via Pango markup: Span colors, fonts, sizes, bold/italic, underline/strikethrough, character spacing.
+- **Label TextTransform** — Plain and formatted text support live uppercase/lowercase updates. Spans inherit the label's transform unless explicitly overridden, using MAUI's invariant text transformations without changing source text.
 - **Alerts & Dialogs** — `DisplayAlert`, `DisplayActionSheet`, `DisplayPromptAsync` via native GTK4 modal windows and MAUI 11's public typed `IAlertManagerSubscription` contract. Results are delivered after the native dialog closes or is destroyed, so awaiting a dialog before opening another won't leave the new window parented to the dismissed dialog.
 - **Modal Pages** — `PushModalAsync` presents pages as native GTK4 dialog windows by default, with attached properties for custom sizing, content-fit sizing, and inline (legacy) presentation via `GtkPage`.
 - **Brushes & Gradients** — SolidColorBrush, LinearGradientBrush, RadialGradientBrush via CSS gradients.

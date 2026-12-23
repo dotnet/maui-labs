@@ -1,5 +1,6 @@
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Internals;
 using Microsoft.Maui.Graphics;
 using System.Text;
 
@@ -11,6 +12,7 @@ public class LabelHandler : GtkViewHandler<ILabel, Gtk.Label>
 		new PropertyMapper<ILabel, LabelHandler>(ViewMapper)
 		{
 			[nameof(ILabel.Text)] = MapText,
+			[nameof(Label.TextTransform)] = MapText,
 			[nameof(ILabel.TextColor)] = MapTextColor,
 			[nameof(ILabel.Font)] = MapFont,
 			[nameof(ILabel.HorizontalTextAlignment)] = MapHorizontalTextAlignment,
@@ -40,9 +42,13 @@ public class LabelHandler : GtkViewHandler<ILabel, Gtk.Label>
 
 		// If FormattedText is set, prefer that
 		if (label is Label mauiLabel && mauiLabel.FormattedText?.Spans.Count > 0)
+		{
+			MapFormattedText(handler, label);
 			return;
+		}
 
-		handler.PlatformView.SetText(label.Text ?? string.Empty);
+		var transform = (label as Label)?.TextTransform ?? TextTransform.Default;
+		handler.PlatformView.SetText(TextTransformUtilities.GetTransformedText(label.Text, transform));
 	}
 
 	public static void MapTextColor(LabelHandler handler, ILabel label)
@@ -125,19 +131,16 @@ public class LabelHandler : GtkViewHandler<ILabel, Gtk.Label>
 			return;
 		}
 
-		var markup = BuildPangoMarkup(mauiLabel.FormattedText);
+		var markup = BuildPangoMarkup(mauiLabel.FormattedText, mauiLabel.TextTransform);
 		handler.PlatformView.SetMarkup(markup);
 	}
 
-	static string BuildPangoMarkup(FormattedString formatted)
+	static string BuildPangoMarkup(FormattedString formatted, TextTransform defaultTransform)
 	{
 		var sb = new StringBuilder();
 
-		foreach (var span in formatted.Spans)
+		foreach (var span in formatted.Spans.Where(span => !string.IsNullOrEmpty(span.Text)))
 		{
-			if (string.IsNullOrEmpty(span.Text))
-				continue;
-
 			var attrs = new StringBuilder();
 
 			// Text color
@@ -186,7 +189,9 @@ public class LabelHandler : GtkViewHandler<ILabel, Gtk.Label>
 				attrs.Append($" letter_spacing=\"{spacing}\"");
 			}
 
-			var escapedText = GLib.Functions.MarkupEscapeText(span.Text, -1);
+			var transform = span.TextTransform == TextTransform.Default ? defaultTransform : span.TextTransform;
+			var text = TextTransformUtilities.GetTransformedText(span.Text, transform);
+			var escapedText = GLib.Functions.MarkupEscapeText(text, -1);
 
 			if (attrs.Length > 0)
 				sb.Append($"<span{attrs}>{escapedText}</span>");
