@@ -1,5 +1,7 @@
 package com.microsoft.maui.essentials.ai
 
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.ModelPreference
 import com.google.mlkit.genai.prompt.ModelReleaseStage
@@ -101,6 +103,33 @@ class NativeChatRequestTest {
         assertTrue(prompt.contains("Tool:\n"))
         assertTrue(prompt.contains("\"callId\":\"call-1\""))
         assertTrue(prompt.endsWith("User:\nContinue.\n\n"))
+    }
+
+    @Test
+    fun systemInstructionAfterHistoryJoinsTheNativeInstructionInOrder() {
+        val result = request(
+            message("system", "Store ALPHA."),
+            message("user", "Acknowledge."),
+            message("assistant", "Acknowledged."),
+            message("system", "Store BETA."),
+            message("user", "Reply with both."),
+        ).toNative()
+
+        assertEquals("Store ALPHA.\n\nStore BETA.", result.systemInstruction!!.textString)
+        val prompt = result.contents.flatMap { it.parts }
+            .joinToString("") { (it as TextPart).textString }
+        assertFalse(prompt.contains("Store"))
+    }
+
+    @Test
+    fun profilesAiCoreDoesNotOfferReportUnavailableAndOtherErrorsStillFail() {
+        val status = unofferedProfileStatus(GenAiException("Feature 645 is not available", null, AICORE_FEATURE_NOT_FOUND))
+        assertEquals(FeatureStatus.UNAVAILABLE, status!!.status)
+        assertFalse(status.thinkingAvailable)
+        assertFalse(status.toolCallingAvailable)
+        assertFalse(status.structuredOutputAvailable)
+        assertNull(status.modelName)
+        assertNull(unofferedProfileStatus(GenAiException("busy", null, GenAiException.ErrorCode.BUSY)))
     }
 
     @Test
