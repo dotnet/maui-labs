@@ -10,6 +10,7 @@ namespace Microsoft.Maui.Handlers.WPF
 			[nameof(ITextStyle.CharacterSpacing)] = MapCharacterSpacing,
 			[nameof(IButton.Padding)] = MapPadding,
 			[nameof(IView.Background)] = MapBackground,
+			["BackgroundColor"] = MapBackground,
 			[nameof(IButtonStroke.StrokeColor)] = MapStrokeColor,
 			[nameof(IButtonStroke.StrokeThickness)] = MapStrokeThickness,
 			[nameof(IButtonStroke.CornerRadius)] = MapCornerRadius,

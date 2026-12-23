@@ -75,7 +75,15 @@ public static class WPFDialogService
 	public static Task<string> ShowPromptAsync(Page? sender, PromptArguments arguments)
 	{
 		ArgumentNullException.ThrowIfNull(arguments);
-		var dialog = CreateDialog(GetOwner(sender), arguments.Title, 350, double.PositiveInfinity);
+		string? result = null;
+		var dialog = CreatePromptDialog(GetOwner(sender), arguments, value => result = value);
+		dialog.ShowDialog();
+		return Task.FromResult(result!);
+	}
+
+	internal static System.Windows.Window CreatePromptDialog(System.Windows.Window? owner, PromptArguments arguments, Action<string> accepted)
+	{
+		var dialog = CreateDialog(owner, arguments.Title, 350, double.PositiveInfinity);
 		var panel = new System.Windows.Controls.StackPanel
 		{
 			Margin = new System.Windows.Thickness(16),
@@ -98,31 +106,46 @@ public static class WPFDialogService
 		};
 		panel.Children.Add(textBox);
 
+		// Like WinUI, the prompt opens with the entry focused and its initial value selected,
+		// so the user can type straight away.
+		System.Windows.Input.FocusManager.SetFocusedElement(dialog, textBox);
+		dialog.Loaded += (_, _) =>
+		{
+			textBox.Focus();
+			textBox.SelectAll();
+		};
+
 		var buttonPanel = new System.Windows.Controls.StackPanel
 		{
 			Orientation = System.Windows.Controls.Orientation.Horizontal,
 			HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
 			Margin = new System.Windows.Thickness(0, 12, 0, 0),
 		};
-		string? result = null;
 		var cancel = CreateAlertButton(arguments.Cancel);
 		cancel.IsCancel = true;
 		cancel.Click += (_, _) => dialog.Close();
 		var accept = CreateAlertButton(arguments.Accept);
 		accept.IsDefault = true;
-		accept.Click += (_, _) => { result = textBox.Text; dialog.Close(); };
+		accept.Click += (_, _) => { accepted(textBox.Text); dialog.Close(); };
 		buttonPanel.Children.Add(cancel);
 		buttonPanel.Children.Add(accept);
 		panel.Children.Add(buttonPanel);
 		dialog.Content = panel;
-		dialog.ShowDialog();
-		return Task.FromResult(result!);
+		return dialog;
 	}
 
 	public static Task<string> ShowActionSheetAsync(Page? sender, ActionSheetArguments arguments)
 	{
 		ArgumentNullException.ThrowIfNull(arguments);
-		var dialog = CreateDialog(GetOwner(sender), arguments.Title, 300, 500);
+		string? result = null;
+		var dialog = CreateActionSheetDialog(GetOwner(sender), arguments, value => result = value);
+		dialog.ShowDialog();
+		return Task.FromResult(result ?? arguments.Cancel ?? string.Empty);
+	}
+
+	internal static System.Windows.Window CreateActionSheetDialog(System.Windows.Window? owner, ActionSheetArguments arguments, Action<string> select)
+	{
+		var dialog = CreateDialog(owner, arguments.Title, 300, 500);
 		var panel = new System.Windows.Controls.StackPanel
 		{
 			Margin = new System.Windows.Thickness(16),
@@ -134,25 +157,25 @@ public static class WPFDialogService
 			FontSize = 16,
 			FontWeight = System.Windows.FontWeights.SemiBold,
 			Margin = new System.Windows.Thickness(0, 0, 0, 12),
+			// The dialog is capped at 500 wide; wrap long titles instead of clipping them.
+			TextWrapping = System.Windows.TextWrapping.Wrap,
 		});
 
-		string? result = null;
 		foreach (var option in (arguments.Buttons ?? Enumerable.Empty<string>()).Where(static option => option != null))
-			AddActionButton(panel, dialog, option!, value => result = value);
+			AddActionButton(panel, dialog, option!, select);
 		if (arguments.Destruction != null)
 		{
-			var destructive = AddActionButton(panel, dialog, arguments.Destruction, value => result = value);
+			var destructive = AddActionButton(panel, dialog, arguments.Destruction, select);
 			destructive.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Colors.Red);
 		}
 		if (arguments.Cancel != null)
 		{
-			var cancel = AddActionButton(panel, dialog, arguments.Cancel, value => result = value);
+			var cancel = AddActionButton(panel, dialog, arguments.Cancel, select);
 			cancel.IsCancel = true;
 			cancel.Margin = new System.Windows.Thickness(0, 8, 0, 0);
 		}
 		dialog.Content = panel;
-		dialog.ShowDialog();
-		return Task.FromResult(result ?? arguments.Cancel ?? string.Empty);
+		return dialog;
 	}
 
 	static System.Windows.Window? GetOwner(Page? sender)
