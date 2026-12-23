@@ -37,6 +37,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	View? _flyoutHeaderView;
 	View? _flyoutContentView;
 	View? _flyoutFooterView;
+	readonly List<View> _measuredFlyoutParts = new();
 	bool _flyoutPartsMeasureQueued;
 	Gtk.Notebook? _notebook;
 	Gtk.Label? _flyoutHeaderLabel;
@@ -259,6 +260,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		DetachFlyoutPart(ref _flyoutHeaderView, _flyoutHeaderHost);
 		DetachFlyoutPart(ref _flyoutContentView, _flyoutContentHost);
 		DetachFlyoutPart(ref _flyoutFooterView, _flyoutFooterHost);
+		UpdateFlyoutPartSubscriptions();
 		if (_flyoutScrimClick != null)
 			_flyoutScrimClick.OnPressed -= OnFlyoutScrimPressed;
 		if (_flyoutKeyController != null)
@@ -801,6 +803,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		AttachFlyoutPart(ref _flyoutContentView, _flyoutContentHost, controller, static c => c.FlyoutContent);
 		AttachFlyoutPart(ref _flyoutFooterView, _flyoutFooterHost, controller, static c => c.FlyoutFooter);
 		if (!IsCurrentShell(controller)) return;
+		UpdateFlyoutPartSubscriptions();
 		_flyoutListBox?.SetVisible(_flyoutContentView == null);
 
 		var headerText = _flyoutHeaderView == null ? VirtualView.FlyoutHeader?.ToString() : null;
@@ -850,13 +853,20 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		}
 		if (!IsCurrentShell(controller))
 			return;
+		// While a view moves from one part to another, both parts briefly hold it: the part that still shows it keeps it,
+		// and this one takes it once the other has let go.
+		if (native?.GetParent() is Gtk.Box otherHost && otherHost != host && IsShownAsPart(controller, otherHost, next!))
+		{
+			next = null;
+			native = null;
+		}
 		if (ReferenceEquals(current, next) && (native == null || native.GetParent() == host))
 			return;
 
 		var previous = current;
 		DetachFlyoutPart(ref current, host);
-		// Like the other platforms, a replaced part's native view is not reused.
-		if (previous != null && !ReferenceEquals(previous, next))
+		// Like the other platforms, a replaced part's native view is not reused, unless it moved to another part.
+		if (previous != null && !ReferenceEquals(previous, next) && !IsFlyoutPart(controller, previous))
 			previous.Handler?.DisconnectHandler();
 
 		if (next == null || native == null)
@@ -867,14 +877,35 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		native.SetVexpand(true);
 		host.Append(native);
 		host.SetVisible(true);
-		next.MeasureInvalidated += OnFlyoutPartMeasureInvalidated;
 		current = next;
+	}
+
+	bool IsShownAsPart(IShellController controller, Gtk.Box host, View view) =>
+		(host == _flyoutHeaderHost && ReferenceEquals(_flyoutHeaderView, view) && ReferenceEquals(controller.FlyoutHeader, view))
+		|| (host == _flyoutContentHost && ReferenceEquals(_flyoutContentView, view) && ReferenceEquals(controller.FlyoutContent, view))
+		|| (host == _flyoutFooterHost && ReferenceEquals(_flyoutFooterView, view) && ReferenceEquals(controller.FlyoutFooter, view));
+
+	/// <summary>
+	/// The shown parts are re-measured when they invalidate. A view is subscribed once even when it moves between parts,
+	/// and unsubscribed once no part holds it.
+	/// </summary>
+	void UpdateFlyoutPartSubscriptions()
+	{
+		var shown = new[] { _flyoutHeaderView, _flyoutContentView, _flyoutFooterView }.OfType<View>().Distinct().ToList();
+		foreach (var view in _measuredFlyoutParts.Except(shown).ToList())
+		{
+			view.MeasureInvalidated -= OnFlyoutPartMeasureInvalidated;
+			_measuredFlyoutParts.Remove(view);
+		}
+		foreach (var view in shown.Except(_measuredFlyoutParts).ToList())
+		{
+			view.MeasureInvalidated += OnFlyoutPartMeasureInvalidated;
+			_measuredFlyoutParts.Add(view);
+		}
 	}
 
 	void DetachFlyoutPart(ref View? current, Gtk.Box? host)
 	{
-		if (current != null)
-			current.MeasureInvalidated -= OnFlyoutPartMeasureInvalidated;
 		current = null;
 		if (host == null) return;
 		while (host.GetFirstChild() is Gtk.Widget child)

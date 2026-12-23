@@ -135,6 +135,39 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void FlyoutPart_MovedBetweenParts_StaysConnectedAndMeasured() => Run(CreateSidebarShell, async t =>
+	{
+		// The footer shows a view that then moves to FlyoutContent and back, each through two property sets.
+		var moving = new BoxView { HeightRequest = 30, Color = Colors.SeaGreen };
+		t.Shell.FlyoutFooter = moving;
+		t.Flyout = () => (Gtk.Widget?)moving.Handler?.PlatformView;
+		var widget = () => (Gtk.Widget?)moving.Handler?.PlatformView;
+		var header = () => (Gtk.Widget)t.Header.Handler!.PlatformView!;
+		await t.WaitUntil(() => IsShown(widget()) && widget()!.GetAllocatedHeight() == 30, "footer");
+		var handler = moving.Handler;
+		var native = widget();
+
+		t.Shell.FlyoutContent = moving;
+		t.Shell.FlyoutFooter = null;
+		// FlyoutContent expands: the view fills the space under the header, with the same handler and widget.
+		await t.WaitUntil(() => IsShown(widget()) && widget()!.GetAllocatedHeight() > 100
+			&& Y(widget()!, t.Root) == Y(header(), t.Root) + HeaderHeight, "moved-to-content");
+		Assert.Same(handler, moving.Handler);
+		Assert.Same(native, widget());
+
+		t.Shell.FlyoutFooter = moving;
+		t.Shell.FlyoutContent = null;
+		await t.WaitUntil(() => IsShown(widget()) && widget()!.GetAllocatedHeight() == 30
+			&& Y(widget()!, t.Root) + 30 >= t.FlyoutBox!.GetAllocatedHeight() - 2, "moved-back-to-footer");
+		Assert.Same(handler, moving.Handler);
+		Assert.Same(native, widget());
+
+		// Still measured as the footer: a new height request resizes it.
+		moving.HeightRequest = 60;
+		await t.WaitUntil(() => widget()!.GetAllocatedHeight() == 60, "remeasured");
+	});
+
+	[GtkRuntimeFact]
 	public void FlyoutWidth_Cleared_UsesTheDefaultWidth() => Run(CreateSidebarShell, async t =>
 	{
 		t.Flyout = () => (Gtk.Widget?)t.Sidebar.Handler?.PlatformView;
