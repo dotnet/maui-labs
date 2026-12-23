@@ -244,9 +244,11 @@ jobs:
       fail-fast: false
       matrix:
         # Each class gets its own process: GTK initialization is thread-affine.
-        test-class: [CarouselViewHandlerTests, CollectionViewHandlerTests, GtkBlazorWebViewLifetimeTests, BlazorLinkNavigationTests, EntryTextTests, PickerSelectionTests, GtkSignalLifetimeTests, GtkSynchronizationContextTests, ContextFlyoutRuntimeTests, ContentViewTransformTests, ContentViewClippingTests, ContentViewRootLayoutTests, GtkRootLayoutDriverTests, WindowSizingTests, GtkTransformTests, StartupLayoutTests, ResourceImageRuntimeTests, ResourceFontRuntimeTests, ModalNavigationRuntimeTests, GtkViewRenderingTests, WebViewPackageTests, WebViewPackageNavigationTests, WebViewPackageHtmlBaseTests, WebViewPackagePathTests, WebViewPackageExplicitFileTests, WebViewPackageAssemblyIsolationTests, WebViewPackageOpaqueHtmlTests, WebViewPackageRemoteOriginTests, WebViewPackageStylesheetIsolationTests, WebViewPackageLifetimeTests, WebViewPackageContextTests, ShapeGradientTests, ShellTabBarVisibilityRuntimeTests, MenuBarRuntimeTests]
+        test-class: [CarouselViewHandlerTests, CollectionViewHandlerTests, GtkBlazorWebViewLifetimeTests, BlazorLinkNavigationTests, EntryTextTests, PickerSelectionTests, GtkSignalLifetimeTests, GtkSynchronizationContextTests, ContextFlyoutRuntimeTests, ContentViewTransformTests, ContentViewClippingTests, ContentViewRootLayoutTests, GtkRootLayoutDriverTests, WindowSizingTests, GtkTransformTests, StartupLayoutTests, ResourceImageRuntimeTests, ResourceFontRuntimeTests, ModalNavigationRuntimeTests, GtkViewRenderingTests, WebViewPackageTests, WebViewPackageNavigationTests, WebViewPackageHtmlBaseTests, WebViewPackagePathTests, WebViewPackageExplicitFileTests, WebViewPackageAssemblyIsolationTests, WebViewPackageOpaqueHtmlTests, WebViewPackageRemoteOriginTests, WebViewPackageStylesheetIsolationTests, WebViewPackageLifetimeTests, WebViewPackageContextTests, ShapeGradientTests, ShellTabBarVisibilityRuntimeTests, MenuBarRuntimeTests, AlertManagerRuntimeTests]
         maui: ['']
         include:
+          - test-class: AlertManagerRuntimeTests
+            maui: '10.0.110'
           - test-class: GtkSignalLifetimeTests
             maui: '10.0.70'
           - test-class: GtkWebViewSnapshotRuntimeTests
