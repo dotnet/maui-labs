@@ -20,7 +20,13 @@ namespace Microsoft.Maui.Handlers.WPF
 			grid.ColumnDefinitions.Add(new WColumnDefinition { Width = new System.Windows.GridLength(1, System.Windows.GridUnitType.Star) });
 			grid.ColumnDefinitions.Add(new WColumnDefinition { Width = System.Windows.GridLength.Auto });
 
-			_textBox = new WTextBox { MinWidth = 100 };
+			// WinUI's search box reserves TextControlThemeMinHeight (32); the bare WPF TextBox is 22.
+			_textBox = new WTextBox
+			{
+				MinWidth = 100,
+				MinHeight = 32,
+				VerticalContentAlignment = System.Windows.VerticalAlignment.Center,
+			};
 
 			// Watermark placeholder overlay
 			_placeholderBlock = new System.Windows.Controls.TextBlock
@@ -95,6 +101,43 @@ namespace Microsoft.Maui.Handlers.WPF
 				System.Windows.Media.Color.FromArgb(
 					(byte)(color.Alpha * 255), (byte)(color.Red * 255),
 					(byte)(color.Green * 255), (byte)(color.Blue * 255)));
+		}
+
+		public static void MapBackground(SearchBarHandler handler, ISearchBar searchBar)
+		{
+			var brush = Microsoft.Maui.Controls.Hosting.WPF.AppHostBuilderExtensions.ConvertPaintToBrush(searchBar.Background);
+			// Paint the editor once; painting its parent as well compounds translucent brushes.
+			handler.PlatformView.Background = null;
+			if (brush == null)
+				handler._textBox.ClearValue(System.Windows.Controls.Control.BackgroundProperty);
+			else
+				handler._textBox.Background = brush;
+		}
+
+		public static void MapSemantics(SearchBarHandler handler, ISearchBar searchBar)
+		{
+			// The editor inside is what screen readers focus, so it carries the name too.
+			var description = searchBar.Semantics?.Description;
+#pragma warning disable CS0618 // AutomationProperties.Name is the legacy spelling MAUI still honours.
+			if (string.IsNullOrEmpty(description) && searchBar is Microsoft.Maui.Controls.BindableObject bindable)
+				description = bindable.GetValue(Microsoft.Maui.Controls.AutomationProperties.NameProperty) as string;
+			var hint = searchBar.Semantics?.Hint;
+			if (string.IsNullOrEmpty(hint) && searchBar is Microsoft.Maui.Controls.BindableObject hintSource)
+				hint = hintSource.GetValue(Microsoft.Maui.Controls.AutomationProperties.HelpTextProperty) as string;
+#pragma warning restore CS0618
+			foreach (var element in new System.Windows.UIElement[] { handler.PlatformView, handler._textBox })
+			{
+				SetOrClear(element, System.Windows.Automation.AutomationProperties.NameProperty, description);
+				SetOrClear(element, System.Windows.Automation.AutomationProperties.HelpTextProperty, hint);
+			}
+		}
+
+		static void SetOrClear(System.Windows.DependencyObject target, System.Windows.DependencyProperty property, string? value)
+		{
+			if (string.IsNullOrEmpty(value))
+				target.ClearValue(property);
+			else
+				target.SetValue(property, value);
 		}
 
 		public static void MapText(SearchBarHandler handler, ISearchBar searchBar)
