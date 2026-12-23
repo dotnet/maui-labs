@@ -13,7 +13,7 @@ Chat, Embeddings, and Images have separate providers and capabilities.
 | Provider | Text | Image input | Tools | Structured JSON |
 |----------|------|-------------|-------|-----------------|
 | Apple Intelligence | iOS / Mac Catalyst 26+ on supported hardware | OS 27+ with a ready vision model | Supported | Supported |
-| Windows AI | Windows 11 24H2+ on supported Copilot+ hardware | Not supported | Not supported | Supported |
+| Windows AI | Windows 11 24H2+ on supported Copilot+ hardware | Not supported | Experimental adapter | Supported |
 | Gemini Nano | Android API 26+ on supported AICore hardware | In-memory images | Native Auto on capable Nano V4 profiles | When the model advertises it |
 | Azure OpenAI | Configured Responses API deployment | Supported by compatible deployments | Supported by compatible deployments | Supported by compatible deployments |
 | Replay | Recorded responses | No new image input | Recorded activity, no execution | Recorded responses |
@@ -27,6 +27,16 @@ recordings. Replay works offline; switch to a live provider to continue chatting
 Controls reflect provider capabilities. Uncheck tools or choose **None** to disable calls.
 Switching providers preserves your Structured JSON preference, but providers
 that opt out receive plain-text requests and their responses display as text.
+
+Windows Chat always layers the experimental `WindowsAIToolCallingClient` over
+the native text client. Each round picks at most one next function via a flat enum
+schema and extracts nullable arguments from user messages and completed tool results
+before emitting standard tool calls. Neither selection nor schema validation
+guarantees semantically correct arguments; use only harmless tools. See
+[experimental tool calling](../../docs/ai/windows-ai-tool-calling.md).
+Windows phases have a 30-second total deadline. After Stop or a timeout, restart
+the app before using that Windows client again because native termination is
+uncertain. Ordinary completed request errors do not require a restart.
 
 ### Embeddings
 
@@ -89,10 +99,10 @@ the asset may be absent on simulators.
 dotnet run --project samples\AIExtensions.Sample.ChatPlayground\AIExtensions.Sample.ChatPlayground.csproj -f net11.0-windows10.0.19041.0
 ```
 
-Keep the Windows sample MSIX-packaged for on-device AI. It bundles an
-experimental Windows App SDK runtime while the library uses stable APIs.
+Keep the Windows sample MSIX-packaged for on-device AI. Both the sample and library
+align on stable Windows App SDK 2.7.0 (no LAF token required).
 See the [Windows AI language models guide](../../docs/ai/windows-ai-language-models.md)
-for hardware, capability, packaging, and access requirements.
+for hardware, capability, packaging, and readiness requirements.
 
 ### Android
 
