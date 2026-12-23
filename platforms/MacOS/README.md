@@ -187,6 +187,21 @@ semantics), which MAUI only applies in its platform builds and the backend appli
 A custom shape that throws while a border resizes is logged instead of terminating the app. The
 `border-rendering` native scenario covers these.
 
+## Handler mapper customization
+
+For `ActivityIndicator`, `Editor`, `Entry`, `Label`, `Slider`, and `Switch`, register
+new custom property keys on the standard `Microsoft.Maui.Handlers` mapper with
+`AppendToMapping`, and new commands on the standard `CommandMapper`. These can be
+registered before or after `UseMauiAppMacOS`. The callback receives the actual
+AppKit handler; pattern-match its `PlatformView` to the appropriate native type.
+Use `UpdateValue(key)` to rerun a custom property mapping.
+
+AppKit still owns its existing keys. `Entry.Text` and `Slider.Value` also run the
+standard mapper after the AppKit update because MAUI's default implementations
+are no-ops here. A `ModifyMapping` callback for those keys adds behavior but
+cannot suppress or replace the AppKit update. To replace a native mapping, or
+customize a control not listed here, use the backend's own mapper.
+
 ## Prerequisites
 
 - .NET SDK `11.0.100`

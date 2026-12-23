@@ -41,7 +41,9 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
     {
     }
 
-    protected MacOSViewHandler(IPropertyMapper mapper, CommandMapper? commandMapper) : base(mapper, commandMapper)
+    protected MacOSViewHandler(IPropertyMapper mapper, CommandMapper? commandMapper)
+        : base(MauiMapperBridge<TVirtualView>.Properties(mapper),
+            MauiMapperBridge<TVirtualView>.Commands(commandMapper ?? ViewHandler.ViewCommandMapper))
     {
         MacOSViewMappings.Initialize();
     }
