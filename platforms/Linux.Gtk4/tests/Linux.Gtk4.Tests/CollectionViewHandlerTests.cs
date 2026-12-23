@@ -356,16 +356,29 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 		VerifyEmptyGridBothAxes(ItemsLayoutOrientation.Horizontal);
 	}
 
-	void VerifyEmptyGridBothAxes(ItemsLayoutOrientation orientation)
+	[GtkRuntimeFact]
+	public void EmptyVerticalGrid_WithStringHeaderAndFooter_FitsBothAxes()
+	{
+		VerifyEmptyGridBothAxes(ItemsLayoutOrientation.Vertical, stringRows: true);
+	}
+
+	[GtkRuntimeFact]
+	public void EmptyHorizontalGrid_WithStringHeaderAndFooter_FitsBothAxes()
+	{
+		VerifyEmptyGridBothAxes(ItemsLayoutOrientation.Horizontal, stringRows: true);
+	}
+
+	void VerifyEmptyGridBothAxes(ItemsLayoutOrientation orientation, bool stringRows = false)
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
 		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
-		var empty = new Grid { Children = { new Label { Text = "No items", HeightRequest = 36 } } };
+		View empty = stringRows ? new Label { Text = "No items" }
+			: new Grid { Children = { new Label { Text = "No items", HeightRequest = 36 } } };
 		var collection = new CollectionView
 		{
-			Header = new Grid { Children = { new Label { Text = "Header", HeightRequest = 40 } } },
-			Footer = new Grid { Children = { new Label { Text = "Footer", HeightRequest = 40 } } },
+			Header = stringRows ? "Header" : new Grid { Children = { new Label { Text = "Header", HeightRequest = 40 } } },
+			Footer = stringRows ? "Footer" : new Grid { Children = { new Label { Text = "Footer", HeightRequest = 40 } } },
 			EmptyView = empty,
 			ItemsSource = new[] { "One", "Two" },
 		};
@@ -375,10 +388,10 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 		try
 		{
 			handler.SetVirtualView(collection);
-			window.SetDefaultSize(600, 360);
+			window.SetDefaultSize(stringRows ? 500 : 600, stringRows ? 300 : 360);
 			window.SetChild(handler.PlatformView);
 			window.Present();
-			foreach (var span in new[] { 1, 2, 3 })
+			foreach (var span in stringRows ? new[] { 3, 1, 2 } : new[] { 1, 2, 3 })
 			{
 				collection.ItemsLayout = new GridItemsLayout(span, orientation);
 				collection.ItemsSource = Array.Empty<string>();
