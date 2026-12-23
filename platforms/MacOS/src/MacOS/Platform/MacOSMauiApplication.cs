@@ -12,7 +12,9 @@ public abstract class MacOSMauiApplication : NSApplicationDelegate, IPlatformApp
 {
     IApplication _mauiApp = null!;
     readonly List<IWindow> _windows = new();
+    readonly Queue<(NSApplication Application, NSUrl[] Urls)> _pendingUrls = new();
     MacOSMauiContext? _applicationContext;
+    bool _readyForUrls;
 
     public IServiceProvider Services { get; protected set; } = null!;
 
@@ -63,11 +65,37 @@ public abstract class MacOSMauiApplication : NSApplicationDelegate, IPlatformApp
             FireLifecycleEvents<MacOSLifecycle.DidFinishLaunching>(del => del(notification));
 
             OnStarted();
+
+            _readyForUrls = true;
+            while (_pendingUrls.TryDequeue(out var pending))
+                DispatchOpenUrls(pending.Application, pending.Urls);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"MAUI STARTUP EXCEPTION: {ex}");
             throw;
+        }
+    }
+
+    public override void OpenUrls(NSApplication application, NSUrl[] urls)
+    {
+        if (!_readyForUrls)
+            _pendingUrls.Enqueue((application, urls));
+        else
+            DispatchOpenUrls(application, urls);
+    }
+
+    void DispatchOpenUrls(NSApplication application, NSUrl[] urls)
+    {
+        FireLifecycleEvents<MacOSLifecycle.OpenUrls>(del => del(application, urls));
+
+        if (_mauiApp is Microsoft.Maui.Controls.Application controlsApplication)
+        {
+            foreach (var url in urls)
+            {
+                if (Uri.TryCreate(url.AbsoluteString, UriKind.Absolute, out var uri))
+                    controlsApplication.SendOnAppLinkRequestReceived(uri);
+            }
         }
     }
 

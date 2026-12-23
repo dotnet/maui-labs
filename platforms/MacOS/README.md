@@ -369,6 +369,27 @@ public class App : Application
 }
 ```
 
+### Opened URLs
+
+Register each custom scheme in the app's `Info.plist`:
+
+```xml
+<key>CFBundleURLTypes</key>
+<array>
+  <dict>
+    <key>CFBundleURLSchemes</key>
+    <array><string>myapp</string></array>
+  </dict>
+</array>
+```
+
+AppKit delivers opened URLs to `Application.OnAppLinkRequestReceived`. Apps
+that also need the native callback can register
+`builder.ConfigureLifecycleEvents(events => events.AddMacOS(mac =>
+    mac.OpenUrls((application, urls) => { /* handle URLs */ })))`.
+URLs received before startup completes are delivered after the MAUI window is
+created. Scheme ownership is managed by macOS, so use a scheme unique to your app.
+
 ## Building / running the sample
 
 ```bash

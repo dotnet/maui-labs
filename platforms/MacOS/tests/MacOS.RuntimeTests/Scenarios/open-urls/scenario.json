@@ -1,0 +1,19 @@
+{
+  "name": "open-urls",
+  "expectedCases": 2,
+  "expectedAssertions": 5,
+  "evidence": [
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Platform/MacOSMauiApplication.cs",
+    "replace": {
+      "old": "    public override void OpenUrls(NSApplication application, NSUrl[] urls)\n    {\n        if (!_readyForUrls)\n            _pendingUrls.Enqueue((application, urls));\n        else\n            DispatchOpenUrls(application, urls);\n    }\n\n",
+      "new": ""
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "open-urls.missing-delegate",
+    "message": "BASELINE_OPEN_URLS: AppKit does not handle application:openURLs:."
+  }
+}
