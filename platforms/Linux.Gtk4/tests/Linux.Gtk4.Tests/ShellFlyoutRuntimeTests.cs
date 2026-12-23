@@ -281,6 +281,45 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	});
 
 	[GtkRuntimeFact]
+	public void ItemList_Long_ScrollsInsteadOfGrowingTheWindow() => Run(app =>
+	{
+		var shell = CreateListShell(app);
+		for (var i = 1; i <= 40; i++)
+			shell.Items.Add(new MenuItem { Text = $"Extra {i}" });
+		return shell;
+	}, async t =>
+	{
+		var scroller = () => t.List?.GetAncestor(Gtk.ScrolledWindow.GetGType()) as Gtk.ScrolledWindow;
+		var offset = () => scroller()!.GetVadjustment().GetValue();
+		await t.WaitUntil(() => IsShown(t.List) && Rows(t.List!).Count() == 44, "list");
+		// Locked: the 44 rows don't raise the window's 600px height; the list scrolls inside the flyout.
+		await t.WaitUntil(() => t.GtkWindow.GetHeight() == 600 && scroller() is { } s && s.GetVadjustment().GetUpper() > s.GetVadjustment().GetPageSize()
+			&& t.FlyoutBox!.GetAllocatedHeight() <= 600, "locked");
+		FakeButton(t.GtkWindow, 120, 300, 5);
+		await t.WaitUntil(() => offset() > 0, "wheel-scrolls");
+
+		// FlyoutVerticalScrollMode.Disabled: no scrollbar and the wheel doesn't scroll; Enabled scrolls again.
+		t.Shell.FlyoutVerticalScrollMode = ScrollMode.Disabled;
+		scroller()!.GetVadjustment().SetValue(0);
+		await t.WaitUntil(() => scroller()!.VscrollbarPolicy == Gtk.PolicyType.External && scroller()!.GetVscrollbar()?.GetMapped() != true && offset() == 0, "disabled");
+		FakeButton(t.GtkWindow, 120, 300, 5);
+		await t.WaitFrames(10);
+		Assert.Equal(0, offset());
+		Assert.Equal(600, t.GtkWindow.GetHeight());
+		t.Shell.FlyoutVerticalScrollMode = ScrollMode.Enabled;
+		// GTK shows the scrollbar (and scrolls) again once it has laid the list out.
+		await t.WaitUntil(() => scroller()!.VscrollbarPolicy == Gtk.PolicyType.Automatic && scroller()!.GetVscrollbar()?.GetMapped() == true, "enabled");
+		FakeButton(t.GtkWindow, 120, 300, 5);
+		await t.WaitUntil(() => offset() > 0, "wheel-scrolls-again");
+
+		// Over the page (Flyout): the open flyout fits the window too.
+		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
+		t.Shell.FlyoutIsPresented = true;
+		await t.WaitUntil(() => IsShown(t.FlyoutBox) && t.FlyoutBox!.GetAllocatedHeight() <= t.Root.GetAllocatedHeight()
+			&& t.GtkWindow.GetHeight() == 600 && IsShown(scroller()), "overlay");
+	});
+
+	[GtkRuntimeFact]
 	public void ItemList_ShowsTheFlyoutBackground() => Run(CreateListShell, async t =>
 	{
 		await t.WaitUntil(() => IsShown(t.List) && t.List!.GetSelectedRow() != null, "list");

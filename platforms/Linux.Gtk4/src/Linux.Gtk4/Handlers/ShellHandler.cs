@@ -25,6 +25,9 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	Gtk.CssProvider? _displayCssProvider;
 	Gtk.CssProvider? _flyoutDefaultsCssProvider;
 	Gtk.ListBox? _flyoutListBox;
+	Gtk.ScrolledWindow? _flyoutListScroller;
+	Gtk.EventControllerScroll? _flyoutListScrollBlocker;
+	bool _flyoutListScrollDisabled;
 	Gtk.Box? _flyoutBox;
 	Gtk.Box? _flyoutScrim;
 	Gtk.GestureClick? _flyoutScrimClick;
@@ -77,6 +80,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			[nameof(Shell.FlyoutIsPresented)] = MapFlyoutIsPresented,
 			[nameof(Shell.FlyoutWidth)] = MapFlyoutWidth,
 			[nameof(Shell.FlyoutIcon)] = MapFlyoutIcon,
+			[nameof(Shell.FlyoutVerticalScrollMode)] = MapFlyoutVerticalScrollMode,
 			[nameof(IView.FlowDirection)] = MapFlowDirection,
 		};
 
@@ -146,7 +150,15 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		_flyoutListBox.SetSelectionMode(Gtk.SelectionMode.Single);
 		_flyoutListBox.AddCssClass("navigation-sidebar");
 		_flyoutListBox.OnRowActivated += OnFlyoutRowActivated;
-		_flyoutBox.Append(_flyoutListBox);
+		// A long list scrolls inside the flyout instead of raising the window's minimum height.
+		_flyoutListScroller = Gtk.ScrolledWindow.New();
+		_flyoutListScroller.SetVexpand(true);
+		_flyoutListScroller.SetPolicy(Gtk.PolicyType.Never, Gtk.PolicyType.Automatic);
+		_flyoutListScroller.SetChild(_flyoutListBox);
+		_flyoutListScrollBlocker = Gtk.EventControllerScroll.New(Gtk.EventControllerScrollFlags.Vertical);
+		_flyoutListScrollBlocker.SetPropagationPhase(Gtk.PropagationPhase.Capture);
+		_flyoutListScroller.AddController(_flyoutListScrollBlocker);
+		_flyoutBox.Append(_flyoutListScroller);
 
 		_flyoutContentHost = CreateFlyoutPartHost(expand: true);
 		_flyoutBox.Append(_flyoutContentHost);
@@ -232,6 +244,9 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 			}
 		}
 
+		if (_flyoutListScrollBlocker != null)
+			_flyoutListScrollBlocker.OnScroll += OnFlyoutListScroll;
+
 		// Capture phase: Escape closes the open flyout before the content's own key handling sees it.
 		_flyoutKeyController = Gtk.EventControllerKey.New();
 		_flyoutKeyController.SetPropagationPhase(Gtk.PropagationPhase.Capture);
@@ -272,9 +287,9 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		}
 		SetFlyoutModal(false);
 		if (_flyoutListBox != null)
-		{
 			_flyoutListBox.OnRowActivated -= OnFlyoutRowActivated;
-		}
+		if (_flyoutListScrollBlocker != null)
+			_flyoutListScrollBlocker.OnScroll -= OnFlyoutListScroll;
 		if (_notebook != null)
 			_notebook.OnSwitchPage -= OnNotebookPageSwitched;
 		if (_displayCssProvider != null)
@@ -812,7 +827,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		AttachFlyoutPart(ref _flyoutFooterView, _flyoutFooterHost, controller, static c => c.FlyoutFooter);
 		if (!IsCurrentShell(controller)) return;
 		UpdateFlyoutPartSubscriptions();
-		_flyoutListBox?.SetVisible(_flyoutContentView == null);
+		_flyoutListScroller?.SetVisible(_flyoutContentView == null);
 
 		var headerText = _flyoutHeaderView == null ? VirtualView.FlyoutHeader?.ToString() : null;
 		if (_flyoutHeaderLabel != null)
@@ -1022,6 +1037,19 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 	/// </summary>
 	internal void UpdateFlyoutBackdrop(Brush? backdrop) =>
 		UpdateCss(_flyoutScrim, BuildBrushCss(backdrop), nameof(Shell.FlyoutBackdrop));
+
+	/// <summary>
+	/// Like the other platforms: Auto and Enabled scroll the item list when it doesn't fit (with a scrollbar when needed),
+	/// Disabled shows no scrollbar and ignores the wheel. The list never raises the window's minimum height.
+	/// </summary>
+	public static void MapFlyoutVerticalScrollMode(ShellHandler handler, Shell shell)
+	{
+		handler._flyoutListScrollDisabled = shell.FlyoutVerticalScrollMode == ScrollMode.Disabled;
+		handler._flyoutListScroller?.SetPolicy(Gtk.PolicyType.Never,
+			handler._flyoutListScrollDisabled ? Gtk.PolicyType.External : Gtk.PolicyType.Automatic);
+	}
+
+	bool OnFlyoutListScroll(Gtk.EventControllerScroll sender, Gtk.EventControllerScroll.ScrollSignalArgs args) => _flyoutListScrollDisabled;
 
 	public static void MapFlyoutBehavior(ShellHandler handler, Shell shell)
 	{
