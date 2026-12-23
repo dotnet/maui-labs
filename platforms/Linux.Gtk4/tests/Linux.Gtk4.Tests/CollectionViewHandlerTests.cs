@@ -15,6 +15,414 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class CollectionViewHandlerTests(ITestOutputHelper output)
 {
 	[GtkRuntimeFact]
+	public void HorizontalGridEmptyView_FitsCrossAxis_AfterSpanAndViewportChanges()
+	{
+		VerifyGridEmptyViewCrossAxis(ItemsLayoutOrientation.Horizontal);
+	}
+
+	[GtkRuntimeFact]
+	public void VerticalGridCenteredEmptyView_FitsCrossAxis_AfterSpanAndViewportChanges()
+	{
+		VerifyGridEmptyViewCrossAxis(ItemsLayoutOrientation.Vertical);
+	}
+
+	void VerifyGridEmptyViewCrossAxis(ItemsLayoutOrientation orientation)
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var layout = new GridItemsLayout(2, orientation);
+		var empty = new Grid
+		{
+			HorizontalOptions = orientation == ItemsLayoutOrientation.Vertical ? LayoutOptions.Center : LayoutOptions.Fill,
+			VerticalOptions = orientation == ItemsLayoutOrientation.Horizontal ? LayoutOptions.Fill : LayoutOptions.Center,
+			Children = { new Label { Text = string.Join(" ", Enumerable.Repeat("No matching items were found.", 8)) } },
+		};
+		var collection = new CollectionView { ItemsLayout = layout, EmptyView = empty, ItemsSource = new[] { "Present" } };
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(600, 360);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			WaitUntil(() => handler.PlatformView.GetChild()!.GetAllocatedWidth() == 600);
+			collection.ItemsSource = Array.Empty<string>();
+			AssertFits();
+			layout.Span = 3;
+			AssertFits();
+			collection.Header = new Grid { Children = { new Label { Text = "Header" } } };
+			collection.Footer = new Grid { Children = { new Label { Text = "Footer" } } };
+			AssertFits();
+			handler.PlatformView.SetOverlayScrolling(false);
+			handler.PlatformView.SetPolicy(Gtk.PolicyType.Always, Gtk.PolicyType.Always);
+			AssertFits();
+			handler.PlatformView.SetPolicy(Gtk.PolicyType.Automatic, Gtk.PolicyType.Automatic);
+			AssertFits();
+			window.SetDefaultSize(420, 270);
+			WaitUntil(() => handler.PlatformView.GetAllocatedWidth() == 420);
+			AssertFits();
+			layout.Span = 2;
+			AssertFits();
+			collection.ItemsLayout = new GridItemsLayout(2, orientation == ItemsLayoutOrientation.Horizontal
+				? ItemsLayoutOrientation.Vertical : ItemsLayoutOrientation.Horizontal);
+			AssertFits();
+			collection.ItemsLayout = layout;
+			AssertFits();
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		void AssertFits()
+		{
+			// GTK maps a row before committing the new grid adjustment extents.
+			var frames = 0;
+			handler.PlatformView.AddTickCallback((_, _) => ++frames < 4);
+			WaitUntil(() => frames >= 4);
+			var currentLayout = (GridItemsLayout)collection.ItemsLayout;
+			var cross = currentLayout.Orientation == ItemsLayoutOrientation.Horizontal
+				? handler.PlatformView.GetVadjustment() : handler.PlatformView.GetHadjustment();
+			WaitUntil(() => empty.Handler?.PlatformView is Gtk.Widget widget && widget.GetMapped() &&
+				empty.Width > 0 && empty.Height > 0 && cross.GetPageSize() > 0 &&
+				cross.GetUpper() <= cross.GetPageSize(),
+				() => $"orientation={currentLayout.Orientation}, span={currentLayout.Span}, EmptyView={empty.Bounds}, cross-axis upper={cross.GetUpper()}, page_size={cross.GetPageSize()}.");
+			output.WriteLine($"orientation={currentLayout.Orientation}, span={currentLayout.Span}, EmptyView={empty.Bounds}, cross-axis upper={cross.GetUpper()}, page_size={cross.GetPageSize()}.");
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void GridTemplates_AllocateRequestedSpan_InBothOrientations_AndTrackSpanChanges()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var roots = new List<Grid>();
+		var layout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+		var collection = new CollectionView
+		{
+			ItemsLayout = layout,
+			SelectionMode = SelectionMode.Single,
+			ItemsSource = Enumerable.Range(0, 6).ToArray(),
+			ItemTemplate = new DataTemplate(() =>
+			{
+				var label = new Label { WidthRequest = 80, HeightRequest = 36 };
+				label.SetBinding(Label.TextProperty, ".");
+				var root = new Grid { Padding = 10, Children = { label } };
+				roots.Add(root);
+				return root;
+			}),
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(600, 400);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			AssertSpan(horizontal: false, span: 2);
+			layout.Span = 3;
+			AssertSpan(horizontal: false, span: 3);
+			layout.Span = 1;
+			AssertSpan(horizontal: false, span: 1);
+			collection.SelectedItem = 2;
+			layout = new GridItemsLayout(2, ItemsLayoutOrientation.Horizontal);
+			collection.ItemsLayout = layout;
+			AssertSpan(horizontal: true, span: 2);
+			Assert.Equal(2, collection.SelectedItem);
+			Assert.True(((Gtk.GridView)handler.PlatformView.GetChild()!).GetModel()!.IsSelected(2));
+			layout.Span = 3;
+			AssertSpan(horizontal: true, span: 3);
+			collection.ItemsLayout = LinearItemsLayout.Vertical;
+			AssertSpan(horizontal: false, span: 1);
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		void AssertSpan(bool horizontal, int span)
+		{
+			var point = Graphene.Point.Alloc();
+			point.Init(0, 0);
+			var positions = new List<(float X, float Y, int Width, int Height)>();
+			WaitUntil(() =>
+			{
+				positions.Clear();
+				foreach (var root in roots.Where(root => root.Parent == collection).OrderBy(root => (int)root.BindingContext))
+					if (root.Handler?.PlatformView is Gtk.Widget widget && widget.GetMapped() &&
+						widget.GetAllocatedWidth() > 0 && widget.ComputePoint(handler.PlatformView, point, out var origin))
+						positions.Add((origin.X, origin.Y, widget.GetAllocatedWidth(), widget.GetAllocatedHeight()));
+				if (positions.Count != 6)
+					return false;
+				var firstLine = positions.Take(span).ToArray();
+				return firstLine.Select(p => horizontal ? p.Y : p.X).Distinct().Count() == span &&
+					firstLine.Select(p => horizontal ? p.X : p.Y).Distinct().Count() == 1 &&
+					(horizontal ? positions[span].X > positions[0].X : positions[span].Y > positions[0].Y);
+			}, () => $"Expected {(horizontal ? "rows" : "columns")}={span}; allocations={string.Join(", ", positions)}");
+			output.WriteLine($"horizontal={horizontal}, span={span}: {string.Join(", ", positions)}");
+			for (var i = 1; i < span; i++)
+				Assert.True(horizontal ? positions[i].Y >= positions[i - 1].Y + positions[i - 1].Height
+					: positions[i].X >= positions[i - 1].X + positions[i - 1].Width);
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void GridFirstMeasure_UsesCellWidth_BeforeTheAllocationObserverRuns()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var roots = new List<FirstMeasureGrid>();
+		var collection = new CollectionView
+		{
+			ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical),
+			ItemTemplate = new DataTemplate(() =>
+			{
+				var root = new FirstMeasureGrid { Children = { new Label { Text = new string('W', 100) } } };
+				roots.Add(root);
+				return root;
+			}),
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(600, 400);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			WaitUntil(() => handler.PlatformView.GetChild()!.GetAllocatedWidth() == 600);
+			collection.ItemsSource = new[] { "One", "Two" };
+			WaitUntil(() => roots.Count == 2 && roots.All(root => root.FirstWidth != null));
+			Assert.All(roots, root => Assert.InRange(root.FirstWidth!.Value, 290, 300));
+			output.WriteLine($"First template measures: {string.Join(", ", roots.Select(root => root.FirstWidth))}.");
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	sealed class FirstMeasureGrid : Grid
+	{
+		public double? FirstWidth { get; private set; }
+
+		protected override Size MeasureOverride(double widthConstraint, double heightConstraint)
+		{
+			FirstWidth ??= widthConstraint;
+			return base.MeasureOverride(widthConstraint, heightConstraint);
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void GridAccessibility_TracksWidgetType_WithoutOverridingExclusionOrHeading()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var collection = new CollectionView { ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical) };
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		try
+		{
+			handler.SetVirtualView(collection);
+			AssertRole(Gtk.AccessibleRole.Grid);
+			SemanticProperties.SetHeadingLevel(collection, SemanticHeadingLevel.Level1);
+			AssertRole(Gtk.AccessibleRole.Heading);
+			AutomationProperties.SetExcludedWithChildren(collection, true);
+			AssertRole(Gtk.AccessibleRole.None);
+			SemanticProperties.SetHeadingLevel(collection, SemanticHeadingLevel.None);
+			AutomationProperties.SetExcludedWithChildren(collection, false);
+			AssertRole(Gtk.AccessibleRole.Grid);
+			collection.ItemsLayout = LinearItemsLayout.Vertical;
+			AssertRole(Gtk.AccessibleRole.List);
+			collection.ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Horizontal);
+			AssertRole(Gtk.AccessibleRole.Grid);
+		}
+		finally
+		{
+			((IElementHandler)handler).DisconnectHandler();
+		}
+
+		void AssertRole(Gtk.AccessibleRole role)
+		{
+			Assert.Equal(role, handler.PlatformView.AccessibleRole);
+			Assert.Equal(role, handler.PlatformView.GetChild()!.AccessibleRole);
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void LayoutSubscriptions_ExcludeStaticLinearLayouts_AndDetachFromRetiredGrids()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var collection = new CollectionView();
+		var handler = new CollectionViewHandler();
+		var grid = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		try
+		{
+			handler.SetVirtualView(collection);
+			AssertNoSubscription(LinearItemsLayout.Vertical);
+			collection.ItemsLayout = LinearItemsLayout.Horizontal;
+			AssertNoSubscription(LinearItemsLayout.Horizontal);
+			collection.ItemsLayout = grid;
+			Assert.True(HasSubscription(grid));
+			collection.ItemsLayout = LinearItemsLayout.Vertical;
+			AssertNoSubscription(LinearItemsLayout.Vertical);
+			AssertNoSubscription(grid);
+			collection.ItemsLayout = grid;
+			Assert.True(HasSubscription(grid));
+		}
+		finally
+		{
+			((IElementHandler)handler).DisconnectHandler();
+		}
+		GC.Collect();
+		GC.WaitForPendingFinalizers();
+		AssertNoSubscription(grid);
+		AssertNoSubscription(LinearItemsLayout.Vertical);
+		AssertNoSubscription(LinearItemsLayout.Horizontal);
+
+		void AssertNoSubscription(IItemsLayout layout) => Assert.False(HasSubscription(layout));
+
+		bool HasSubscription(IItemsLayout layout)
+		{
+			var field = typeof(BindableObject).GetField(nameof(BindableObject.PropertyChanged),
+				System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+			var subscribers = (MulticastDelegate?)field.GetValue(layout);
+			return subscribers?.GetInvocationList().Any(callback => ReferenceEquals(callback.Target, handler)) == true;
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void GridLayoutChanges_OnlySpanReconfiguresNativeColumns()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var layout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical);
+		var collection = new CollectionView { ItemsLayout = layout, ItemsSource = new[] { "One", "Two" } };
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		handler.SetVirtualView(collection);
+		var grid = Assert.IsType<Gtk.GridView>(handler.PlatformView.GetChild());
+		var notifications = 0;
+		void OnNotify(GObject.Object sender, GObject.Object.NotifySignalArgs args)
+		{
+			if (args.Pspec.GetName() == "min-columns")
+				notifications++;
+		}
+		grid.OnNotify += OnNotify;
+		try
+		{
+			layout.HorizontalItemSpacing = 20;
+			layout.VerticalItemSpacing = 30;
+			Assert.Equal(0, notifications);
+			layout.Span = 3;
+			Assert.True(notifications > 0);
+			Assert.Equal(3u, grid.GetMinColumns());
+		}
+		finally
+		{
+			grid.OnNotify -= OnNotify;
+			((IElementHandler)handler).DisconnectHandler();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void EmptyVerticalGrid_WithHeaderAndFooter_FitsBothAxes_AndRestoresSpanWhenPopulated()
+	{
+		VerifyEmptyGridBothAxes(ItemsLayoutOrientation.Vertical);
+	}
+
+	[GtkRuntimeFact]
+	public void EmptyHorizontalGrid_WithHeaderAndFooter_FitsBothAxes_AndRestoresSpanWhenPopulated()
+	{
+		VerifyEmptyGridBothAxes(ItemsLayoutOrientation.Horizontal);
+	}
+
+	[GtkRuntimeFact]
+	public void EmptyVerticalGrid_WithStringHeaderAndFooter_FitsBothAxes()
+	{
+		VerifyEmptyGridBothAxes(ItemsLayoutOrientation.Vertical, stringRows: true);
+	}
+
+	[GtkRuntimeFact]
+	public void EmptyHorizontalGrid_WithStringHeaderAndFooter_FitsBothAxes()
+	{
+		VerifyEmptyGridBothAxes(ItemsLayoutOrientation.Horizontal, stringRows: true);
+	}
+
+	void VerifyEmptyGridBothAxes(ItemsLayoutOrientation orientation, bool stringRows = false)
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		View empty = stringRows ? new Label { Text = "No items" }
+			: new Grid { Children = { new Label { Text = "No items", HeightRequest = 36 } } };
+		var collection = new CollectionView
+		{
+			Header = stringRows ? "Header" : new Grid { Children = { new Label { Text = "Header", HeightRequest = 40 } } },
+			Footer = stringRows ? "Footer" : new Grid { Children = { new Label { Text = "Footer", HeightRequest = 40 } } },
+			EmptyView = empty,
+			ItemsSource = new[] { "One", "Two" },
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(stringRows ? 500 : 600, stringRows ? 300 : 360);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			foreach (var span in stringRows ? new[] { 3, 1, 2 } : new[] { 1, 2, 3 })
+			{
+				collection.ItemsLayout = new GridItemsLayout(span, orientation);
+				collection.ItemsSource = Array.Empty<string>();
+				var grid = Assert.IsType<Gtk.GridView>(handler.PlatformView.GetChild());
+				var h = handler.PlatformView.GetHadjustment();
+				var v = handler.PlatformView.GetVadjustment();
+				var frames = 0;
+				grid.AddTickCallback((_, _) => ++frames < 4);
+				WaitUntil(() => frames >= 4);
+				WaitUntil(() => empty.Handler?.PlatformView is Gtk.Widget widget && widget.GetMapped() &&
+					empty.Width > 100 && empty.Height >= 36 &&
+					h.GetPageSize() > 0 && v.GetPageSize() > 0 &&
+					h.GetUpper() <= h.GetPageSize() && v.GetUpper() <= v.GetPageSize(),
+					() => $"{orientation}, span={span}: h={h.GetUpper()}/{h.GetPageSize()}, v={v.GetUpper()}/{v.GetPageSize()}.");
+				Assert.Equal(1u, grid.GetMinColumns());
+				Assert.Equal(1u, grid.GetMaxColumns());
+				output.WriteLine($"{orientation}, span={span}: empty={empty.Bounds}, h={h.GetUpper()}/{h.GetPageSize()}, v={v.GetUpper()}/{v.GetPageSize()}.");
+				collection.ItemsSource = new[] { "One", "Two" };
+				Assert.Equal((uint)span, grid.GetMinColumns());
+				Assert.Equal((uint)span, grid.GetMaxColumns());
+			}
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void EmptyHorizontalList_WithStringHeaderAndFooter_FitsBothAxes()
 	{
 		VerifyStringSupplementaryRows(ItemsLayoutOrientation.Horizontal);

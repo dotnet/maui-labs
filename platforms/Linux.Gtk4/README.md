@@ -42,7 +42,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 |----------|----------|
 | **Basic Controls** | Label, Button, Entry, Editor, CheckBox, Switch, Slider, Stepper, ProgressBar, ActivityIndicator, Image, ImageButton, BoxView, RadioButton |
 | **Input & Selection** | Picker, DatePicker, TimePicker, SearchBar |
-| **Collections** | CollectionView (virtualized `Gtk.ListView`), ListView, TableView, CarouselView, SwipeView, RefreshView, IndicatorView |
+| **Collections** | CollectionView (virtualized `Gtk.ListView` / `Gtk.GridView`), ListView, TableView, CarouselView, SwipeView, RefreshView, IndicatorView |
 | **Layouts** | StackLayout, Grid, FlexLayout, AbsoluteLayout, ScrollView, ContentView, Border, Frame |
 | **Pages & Navigation** | ContentPage, NavigationPage, TabbedPage, FlyoutPage, Shell (flyout, tabs, route navigation) |
 | **Shapes** | Rectangle, Ellipse, Line, Path, Polygon, Polyline — Cairo-rendered with solid or gradient fills and strokes, and dash patterns |
@@ -141,6 +141,22 @@ so theme padding is included in the reserved scrolling extent in either orientat
 Horizontal lists in auto-height parents still use the existing 50-pixel fallback
 when no `HeightRequest` is set; deriving an intrinsic height from virtualized
 items is a separate sizing follow-up.
+`GridItemsLayout` uses a virtualized `Gtk.GridView`: `Span` sets the number of
+columns for a vertical grid or rows for a horizontal grid, including live span
+changes. Selection, templates, and ScrollTo share the list's model/factory path.
+When there are no data rows, the grid uses one column (or one row horizontally)
+so Header, EmptyView and Footer use the full cross axis and fit together in the
+usable viewport. The requested Span is restored when items return. With data,
+supplementary headers and footers still occupy individual grid cells rather
+than spanning all columns/rows.
+`HorizontalItemSpacing` and `VerticalItemSpacing` are not mapped yet; GTK's theme
+controls the native inter-cell gaps. Explicit spacing is a known limitation,
+not supported layout parity.
+Only grid Span changes are observed; static linear-layout singletons
+do not retain handlers through a `PropertyChanged` subscription. Switching
+between native grid and list widgets preserves selection. The first vertical
+grid template measure uses the cell width, and native grid accessibility uses
+the Grid role while linear lists retain List.
 
 The existing native sizing host covers initial sizing, minimum sizes, nested
 layouts, scrolling, NavigationPage/Shell frames and events, independent windows,
@@ -806,7 +822,7 @@ The native CI job also builds the DevFlow-enabled sample and runs
 `tests/devflow_collectionview_smoke.py` under dbus/Xvfb. It verifies the owned
 process identity before mutation, checks a CollectionView background pixel through
 the native list, asserts both command outcomes and checks that horizontal contact
-cards do not overlap, then uploads
+cards do not overlap, checks allocations in vertical and horizontal grids, then uploads
 the application log, query/tap JSON, tree and screenshot as
 `gtk-collectionview-devflow-evidence`.
 
