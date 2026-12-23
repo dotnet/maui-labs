@@ -12,7 +12,7 @@ static class ShellFlyoutRegistration
     public static void Register() => ScenarioRegistry.Register(
         new("shell-flyout", ExpectedCases: 14,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 112));
+            ExpectedAssertions: 115));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -187,6 +187,8 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Record("divider-closed");
         _context.Pass("flyout-is-presented");
 
+        // The menu command follows the key window; another app may have been activated meanwhile.
+        await MakeKeyAsync(_window);
         var main = NSApplication.SharedApplication.MainMenu!;
         var viewMenus = main.Items.Where(item => item.Title == "View").ToList();
         Require(viewMenus.Count == 1, "the Shell's View menu and the sidebar command share one View menu");
@@ -207,6 +209,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
             $"the expanded sidebar's command reads Hide Sidebar (actual '{showSidebar.Title}')");
         _context.Pass("view-menu");
 
+        await MakeKeyAsync(_window);
         _shell.FlyoutBehavior = FlyoutBehavior.Locked;
         _shell.FlyoutIsPresented = false;
         await Settle();
@@ -328,6 +331,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
     // Shell.FlyoutBehavior set on the displayed page overrides the Shell's, as IFlyoutView.FlyoutBehavior reports.
     async Task VerifyPageOverride()
     {
+        await MakeKeyAsync(_window);
         _shell.FlyoutIsPresented = false;
         Require(await WaitFor(IsClosed), "the Flyout sidebar is collapsed before the page override");
         var page = _shell.CurrentPage;
@@ -343,8 +347,22 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Record("page-cleared");
         Require(_sidebar.CanCollapse && FindToggle() != null && SidebarCommands().Count == 1,
             "clearing the override restores the Shell's Flyout toggle and command");
+        Require(IsClosed() && !_shell.FlyoutIsPresented,
+            "after a page-level Locked override ends, the sidebar the user had closed is closed again");
         _shell.FlyoutIsPresented = true;
         Require(await WaitFor(IsOpen), "the restored Flyout sidebar follows FlyoutIsPresented");
+
+        // A page-level Disabled override hides an open sidebar only while that page shows it.
+        Shell.SetFlyoutBehavior(page, FlyoutBehavior.Disabled);
+        await Settle();
+        Record("page-disabled");
+        Require(IsClosed() && !_shell.FlyoutIsPresented,
+            "a page-level Disabled override hides the open sidebar and writes FlyoutIsPresented=false");
+        page.ClearValue(Shell.FlyoutBehaviorProperty);
+        await Settle();
+        Record("page-disabled-cleared");
+        Require(await WaitFor(IsOpen) && _shell.FlyoutIsPresented,
+            "after a page-level Disabled override ends, the sidebar the user had open is open again");
         _context.Pass("page-override");
     }
 

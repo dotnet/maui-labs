@@ -48,6 +48,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	IDisposable? _sidebarCollapsedObserver;
 	bool _updatingSidebarCollapse;
 	FlyoutBehavior? _flyoutBehavior;
+	// FlyoutIsPresented from before a page-level FlyoutBehavior override, restored when it ends.
+	bool? _presentedBeforeOverride;
 	View? _flyoutContent;
 	View? _flyoutHeader;
 	View? _flyoutFooter;
@@ -93,6 +95,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 				ShellSidebarChromeRefresh.Unregister(_shell, this);
 			DisconnectShellEvents();
 			_flyoutBehavior = null;
+			_presentedBeforeOverride = null;
 		}
 		base.SetVirtualView(view);
 		ConnectShellEvents();
@@ -925,18 +928,41 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	public static void MapFlyoutBehavior(ShellHandler handler, Shell shell)
 	{
 		var behavior = ((IFlyoutView)shell).FlyoutBehavior;
-		var changed = behavior != handler._flyoutBehavior;
+		var previous = handler._flyoutBehavior;
+		var changed = behavior != previous;
 		handler._flyoutBehavior = behavior;
-		// Like iOS/Mac Catalyst's ShellFlyoutRenderer, Locked presents the flyout and Disabled dismisses it, so a
-		// later switch back to Flyout keeps that state.
-		if (changed && behavior != FlyoutBehavior.Flyout && shell.FlyoutIsPresented != (behavior == FlyoutBehavior.Locked))
-			shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, behavior == FlyoutBehavior.Locked);
+		if (changed)
+			handler.UpdatePresentedForBehavior(shell, previous, behavior);
 		handler.UpdateSidebarPresentation(shell);
 		if (!changed)
 			return;
 		if (shell.Window?.Handler is WindowHandler windowHandler)
 			windowHandler.RefreshToolbar();
 		MenuBarRefresh.Request();
+	}
+
+	// Like iOS/Mac Catalyst's ShellFlyoutRenderer, Locked presents the flyout and Disabled dismisses it, so after a
+	// change to the Shell's own behavior a later switch back to Flyout keeps that state. A page (or item) that
+	// overrides the behavior only borrows the sidebar, though: whether it was open is a lasting choice on the Mac,
+	// so the state from before the override comes back when the effective behavior returns to Flyout.
+	void UpdatePresentedForBehavior(Shell shell, FlyoutBehavior? previous, FlyoutBehavior behavior)
+	{
+		if (behavior == FlyoutBehavior.Flyout)
+		{
+			if (_presentedBeforeOverride is { } presented && shell.FlyoutIsPresented != presented)
+				shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, presented);
+			_presentedBeforeOverride = null;
+			return;
+		}
+
+		if (behavior == shell.FlyoutBehavior)
+			_presentedBeforeOverride = null;
+		else if (previous == FlyoutBehavior.Flyout)
+			_presentedBeforeOverride = shell.FlyoutIsPresented;
+
+		var forced = behavior == FlyoutBehavior.Locked;
+		if (shell.FlyoutIsPresented != forced)
+			shell.SetValueFromRenderer(Shell.FlyoutIsPresentedProperty, forced);
 	}
 
 	public static void MapIsPresented(ShellHandler handler, Shell shell)
