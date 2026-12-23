@@ -78,21 +78,14 @@ public static class GtkAlertManager
 			}
 
 			var (dialog, content) = CreateDialogWindow(parent, title, message);
-			var responded = false;
+			var dismiss = GtkDialogResponse.CompleteOnClose(dialog, false, value => SetResult(result, value));
 			var buttons = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
 			buttons.SetHalign(Gtk.Align.End);
 
 			void AddButton(string text, bool value)
 			{
 				var button = Gtk.Button.NewWithLabel(text);
-				button.OnClicked += (_, _) =>
-				{
-					if (responded)
-						return;
-					responded = true;
-					SetResult(result, value);
-					dialog.Close();
-				};
+				button.OnClicked += (_, _) => dismiss(value);
 				buttons.Append(button);
 			}
 
@@ -102,16 +95,6 @@ public static class GtkAlertManager
 				AddButton(cancel, false);
 			if (string.IsNullOrEmpty(accept) && string.IsNullOrEmpty(cancel))
 				AddButton("OK", false);
-
-			dialog.OnCloseRequest += (_, _) =>
-			{
-				if (!responded)
-				{
-					responded = true;
-					SetResult(result, false);
-				}
-				return false;
-			};
 
 			content.Append(buttons);
 			dialog.Present();
@@ -141,21 +124,14 @@ public static class GtkAlertManager
 			}
 
 			var (dialog, content) = CreateDialogWindow(parent, title, null);
-			var responded = false;
+			var dismiss = GtkDialogResponse.CompleteOnClose(dialog, cancel, value => SetResult(result, value));
 
 			void AddButton(string text, bool destructive = false)
 			{
 				var button = Gtk.Button.NewWithLabel(text);
 				if (destructive)
 					button.AddCssClass("destructive-action");
-				button.OnClicked += (_, _) =>
-				{
-					if (responded)
-						return;
-					responded = true;
-					SetResult(result, text);
-					dialog.Close();
-				};
+				button.OnClicked += (_, _) => dismiss(text);
 				content.Append(button);
 			}
 
@@ -164,16 +140,6 @@ public static class GtkAlertManager
 			if (!string.IsNullOrEmpty(destruction))
 				AddButton(destruction, destructive: true);
 			AddButton(cancel);
-
-			dialog.OnCloseRequest += (_, _) =>
-			{
-				if (!responded)
-				{
-					responded = true;
-					SetResult(result, cancel);
-				}
-				return false;
-			};
 
 			dialog.Present();
 			return false;
@@ -204,7 +170,7 @@ public static class GtkAlertManager
 			}
 
 			var (dialog, content) = CreateDialogWindow(parent, title, message);
-			var responded = false;
+			var dismiss = GtkDialogResponse.CompleteOnClose<string?>(dialog, null, value => SetResult(result, value));
 			var entry = Gtk.Entry.New();
 			if (!string.IsNullOrEmpty(placeholder))
 				entry.SetPlaceholderText(placeholder);
@@ -217,23 +183,9 @@ public static class GtkAlertManager
 			var cancelButton = Gtk.Button.NewWithLabel(cancel);
 			var acceptButton = Gtk.Button.NewWithLabel(accept);
 
-			void Complete(string? value)
-			{
-				if (responded)
-					return;
-				responded = true;
-				SetResult(result, value);
-				dialog.Close();
-			}
-
-			cancelButton.OnClicked += (_, _) => Complete(null);
-			acceptButton.OnClicked += (_, _) => Complete(entry.GetBuffer().GetText());
-			entry.OnActivate += (_, _) => Complete(entry.GetBuffer().GetText());
-			dialog.OnCloseRequest += (_, _) =>
-			{
-				Complete(null);
-				return false;
-			};
+			cancelButton.OnClicked += (_, _) => dismiss(null);
+			acceptButton.OnClicked += (_, _) => dismiss(entry.GetBuffer().GetText());
+			entry.OnActivate += (_, _) => dismiss(entry.GetBuffer().GetText());
 
 			buttons.Append(cancelButton);
 			buttons.Append(acceptButton);
