@@ -162,6 +162,13 @@ does not require a DevFlow broker.
 
 ### Handler styling
 
+`SwipeView` measures and arranges its content with MAUI's content layout, including
+padding and the child's desired size. Horizontal drags reveal the configured
+`SwipeItem` or `SwipeItemView` actions without changing that layout. Vertical-first
+drags remain available to a parent scroll view. Tapping open content dismisses the
+row without activating the content. Action visibility, text, background, icon and
+enabled state update live; custom action widths follow content measurement changes.
+
 `CarouselView` renders a MAUI `ItemTemplate` (including `DataTemplateSelector`)
 with each item as its binding context. Template roots inherit the carousel's
 resources, and the active item stays in sync with `Position` and `IndicatorView`.
