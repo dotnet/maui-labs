@@ -122,6 +122,13 @@ the current content page excludes navigation chrome. Their `SizeChanged` and
 Vertical `CollectionView` templates reflow at their allocated row width.
 CollectionView has a transparent native list surface: an unset background shows
 the parent, and `BackgroundColor` / `Background` brushes paint behind the items.
+`RemainingItemsThresholdReached` and its command support incremental loading in
+linear and grid layouts, vertically and horizontally. `-1` disables loading;
+`0` triggers when the last data item is visible. A positive threshold triggers
+when that many data items remain after the last visible item. The event fires
+once per approach to the end and is re-armed when the items change or the user
+scrolls away. Headers, footers, group headers and EmptyView do not count as data.
+Notifications run after GTK layout so commands can safely append items.
 Item templates retain their own backgrounds and GTK retains its selection styling.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.
