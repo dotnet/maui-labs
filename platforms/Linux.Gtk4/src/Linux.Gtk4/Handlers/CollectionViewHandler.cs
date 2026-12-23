@@ -618,7 +618,6 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			height = Math.Max(height - MeasureRowInsets(nativeRow, box, Gtk.Orientation.Vertical, -1), 0);
 		box.SetSizeRequest(-1, height);
 	}
-	}
 
 	(int Width, int Height) GetItemsViewport()
 	{
