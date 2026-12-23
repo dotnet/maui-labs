@@ -15,6 +15,69 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class CollectionViewHandlerTests(ITestOutputHelper output)
 {
 	[GtkRuntimeFact]
+	public void EmptyHorizontalList_WithStringHeaderAndFooter_FitsBothAxes()
+	{
+		VerifyStringSupplementaryRows(ItemsLayoutOrientation.Horizontal);
+	}
+
+	[GtkRuntimeFact]
+	public void EmptyVerticalList_WithStringHeaderAndFooter_FitsBothAxes()
+	{
+		VerifyStringSupplementaryRows(ItemsLayoutOrientation.Vertical);
+	}
+
+	void VerifyStringSupplementaryRows(ItemsLayoutOrientation orientation)
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var collection = new CollectionView
+		{
+			ItemsLayout = new LinearItemsLayout(orientation),
+			Header = "Header",
+			Footer = "Footer",
+			EmptyView = new Label { Text = "No items" },
+		};
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(500, orientation == ItemsLayoutOrientation.Vertical ? 290 : 300);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			AssertFits();
+			collection.Header = "Replacement header";
+			collection.Footer = "Replacement footer";
+			AssertFits();
+			collection.ItemTemplate = new DataTemplate(() => new Label());
+			AssertFits();
+			collection.ItemTemplate = null;
+			AssertFits();
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		void AssertFits()
+		{
+			var frames = 0;
+			handler.PlatformView.AddTickCallback((_, _) => ++frames < 4);
+			WaitUntil(() => frames >= 4);
+			var h = handler.PlatformView.GetHadjustment();
+			var v = handler.PlatformView.GetVadjustment();
+			WaitUntil(() => h.GetPageSize() > 0 && v.GetPageSize() > 0 &&
+				h.GetUpper() <= h.GetPageSize() && v.GetUpper() <= v.GetPageSize(),
+				() => $"{orientation}: h={h.GetUpper()}/{h.GetPageSize()}, v={v.GetUpper()}/{v.GetPageSize()}.");
+			output.WriteLine($"{orientation}: h={h.GetUpper()}/{h.GetPageSize()}, v={v.GetUpper()}/{v.GetPageSize()}.");
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void HorizontalGroupHeaderTemplate_PreservesMeasuredWidth()
 	{
 		VerifyGroupHeaderTemplate(ItemsLayoutOrientation.Horizontal);
@@ -549,9 +612,11 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 				FindWidgetWithCssClass(handler.PlatformView, "maui-collectionview-empty-row")?.GetSizeRequest(out _, out requestedHeight);
 				headerHeight = (header.Handler?.PlatformView as Gtk.Widget)?.GetAllocatedHeight() ?? 0;
 				footerHeight = (footer.Handler?.PlatformView as Gtk.Widget)?.GetAllocatedHeight() ?? 0;
+				var adjustment = handler.PlatformView.GetVadjustment();
 				return headerHeight >= 60 && footerHeight >= 80 &&
-					requestedHeight == handler.PlatformView.GetAllocatedHeight() - headerHeight - footerHeight;
-			}, () => $"Expected the empty row to fill the viewport between the header and footer views; request={requestedHeight}, header={headerHeight}, footer={footerHeight}, viewport={handler.PlatformView.GetAllocatedHeight()}.");
+					requestedHeight > 0 && requestedHeight <= adjustment.GetPageSize() - headerHeight - footerHeight &&
+					adjustment.GetUpper() <= adjustment.GetPageSize();
+			}, () => $"Expected header, empty row and footer, including native row padding, to fit the usable viewport; request={requestedHeight}, header={headerHeight}, footer={footerHeight}, viewport={handler.PlatformView.GetVadjustment().GetPageSize()}.");
 		}
 		finally
 		{

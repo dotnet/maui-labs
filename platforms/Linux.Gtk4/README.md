@@ -135,6 +135,8 @@ even without a window resize. Adjustment notifications only invalidate deferred
 tick work, avoiding size requests inside GTK's layout pass. Row overhead is
 measured from the row and its child, without deprecated style-context insets.
 EmptyView also tracks orientation changes.
+String Header/Footer values are measured through their bound native rows too,
+so theme padding is included in the reserved scrolling extent in either orientation.
 Horizontal lists in auto-height parents still use the existing 50-pixel fallback
 when no `HeightRequest` is set; deriving an intrinsic height from virtualized
 items is a separate sizing follow-up.

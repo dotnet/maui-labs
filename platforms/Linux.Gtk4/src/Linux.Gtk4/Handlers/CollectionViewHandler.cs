@@ -34,6 +34,9 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	// they come from a template. They stay logical children of the CollectionView while set, keep
 	// their state while rows recycle, and move to whichever list item shows the row.
 	readonly Dictionary<SpecialRow, SpecialRowView> _specialViews = [];
+	// Includes native string labels, whose themed parent row contributes to
+	// the scrolling extent just as it does for MAUI header/footer views.
+	readonly Dictionary<SpecialRow, Gtk.ListItem> _boundSpecialRows = [];
 	GtkAllocationObserver? _viewportObserver;
 	Gtk.Adjustment? _horizontalAdjustment;
 	Gtk.Adjustment? _verticalAdjustment;
@@ -292,6 +295,9 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void RemoveRealizedView(Gtk.ListItem listItem)
 	{
+		foreach (var pair in _boundSpecialRows.Where(pair =>
+			pair.Value.Handle.DangerousGetHandle() == listItem.Handle.DangerousGetHandle()).ToArray())
+			_boundSpecialRows.Remove(pair.Key);
 		if (_realizedViews.Remove(listItem.Handle.DangerousGetHandle(), out var entry))
 		{
 			entry.Owner.RemoveLogicalChild(entry.View);
@@ -304,6 +310,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void ClearRealizedViews()
 	{
+		_boundSpecialRows.Clear();
 		var entries = _realizedViews.Values.ToArray();
 		_realizedViews.Clear();
 		foreach (var entry in entries)
@@ -429,6 +436,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			}
 
 			listItem.SetChild(widget);
+			_boundSpecialRows[row] = listItem;
+			_viewportObserver?.Invalidate();
 		}
 		catch (Exception ex)
 		{
@@ -524,7 +533,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	int EmptyRowHeight(int width = 0)
 	{
-		var height = PlatformView?.GetAllocatedHeight() ?? 0;
+		var height = GetItemsViewport().Height;
 		if (width <= 0)
 			width = _listView?.GetAllocatedWidth() ?? 400;
 		if (width <= 0)
@@ -554,7 +563,10 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			box.SetSizeRequest(Math.Max(availableWidth, 0), Math.Max(viewport.Height - rowHeight, 0));
 			return;
 		}
-		box.SetSizeRequest(-1, EmptyRowHeight(width));
+		var height = EmptyRowHeight(width);
+		if (box.GetParent() is { } nativeRow)
+			height = Math.Max(height - MeasureRowInsets(nativeRow, box, Gtk.Orientation.Vertical, -1), 0);
+		box.SetSizeRequest(-1, height);
 	}
 
 	(int Width, int Height) GetItemsViewport()
@@ -574,16 +586,10 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	int SpecialRowWidth(CollectionView collection, SpecialRow row, int height)
 	{
+		if (MeasureBoundSpecialRow(row, Gtk.Orientation.Horizontal, height) is { } boundWidth)
+			return boundWidth;
 		if (_specialViews.TryGetValue(row, out var entry))
-		{
-			if (entry.View.Handler?.PlatformView is Gtk.Widget widget && widget.GetParent() is { } nativeRow &&
-				nativeRow.GetAllocatedWidth() > 0)
-			{
-				nativeRow.Measure(Gtk.Orientation.Horizontal, height, out _, out var rowWidth, out _, out _);
-				return rowWidth;
-			}
 			return Math.Max((int)Math.Ceiling(((IView)entry.View).Measure(double.PositiveInfinity, height).Width), 20);
-		}
 		var (content, _) = GetSpecialRowContent(collection, row);
 		if (content == null || content is View)
 			return 0;
@@ -592,16 +598,26 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		return naturalWidth;
 	}
 
+	int? MeasureBoundSpecialRow(SpecialRow row, Gtk.Orientation orientation, int forSize)
+	{
+		if (_boundSpecialRows.TryGetValue(row, out var item) &&
+			item.GetChild()?.GetParent() is { } nativeRow)
+		{
+			nativeRow.Measure(orientation, forSize, out _, out var naturalSize, out _, out _);
+			return naturalSize;
+		}
+		return null;
+	}
+
 	void OnViewportChanged(Gtk.Adjustment sender, EventArgs args) =>
 		_viewportObserver?.Invalidate();
 
 	int SpecialRowHeight(CollectionView collectionView, SpecialRow row, int width)
 	{
+		if (MeasureBoundSpecialRow(row, Gtk.Orientation.Vertical, width) is { } boundHeight)
+			return boundHeight;
 		if (_specialViews.TryGetValue(row, out var entry))
 		{
-			if (entry.View.Handler?.PlatformView is Gtk.Widget widget && widget.GetAllocatedHeight() > 0)
-				return widget.GetAllocatedHeight();
-
 			var measured = ((IView)entry.View).Measure(width, double.PositiveInfinity);
 			return Math.Max((int)Math.Ceiling(measured.Height), 20);
 		}
