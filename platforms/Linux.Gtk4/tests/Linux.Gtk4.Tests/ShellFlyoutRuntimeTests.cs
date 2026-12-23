@@ -320,9 +320,15 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		await t.WaitFrames(10);
 		Assert.Equal(0, offset());
 		Assert.Equal(lockedWindowHeight, windowHeight());
+		// XTest has no touchscreen, so check what GTK uses for a touch drag: with kinetic scrolling off, the scrolled
+		// window's touch-only drag gesture gets no events (propagation phase None).
+		Assert.False(scroller()!.GetKineticScrolling());
+		Assert.Equal(Gtk.PropagationPhase.None, TouchDragGesture(scroller()!).GetPropagationPhase());
 		t.Shell.FlyoutVerticalScrollMode = ScrollMode.Enabled;
 		// GTK shows the scrollbar (and scrolls) again once it has laid the list out.
 		await t.WaitUntil(() => scroller()!.VscrollbarPolicy == Gtk.PolicyType.Automatic && scroller()!.GetVscrollbar()?.GetMapped() == true, "enabled");
+		Assert.True(scroller()!.GetKineticScrolling());
+		Assert.Equal(Gtk.PropagationPhase.Capture, TouchDragGesture(scroller()!).GetPropagationPhase());
 		FakeButton(t.GtkWindow, 120, overList(), 5);
 		await t.WaitUntil(() => offset() > 0, "wheel-scrolls-again");
 
@@ -840,6 +846,17 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 		var tab = new Tab { Title = title, Route = title.ToLowerInvariant() };
 		tab.Items.Add(new ShellContent { Content = new ContentPage { Content = new Label { Text = title } } });
 		return tab;
+	}
+
+	static Gtk.GestureDrag TouchDragGesture(Gtk.ScrolledWindow scroller)
+	{
+		var controllers = scroller.ObserveControllers();
+		for (uint i = 0; i < controllers.GetNItems(); i++)
+		{
+			if (controllers.GetObject(i) is Gtk.GestureDrag drag && drag.GetTouchOnly())
+				return drag;
+		}
+		throw new InvalidOperationException("The scrolled window has no touch drag gesture.");
 	}
 
 	static IEnumerable<Gtk.ListBoxRow> Rows(Gtk.ListBox list)

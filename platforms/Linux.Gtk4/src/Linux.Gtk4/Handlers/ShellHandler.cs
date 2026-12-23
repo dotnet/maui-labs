@@ -1060,13 +1060,15 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 
 	/// <summary>
 	/// Like the other platforms: Auto and Enabled scroll the item list when it doesn't fit (with a scrollbar when needed),
-	/// Disabled shows no scrollbar and ignores the wheel. The list never raises the window's minimum height.
+	/// Disabled shows no scrollbar and ignores the wheel and touch drags. The list never raises the window's minimum height.
 	/// </summary>
 	public static void MapFlyoutVerticalScrollMode(ShellHandler handler, Shell shell)
 	{
 		handler._flyoutListScrollDisabled = shell.FlyoutVerticalScrollMode == ScrollMode.Disabled;
 		handler._flyoutListScroller?.SetPolicy(Gtk.PolicyType.Never,
 			handler._flyoutListScrollDisabled ? Gtk.PolicyType.External : Gtk.PolicyType.Automatic);
+		// Kinetic scrolling owns the touchscreen drag and swipe gestures; turning it off detaches them.
+		handler._flyoutListScroller?.SetKineticScrolling(!handler._flyoutListScrollDisabled);
 	}
 
 	bool OnFlyoutListScroll(Gtk.EventControllerScroll sender, Gtk.EventControllerScroll.ScrollSignalArgs args) => _flyoutListScrollDisabled;
