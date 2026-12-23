@@ -45,7 +45,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 | **Collections** | CollectionView (virtualized `Gtk.ListView`), ListView, TableView, CarouselView, SwipeView, RefreshView, IndicatorView |
 | **Layouts** | StackLayout, Grid, FlexLayout, AbsoluteLayout, ScrollView, ContentView, Border, Frame |
 | **Pages & Navigation** | ContentPage, NavigationPage, TabbedPage, FlyoutPage, Shell (flyout, tabs, route navigation) |
-| **Shapes** | Rectangle, Ellipse, Line, Path, Polygon, Polyline — Cairo-rendered with fill, stroke, dash patterns |
+| **Shapes** | Rectangle, Ellipse, Line, Path, Polygon, Polyline — Cairo-rendered with solid or gradient fills and strokes, and dash patterns |
 | **Other** | GraphicsView (Cairo), WebView (WebKitGTK) |
 
 > **Layout architecture:** StackLayout, Grid, FlexLayout, and AbsoluteLayout all share a single `LayoutHandler` — the MAUI `Layout` base class is mapped once, and all concrete layout types resolve through it.
@@ -70,6 +70,39 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **Theming** — Automatic light/dark theme detection via `GtkThemeManager`.
 - **Lifecycle Events** — `ConfigureLifecycleEvents().AddGtk()` hooks for `OnWindowCreated` and `OnMauiApplicationCreated`.
 - **Desktop integration** — App icons via hicolor icon theme, `.desktop` file generation, `MauiImage`/`MauiFont`/`MauiAsset` resource processing.
+
+WebView resolves relative `UrlWebViewSource` paths and explicit relative
+`HtmlWebViewSource.BaseUrl` against the published `maui-assets/` folder beside the executable.
+Relative stylesheets and links work there; query strings and fragments are preserved.
+Replacing HTML at the same package base URL reloads and still reports the requested
+base URL after navigation. On WebKitGTK before 2.54, this uses a temporary URL
+to work around a hang observed in 2.52.6; 2.54.2 loads without the workaround
+(the exact first fixed version is unverified). Known limitation on older versions:
+the temporary URL can add a history entry when replacing HTML, so Back may
+revisit stale markup or reload the package base instead of the previous markup.
+Packaged pages use a `maui-app://package/` URI so **web content** can access only
+files within that folder, not assemblies and configuration beside it. Managed
+code using `FileSystem` remains able to open output-root resources. A missing or empty
+`HtmlWebViewSource.BaseUrl` uses opaque `about:blank`: untrusted generated HTML
+cannot read package assets unless the app explicitly supplies a package base.
+Missing or escaping relative paths fail rather than falling back to the process
+working directory.
+The scheme is display-isolated from remote web pages and streams packaged files
+without buffering them in memory. Core web MIME types have built-in mappings,
+independent of the host MIME database. It registers once per native WebContext;
+requests resolve the current package root without holding a handler or app.
+Explicit absolute `file://` URLs (and absolute
+file base URLs) outside the package remain the app's responsibility and pass
+through unchanged, as do absolute HTTP(S) addresses. WebKitGTK's default
+`allow-file-access-from-file-urls` setting is left untouched; explicit file
+pages retain access to their relative stylesheets.
+`WebViewPackage*Tests` exercise this with real WebKitGTK processes on Xvfb,
+including stylesheets, links, missing files, traversal, and symbolic links.
+The native CI matrix isolates each browser scenario in its own testhost and
+also checks repeated WebView lifetimes within one app. The independent-WebContext
+test alone disables WebKit's sandbox in its test launcher before the testhost starts:
+it creates raw contexts before the handler's sandbox preflight can run. Production
+WebViews and the other test classes retain their usual sandbox policy.
 
 ### Window sizing
 
@@ -128,6 +161,18 @@ It asserts that its own application completes with exactly one activation and
 does not require a DevFlow broker.
 
 ### Handler styling
+
+`CarouselView` renders a MAUI `ItemTemplate` (including `DataTemplateSelector`)
+with each item as its binding context. Template roots inherit the carousel's
+resources, and the active item stays in sync with `Position` and `IndicatorView`.
+Collection changes, from any thread, are reconciled by item identity on the GTK thread: items
+that are still present keep their views and state, templates are realized only for new items,
+removed items are released, and the visible page doesn't slide. The linked `IndicatorView`
+redraws on the GTK thread too. `CurrentItem` prefers the exact collection instance, then the
+nearest value-equal item. Assigning `CurrentItem` a different instance that is `Equals` to the
+current one is a no-op, because MAUI raises no property change for an equal value; use `Position`
+to switch between value-equal items. All items are still realized up front (no virtualization), and
+`PeekAreaInsets` does not yet reveal neighboring items.
 
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
 scale, rotation, anchors, and MAUI-arranged offsets use the same native allocation
@@ -465,7 +510,13 @@ The `net11.0` asset opts into MAUI 11's Resizetizer with
 `MauiActiveBackend=linux`, and consumes the public `MauiProcessedImage`,
 `MauiProcessedFont`, and `MauiProcessedAsset` outputs through the public
 `ResizetizerAfter*ProcessingTargets` hooks. Image and font output filenames and
-`MauiAsset` logical names are preserved. `MauiIcon`
+`MauiAsset` logical names are preserved inside `maui-assets/` next to the executable
+(for both .NET 10 and 11). `FileSystem.OpenAppPackageFileAsync` and
+`AppPackageFileExistsAsync` check `maui-assets/` first, then fall back to the
+executable's output root for `MauiImage`, `MauiFont`, and ordinary `Content`/`None`
+files. Only WebView's package scheme is confined to `maui-assets/`; managed code
+is not restricted. Callers constructing absolute paths to raw assets from
+`AppContext.BaseDirectory` must now include `maui-assets/`. `MauiIcon`
 continues to emit the Linux `hicolor` icon-theme layout, and runtime sets the GTK
 window default icon name from that icon. MAUI 11 does not expose a generic
 processed splash output for external backends, so GTK packages the declared

@@ -302,10 +302,11 @@ function Invoke-BackendAcceptance {
     $payloadV1 = [System.Text.Encoding]::UTF8.GetBytes("referenced-payload-v1`n")
     $unicode = [System.Text.Encoding]::UTF8.GetBytes("héllo from the referenced asset library`n")
     $local = [System.Text.Encoding]::UTF8.GetBytes("consumer-local-v1`n")
-    Assert-SingleFile $output 'Shared/Nested/payload.bin' $payloadV1 | Out-Null
-    Assert-SingleFile $output 'Shared/Unicode/café.txt' $unicode | Out-Null
-    Assert-SingleFile $output 'Shared/zero.bin' ([byte[]]::new(0)) | Out-Null
-    Assert-SingleFile $output 'App/local.txt' $local | Out-Null
+    $assetRoot = if ($Name.StartsWith('gtk', [StringComparison]::Ordinal)) { 'maui-assets/' } else { '' }
+    Assert-SingleFile $output "${assetRoot}Shared/Nested/payload.bin" $payloadV1 | Out-Null
+    Assert-SingleFile $output "${assetRoot}Shared/Unicode/café.txt" $unicode | Out-Null
+    Assert-SingleFile $output "${assetRoot}Shared/zero.bin" ([byte[]]::new(0)) | Out-Null
+    Assert-SingleFile $output "${assetRoot}App/local.txt" $local | Out-Null
     if ($Name.StartsWith('gtk', [StringComparison]::Ordinal)) {
         Assert-SingleFile $output 'OpenSans-Regular.ttf' ([System.IO.File]::ReadAllBytes((Join-Path $root 'Consumer\Resources\Fonts\OpenSans-Regular.ttf'))) | Out-Null
         Assert-SingleFile $output 'hicolor/scalable/apps/appicon.svg' ([System.IO.File]::ReadAllBytes((Join-Path $root 'Consumer\Resources\AppIcon\appicon.svg'))) | Out-Null
@@ -324,14 +325,14 @@ function Invoke-BackendAcceptance {
     [System.IO.File]::WriteAllText($payload, "referenced-payload-v2`n")
     Invoke-DotNet (@('build', $consumerProject, '--no-restore') + $buildArguments)
     $payloadV2 = [System.Text.Encoding]::UTF8.GetBytes("referenced-payload-v2`n")
-    Assert-SingleFile $output 'Shared/Nested/payload.bin' $payloadV2 | Out-Null
+    Assert-SingleFile $output "${assetRoot}Shared/Nested/payload.bin" $payloadV2 | Out-Null
 
     $libraryText = [System.IO.File]::ReadAllText($libraryProject)
     $libraryText = $libraryText.Replace('Shared/Nested/payload.bin', 'Shared/Renamed/payload.bin')
     [System.IO.File]::WriteAllText($libraryProject, $libraryText)
     Invoke-DotNet (@('build', $consumerProject, '--no-restore') + $buildArguments)
-    Assert-SingleFile $output 'Shared/Renamed/payload.bin' $payloadV2 | Out-Null
-    Assert-NoFile $output 'Shared/Nested/payload.bin'
+    Assert-SingleFile $output "${assetRoot}Shared/Renamed/payload.bin" $payloadV2 | Out-Null
+    Assert-NoFile $output "${assetRoot}Shared/Nested/payload.bin"
 
     [xml] $libraryXml = [System.IO.File]::ReadAllText($libraryProject)
     $zeroAsset = $libraryXml.SelectSingleNode('/Project/ItemGroup/MauiAsset[@LogicalName="Shared/zero.bin"]')
@@ -341,7 +342,7 @@ function Invoke-BackendAcceptance {
     $zeroAsset.ParentNode.RemoveChild($zeroAsset) | Out-Null
     $libraryXml.Save($libraryProject)
     Invoke-DotNet (@('build', $consumerProject, '--no-restore') + $buildArguments)
-    Assert-NoFile $output 'Shared/zero.bin'
+    Assert-NoFile $output "${assetRoot}Shared/zero.bin"
 
     $publish = Join-Path $root 'publish'
     Invoke-DotNet ((Get-ResourcePublishArguments $Name $consumerProject $publish) + $buildArguments +
@@ -358,9 +359,9 @@ function Invoke-BackendAcceptance {
             throw "Could not expand the published AppKit installer (exit $LASTEXITCODE)."
         }
     }
-    Assert-SingleFile $publishedResources 'Shared/Renamed/payload.bin' $payloadV2 | Out-Null
-    Assert-SingleFile $publishedResources 'Shared/Unicode/café.txt' $unicode | Out-Null
-    Assert-SingleFile $publishedResources 'App/local.txt' $local | Out-Null
+    Assert-SingleFile $publishedResources "${assetRoot}Shared/Renamed/payload.bin" $payloadV2 | Out-Null
+    Assert-SingleFile $publishedResources "${assetRoot}Shared/Unicode/café.txt" $unicode | Out-Null
+    Assert-SingleFile $publishedResources "${assetRoot}App/local.txt" $local | Out-Null
     if ($Name.StartsWith('gtk', [StringComparison]::Ordinal)) {
         Assert-SingleFile $publishedResources 'OpenSans-Regular.ttf' ([System.IO.File]::ReadAllBytes((Join-Path $root 'Consumer\Resources\Fonts\OpenSans-Regular.ttf'))) | Out-Null
         Assert-SingleFile $publishedResources 'hicolor/scalable/apps/appicon.svg' ([System.IO.File]::ReadAllBytes((Join-Path $root 'Consumer\Resources\AppIcon\appicon.svg'))) | Out-Null
@@ -374,8 +375,8 @@ function Invoke-BackendAcceptance {
     } elseif ($Name -eq 'appkit') {
         Assert-AppKitStandardResources $publishedResources $root $TargetFramework
     }
-    Assert-NoFile $publishedResources 'Shared/Nested/payload.bin'
-    Assert-NoFile $publishedResources 'Shared/zero.bin'
+    Assert-NoFile $publishedResources "${assetRoot}Shared/Nested/payload.bin"
+    Assert-NoFile $publishedResources "${assetRoot}Shared/zero.bin"
 
     $collision = Join-Path $root 'Consumer\Resources\Raw\collision.bin'
     [System.IO.File]::WriteAllText($collision, "collision`n")
@@ -500,7 +501,7 @@ function Invoke-BackendSwitchAcceptance {
     Invoke-DotNet @('build', $consumerProject, '--no-restore', '-c', 'Release', '-m:1', '-nr:false')
     Assert-BackendIdentity $gtkOutput 'linux'
     Assert-NoFile $gtkOutput 'Microsoft.Maui.Platforms.Windows.WPF.dll'
-    Assert-SingleFile $gtkOutput 'Shared/Nested/payload.bin' ([System.Text.Encoding]::UTF8.GetBytes("referenced-payload-v1`n")) | Out-Null
+    Assert-SingleFile $gtkOutput 'maui-assets/Shared/Nested/payload.bin' ([System.Text.Encoding]::UTF8.GetBytes("referenced-payload-v1`n")) | Out-Null
     $publish = Join-Path $root 'gtk-return-publish'
     Invoke-DotNet @('publish', $consumerProject, '--no-build', '--no-restore', '-c', 'Release',
         "-p:PublishDir=$publish", '-m:1', '-nr:false')
