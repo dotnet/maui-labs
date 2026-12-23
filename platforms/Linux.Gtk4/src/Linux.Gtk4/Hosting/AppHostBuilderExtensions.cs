@@ -152,6 +152,8 @@ public static partial class AppHostBuilderExtensions
 			handlers.AddMauiControlsHandlers();
 		});
 
+		OptionalPackageExtensions.Apply(builder.Services);
+
 		return builder;
 	}
 }
