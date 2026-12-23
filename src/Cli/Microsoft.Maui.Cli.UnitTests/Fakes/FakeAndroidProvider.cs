@@ -43,8 +43,8 @@ public class FakeAndroidProvider : IAndroidProvider
 	/// <summary>License id and dependencies <see cref="AddLicenseInfoAsync"/> adds, keyed by package path.</summary>
 	public Dictionary<string, (string? License, string[]? Dependencies)> PackageLicenseInfo { get; } = new();
 
-	/// <summary>When set, <see cref="AddLicenseInfoAsync"/> throws it (e.g. an unreachable manifest feed).</summary>
-	public Exception? AddLicenseInfoException { get; set; }
+	/// <summary>When set, <see cref="AddLicenseInfoAsync"/> and <see cref="GetLicensesAsync"/> throw it (e.g. an unreachable manifest feed).</summary>
+	public Exception? ManifestFeedException { get; set; }
 
 	/// <summary>When set, <see cref="InstallAsync"/>, the streaming <c>InstallPackagesAsync</c> overload and <see cref="AcceptLicensesByIdAsync"/> throw it (e.g. access denied).</summary>
 	public Exception? SdkWriteException { get; set; }
@@ -200,8 +200,8 @@ public class FakeAndroidProvider : IAndroidProvider
 
 	public Task<List<SdkPackage>> AddLicenseInfoAsync(IEnumerable<SdkPackage> packages, CancellationToken cancellationToken = default)
 	{
-		if (AddLicenseInfoException is not null)
-			throw AddLicenseInfoException;
+		if (ManifestFeedException is not null)
+			throw ManifestFeedException;
 
 		return Task.FromResult(packages
 			.Select(p => PackageLicenseInfo.TryGetValue(p.Path, out var info)
@@ -283,6 +283,9 @@ public class FakeAndroidProvider : IAndroidProvider
 	public Task<List<AndroidLicense>> GetLicensesAsync(IEnumerable<string>? packages = null, CancellationToken cancellationToken = default)
 	{
 		GetLicensesRequests.Add(packages?.ToList());
+		if (ManifestFeedException is not null)
+			throw ManifestFeedException;
+
 		return Task.FromResult(Licenses);
 	}
 

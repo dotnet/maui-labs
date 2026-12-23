@@ -3,6 +3,8 @@
 
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Xml;
 using Microsoft.Maui.Cli.Errors;
 using Microsoft.Maui.Cli.Providers.Android;
@@ -65,6 +67,16 @@ public class AndroidSdkLicenseTests : IDisposable
 	public void ComputeHash_RealLicense_MatchesHashWrittenBySdkTools()
 	{
 		Assert.Equal(IntelExtraLicenseHash, AndroidLicenseFiles.ComputeHash(IntelExtraLicense));
+	}
+
+	// Expected forms follow AOSP's TrimStringAdapter, which sdkmanager hashes.
+	[Theory]
+	[InlineData("a \nb", "a b")]
+	[InlineData("a\n  b", "a b")]
+	[InlineData("a\n \nb", "a\n\nb")]
+	public void ComputeHash_NormalizesWhitespaceLikeTheSdkTools(string text, string normalized)
+	{
+		Assert.Equal(Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes(normalized))), AndroidLicenseFiles.ComputeHash(text));
 	}
 
 	[Fact]

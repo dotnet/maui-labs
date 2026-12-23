@@ -314,17 +314,18 @@ drive the whole flow through `--json` without a prompt:
 - `sdk install --json` streams `{ "status": "progress", "message": "...",
   "percentage": 40, "package": "platform-tools" }` records before the result.
   `percentage` is the one `sdkmanager` reports for the current phase and is
-  omitted at the start of a package.
+  omitted when it reports none.
 - `--no-elevate` makes `sdk install`, `sdk accept-licenses` and `android install`
   fail with `E5001` instead of relaunching elevated when administrator access is
   needed (Windows), so the host can elevate on its own terms.
 
 The manifest feed covers only part of what `sdkmanager` lists, so `--ci` checks
-licenses up front only for packages the feed knows. For other packages,
-`sdkmanager` before Command-line Tools 24 stops with `E2103` when it declines a
-license, after the packages listed before it have been installed; Command-line
-Tools 24 and later do not ask about the common SDK license at all, so `--ci`
-cannot gate them.
+licenses up front only for packages the feed knows, and skips the check when the
+feed is unreachable. For other packages, `sdkmanager` before Command-line Tools
+24 stops with `E2103` (without `context.licenses`) when it declines a license,
+after the packages listed before it have been installed; Command-line Tools 24
+and later do not ask about the common SDK license at all, so `--ci` cannot gate
+them.
 
 ### 6. Set up Apple development (macOS only)
 

@@ -243,7 +243,7 @@ public static partial class AndroidCommands
 				// The relaunch below is what --no-elevate forbids; report it instead so the host can elevate itself.
 				return Program.HandleCommandException(formatter, AdministratorAccessRequired(null, uaEx.Message));
 			}
-			catch (UnauthorizedAccessException uaEx) when (PlatformDetector.IsWindows && !parseResult.GetValue(NoElevateOption))
+			catch (UnauthorizedAccessException uaEx) when (PlatformDetector.IsWindows)
 			{
 				if (!useJson)
 					formatter.WriteWarning("Administrator access required. Requesting elevation...");

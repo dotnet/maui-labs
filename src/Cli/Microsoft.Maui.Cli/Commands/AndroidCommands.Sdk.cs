@@ -490,9 +490,18 @@ public static partial class AndroidCommands
 						return 0;
 					}
 
-					// The acceptance is recorded under <sdk>/licenses, which needs administrator access in protected locations.
-					if (TryRequestElevation(parseResult, androidProvider, formatter, useJson))
+					List<string> acceptedIds;
+					try
 					{
+						acceptedIds = await androidProvider.AcceptLicensesByIdAsync(acceptAll ? null : licenseIds, cancellationToken);
+					}
+					// Ids are validated and already accepted licenses skipped before anything is written, so only ask
+					// for elevation once writing to a protected <sdk>/licenses was actually denied.
+					catch (UnauthorizedAccessException) when (androidProvider.SdkPathRequiresElevation)
+					{
+						if (!TryRequestElevation(parseResult, androidProvider, formatter, useJson))
+							throw;
+
 						if (useJson)
 							formatter.Write(new CliCommandResult { Success = true, Status = "accepted", Elevated = true });
 						else
@@ -500,7 +509,6 @@ public static partial class AndroidCommands
 						return 0;
 					}
 
-					var acceptedIds = await androidProvider.AcceptLicensesByIdAsync(acceptAll ? null : licenseIds, cancellationToken);
 					if (useJson)
 						formatter.Write(new CliCommandResult { Success = true, Status = "accepted", Accepted = acceptedIds.ToArray() });
 					else
@@ -693,7 +701,18 @@ public static partial class AndroidCommands
 	/// </summary>
 	static async Task EnsureLicensesAcceptedAsync(IAndroidProvider androidProvider, string[] packages, CancellationToken cancellationToken)
 	{
-		var pending = (await androidProvider.GetLicensesAsync(packages, cancellationToken))
+		List<AndroidLicense> licenses;
+		try
+		{
+			licenses = await androidProvider.GetLicensesAsync(packages, cancellationToken);
+		}
+		catch (MauiToolException ex) when (ex.Code == ErrorCodes.NetworkRequestFailed)
+		{
+			// As for packages the feed doesn't describe, sdkmanager itself then declines a license that isn't accepted.
+			return;
+		}
+
+		var pending = licenses
 			.Where(license => !license.Accepted)
 			.Select(license => license.Id)
 			.ToList();

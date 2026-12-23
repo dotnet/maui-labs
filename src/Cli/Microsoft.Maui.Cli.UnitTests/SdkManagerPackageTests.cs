@@ -2,9 +2,6 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Diagnostics;
-using System.Runtime.Versioning;
-using System.Security.AccessControl;
-using System.Security.Principal;
 
 using Microsoft.Maui.Cli.Providers.Android;
 using Xunit;
@@ -316,38 +313,13 @@ public class SdkManagerPackageTests : IDisposable
     }
 
     [Fact]
-    public async Task InstallPackagesAsync_SdkFolderNotWritable_ReportsPermissionDenied()
+    public async Task InstallPackagesAsync_JavaAccessDeniedException_ReportsPermissionDenied()
     {
-        if (!OperatingSystem.IsWindows())
-            return; // Only Windows relaunches elevated for a protected SDK folder.
-
-        // Command-line Tools 24 reports a protected folder as a Java stack trace without any of the usual permission phrases.
+        // Command-line Tools 24 reports a protected folder as a Java stack trace without any of the other permission phrases.
         using var manager = CreateManager("", "java.nio.file.AccessDeniedException: C:\\sdk\\.sdk", exitCode: 1);
-        SetCreateDenied(_sdkPath, denied: true);
 
-        try
-        {
-            await Assert.ThrowsAsync<UnauthorizedAccessException>(
-                () => manager.InstallPackagesAsync(["platform-tools"], acceptLicenses: false, _ => { }));
-        }
-        finally
-        {
-            SetCreateDenied(_sdkPath, denied: false);
-        }
-    }
-
-    [SupportedOSPlatform("windows")]
-    static void SetCreateDenied(string path, bool denied)
-    {
-        var directory = new DirectoryInfo(path);
-        var security = directory.GetAccessControl();
-        var rule = new FileSystemAccessRule(
-            WindowsIdentity.GetCurrent().User!, FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories, AccessControlType.Deny);
-        if (denied)
-            security.AddAccessRule(rule);
-        else
-            security.RemoveAccessRule(rule);
-        directory.SetAccessControl(security);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => manager.InstallPackagesAsync(["platform-tools"], acceptLicenses: false, _ => { }));
     }
 
     SdkManager CreateManager(string output, string error = "", int exitCode = 0, string? jdkPath = null)

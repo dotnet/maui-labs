@@ -23,15 +23,16 @@ public record AndroidLicense(string Id, string Text, bool Accepted);
 internal static partial class AndroidLicenseFiles
 {
 	/// <summary>
-	/// Hashes a license the way the Android SDK tools do: line breaks inside a paragraph and runs of
-	/// spaces collapse to one space, blank lines between paragraphs are kept. The upstream
-	/// <c>Xamarin.Android.Tools</c> helper skips this normalization, so its hashes are not recognized by sdkmanager.
+	/// Hashes a license the way the Android SDK tools do (AOSP <c>TrimStringAdapter</c>): spaces and tabs after
+	/// whitespace are dropped, a line break inside a paragraph becomes a space, blank lines between paragraphs
+	/// are kept. The upstream <c>Xamarin.Android.Tools</c> helper skips this normalization, so its hashes are
+	/// not recognized by sdkmanager.
 	/// </summary>
 	public static string ComputeHash(string text)
 	{
-		var normalized = text.Replace("\r\n", "\n");
-		normalized = HorizontalWhitespace().Replace(normalized, " ");
-		normalized = SingleLineBreak().Replace(normalized, " ").Trim();
+		var normalized = HorizontalWhitespaceAfterWhitespace().Replace(text.Replace("\r\n", "\n"), "");
+		normalized = SingleLineBreak().Replace(normalized, " ");
+		normalized = RepeatedSpaces().Replace(normalized, " ").Trim();
 		return Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes(normalized)));
 	}
 
@@ -60,9 +61,13 @@ internal static partial class AndroidLicenseFiles
 		File.AppendAllText(Path.Combine(directory, id), "\n" + ComputeHash(text));
 	}
 
-	[GeneratedRegex(@"[ \t]+")]
-	private static partial Regex HorizontalWhitespace();
+	// Java's \s, not .NET's, which also matches Unicode spaces.
+	[GeneratedRegex(@"(?<=[ \t\n\v\f\r])[ \t]*")]
+	private static partial Regex HorizontalWhitespaceAfterWhitespace();
 
 	[GeneratedRegex(@"(?<!\n)\n(?!\n)")]
 	private static partial Regex SingleLineBreak();
+
+	[GeneratedRegex(" +")]
+	private static partial Regex RepeatedSpaces();
 }

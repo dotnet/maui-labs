@@ -880,6 +880,16 @@ public class AndroidCommandsTests
 	}
 
 	[Fact]
+	public async Task SdkInstallCommand_CiWithUnreachableFeed_LeavesTheLicenseCheckToSdkManager()
+	{
+		var (exitCode, _, android) = await InvokeSdkJsonAsync("install platform-tools --json --ci", f =>
+			f.ManifestFeedException = new MauiToolException(ErrorCodes.NetworkRequestFailed, "offline"));
+
+		Assert.Equal(0, exitCode);
+		Assert.False(Assert.Single(android.InstallPackagesAcceptLicenses));
+	}
+
+	[Fact]
 	public async Task SdkInstallCommand_Json_StreamsPackageProgressOncePerPhaseAndTenPercent_BeforeTheResult()
 	{
 		var (exitCode, output, _) = await InvokeSdkJsonAsync("install platform-tools --json", f => f.InstallProgressEvents =
@@ -909,25 +919,38 @@ public class AndroidCommandsTests
 		Assert.Equal(["platform-tools"], Strings(output[^1].GetProperty("installed")));
 	}
 
-	[Fact]
-	public async Task SdkInstallCommand_NoElevate_FailsInsteadOfRelaunchingElevated()
+	[Theory]
+	[InlineData("install platform-tools")]
+	[InlineData("accept-licenses --all")]
+	public async Task SdkCommand_NoElevate_FailsInsteadOfRelaunchingElevated(string args)
 	{
 		// Without --no-elevate this would show a UAC prompt, so only run where elevation is actually needed and absent.
 		if (!OperatingSystem.IsWindows() || ProcessRunner.IsRunningElevated())
 			return;
 
-		var (exitCode, output, android) = await InvokeSdkJsonAsync("install platform-tools --json --no-elevate", f =>
+		var (exitCode, output, android) = await InvokeSdkJsonAsync($"{args} --json --no-elevate", f =>
 		{
 			f.SdkPath = Path.Combine(Path.GetTempPath(), "protected-sdk");
 			f.SdkPathRequiresElevation = true;
+			f.SdkWriteException = new UnauthorizedAccessException("Access to the path is denied.");
 		});
 
 		Assert.Equal(1, exitCode);
-		Assert.Empty(android.InstalledPackageSets);
 		var error = Assert.Single(output);
 		Assert.Equal("E5001", error.GetProperty("code").GetString());
 		Assert.Equal("permission", error.GetProperty("category").GetString());
 		Assert.Equal(android.SdkPath, error.GetProperty("context").GetProperty("path").GetString());
+	}
+
+	[Fact]
+	public async Task SdkAcceptLicensesCommand_ProtectedSdk_AsksForElevationOnlyWhenAWriteIsDenied()
+	{
+		// Unknown ids fail and accepted licenses are skipped before anything is written, so neither needs elevation.
+		var (exitCode, output, _) = await InvokeSdkJsonAsync("accept-licenses --id android-sdk-license --json --no-elevate", f =>
+			f.SdkPathRequiresElevation = true);
+
+		Assert.Equal(0, exitCode);
+		Assert.Equal(["android-sdk-license"], Strings(Assert.Single(output).GetProperty("accepted")));
 	}
 
 	[Theory]
@@ -974,7 +997,7 @@ public class AndroidCommandsTests
 		var (exitCode, output, _) = await InvokeSdkJsonAsync("list --json", f =>
 		{
 			f.InstalledPackages = [new() { Path = "platform-tools" }];
-			f.AddLicenseInfoException = new MauiToolException(ErrorCodes.NetworkRequestFailed, "offline");
+			f.ManifestFeedException = new MauiToolException(ErrorCodes.NetworkRequestFailed, "offline");
 		});
 
 		Assert.Equal(0, exitCode);

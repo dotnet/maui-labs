@@ -68,6 +68,7 @@ public partial class SdkManager
 	/// <summary>
 	/// The error for a non-interactive install that needs licenses nobody accepted yet. Accepting a license
 	/// is the user's consent, so the remediation is a user action rather than something the CLI does itself.
+	/// <paramref name="licenseIds"/> is unknown when sdkmanager declined a package the manifest feed doesn't describe.
 	/// </summary>
 	internal static MauiToolException LicensesNotAccepted(IReadOnlyCollection<string> packages,
 		IReadOnlyCollection<string>? licenseIds = null)
@@ -77,14 +78,18 @@ public partial class SdkManager
 			context["licenses"] = licenseIds;
 
 		var licenses = licenseIds is { Count: > 0 } ? $" ({string.Join(", ", licenseIds)})" : string.Empty;
+		const string AcceptForInstall = "Accept them for a single install: add --accept-licenses to the install command";
 		return MauiToolException.UserActionRequired(
 			ErrorCodes.AndroidLicensesNotAccepted,
 			$"Android SDK licenses{licenses} must be accepted before installing {string.Join(", ", packages)}.",
-			[
-				"List the licenses and their text: maui android sdk licenses <packages> --json",
-				"Accept them after the user has reviewed the text: maui android sdk accept-licenses --id <license-id>",
-				"Or accept them for a single install: add --accept-licenses to the install command",
-			],
+			licenseIds is { Count: > 0 }
+				?
+				[
+					"List the licenses and their text: maui android sdk licenses <packages> --json",
+					"Accept them after the user has reviewed the text: maui android sdk accept-licenses --id <license-id>",
+					AcceptForInstall,
+				]
+				: [AcceptForInstall],
 			context);
 	}
 

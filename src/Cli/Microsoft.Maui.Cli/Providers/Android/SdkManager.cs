@@ -144,9 +144,7 @@ public partial class SdkManager : IDisposable
 		}
 		catch (Exception ex) when (ex is not (OperationCanceledException or MauiToolException))
 		{
-			// Command-line Tools 24 reports a protected SDK folder as a Java AccessDeniedException stack trace
-			// that IsPermissionError doesn't recognize, so also check whether the folder is writable.
-			if (IsPermissionError(ex) || SdkPathRequiresElevation())
+			if (IsPermissionError(ex))
 				throw new UnauthorizedAccessException($"Failed to install packages (permission denied): {ex.Message}", ex);
 
 			throw new MauiToolException(
@@ -504,7 +502,9 @@ public partial class SdkManager : IDisposable
 		return message.Contains("Failed to read or create install properties file", StringComparison.OrdinalIgnoreCase)
 			|| message.Contains("access is denied", StringComparison.OrdinalIgnoreCase)
 			|| message.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
-			|| message.Contains("Access to the path", StringComparison.OrdinalIgnoreCase);
+			|| message.Contains("Access to the path", StringComparison.OrdinalIgnoreCase)
+			// Command-line Tools 24 prints the Java exception, e.g. "java.nio.file.AccessDeniedException: C:\sdk\.sdk".
+			|| message.Contains("AccessDeniedException", StringComparison.Ordinal);
 	}
 
 	/// <summary>
