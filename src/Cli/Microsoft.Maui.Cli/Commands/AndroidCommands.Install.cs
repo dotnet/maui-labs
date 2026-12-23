@@ -238,7 +238,7 @@ public static partial class AndroidCommands
 				formatter.WriteSuccess("Android environment installed successfully");
 				return 0;
 			}
-			catch (UnauthorizedAccessException uaEx) when (PlatformDetector.IsWindows && parseResult.GetValue(NoElevateOption) && !ProcessRunner.IsRunningElevated())
+			catch (UnauthorizedAccessException uaEx) when (ElevationForbidden(parseResult))
 			{
 				// The relaunch below is what --no-elevate forbids; report it instead so the host can elevate itself.
 				return Program.HandleCommandException(formatter, AdministratorAccessRequired(null, uaEx.Message));

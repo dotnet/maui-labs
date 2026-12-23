@@ -264,4 +264,11 @@ public static partial class AndroidCommands
 				"Or set ANDROID_HOME or ANDROID_SDK_ROOT to a user-writable location",
 			],
 			path is null ? null : new Dictionary<string, object> { ["path"] = path });
+
+	/// <summary>
+	/// True when <c>--no-elevate</c> forbids the elevated relaunch that would handle an access-denied failure.
+	/// <see cref="TryRequestElevation"/> only probes the SDK folder, so a sub-folder or the SDK tools can still deny access.
+	/// </summary>
+	static bool ElevationForbidden(ParseResult parseResult) =>
+		PlatformDetector.IsWindows && parseResult.GetValue(NoElevateOption) && !ProcessRunner.IsRunningElevated();
 }

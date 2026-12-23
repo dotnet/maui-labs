@@ -186,12 +186,13 @@ public class AndroidSdkLicenseTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData("Skipping following packages as the license is not accepted:")]
-	[InlineData("The following packages can not be installed since their licenses or those of the packages they depend on were not accepted:")]
-	public async Task InstallPackagesAsync_LicenseNotAccepted_FailsInsteadOfWaitingOnStdin(string sdkManagerOutput)
+	[InlineData("Skipping following packages as the license is not accepted:", false)]
+	[InlineData("The following packages can not be installed since their licenses or those of the packages they depend on were not accepted:", false)]
+	[InlineData("Skipping following packages as the license is not accepted:", true)]
+	public async Task InstallPackagesAsync_LicenseNotAccepted_FailsInsteadOfWaitingOnStdin(string sdkManagerOutput, bool onStderr)
 	{
 		using var upstream = new Xamarin.Android.Tools.SdkManager();
-		using var manager = CreateManager(upstream, sdkManagerOutput);
+		using var manager = CreateManager(upstream, sdkManagerOutput, onStderr);
 
 		// The fake sdkmanager only prints once stdin reaches EOF, so this hangs if the install leaves stdin open.
 		var error = await Assert.ThrowsAsync<MauiToolException>(
@@ -228,9 +229,10 @@ public class AndroidSdkLicenseTests : IDisposable
 
 	/// <summary>
 	/// A manager over a temp SDK whose manifest feed is <see cref="ManifestFeed"/> and whose sdkmanager
-	/// waits for stdin to close, then prints <paramref name="sdkManagerOutput"/> and exits 0.
+	/// waits for stdin to close, then prints <paramref name="sdkManagerOutput"/> (to stderr when
+	/// <paramref name="onStderr"/>) and exits 0.
 	/// </summary>
-	SdkManager CreateManager(Xamarin.Android.Tools.SdkManager upstream, string sdkManagerOutput = "")
+	SdkManager CreateManager(Xamarin.Android.Tools.SdkManager upstream, string sdkManagerOutput = "", bool onStderr = false)
 	{
 		var toolRoot = Path.Combine(_sdkPath, "cmdline-tools", "latest");
 		var binPath = Path.Combine(toolRoot, "bin");
@@ -239,9 +241,10 @@ public class AndroidSdkLicenseTests : IDisposable
 		File.WriteAllText(Path.Combine(binPath, "output.txt"), sdkManagerOutput);
 
 		var toolPath = Path.Combine(binPath, OperatingSystem.IsWindows() ? "sdkmanager.bat" : "sdkmanager");
+		var stream = onStderr ? " 1>&2" : "";
 		File.WriteAllText(toolPath, OperatingSystem.IsWindows()
-			? "@echo off\r\nfindstr \"^\" >nul\r\ntype \"%~dp0output.txt\"\r\nexit /b 0\r\n"
-			: "#!/bin/sh\ncat >/dev/null\ncat \"$(dirname \"$0\")/output.txt\"\nexit 0\n");
+			? $"@echo off\r\nfindstr \"^\" >nul\r\ntype \"%~dp0output.txt\"{stream}\r\nexit /b 0\r\n"
+			: $"#!/bin/sh\ncat >/dev/null\ncat \"$(dirname \"$0\")/output.txt\"{stream}\nexit 0\n");
 		if (!OperatingSystem.IsWindows())
 			File.SetUnixFileMode(toolPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 

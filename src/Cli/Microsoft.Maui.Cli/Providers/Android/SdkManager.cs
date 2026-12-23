@@ -258,9 +258,9 @@ public partial class SdkManager : IDisposable
 				ExceptionDispatchInfo.Capture(fault).Throw();
 		}
 
-		// sdkmanager skips a package whose license was declined and still exits 0, so its output is the
-		// only signal that nothing was installed.
-		if (licenseDeclined)
+		// sdkmanager skips a package whose license was declined and still exits 0, so its output (stdout or
+		// stderr) is the only signal that nothing was installed.
+		if (licenseDeclined || (!acceptLicenses && LicenseNotAccepted().IsMatch(stderr.ToString())))
 			throw LicensesNotAccepted([package]);
 
 		if (process.ExitCode != 0)

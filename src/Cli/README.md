@@ -305,11 +305,12 @@ drive the whole flow through `--json` without a prompt:
   interactive.
 - `sdk install --ci` never prompts and never accepts a license for you. If a
   license the packages need is not accepted it fails with `E2103`, whose
-  `context.licenses` lists the ids, before anything is installed. The check
-  covers the requested packages and their dependencies whether or not they are
-  already installed, so pass only what you need. Pass `--accept-licenses` to
-  accept them as part of the install. Without `--ci`, `sdk install` accepts the
-  licenses it needs, as before.
+  `context.licenses` lists the ids, before anything is installed (for the
+  packages the feed describes, see below). The check covers the requested
+  packages and their dependencies whether or not they are already installed, so
+  pass only what you need. Pass `--accept-licenses` to accept them as part of
+  the install. Without `--ci`, `sdk install` accepts the licenses it needs, as
+  before.
 - `sdk install --json` streams `{ "status": "progress", "message": "...",
   "percentage": 40, "package": "platform-tools" }` records before the result.
   `percentage` is the one `sdkmanager` reports for the current phase and is
@@ -320,9 +321,10 @@ drive the whole flow through `--json` without a prompt:
 
 The manifest feed covers only part of what `sdkmanager` lists, so `--ci` checks
 licenses up front only for packages the feed knows. For other packages,
-`sdkmanager` before Command-line Tools 24 still stops the install with `E2103`
-when it declines a license; Command-line Tools 24 and later do not ask about the
-common SDK license at all, so `--ci` cannot gate them.
+`sdkmanager` before Command-line Tools 24 stops with `E2103` when it declines a
+license, after the packages listed before it have been installed; Command-line
+Tools 24 and later do not ask about the common SDK license at all, so `--ci`
+cannot gate them.
 
 ### 6. Set up Apple development (macOS only)
 

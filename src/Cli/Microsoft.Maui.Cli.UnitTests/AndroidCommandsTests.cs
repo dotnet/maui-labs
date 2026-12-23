@@ -876,10 +876,14 @@ public class AndroidCommandsTests
 	}
 
 	[Fact]
-	public async Task SdkInstallCommand_CiWithPendingLicense_FailsWithoutInstalling()
+	public async Task SdkInstallCommand_CiWithPendingLicense_FailsWithoutInstallingOrElevating()
 	{
-		var (exitCode, output, android) = await InvokeSdkJsonAsync("install platform-tools --json --ci", f =>
-			f.Licenses = [new("android-sdk-license", "SDK terms", false)]);
+		// The protected SDK would need elevation (E5001 under --no-elevate), but the pending license is reported first.
+		var (exitCode, output, android) = await InvokeSdkJsonAsync("install platform-tools --json --ci --no-elevate", f =>
+		{
+			f.Licenses = [new("android-sdk-license", "SDK terms", false)];
+			f.SdkPathRequiresElevation = true;
+		});
 
 		Assert.Equal(1, exitCode);
 		Assert.Empty(android.InstalledPackageSets);
@@ -971,6 +975,25 @@ public class AndroidCommandsTests
 		var error = Assert.Single(output);
 		Assert.Equal("E5001", error.GetProperty("code").GetString());
 		Assert.Contains("Access to the path 'C:\\Program Files\\Android' is denied.", error.GetProperty("message").GetString());
+	}
+
+	[Theory]
+	[InlineData("install platform-tools")]
+	[InlineData("accept-licenses --all")]
+	public async Task SdkCommand_NoElevate_ReportsAccessDeniedAfterTheUpFrontCheckPassed(string args)
+	{
+		// Without --no-elevate this would show a UAC prompt, so only run where elevation is actually needed and absent.
+		if (!OperatingSystem.IsWindows() || ProcessRunner.IsRunningElevated())
+			return;
+
+		// The SDK folder passes the up-front check, but a sub-folder such as licenses denies the write.
+		var (exitCode, output, _) = await InvokeSdkJsonAsync($"{args} --json --no-elevate", f =>
+			f.SdkWriteException = new UnauthorizedAccessException("Access to the path 'C:\\sdk\\licenses' is denied."));
+
+		Assert.Equal(1, exitCode);
+		var error = Assert.Single(output);
+		Assert.Equal("E5001", error.GetProperty("code").GetString());
+		Assert.Contains("C:\\sdk\\licenses' is denied.", error.GetProperty("message").GetString());
 	}
 
 	[Fact]

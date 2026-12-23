@@ -46,6 +46,9 @@ public class FakeAndroidProvider : IAndroidProvider
 	/// <summary>When set, <see cref="AddLicenseInfoAsync"/> throws it (e.g. an unreachable manifest feed).</summary>
 	public Exception? AddLicenseInfoException { get; set; }
 
+	/// <summary>When set, the streaming <c>InstallPackagesAsync</c> overload and <see cref="AcceptLicensesByIdAsync"/> throw it (e.g. access denied).</summary>
+	public Exception? SdkWriteException { get; set; }
+
 	/// <summary>Events the streaming <c>InstallPackagesAsync</c> overload reports instead of one 100% event per package.</summary>
 	public List<AndroidPackageInstallProgress>? InstallProgressEvents { get; set; }
 
@@ -237,6 +240,9 @@ public class FakeAndroidProvider : IAndroidProvider
 
 	public Task InstallPackagesAsync(IEnumerable<string> packages, bool acceptLicenses, Action<AndroidPackageInstallProgress>? onProgress, CancellationToken cancellationToken = default)
 	{
+		if (SdkWriteException is not null)
+			throw SdkWriteException;
+
 		var pkgList = packages.ToList();
 		InstalledPackageSets.Add(pkgList);
 		InstallPackagesAcceptLicenses.Add(acceptLicenses);
@@ -282,6 +288,9 @@ public class FakeAndroidProvider : IAndroidProvider
 
 	public Task<List<string>> AcceptLicensesByIdAsync(IEnumerable<string>? licenseIds, CancellationToken cancellationToken = default)
 	{
+		if (SdkWriteException is not null)
+			throw SdkWriteException;
+
 		var ids = licenseIds?.ToList();
 		AcceptedLicenseIds.Add(ids);
 		return Task.FromResult(ids ?? Licenses.Select(l => l.Id).ToList());

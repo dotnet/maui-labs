@@ -204,6 +204,13 @@ public static partial class AndroidCommands
 						"No packages specified. Provide package names or run interactively.");
 				}
 
+				// --ci never accepts licenses on the user's behalf: they must already be accepted
+				// (see 'sdk licenses' and 'sdk accept-licenses') unless --accept-licenses is passed.
+				// Checked before asking for elevation: a pending license fails the install either way.
+				var acceptLicenses = !isCi || parseResult.GetValue(sdkInstallAcceptLicensesOption);
+				if (!acceptLicenses && !dryRun)
+					await EnsureLicensesAcceptedAsync(androidProvider, packages, cancellationToken);
+
 				// Proactively detect if SDK is in a protected location and request elevation
 				if (TryRequestElevation(parseResult, androidProvider, formatter, useJson))
 				{
@@ -224,12 +231,6 @@ public static partial class AndroidCommands
 					formatter.WriteInfo($"[dry-run] Would install: {string.Join(", ", packages)}");
 					return 0;
 				}
-
-				// --ci never accepts licenses on the user's behalf: they must already be accepted
-				// (see 'sdk licenses' and 'sdk accept-licenses') unless --accept-licenses is passed.
-				var acceptLicenses = !isCi || parseResult.GetValue(sdkInstallAcceptLicensesOption);
-				if (!acceptLicenses)
-					await EnsureLicensesAcceptedAsync(androidProvider, packages, cancellationToken);
 
 				if (!useJson && formatter is SpectreOutputFormatter spectreInstall)
 				{
@@ -267,6 +268,10 @@ public static partial class AndroidCommands
 					formatter.WriteSuccess($"Installed: {string.Join(", ", packages)}");
 				}
 				return 0;
+			}
+			catch (UnauthorizedAccessException ex) when (ElevationForbidden(parseResult))
+			{
+				return Program.HandleCommandException(formatter, AdministratorAccessRequired(null, ex.Message));
 			}
 			catch (Exception ex)
 			{
@@ -576,6 +581,10 @@ public static partial class AndroidCommands
 					return 1;
 				}
 				return 0;
+			}
+			catch (UnauthorizedAccessException ex) when (ElevationForbidden(parseResult))
+			{
+				return Program.HandleCommandException(formatter, AdministratorAccessRequired(null, ex.Message));
 			}
 			catch (Exception ex)
 			{
