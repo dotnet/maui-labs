@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Hosting;
@@ -22,6 +24,7 @@ public class LabelMeasureTests(ITestOutputHelper output)
 		using var native = (Gtk.Label)label.ToPlatform(context);
 		try
 		{
+			VerifyDesiredWidthArrangement(context);
 			var singleLine = label.Handler!.GetDesiredSize(240, double.PositiveInfinity);
 			label.Text = "Design guidance";
 			var multipleWords = label.Handler.GetDesiredSize(240, double.PositiveInfinity);
@@ -124,5 +127,86 @@ public class LabelMeasureTests(ITestOutputHelper output)
 				grid.Handler?.DisconnectHandler();
 			}
 		}
+
+		void VerifyDesiredWidthArrangement(GtkMauiContext context)
+		{
+			var failures = new List<string>();
+			foreach (bool autoColumn in new[] { true, false })
+			{
+				var heading = new Label
+				{
+					Text = "Design guidance",
+					FontSize = 11,
+					CharacterSpacing = 1,
+					LineHeight = 1,
+					HorizontalOptions = autoColumn ? LayoutOptions.Fill : LayoutOptions.Start,
+					VerticalOptions = LayoutOptions.Start
+				};
+				var grid = new Grid
+				{
+					ColumnDefinitions = { new ColumnDefinition(autoColumn ? GridLength.Auto : GridLength.Star) },
+					Children = { heading }
+				};
+				using var nativeGrid = (Gtk.Widget)grid.ToPlatform(context);
+				var nativeLabel = (Gtk.Label)heading.Handler!.PlatformView!;
+				using var window = Gtk.Window.New();
+				try
+				{
+					var measured = ((IView)grid).Measure(autoColumn ? double.PositiveInfinity : 240, double.PositiveInfinity);
+					((IView)grid).Arrange(new Rect(0, 0, 240, measured.Height));
+					window.SetChild(nativeGrid);
+					window.SetDefaultSize(240, 60);
+					window.Present();
+					var timer = Stopwatch.StartNew();
+					while (nativeLabel.GetAllocatedWidth() <= 0 && timer.Elapsed < TimeSpan.FromSeconds(10))
+					{
+						g_main_context_iteration(IntPtr.Zero, false);
+						Thread.Sleep(1);
+					}
+					Assert.True(nativeLabel.GetAllocatedWidth() > 0, "The native label was not allocated.");
+					PumpFrames(nativeGrid);
+					var desired = ((IView)heading).DesiredSize;
+					nativeLabel.GetLayout().GetPixelSize(out _, out var heightAtArrangedWidth);
+					var lines = nativeLabel.GetLayout().GetLineCount();
+					var scenario = autoColumn ? "Auto column" : "HorizontalOptions.Start";
+					output.WriteLine($"{scenario}: desired={desired}; arranged={heading.Width}x{heading.Height}; native height={heightAtArrangedWidth}; rendered lines={lines}");
+					if (lines != 1 || heightAtArrangedWidth != desired.Height || heightAtArrangedWidth != heading.Height)
+						failures.Add($"{scenario}: measured height {desired.Height}, arranged height {heading.Height}, native height {heightAtArrangedWidth} at width {heading.Width}; lines={lines}");
+				}
+				finally
+				{
+					window.SetChild(null);
+					window.Destroy();
+					heading.Handler?.DisconnectHandler();
+					grid.Handler?.DisconnectHandler();
+					nativeLabel.Dispose();
+				}
+			}
+			Assert.Empty(failures);
+		}
+
+		static void PumpFrames(Gtk.Widget widget)
+		{
+			int frames = 0;
+			var callback = widget.AddTickCallback((sender, clock) => { frames++; return true; });
+			var timer = Stopwatch.StartNew();
+			try
+			{
+				while (frames < 3 && timer.Elapsed < TimeSpan.FromSeconds(10))
+				{
+					g_main_context_iteration(IntPtr.Zero, false);
+					Thread.Sleep(1);
+				}
+				Assert.True(frames >= 3, "The native layout did not settle.");
+			}
+			finally
+			{
+				widget.RemoveTickCallback(callback);
+			}
+		}
 	}
+
+	[DllImport("libglib-2.0.so.0")]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	static extern bool g_main_context_iteration(IntPtr context, [MarshalAs(UnmanagedType.Bool)] bool mayBlock);
 }

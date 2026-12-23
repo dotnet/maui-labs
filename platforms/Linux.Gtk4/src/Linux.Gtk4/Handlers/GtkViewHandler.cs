@@ -396,7 +396,48 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 			measureWidth = Math.Min(labelElement.MaximumWidthRequest, measureWidth);
 		}
 		int forWidth = double.IsPositiveInfinity(measureWidth) ? -1 : (int)Math.Clamp(measureWidth, 0, int.MaxValue);
-		platformView.MeasureNative(Gtk.Orientation.Vertical, forWidth, out var minHeight, out var natHeight, out _, out _);
+		using var textLayout = (platformView as Gtk.Label)?.GetLayout().Copy();
+		var natHeight = MeasureHeight(forWidth);
+
+		if (platformView is Gtk.Label && width < measureWidth)
+		{
+			var availableHeight = natHeight;
+			var maximumWidth = forWidth < 0 ? int.MaxValue : forWidth;
+			var measuredWidth = (int)Math.Clamp(width, 0, maximumWidth);
+			var originalWidth = measuredWidth;
+			natHeight = MeasureHeight(measuredWidth);
+
+			// Auto columns and non-Fill alignment allocate the reported width.
+			// Try the next pixel first; bound larger corrections logarithmically.
+			var lowerWidth = measuredWidth;
+			long step = 1;
+			while (natHeight > availableHeight && measuredWidth < maximumWidth)
+			{
+				lowerWidth = measuredWidth;
+				measuredWidth = (int)Math.Min(measuredWidth + step, maximumWidth);
+				natHeight = MeasureHeight(measuredWidth);
+				step = Math.Min(step * 2, int.MaxValue);
+			}
+
+			var correctedWidth = originalWidth;
+			if (natHeight <= availableHeight)
+			{
+				correctedWidth = measuredWidth;
+				while (correctedWidth - lowerWidth > 1)
+				{
+					measuredWidth = lowerWidth + (correctedWidth - lowerWidth) / 2;
+					natHeight = MeasureHeight(measuredWidth);
+					if (natHeight > availableHeight)
+						lowerWidth = measuredWidth;
+					else
+						correctedWidth = measuredWidth;
+				}
+			}
+
+			if (measuredWidth != correctedWidth)
+				natHeight = MeasureHeight(correctedWidth);
+			width = Math.Max(width, correctedWidth);
+		}
 
 		var height = Math.Min(natHeight, heightConstraint);
 
@@ -412,6 +453,24 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		platformView.SetSizeRequest(prevW, prevH);
 
 		return new Size(Math.Max(1, width), Math.Max(1, height));
+
+		int MeasureHeight(int availableWidth)
+		{
+			if (platformView is Gtk.Label nativeLabel && textLayout != null)
+			{
+				// GTK can cache the old height request after MAUI has arranged the
+				// widget. A layout copy measures the text without that request.
+				var horizontalMargin = nativeLabel.GetMarginStart() + nativeLabel.GetMarginEnd();
+				int pangoWidth = availableWidth < 0 || (!nativeLabel.GetWrap() && nativeLabel.GetEllipsize() == Pango.EllipsizeMode.None)
+					? -1 : (int)Math.Clamp(((long)availableWidth - horizontalMargin) * 1024, 0, int.MaxValue);
+				textLayout.SetWidth(pangoWidth);
+				textLayout.GetPixelSize(out _, out var textHeight);
+				return textHeight + nativeLabel.GetMarginTop() + nativeLabel.GetMarginBottom();
+			}
+
+			platformView.MeasureNative(Gtk.Orientation.Vertical, availableWidth, out _, out var height, out _, out _);
+			return height;
+		}
 	}
 
 	static void MapBackground(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
