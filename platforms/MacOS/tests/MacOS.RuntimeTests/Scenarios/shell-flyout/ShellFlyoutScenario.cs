@@ -222,6 +222,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Require(FindToggle() == null, "Locked shows no toggle-sidebar item");
         Require(_window.Toolbar?.Items.Any(item => item.Identifier == "MauiTrackingSeparator") == true,
             "Locked keeps the sidebar tracking separator");
+        await MakeKeyAsync(_window);
         Require(SidebarCommands().Count == 0, "Locked removes View > Show Sidebar");
         NSApplication.SharedApplication.SendAction(new ObjCRuntime.Selector("toggleSidebar:"), split, _window);
         await Task.Delay(700);
@@ -245,6 +246,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Require(IsClosed() && !_shell.FlyoutIsPresented,
             "FlyoutIsPresented=true set from code while Disabled is written back to false, matching the hidden sidebar");
         Require(FindToggle() == null, "Disabled shows no toggle-sidebar item");
+        await MakeKeyAsync(_window);
         Require(SidebarCommands().Count == 0, "Disabled has no View > Show Sidebar");
 
         _shell.FlyoutBehavior = FlyoutBehavior.Flyout;
@@ -261,6 +263,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         // Without an app View menu the backend adds one after Edit, as other Mac apps have.
         _shell.MenuBarItems.Remove(_viewMenu);
         await Settle();
+        await MakeKeyAsync(_window);
         var titles = NSApplication.SharedApplication.MainMenu!.Items.Select(item => item.Title).ToList();
         Require(titles.Count(title => title == "View") == 1 && titles.IndexOf("View") == titles.IndexOf("Edit") + 1,
             $"a default View menu follows Edit (actual {string.Join(", ", titles)})");
@@ -294,12 +297,14 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         MenuBarManager.SetupDefaultMenuBar(new MacOSMenuBarOptions { IncludeDefaultViewMenu = false });
         _shell.MenuBarItems.Add(display);
         await Settle();
+        await MakeKeyAsync(_window);
         var titles = NSApplication.SharedApplication.MainMenu!.Items.Select(item => item.Title).ToList();
         Require(SidebarCommands().Count == 0 && !titles.Contains("View") && titles.Contains("Display"),
             $"IncludeDefaultViewMenu=false adds no View menu or sidebar command next to the app's Display menu (menus {string.Join(", ", titles)})");
         Require(titles.Contains("Edit") && titles.Contains("Window"), "the other default menus stay");
         _shell.MenuBarItems.Add(_viewMenu);
         await Settle();
+        await MakeKeyAsync(_window);
         var view = NSApplication.SharedApplication.MainMenu!.Items.Where(item => item.Title == "View").ToList();
         Require(view.Count == 1 && view[0].Submenu!.Items.Any(item => item.Title == "Zoom In") && SidebarCommands().Count == 0,
             "an app View menu keeps only its own items with IncludeDefaultViewMenu=false");
@@ -307,6 +312,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _shell.MenuBarItems.Remove(display);
         _shell.MenuBarItems.Remove(_viewMenu);
         await Settle();
+        await MakeKeyAsync(_window);
         Require(SidebarCommands().Count == 1, "the default options bring View > Show Sidebar back");
         _context.Pass("view-menu-option");
     }
@@ -375,11 +381,13 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Record("page-locked");
         Require(((IFlyoutView)_shell).FlyoutBehavior == FlyoutBehavior.Locked && IsOpen() && !_sidebar.CanCollapse,
             "a page-level Locked override opens the sidebar and makes it non-collapsible");
+        await MakeKeyAsync(_window);
         Require(FindToggle() == null && SidebarCommands().Count == 0,
             "a page-level Locked override removes the toggle item and View > Show Sidebar");
         page.ClearValue(Shell.FlyoutBehaviorProperty);
         await Settle();
         Record("page-cleared");
+        await MakeKeyAsync(_window);
         Require(_sidebar.CanCollapse && FindToggle() != null && SidebarCommands().Count == 1,
             "clearing the override restores the Shell's Flyout toggle and command");
         Require(IsClosed() && !_shell.FlyoutIsPresented,
