@@ -11,9 +11,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 16,
+        new("shell-flyout", ExpectedCases: 17,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 133));
+            ExpectedAssertions: 138));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -273,6 +273,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         await VerifyKeyWindowTarget((Application)window.Parent!);
         await VerifyRebind(split);
         await VerifyRebindWidth(split);
+        await VerifyBindTimeOverride();
         await VerifyFixedWidthSidebar((Application)window.Parent!);
         await VerifyCustomSidebar((Application)window.Parent!);
         await VerifyWidthPin((Application)window.Parent!);
@@ -606,6 +607,35 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _shell.FlyoutIsPresented = true;
         Require(await WaitFor(IsOpen), "rebinding back shows the window's Shell");
         _context.Pass("rebind-width");
+    }
+
+    // A page override that is already in effect when the handler binds still only borrows the sidebar.
+    async Task VerifyBindTimeOverride()
+    {
+        var handler = (Microsoft.Maui.Platforms.MacOS.Handlers.ShellHandler)_shell.Handler!;
+        foreach (var (pageBehavior, presented) in new[] { (FlyoutBehavior.Locked, false), (FlyoutBehavior.Disabled, true) })
+        {
+            var page = new ContentPage { Title = "Overridden", Content = new Label { Text = "Overridden page" } };
+            Shell.SetFlyoutBehavior(page, pageBehavior);
+            var shell = new Shell { FlyoutBehavior = FlyoutBehavior.Flyout, FlyoutIsPresented = presented };
+            MacOSShell.SetUseNativeSidebar(shell, true);
+            shell.Items.Add(new ShellContent { Title = "Overridden", Content = page });
+            handler.SetVirtualView(shell);
+            await Settle();
+            Record($"bind-{pageBehavior}");
+            Require(pageBehavior == FlyoutBehavior.Locked ? IsOpen() && shell.FlyoutIsPresented : IsClosed() && !shell.FlyoutIsPresented,
+                $"binding a Shell whose page is {pageBehavior} applies the override");
+            page.ClearValue(Shell.FlyoutBehaviorProperty);
+            await Settle();
+            Record($"bind-{pageBehavior}-cleared");
+            Require(await WaitFor(() => presented ? IsOpen() : IsClosed()) && shell.FlyoutIsPresented == presented,
+                $"when a {pageBehavior} page override present at binding ends, the Shell's own FlyoutIsPresented={presented} returns");
+        }
+        handler.SetVirtualView(_shell);
+        await Settle();
+        _shell.FlyoutIsPresented = true;
+        Require(await WaitFor(IsOpen), "rebinding back shows the window's Shell");
+        _context.Pass("bind-time-override");
     }
 
     // MacOSShell.IsSidebarResizable=false pins the sidebar to FlyoutWidth, including runtime changes.

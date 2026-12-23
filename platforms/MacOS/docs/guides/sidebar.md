@@ -86,7 +86,8 @@ sidebar with the button, the menu command or by dragging the divider closed upda
 `Shell.FlyoutBehavior` set on the displayed page overrides the Shell's, as on other platforms. As on iOS
 and Mac Catalyst, switching to `Locked` sets `FlyoutIsPresented` to `true` and switching to `Disabled`
 sets it to `false`, so a later switch back to `Flyout` keeps that state. A page that overrides the
-behavior only borrows the sidebar: whether it was open before comes back when the override ends. While the
+behavior only borrows the sidebar: whether it was open before (or a `FlyoutIsPresented` the app set during the
+override) comes back when the override ends, unless the Shell's own behavior became `Locked` or `Disabled` meanwhile. While the
 behavior is `Locked` or `Disabled`, setting `FlyoutIsPresented` from code is written back to that value, so a
 binding to it always matches the screen.
 

@@ -966,9 +966,11 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			return;
 		}
 
+		// A page override starts when the effective behavior leaves Flyout, or is already in effect when the
+		// handler binds (or rebinds) to the Shell.
 		if (behavior == shell.FlyoutBehavior)
 			_presentedBeforeOverride = null;
-		else if (previous == FlyoutBehavior.Flyout)
+		else if (previous is null or FlyoutBehavior.Flyout)
 			_presentedBeforeOverride = shell.FlyoutIsPresented;
 
 		var forced = behavior == FlyoutBehavior.Locked;
