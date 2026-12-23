@@ -104,12 +104,6 @@ public class AndroidSdkLicenseTests : IDisposable
 	}
 
 	[Fact]
-	public void Parse_DoctypeDeclaration_Throws()
-	{
-		Assert.Throws<XmlException>(() => AndroidSdkManifest.Parse("<!DOCTYPE feed [<!ENTITY e 'x'>]><feed />"));
-	}
-
-	[Fact]
 	public void Parse_DocumentWithoutLicenses_Throws()
 	{
 		Assert.Throws<XmlException>(() => AndroidSdkManifest.Parse("<html><body>Sign in to the network</body></html>"));

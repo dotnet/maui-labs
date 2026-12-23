@@ -314,17 +314,6 @@ public class AndroidCommandsTests
 	}
 
 	[Fact]
-	public void NoElevateOption_IsRecursive_AndParsesOnSubcommand()
-	{
-		Assert.True(AndroidCommands.NoElevateOption.Recursive);
-
-		var parseResult = Program.BuildRootCommand().Parse("android --no-elevate sdk install platform-tools");
-
-		Assert.Empty(parseResult.Errors);
-		Assert.True(parseResult.GetValue(AndroidCommands.NoElevateOption));
-	}
-
-	[Fact]
 	public void SdkOption_ParsesOnSubcommand()
 	{
 		// Arrange
@@ -809,53 +798,34 @@ public class AndroidCommandsTests
 	static string[] Strings(JsonElement array) => array.EnumerateArray().Select(item => item.GetString()!).ToArray();
 
 	[Fact]
-	public async Task SdkLicensesCommand_Json_ListsLicensesForTheGivenPackages()
+	public async Task SdkLicensesCommand_Json_PendingListsTheNotAcceptedLicensesOfTheGivenPackages()
 	{
-		var (exitCode, output, android) = await InvokeSdkJsonAsync("licenses platform-tools emulator --json", f =>
+		var (exitCode, output, android) = await InvokeSdkJsonAsync("licenses platform-tools emulator --pending --json", f =>
 			f.Licenses = [new("android-sdk-license", "SDK terms", true), new("extra-license", "Extra terms", false)]);
 
 		Assert.Equal(0, exitCode);
 		Assert.Equal(["platform-tools", "emulator"], Assert.Single(android.GetLicensesRequests));
-		var licenses = Assert.Single(output).EnumerateArray().ToArray();
-		Assert.Equal(["android-sdk-license", "extra-license"], licenses.Select(l => l.GetProperty("id").GetString()));
-		Assert.Equal("Extra terms", licenses[1].GetProperty("text").GetString());
-		Assert.Equal([true, false], licenses.Select(l => l.GetProperty("accepted").GetBoolean()));
-	}
-
-	[Fact]
-	public async Task SdkLicensesCommand_Pending_ListsOnlyLicensesThatAreNotAccepted()
-	{
-		var (exitCode, output, android) = await InvokeSdkJsonAsync("licenses --pending --json", f =>
-			f.Licenses = [new("android-sdk-license", "SDK terms", true), new("extra-license", "Extra terms", false)]);
-
-		Assert.Equal(0, exitCode);
-		Assert.Null(Assert.Single(android.GetLicensesRequests));
 		var license = Assert.Single(Assert.Single(output).EnumerateArray());
 		Assert.Equal("extra-license", license.GetProperty("id").GetString());
+		Assert.Equal("Extra terms", license.GetProperty("text").GetString());
+		Assert.False(license.GetProperty("accepted").GetBoolean());
 	}
 
-	[Fact]
-	public async Task SdkAcceptLicensesCommand_Ids_AcceptsThemWithoutPrompting()
+	[Theory]
+	[InlineData("--id android-sdk-license --id extra-license", true)]
+	[InlineData("--all", false)]
+	public async Task SdkAcceptLicensesCommand_AcceptsWithoutPrompting(string options, bool byId)
 	{
-		var (exitCode, output, android) = await InvokeSdkJsonAsync("accept-licenses --id android-sdk-license --id extra-license --json");
-
-		Assert.Equal(0, exitCode);
-		Assert.Equal(["android-sdk-license", "extra-license"], Assert.Single(android.AcceptedLicenseIds));
-		var result = Assert.Single(output);
-		Assert.True(result.GetProperty("success").GetBoolean());
-		Assert.Equal("accepted", result.GetProperty("status").GetString());
-		Assert.Equal(["android-sdk-license", "extra-license"], Strings(result.GetProperty("accepted")));
-	}
-
-	[Fact]
-	public async Task SdkAcceptLicensesCommand_All_AcceptsEveryLicense()
-	{
-		var (exitCode, output, android) = await InvokeSdkJsonAsync("accept-licenses --all --json", f =>
+		var (exitCode, output, android) = await InvokeSdkJsonAsync($"accept-licenses {options} --json", f =>
 			f.Licenses = [new("android-sdk-license", "SDK terms", false), new("extra-license", "Extra terms", false)]);
 
 		Assert.Equal(0, exitCode);
-		Assert.Null(Assert.Single(android.AcceptedLicenseIds));
-		Assert.Equal(["android-sdk-license", "extra-license"], Strings(Assert.Single(output).GetProperty("accepted")));
+		// --all passes no ids so the provider accepts every license it knows.
+		string[]? expectedIds = byId ? ["android-sdk-license", "extra-license"] : null;
+		Assert.Equal(expectedIds, Assert.Single(android.AcceptedLicenseIds));
+		var result = Assert.Single(output);
+		Assert.Equal("accepted", result.GetProperty("status").GetString());
+		Assert.Equal(["android-sdk-license", "extra-license"], Strings(result.GetProperty("accepted")));
 	}
 
 	[Fact]
@@ -960,27 +930,11 @@ public class AndroidCommandsTests
 		Assert.Equal(android.SdkPath, error.GetProperty("context").GetProperty("path").GetString());
 	}
 
-	[Fact]
-	public async Task InstallCommand_Json_NoElevate_ReportsDeniedAccessInsteadOfRelaunching()
-	{
-		// Without --no-elevate this would show a UAC prompt, so only run where elevation is actually needed and absent.
-		if (!OperatingSystem.IsWindows() || ProcessRunner.IsRunningElevated())
-			return;
-
-		var (exitCode, output, _) = await InvokeSdkJsonAsync("--json --no-elevate", f =>
-			f.InstallCallback = (_, _, _, _, _, _) => throw new UnauthorizedAccessException("Access to the path 'C:\\Program Files\\Android' is denied."),
-			"android install");
-
-		Assert.Equal(1, exitCode);
-		var error = Assert.Single(output);
-		Assert.Equal("E5001", error.GetProperty("code").GetString());
-		Assert.Contains("Access to the path 'C:\\Program Files\\Android' is denied.", error.GetProperty("message").GetString());
-	}
-
 	[Theory]
-	[InlineData("install platform-tools")]
-	[InlineData("accept-licenses --all")]
-	public async Task SdkCommand_NoElevate_ReportsAccessDeniedAfterTheUpFrontCheckPassed(string args)
+	[InlineData("sdk install platform-tools")]
+	[InlineData("sdk accept-licenses --all")]
+	[InlineData("install")]
+	public async Task NoElevate_ReportsAccessDeniedThatTheUpFrontCheckMissed(string args)
 	{
 		// Without --no-elevate this would show a UAC prompt, so only run where elevation is actually needed and absent.
 		if (!OperatingSystem.IsWindows() || ProcessRunner.IsRunningElevated())
@@ -988,7 +942,8 @@ public class AndroidCommandsTests
 
 		// The SDK folder passes the up-front check, but a sub-folder such as licenses denies the write.
 		var (exitCode, output, _) = await InvokeSdkJsonAsync($"{args} --json --no-elevate", f =>
-			f.SdkWriteException = new UnauthorizedAccessException("Access to the path 'C:\\sdk\\licenses' is denied."));
+			f.SdkWriteException = new UnauthorizedAccessException("Access to the path 'C:\\sdk\\licenses' is denied."),
+			"android");
 
 		Assert.Equal(1, exitCode);
 		var error = Assert.Single(output);

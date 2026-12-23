@@ -46,7 +46,7 @@ public class FakeAndroidProvider : IAndroidProvider
 	/// <summary>When set, <see cref="AddLicenseInfoAsync"/> throws it (e.g. an unreachable manifest feed).</summary>
 	public Exception? AddLicenseInfoException { get; set; }
 
-	/// <summary>When set, the streaming <c>InstallPackagesAsync</c> overload and <see cref="AcceptLicensesByIdAsync"/> throw it (e.g. access denied).</summary>
+	/// <summary>When set, <see cref="InstallAsync"/>, the streaming <c>InstallPackagesAsync</c> overload and <see cref="AcceptLicensesByIdAsync"/> throw it (e.g. access denied).</summary>
 	public Exception? SdkWriteException { get; set; }
 
 	/// <summary>Events the streaming <c>InstallPackagesAsync</c> overload reports instead of one 100% event per package.</summary>
@@ -311,6 +311,9 @@ public class FakeAndroidProvider : IAndroidProvider
 	public Task InstallAsync(string? sdkPath = null, string? jdkPath = null, int? jdkVersion = null, IEnumerable<string>? additionalPackages = null, bool acceptLicenses = false, IProgress<string>? progress = null, CancellationToken cancellationToken = default)
 	{
 		InstallCalls.Add((sdkPath, jdkPath, jdkVersion, additionalPackages?.ToList()));
+		if (SdkWriteException is not null)
+			throw SdkWriteException;
+
 		InstallCallback?.Invoke(sdkPath, jdkPath, jdkVersion, additionalPackages, progress, cancellationToken);
 		return Task.CompletedTask;
 	}
