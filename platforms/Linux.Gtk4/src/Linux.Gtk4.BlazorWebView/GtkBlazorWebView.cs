@@ -416,7 +416,7 @@ public sealed class GtkBlazorWebView : IDisposable
 
 	internal static IFileProvider CreateFileProvider(string contentRootDir)
 	{
-		string contentRoot = System.IO.Path.GetDirectoryName(Assembly.GetEntryAssembly()!.Location)!;
+		string contentRoot = AppContext.BaseDirectory;
 		string bundleRootDir = System.IO.Path.Combine(contentRoot, contentRootDir);
 
 		if (Directory.Exists(bundleRootDir))
