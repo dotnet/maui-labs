@@ -386,9 +386,16 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 				width = ve.MaximumWidthRequest;
 		}
 
-		// Measure vertical size with the actual width constraint so wrapping
-		// widgets (e.g. labels with SetWrap) report the correct wrapped height.
-		int forWidth = (int)width;
+		// A wrapping label's rounded natural width can still wrap (for example
+		// with letter spacing). Measure its height at MAUI's available width.
+		var measureWidth = platformView is Gtk.Label ? widthConstraint : width;
+		if (VirtualView is Microsoft.Maui.Controls.VisualElement labelElement && platformView is Gtk.Label)
+		{
+			if (labelElement.WidthRequest >= 0)
+				measureWidth = Math.Min(labelElement.WidthRequest, measureWidth);
+			measureWidth = Math.Min(labelElement.MaximumWidthRequest, measureWidth);
+		}
+		int forWidth = double.IsPositiveInfinity(measureWidth) ? -1 : (int)Math.Clamp(measureWidth, 0, int.MaxValue);
 		platformView.MeasureNative(Gtk.Orientation.Vertical, forWidth, out var minHeight, out var natHeight, out _, out _);
 
 		var height = Math.Min(natHeight, heightConstraint);

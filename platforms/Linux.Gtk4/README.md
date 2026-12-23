@@ -204,6 +204,14 @@ needs the X11 backend (`GDK_BACKEND=x11`) and `libXtst`. It runs with
 
 ### Handler styling
 
+Wrapping labels measure height against the available MAUI width, including
+explicit and maximum width constraints, rather than GTK's rounded natural
+width. This avoids an extra measured line when character spacing makes the
+natural width slightly smaller than the text. Native `LabelMeasureTests` cover
+the sidebar-style Grid header, narrow/wide remeasurement, formatted text,
+padding, and native line-breaking/line-limit configurations on both target
+frameworks.
+
 `SwipeView` measures and arranges its content with MAUI's content layout, including
 padding and the child's desired size. Horizontal drags reveal the configured
 `SwipeItem` or `SwipeItemView` actions without changing that layout. Vertical-first
