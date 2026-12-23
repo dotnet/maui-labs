@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>AppKit hybrid fixture</title>
+<link rel="stylesheet" href="style.css">
+<script src="_framework/hybridwebview.js"></script>
+<p>AppKit hybrid fixture</p>
+<script>
+    window.addEventListener('HybridWebViewMessageReceived', e => {
+        HybridWebView.SendRawMessage('reply:' + e.detail.message);
+    });
+    window.echoAsync = async value => 'js:' + value;
+    window.callDotNet = value => HybridWebView.InvokeDotNet('Echo', [value]);
+    window.probeInvokeRoute = async () => {
+        const path = '/__hwvInvokeDotNet';
+        const results = await Promise.all([
+            fetch(path),
+            fetch(path, { method: 'POST', body: '{}' })
+        ]);
+        return results.map(r => r.status).join('|');
+    };
+    window.probeForeignFrame = () => new Promise(resolve => {
+        const frame = document.createElement('iframe');
+        frame.sandbox = 'allow-scripts';
+        const listener = e => {
+            if (e.source === frame.contentWindow) {
+                window.removeEventListener('message', listener);
+                frame.remove();
+                resolve(e.data);
+            }
+        };
+        window.addEventListener('message', listener);
+        frame.srcdoc = `<script>
+            (async () => {
+                window.webkit.messageHandlers.webwindowinterop.postMessage('__RawMessage|foreign');
+                try {
+                    await fetch('app://0.0.0.1/__hwvInvokeDotNet', {
+                        method: 'POST',
+                        headers: { 'X-Maui-Invoke-Token': 'HybridWebView' },
+                        body: JSON.stringify({ MethodName: 'Echo', ParamValues: ['"foreign"'] })
+                    }).then(response => { if (!response.ok) throw Error(response.status); });
+                    parent.postMessage('allowed', '*');
+                } catch {
+                    parent.postMessage('blocked', '*');
+                }
+            })();
+        <\/script>`;
+        document.body.append(frame);
+    });
+    window.addEventListener('load', () => HybridWebView.SendRawMessage('ready:' + getComputedStyle(document.body).color));
+</script>
