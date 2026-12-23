@@ -25,8 +25,8 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 	Gtk.GestureDrag? _gesture;
 	Gtk.GestureClick? _contentClick;
 	GtkAllocationObserver? _allocationObserver;
-	readonly List<(SwipeItemView View, int Width, Action DetachClick)> _itemViews = new();
-	readonly List<Action> _detachActionButtons = new();
+	readonly ActionSide _leftSide = new();
+	readonly ActionSide _rightSide = new();
 	Size _arrangedSize;
 	int _leftWidth;
 	int _rightWidth;
@@ -41,10 +41,8 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		{
 			[nameof(IContentView.Content)] = MapContent,
 			[nameof(IPadding.Padding)] = MapPadding,
-			[nameof(ISwipeView.LeftItems)] = MapSwipeItems,
-			[nameof(ISwipeView.RightItems)] = MapSwipeItems,
-			[nameof(ISwipeView.TopItems)] = MapSwipeItems,
-			[nameof(ISwipeView.BottomItems)] = MapSwipeItems,
+			[nameof(ISwipeView.LeftItems)] = (handler, view) => handler.RebuildSide(view, true),
+			[nameof(ISwipeView.RightItems)] = (handler, view) => handler.RebuildSide(view, false),
 		};
 
 	static readonly CommandMapper<IView, SwipeViewHandler> Commands = new(ViewCommandMapper)
@@ -101,19 +99,21 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		_gesture.OnDragBegin += OnDragBegin;
 		_gesture.OnDragUpdate += OnDragUpdate;
 		_gesture.OnDragEnd += OnDragEnd;
+		_gesture.SetPropagationPhase(Gtk.PropagationPhase.Capture);
 		platformView.AddController(_gesture);
 		_contentClick = Gtk.GestureClick.New();
 		_contentClick.SetButton(1);
 		_contentClick.SetPropagationPhase(Gtk.PropagationPhase.Capture);
+		_contentClick.OnPressed += OnContentPressed;
 		_contentClick.OnReleased += OnContentReleased;
-		_contentPanel.AddController(_contentClick);
+		platformView.AddController(_contentClick);
+		_gesture.Group(_contentClick);
 
 		var logger = MauiContext?.Services.GetService(typeof(ILogger<SwipeViewHandler>)) as ILogger;
 		_allocationObserver = new GtkAllocationObserver(_canvas, (width, height) =>
 		{
-			if (platformView.GetParent() is GtkLayoutPanel || VirtualView == null)
+			if (VirtualView is not { } view)
 				return;
-			var view = VirtualView;
 			var generation = LayoutGeneration;
 			ScrollOrientation? orientation = null;
 			if (view.Parent is IScrollView scroll && platformView.GetParent() is Gtk.Viewport viewport)
@@ -122,6 +122,8 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 				height = viewport.GetAllocatedHeight();
 				orientation = scroll.Orientation;
 			}
+			else if (platformView.GetParent() is not Gtk.Window)
+				return;
 			bool horizontal = orientation is ScrollOrientation.Horizontal or ScrollOrientation.Both;
 			bool vertical = orientation is ScrollOrientation.Vertical or ScrollOrientation.Both;
 			var measured = view.Measure(horizontal ? double.PositiveInfinity : width, vertical ? double.PositiveInfinity : height);
@@ -138,8 +140,9 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		_allocationObserver = null;
 		if (_contentClick != null)
 		{
+			_contentClick.OnPressed -= OnContentPressed;
 			_contentClick.OnReleased -= OnContentReleased;
-			_contentPanel.RemoveController(_contentClick);
+			platformView.RemoveController(_contentClick);
 			_contentClick = null;
 		}
 		if (_gesture != null)
@@ -150,7 +153,10 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 			platformView.RemoveController(_gesture);
 			_gesture = null;
 		}
-		ClearActionViews();
+		if (VirtualView is ISwipeView swipe)
+			SetOpenOffset(swipe, 0);
+		ClearSide(_leftActions, _leftSide);
+		ClearSide(_rightActions, _rightSide);
 		_arrangedSize = Size.Zero;
 		_offset = 0;
 		base.DisconnectHandler(platformView);
@@ -185,7 +191,7 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		if (VirtualView is ICrossPlatformLayout layout)
 			layout.CrossPlatformArrange(new Rect(0, 0, _arrangedSize.Width, _arrangedSize.Height));
 
-		foreach (var (item, itemWidth, _) in _itemViews)
+		foreach (var (item, itemWidth) in _leftSide.Views.Concat(_rightSide.Views))
 		{
 			var view = (IView)item;
 			view.Measure(itemWidth, height);
@@ -272,9 +278,18 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 #endif
 	}
 
+	void OnContentPressed(Gtk.GestureClick sender, Gtk.GestureClick.PressedSignalArgs args)
+	{
+		if (_offset != 0 && args.X >= Math.Max(0, _offset) &&
+			args.X < Math.Min(_arrangedSize.Width, _arrangedSize.Width + _offset))
+			sender.SetState(Gtk.EventSequenceState.Claimed);
+	}
+
 	void OnContentReleased(Gtk.GestureClick sender, Gtk.GestureClick.ReleasedSignalArgs args)
 	{
-		if (_offset != 0 && !_dragMoved && _dragDirection == null && VirtualView is ISwipeView swipe)
+		if (_offset != 0 && !_dragMoved && _dragDirection == null &&
+			args.X >= Math.Max(0, _offset) && args.X < Math.Min(_arrangedSize.Width, _arrangedSize.Width + _offset) &&
+			VirtualView is ISwipeView swipe)
 			SetOpenOffset(swipe, 0);
 	}
 
@@ -318,35 +333,50 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	public static void MapSwipeItems(SwipeViewHandler handler, IView view)
 	{
+		handler.RebuildSide(view, true);
+		handler.RebuildSide(view, false);
+	}
+
+	sealed class ActionSide
+	{
+		public readonly List<Action> Detach = new();
+		public readonly List<(SwipeItemView View, int Width)> Views = new();
+	}
+
+	void RebuildSide(IView view, bool left)
+	{
 		if (view is not ISwipeView swipe)
 			return;
-
-		handler.ClearActionViews();
-		handler.SetOpenOffset(swipe, 0);
-		handler._leftWidth = handler.BuildSideActions(handler._leftActions, swipe.LeftItems, swipe);
-		handler._rightWidth = handler.BuildSideActions(handler._rightActions, swipe.RightItems, swipe);
-		if (handler._arrangedSize is { Width: > 0, Height: > 0 })
-			handler.ArrangeChildren();
+		var row = left ? _leftActions : _rightActions;
+		var side = left ? _leftSide : _rightSide;
+		bool wasOpen = left ? _offset > 0 : _offset < 0;
+		ClearSide(row, side);
+		int width = BuildSideActions(row, side, left ? swipe.LeftItems : swipe.RightItems, swipe, left);
+		if (left)
+			_leftWidth = width;
+		else
+			_rightWidth = width;
+		if (wasOpen)
+			SetOpenOffset(swipe, (left ? 1 : -1) * GetOpenWidth(swipe, width));
+		if (_arrangedSize is { Width: > 0, Height: > 0 })
+			ArrangeChildren();
 	}
 
-	void ClearActionViews()
+	static void ClearSide(Gtk.Box row, ActionSide side)
 	{
-		foreach (var detach in _detachActionButtons)
+		foreach (var detach in side.Detach)
 			detach();
-		_detachActionButtons.Clear();
-		foreach (var row in new[] { _leftActions, _rightActions })
-			while (row.GetFirstChild() is Gtk.Widget child)
-				row.Remove(child);
-
-		foreach (var (item, _, detachClick) in _itemViews)
+		side.Detach.Clear();
+		while (row.GetFirstChild() is Gtk.Widget child)
+			row.Remove(child);
+		foreach (var (item, _) in side.Views)
 		{
-			detachClick();
 			item.DisconnectHandlers();
 		}
-		_itemViews.Clear();
+		side.Views.Clear();
 	}
 
-	int BuildSideActions(Gtk.Box row, ISwipeItems? items, ISwipeView swipe)
+	int BuildSideActions(Gtk.Box row, ActionSide side, ISwipeItems? items, ISwipeView swipe, bool left)
 	{
 		if (items == null)
 			return 0;
@@ -354,10 +384,20 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		int width = 0;
 		foreach (var item in items)
 		{
+			if (item is Element element)
+			{
+				PropertyChangedEventHandler changed = (_, args) =>
+				{
+					if (args.PropertyName is nameof(SwipeItem.IsVisible) or nameof(SwipeItem.Text) or nameof(SwipeItem.BackgroundColor) or nameof(SwipeItem.IconImageSource))
+						RebuildSide((IView)swipe, left);
+				};
+				element.PropertyChanged += changed;
+				side.Detach.Add(() => element.PropertyChanged -= changed);
+			}
 			switch (item)
 			{
 				case SwipeItem { IsVisible: true } button:
-					row.Append(CreateActionButton(button, items, swipe));
+					row.Append(CreateActionButton(button, items, swipe, side));
 					width += ActionWidth;
 					break;
 				case SwipeItemView { IsVisible: true } itemView when MauiContext != null:
@@ -368,7 +408,20 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 					widget.SetSizeRequest(itemWidth, -1);
 					widget.SetVexpand(true);
 					row.Append(widget);
-					_itemViews.Add((itemView, itemWidth, ConnectActionClick(widget, itemView, items, swipe)));
+					side.Views.Add((itemView, itemWidth));
+					side.Detach.Add(ConnectActionClick(widget, itemView, items, swipe));
+					EventHandler invalidated = (_, _) =>
+					{
+						GLib.Functions.IdleAdd(0, () =>
+						{
+							if (ReferenceEquals(((IElementHandler)this).VirtualView, swipe) &&
+								side.Views.Any(x => ReferenceEquals(x.View, itemView)))
+								RebuildSide((IView)swipe, left);
+							return false;
+						});
+					};
+					itemView.MeasureInvalidated += invalidated;
+					side.Detach.Add(() => itemView.MeasureInvalidated -= invalidated);
 					width += itemWidth;
 					break;
 			}
@@ -409,10 +462,27 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 	}
 
-	Gtk.Button CreateActionButton(SwipeItem button, ISwipeItems items, ISwipeView swipe)
+	Gtk.Button CreateActionButton(SwipeItem button, ISwipeItems items, ISwipeView swipe, ActionSide side)
 	{
 		var widget = Gtk.Button.New();
-		widget.SetChild(Gtk.Label.New(button.Text ?? string.Empty));
+		if (button.IconImageSource is { } source)
+		{
+			var content = Gtk.Box.New(Gtk.Orientation.Vertical, 2);
+			content.SetHalign(Gtk.Align.Center);
+			content.SetValign(Gtk.Align.Center);
+			var picture = Gtk.Picture.New();
+			picture.SetSizeRequest(24, 24);
+			picture.SetCanShrink(true);
+			picture.SetContentFit(Gtk.ContentFit.Contain);
+			content.Append(picture);
+			content.Append(Gtk.Label.New(button.Text ?? string.Empty));
+			widget.SetChild(content);
+			var cancellation = new CancellationTokenSource();
+			side.Detach.Add(() => { cancellation.Cancel(); cancellation.Dispose(); });
+			_ = LoadActionIcon(source, picture, cancellation.Token);
+		}
+		else
+			widget.SetChild(Gtk.Label.New(button.Text ?? string.Empty));
 		widget.SetSizeRequest(ActionWidth, -1);
 		widget.SetVexpand(true);
 		widget.SetSensitive(button.IsEnabled);
@@ -422,7 +492,7 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 				widget.SetSensitive(button.IsEnabled);
 		};
 		button.PropertyChanged += propertyChanged;
-		_detachActionButtons.Add(() => button.PropertyChanged -= propertyChanged);
+		side.Detach.Add(() => button.PropertyChanged -= propertyChanged);
 
 		var cssProvider = Gtk.CssProvider.New();
 		var background = ToGtkColor(button.BackgroundColor ?? Colors.LightGray);
@@ -436,5 +506,27 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 				SetOpenOffset(swipe, 0);
 		};
 		return widget;
+	}
+
+	async Task LoadActionIcon(IImageSource source, Gtk.Picture picture, CancellationToken token)
+	{
+		try
+		{
+			var fontManager = MauiContext?.Services.GetService(typeof(IGtkFontManager)) as IGtkFontManager;
+			var texture = await GtkImageSourceLoader.LoadTextureAsync(source, token, fontManager);
+			if (!token.IsCancellationRequested)
+				GLib.Functions.IdleAdd(0, () =>
+				{
+					if (!token.IsCancellationRequested)
+						picture.SetPaintable(texture);
+					return false;
+				});
+		}
+		catch (OperationCanceledException) { }
+		catch (Exception ex)
+		{
+			var logger = MauiContext?.Services.GetService(typeof(ILogger<SwipeViewHandler>)) as ILogger;
+			logger?.LogWarning(ex, "Unable to load SwipeItem icon");
+		}
 	}
 }

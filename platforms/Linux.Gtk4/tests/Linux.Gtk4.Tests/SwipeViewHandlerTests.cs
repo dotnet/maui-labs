@@ -404,6 +404,191 @@ public class SwipeViewHandlerTests
 		GtkSignalAssertions.EmitPointerSignal(drag, Gtk.GestureDrag.GetGType(), signal, x, y);
 
 	[GtkRuntimeFact]
+	public void ActionChanges_RebuildOnlyTheAffectedSide()
+	{
+		var left = new SwipeItem { Text = "Before" };
+		var right = new SwipeItemView { Content = new Label { Text = "Right", WidthRequest = 80 } };
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [left], RightItems = [right] };
+		WithSwipeView(swipe, widget =>
+		{
+			var canvas = Assert.IsAssignableFrom<Gtk.Widget>(((Gtk.Box)widget).GetFirstChild());
+			var leftRow = Assert.IsType<Gtk.Box>(canvas.GetFirstChild());
+			var rightWidget = right.Handler!.PlatformView;
+			left.Text = "After";
+			var button = Assert.IsType<Gtk.Button>(leftRow.GetFirstChild());
+			Assert.Equal("After", Assert.IsType<Gtk.Label>(button.GetChild()).GetText());
+			Assert.Same(rightWidget, right.Handler?.PlatformView);
+			left.IsVisible = false;
+			Assert.Null(leftRow.GetFirstChild());
+			swipe.Open(OpenSwipeItem.LeftItems);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+			left.IsVisible = true;
+			Assert.NotNull(leftRow.GetFirstChild());
+			right.IsVisible = false;
+			swipe.Open(OpenSwipeItem.RightItems);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+			right.IsVisible = true;
+			swipe.Open(OpenSwipeItem.RightItems);
+			Assert.True(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void TopAndOppositeSideChanges_DoNotCloseOrRebuildOpenSide()
+	{
+		var left = new SwipeItemView { Content = new Label { WidthRequest = 80 } };
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [left], RightItems = [new SwipeItem()] };
+		WithSwipeView(swipe, _ =>
+		{
+			swipe.Open(OpenSwipeItem.LeftItems);
+			var native = left.Handler!.PlatformView;
+			swipe.RightItems.Add(new SwipeItem());
+			Assert.True(((ISwipeView)swipe).IsOpen);
+			Assert.Same(native, left.Handler?.PlatformView);
+			swipe.TopItems.Add(new SwipeItem());
+			Assert.True(((ISwipeView)swipe).IsOpen);
+			Assert.Same(native, left.Handler?.PlatformView);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void HiddenActionsBecomeVisibleAndMenuStyleAndIconUpdate()
+	{
+		var item = new SwipeItem { Text = "Action", IsVisible = false };
+		var custom = new SwipeItemView { Content = new Label { WidthRequest = 80 }, IsVisible = false };
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [item], RightItems = [custom] };
+		WithSwipeView(swipe, widget =>
+		{
+			var canvas = Assert.IsAssignableFrom<Gtk.Widget>(((Gtk.Box)widget).GetFirstChild());
+			var row = Assert.IsType<Gtk.Box>(canvas.GetFirstChild());
+			Assert.Null(row.GetFirstChild());
+			item.IsVisible = true;
+			var original = Assert.IsType<Gtk.Button>(row.GetFirstChild());
+			item.BackgroundColor = Colors.Red;
+			Assert.NotSame(original, row.GetFirstChild());
+			item.IconImageSource = new FontImageSource { Glyph = "+", Size = 24 };
+			var button = Assert.IsType<Gtk.Button>(row.GetFirstChild());
+			var content = Assert.IsType<Gtk.Box>(button.GetChild());
+			var picture = Assert.IsType<Gtk.Picture>(content.GetFirstChild());
+			WaitUntil(() => picture.GetPaintable() != null);
+			item.IconImageSource = null;
+			Assert.IsType<Gtk.Label>(Assert.IsType<Gtk.Button>(row.GetFirstChild()).GetChild());
+			custom.IsVisible = true;
+			swipe.Open(OpenSwipeItem.RightItems);
+			Assert.True(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ActionBackgroundAndIconChangesRefreshNativeButton()
+	{
+		var item = new SwipeItem { Text = "Action" };
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [item] };
+		WithSwipeView(swipe, widget =>
+		{
+			var canvas = Assert.IsAssignableFrom<Gtk.Widget>(((Gtk.Box)widget).GetFirstChild());
+			var row = Assert.IsType<Gtk.Box>(canvas.GetFirstChild());
+			var original = Assert.IsType<Gtk.Button>(row.GetFirstChild());
+			item.BackgroundColor = Colors.Red;
+			Assert.NotSame(original, row.GetFirstChild());
+			item.IconImageSource = new FontImageSource { Glyph = "+", Size = 24 };
+			var content = Assert.IsType<Gtk.Box>(Assert.IsType<Gtk.Button>(row.GetFirstChild()).GetChild());
+			var picture = Assert.IsType<Gtk.Picture>(content.GetFirstChild());
+			WaitUntil(() => picture.GetPaintable() != null);
+			item.IconImageSource = null;
+			Assert.IsType<Gtk.Label>(Assert.IsType<Gtk.Button>(row.GetFirstChild()).GetChild());
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void TopAndBottomUpdates_DoNotCloseOrRebuildHorizontalActions()
+	{
+		var action = new SwipeItemView { Content = new Label { WidthRequest = 80 } };
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [action] };
+		WithSwipeView(swipe, _ =>
+		{
+			swipe.Open(OpenSwipeItem.LeftItems);
+			var native = action.Handler!.PlatformView;
+			swipe.TopItems.Add(new SwipeItem());
+			swipe.BottomItems.Add(new SwipeItem());
+			Assert.True(((ISwipeView)swipe).IsOpen);
+			Assert.Same(native, action.Handler?.PlatformView);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ActionIconChange_LoadsAndRemovesTheNativePicture()
+	{
+		var item = new SwipeItem { Text = "Action" };
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [item] };
+		WithSwipeView(swipe, widget =>
+		{
+			var canvas = Assert.IsAssignableFrom<Gtk.Widget>(((Gtk.Box)widget).GetFirstChild());
+			var row = Assert.IsType<Gtk.Box>(canvas.GetFirstChild());
+			item.IconImageSource = new FontImageSource { Glyph = "+", Size = 24 };
+			var content = Assert.IsType<Gtk.Box>(Assert.IsType<Gtk.Button>(row.GetFirstChild()).GetChild());
+			WaitUntil(() => Assert.IsType<Gtk.Picture>(content.GetFirstChild()).GetPaintable() != null);
+			item.IconImageSource = null;
+			Assert.IsType<Gtk.Label>(Assert.IsType<Gtk.Button>(row.GetFirstChild()).GetChild());
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void Disconnect_OpenSwipeViewResetsIsOpen()
+	{
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [new SwipeItem()] };
+		WithSwipeView(swipe, _ =>
+		{
+			swipe.Open(OpenSwipeItem.LeftItems);
+			Assert.True(((ISwipeView)swipe).IsOpen);
+			swipe.Handler!.DisconnectHandler();
+			Assert.False(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void SwipeItemView_InvalidatedMeasureUpdatesOpenWidth()
+	{
+		var child = new BoxView { WidthRequest = 80, HeightRequest = 40 };
+		var item = new SwipeItemView { Content = child };
+		var swipe = new SwipeView { Content = new Label(), LeftItems = [item] };
+		WithSwipeView(swipe, widget =>
+		{
+			swipe.Open(OpenSwipeItem.LeftItems);
+			child.WidthRequest = 150;
+			PumpEvents();
+			swipe.Close();
+			swipe.Open(OpenSwipeItem.LeftItems);
+			double offset = 0;
+			swipe.SwipeChanging += (_, e) => offset = e.Offset;
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", -10, 0);
+			Assert.Equal(140, offset);
+		});
+	}
+
+	[GtkX11PointerFact]
+	public void RealPointer_OpenContentButtonIsNotActivatedUntilNextClick()
+	{
+		var clicks = 0;
+		var button = new Button { Text = "Content", HeightRequest = 60 };
+		button.Clicked += (_, _) => clicks++;
+		var swipe = new SwipeView { Content = button, LeftItems = [new SwipeItem()] };
+		WithWindow(swipe, () =>
+		{
+			swipe.Open(OpenSwipeItem.LeftItems);
+			PumpEvents();
+			ClickWindow(200, 30);
+			WaitUntil(() => !((ISwipeView)swipe).IsOpen);
+			PumpEvents();
+			Assert.Equal(0, clicks);
+			ClickWindow(200, 30);
+			WaitUntil(() => clicks == 1);
+		});
+	}
+
+	[GtkRuntimeFact]
 	public void ScrollView_DirectTallSwipeContentRetainsScrollExtent()
 	{
 		Gtk.Module.Initialize();
@@ -434,6 +619,48 @@ public class SwipeViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
+	public void CollectionView_SwipeTemplateReflowsAfterNarrowing()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		SwipeView? row = null;
+		var collection = new CollectionView
+		{
+			ItemsSource = new[] { "A" },
+			ItemTemplate = new DataTemplate(() => row = new SwipeView
+			{
+				Content = new BoxView { HeightRequest = 50 },
+				LeftItems = [new SwipeItem { Text = "Action" }],
+			}),
+		};
+		var widget = (Gtk.Widget)collection.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDecorated(false);
+		try
+		{
+			window.SetDefaultSize(400, 200);
+			window.SetChild(widget);
+			window.Present();
+			WaitUntil(() => row?.Handler?.PlatformView is Gtk.Widget w && w.GetAllocatedWidth() >= 350);
+			PumpEvents();
+			((Gtk.Widget)row!.Handler!.PlatformView!).GetSizeRequest(out var initialWidth, out _);
+			Assert.Equal(-1, initialWidth);
+			window.SetDefaultSize(240, 200);
+			WaitUntil(() => widget.GetAllocatedWidth() <= 250 &&
+				((Gtk.Widget)row.Handler!.PlatformView!).GetAllocatedWidth() <= 250);
+			((Gtk.Widget)row.Handler!.PlatformView!).GetSizeRequest(out var narrowWidth, out _);
+			Assert.Equal(-1, narrowWidth);
+		}
+		finally
+		{
+			window.SetChild(null);
+			collection.DisconnectHandlers();
+			window.Destroy();
+		}
+	}
+
+	[GtkX11PointerFact]
 	public void RealPointer_NestedActionInvokesBothChildAndSwipeItem()
 	{
 		int childClicks = 0, invokes = 0;
@@ -457,7 +684,7 @@ public class SwipeViewHandlerTests
 		});
 	}
 
-	[GtkRuntimeFact]
+	[GtkX11PointerFact]
 	public void RealPointer_TappingOpenContentClosesIt()
 	{
 		var swipe = new SwipeView { Content = new BoxView { HeightRequest = 60 }, LeftItems = [new SwipeItem()] };
@@ -470,23 +697,23 @@ public class SwipeViewHandlerTests
 		});
 	}
 
-	[GtkRuntimeFact]
+	[GtkX11PointerFact]
 	public void RealPointer_DragFurtherAfterDragOpen_KeepsRowOpen() =>
 		VerifyDragFurtherOnOpenRow(openWithDrag: true);
 
-	[GtkRuntimeFact]
+	[GtkX11PointerFact]
 	public void RealPointer_DragFurtherAfterProgrammaticOpen_KeepsRowOpen() =>
 		VerifyDragFurtherOnOpenRow(openWithDrag: false);
 
-	[GtkRuntimeFact]
+	[GtkX11PointerFact]
 	public void RealPointer_DragFurtherAfterDragOpenRight_KeepsRowOpen() =>
 		VerifyDragFurtherOnOpenRow(openWithDrag: true, revealRight: true);
 
-	[GtkRuntimeFact]
+	[GtkX11PointerFact]
 	public void RealPointer_DragFurtherAfterProgrammaticOpenRight_KeepsRowOpen() =>
 		VerifyDragFurtherOnOpenRow(openWithDrag: false, revealRight: true);
 
-	[GtkRuntimeFact]
+	[GtkX11PointerFact]
 	public void RealPointer_VerticalDragOnOpenContentDoesNotClose()
 	{
 		var swipe = new SwipeView { Content = new BoxView { HeightRequest = 60 }, LeftItems = [new SwipeItem()] };
