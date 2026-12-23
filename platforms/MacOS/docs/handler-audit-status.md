@@ -499,7 +499,19 @@ Full Blazor Hybrid support via the `Microsoft.Maui.Platforms.MacOS.BlazorWebView
 
 ---
 
-## 25. MapView
+## 25. Map (Microsoft.Maui.Controls.Maps) and MapView
+
+.NET MAUI's `Map` and `Pin` get the backend's handlers whether or not the app calls `UseMauiMaps()`, and
+in either order with `UseMauiAppMacOS`. They follow MAUI's iOS handlers.
+
+| Feature | Status | Notes |
+|---------|--------|-------|
+| [x] **MapHandler** | ✅ | `MKMapView`; MapType, IsShowingUser (requests when-in-use location access), IsScrollEnabled, IsZoomEnabled, IsTrafficEnabled; sizes like `WebView` |
+| [x] **Region** | ✅ | `MoveToRegion` (animated or not, also before the map is laid out) → `SetRegion`; `VisibleRegion` from `regionDidChangeAnimated` |
+| [x] **Pins** | ✅ | `MapPinHandler` → `MKPointAnnotation` (Label, Address, Location, live); pins added and removed individually |
+| [ ] **Map elements, clicks, callouts, clustering, pin ImageSource, MapStyle** | ❌ | Not mapped yet (MapStyle is unsupported on iOS too) |
+
+The backend's own `MapView` control:
 
 | Feature | Status | Notes |
 |---------|--------|-------|

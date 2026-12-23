@@ -187,6 +187,17 @@ semantics), which MAUI only applies in its platform builds and the backend appli
 A custom shape that throws while a border resizes is logged instead of terminating the app. The
 `border-rendering` native scenario covers these.
 
+## Maps
+
+.NET MAUI's `Map` (`Microsoft.Maui.Controls.Maps`) works with no extra setup: the backend package depends on it and
+registers AppKit handlers for `Map` (an `MKMapView`) and `Pin` (an `MKPointAnnotation`), also when the app calls
+`UseMauiMaps()` before or after `UseMauiAppMacOS`. As on iOS, `MapType`, `IsShowingUser`, `IsScrollEnabled`,
+`IsZoomEnabled`, `IsTrafficEnabled`, `MoveToRegion` (also from a page's constructor) and `VisibleRegion` are mapped, and
+pins show their `Label`, `Address` and `Location` and follow changes. `IsShowingUser` asks for when-in-use location
+access, so the app's `Info.plist` needs `NSLocationUsageDescription`. A map sizes like a `WebView`. Map elements,
+clicks and callouts, clustering, pin images and `MapStyle` are not mapped yet. The backend's own `MapView` control is
+unchanged. The `maps` native scenario covers this.
+
 ## Prerequisites
 
 - .NET SDK `11.0.100`
