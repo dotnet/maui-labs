@@ -104,7 +104,7 @@ public static class MenuBarManager
         var items = sources.SelectMany(source => source.MenuBarItems)
             .OrderBy(item => item.Priority).ToList();
         UpdateMenuBar(items, mergeDefaults: true,
-            sidebarCommand: _options.IncludeDefaultMenus && SidebarCommand.Resolve() != null);
+            sidebarCommand: _options.IncludeDefaultMenus && _options.IncludeDefaultViewMenu && SidebarCommand.Resolve() != null);
     }
 
     static void CollectPages(Page page, List<Page> sources)

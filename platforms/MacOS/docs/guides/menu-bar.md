@@ -10,7 +10,8 @@ The platform automatically creates standard macOS menus:
 - **Edit menu** — Undo, Redo, Cut, Copy, Paste, Delete, Select All
 - **View menu** — Show Sidebar / Hide Sidebar (⌃⌘S), only while the key window (or its owner, or
   the main window) shows a Shell with a collapsible (`FlyoutBehavior.Flyout`) sidebar. A page or Shell `View` menu keeps its items
-  after the command.
+  after the command. Set `IncludeDefaultViewMenu = false` to leave the View menu and ⌃⌘S to the app, for
+  example when its own view menu has another title.
 - **Window menu** — Minimize, Zoom, Full Screen
 
 ### Customizing Defaults
@@ -24,6 +25,7 @@ builder.ConfigureMacOSMenuBar(options =>
     options.IncludeDefaultMenus = true;       // Master toggle (default: true)
     options.IncludeDefaultEditMenu = true;     // Edit menu (default: true)
     options.IncludeDefaultWindowMenu = true;   // Window menu (default: true)
+    options.IncludeDefaultViewMenu = true;     // View > Show Sidebar for a Flyout Shell (default: true)
 });
 ```
 
@@ -146,3 +148,4 @@ alone do **not** imply Command. Include `KeyboardAcceleratorModifiers.Cmd` for
 | `IncludeDefaultMenus` | `bool` | `true` | Include any default menus |
 | `IncludeDefaultEditMenu` | `bool` | `true` | Include Edit menu (Undo, Copy, Paste, etc.) |
 | `IncludeDefaultWindowMenu` | `bool` | `true` | Include Window menu (Minimize, Zoom, etc.) |
+| `IncludeDefaultViewMenu` | `bool` | `true` | Include View > Show Sidebar (⌃⌘S) for a collapsible Shell sidebar |

@@ -79,7 +79,7 @@ shell.FlyoutIsPresented = true;  // open the sidebar; false collapses it
 With `Flyout`, the window toolbar leads with AppKit's standard toggle-sidebar button, which stays
 beside the traffic lights while the sidebar is collapsed, and the View menu gains Show Sidebar /
 Hide Sidebar (⌃⌘S). Your own `View` menu keeps its items after the command; without one, a View
-menu is added after Edit (unless `IncludeDefaultMenus` is `false`). Collapsing or reopening the
+menu is added after Edit (unless `IncludeDefaultViewMenu` or `IncludeDefaultMenus` is `false`). Collapsing or reopening the
 sidebar with the button, the menu command or by dragging the divider closed updates
 `FlyoutIsPresented`, so a binding to it stays two-way. `FlyoutBehavior` can change at any time, and a
 `Shell.FlyoutBehavior` set on the displayed page overrides the Shell's, as on other platforms. As on iOS

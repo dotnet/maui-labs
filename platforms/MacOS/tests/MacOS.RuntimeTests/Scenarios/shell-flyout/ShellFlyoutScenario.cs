@@ -2,6 +2,7 @@ using AppKit;
 using System.Runtime.CompilerServices;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Platforms.MacOS.Handlers;
 using Microsoft.Maui.Platforms.MacOS.Platform;
 
 namespace MacOS.RuntimeTests.Scenarios.ShellFlyout;
@@ -10,9 +11,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 15,
+        new("shell-flyout", ExpectedCases: 16,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 122));
+            ExpectedAssertions: 127));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -275,6 +276,36 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         await VerifyFixedWidthSidebar((Application)window.Parent!);
         await VerifyCustomSidebar((Application)window.Parent!);
         await VerifyWidthPin((Application)window.Parent!);
+        await VerifyViewMenuOption();
+    }
+
+    // IncludeDefaultViewMenu=false leaves the View menu to the app, e.g. one with another title, and frees
+    // Control-Command-S, while the other default menus stay.
+    async Task VerifyViewMenuOption()
+    {
+        await MakeKeyAsync(_window);
+        Require(_shell.FlyoutBehavior == FlyoutBehavior.Flyout && SidebarCommands().Count == 1,
+            "a Flyout Shell has View > Show Sidebar with the default menu options");
+        var display = new MenuBarItem { Text = "Display" };
+        display.Add(new MenuFlyoutItem { Text = "Actual Size" });
+        MenuBarManager.SetupDefaultMenuBar(new MacOSMenuBarOptions { IncludeDefaultViewMenu = false });
+        _shell.MenuBarItems.Add(display);
+        await Settle();
+        var titles = NSApplication.SharedApplication.MainMenu!.Items.Select(item => item.Title).ToList();
+        Require(SidebarCommands().Count == 0 && !titles.Contains("View") && titles.Contains("Display"),
+            $"IncludeDefaultViewMenu=false adds no View menu or sidebar command next to the app's Display menu (menus {string.Join(", ", titles)})");
+        Require(titles.Contains("Edit") && titles.Contains("Window"), "the other default menus stay");
+        _shell.MenuBarItems.Add(_viewMenu);
+        await Settle();
+        var view = NSApplication.SharedApplication.MainMenu!.Items.Where(item => item.Title == "View").ToList();
+        Require(view.Count == 1 && view[0].Submenu!.Items.Any(item => item.Title == "Zoom In") && SidebarCommands().Count == 0,
+            "an app View menu keeps only its own items with IncludeDefaultViewMenu=false");
+        MenuBarManager.SetupDefaultMenuBar(new MacOSMenuBarOptions());
+        _shell.MenuBarItems.Remove(display);
+        _shell.MenuBarItems.Remove(_viewMenu);
+        await Settle();
+        Require(SidebarCommands().Count == 1, "the default options bring View > Show Sidebar back");
+        _context.Pass("view-menu-option");
     }
 
     // A FlyoutWidth held while the sidebar is collapsed keeps to the resizable range and is always released once the

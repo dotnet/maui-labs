@@ -9,7 +9,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Platform;
 public class MacOSMenuBarOptions
 {
     /// <summary>
-    /// Master toggle for all default menus (App, Edit, Window).
+    /// Master toggle for all default menus (App, Edit, View, Window).
     /// When false, no default menus are created — only developer-defined MenuBarItems will appear.
     /// The App menu with Quit (⌘Q) is still included for proper macOS behavior.
     /// </summary>
@@ -24,4 +24,10 @@ public class MacOSMenuBarOptions
     /// Include the default Window menu (Minimize, Zoom, Toggle Full Screen).
     /// </summary>
     public bool IncludeDefaultWindowMenu { get; set; } = true;
+
+    /// <summary>
+    /// Include View &gt; Show Sidebar (Control-Command-S) while the key window's Shell has a collapsible
+    /// (<c>FlyoutBehavior.Flyout</c>) sidebar. Set to false to leave the View menu, and the shortcut, to the app.
+    /// </summary>
+    public bool IncludeDefaultViewMenu { get; set; } = true;
 }
