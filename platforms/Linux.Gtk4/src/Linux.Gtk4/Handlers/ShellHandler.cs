@@ -1020,6 +1020,20 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		host.GetSizeRequest(out _, out var current);
 		if (current != request)
 			host.SetSizeRequest(-1, request);
+
+		// A layout panel's natural height is the extent of its last arrangement. One arranged taller elsewhere (it was
+		// FlyoutContent before it moved here) would keep the host at that height, so it's arranged at the measured size.
+		if (request >= 0 && view.Handler?.PlatformView is Gtk.Widget native)
+		{
+			native.Measure(Gtk.Orientation.Vertical, (int)width, out _, out var natural, out _, out _);
+			if (natural > request)
+			{
+				// Arranging outside a layout panel also sets the widget's size request; keep the one it had.
+				native.GetSizeRequest(out var requestedWidth, out var requestedHeight);
+				((IView)view).Arrange(new Rect(0, 0, width, request));
+				native.SetSizeRequest(requestedWidth, requestedHeight);
+			}
+		}
 	}
 
 	// === Mapper Methods ===
