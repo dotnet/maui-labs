@@ -14,12 +14,13 @@ public abstract class MauiRuntimeScenario
     public NSApplicationDelegate CreateDelegate(RuntimeTestContext context)
     {
         Prepare(context);
-        var applicationDelegate = new RuntimeMauiDelegate(this, context);
+        var applicationDelegate = CreateApplicationDelegate(context);
         BeforeLaunching(applicationDelegate);
         return applicationDelegate;
     }
 
     protected virtual void Prepare(RuntimeTestContext context) { }
+    protected virtual NSApplicationDelegate CreateApplicationDelegate(RuntimeTestContext context) => new RuntimeMauiDelegate(this, context);
     protected virtual void BeforeLaunching(NSApplicationDelegate applicationDelegate) { }
     public virtual void Configure(MauiAppBuilder builder) { }
     public virtual void OnAppLinkRequestReceived(Uri uri) { }
@@ -34,7 +35,7 @@ public sealed class RuntimeMauiApplication(MauiRuntimeScenario scenario) : Appli
     protected override void OnAppLinkRequestReceived(Uri uri) => scenario.OnAppLinkRequestReceived(uri);
 }
 
-sealed class RuntimeMauiDelegate(MauiRuntimeScenario scenario, RuntimeTestContext context) : MacOSMauiApplication
+class RuntimeMauiDelegate(MauiRuntimeScenario scenario, RuntimeTestContext context) : MacOSMauiApplication
 {
     protected override MauiApp CreateMauiApp()
     {

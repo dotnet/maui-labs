@@ -4,6 +4,7 @@ using Microsoft.Maui.Hosting;
 using Microsoft.Maui.LifecycleEvents;
 using Microsoft.Maui.Platforms.MacOS.Handlers;
 using AppKit;
+using ObjCRuntime;
 
 namespace Microsoft.Maui.Platforms.MacOS.Platform;
 
@@ -79,24 +80,31 @@ public abstract class MacOSMauiApplication : NSApplicationDelegate, IPlatformApp
 
     public override void OpenUrls(NSApplication application, NSUrl[] urls)
     {
+        var files = urls.Where(url => url.IsFileUrl).Select(url => url.Path).OfType<string>().ToArray();
+        if (files.Length > 0)
+        {
+            if (RespondsToSelector(new Selector("application:openFiles:")))
+                OpenFiles(application, files);
+            else if (RespondsToSelector(new Selector("application:openFile:")))
+            {
+                foreach (var file in files)
+                    OpenFile(application, file);
+            }
+        }
+
+        var links = urls.Where(url => !url.IsFileUrl).ToArray();
+        if (links.Length == 0)
+            return;
+
         if (!_readyForUrls)
-            _pendingUrls.Enqueue((application, urls));
+            _pendingUrls.Enqueue((application, links));
         else
-            DispatchOpenUrls(application, urls);
+            DispatchOpenUrls(application, links);
     }
 
     void DispatchOpenUrls(NSApplication application, NSUrl[] urls)
     {
         FireLifecycleEvents<MacOSLifecycle.OpenUrls>(del => del(application, urls));
-
-        if (_mauiApp is Microsoft.Maui.Controls.Application controlsApplication)
-        {
-            foreach (var url in urls)
-            {
-                if (Uri.TryCreate(url.AbsoluteString, UriKind.Absolute, out var uri))
-                    controlsApplication.SendOnAppLinkRequestReceived(uri);
-            }
-        }
     }
 
     [Export("applicationDidBecomeActive:")]

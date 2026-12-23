@@ -383,12 +383,26 @@ Register each custom scheme in the app's `Info.plist`:
 </array>
 ```
 
-AppKit delivers opened URLs to `Application.OnAppLinkRequestReceived`. Apps
-that also need the native callback can register
-`builder.ConfigureLifecycleEvents(events => events.AddMacOS(mac =>
-    mac.OpenUrls((application, urls) => { /* handle URLs */ })))`.
-URLs received before startup completes are delivered after the MAUI window is
-created. Scheme ownership is managed by macOS, so use a scheme unique to your app.
+Register a lifecycle handler and forward links to MAUI's app-link callback when
+needed, as on iOS:
+
+```csharp
+using Microsoft.Maui.LifecycleEvents;
+
+builder.ConfigureLifecycleEvents(events => events.AddMacOS(mac => mac.OpenUrls((_, urls) =>
+{
+    foreach (var url in urls)
+    {
+        if (Uri.TryCreate(url.AbsoluteString, UriKind.Absolute, out var uri))
+            Application.Current?.SendOnAppLinkRequestReceived(uri);
+    }
+})));
+```
+
+Non-file URLs received before startup completes are delivered after the MAUI
+window is created. File URLs are sent to the app delegate's `OpenFiles` or
+`OpenFile` override, not to the lifecycle event. Scheme ownership is managed
+by macOS, so use a scheme unique to your app.
 
 ## Building / running the sample
 
