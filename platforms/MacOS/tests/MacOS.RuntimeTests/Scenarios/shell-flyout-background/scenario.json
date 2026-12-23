@@ -1,0 +1,27 @@
+{
+  "name": "shell-flyout-background",
+  "expectedCases": 5,
+  "expectedAssertions": 12,
+  "evidence": [
+    "states.jsonl",
+    "assertions.txt",
+    "light.png"
+  ],
+  "fixedEvidence": [
+    "dark.png",
+    "gradient.png",
+    "cleared.png",
+    "native-flyout.png"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/ShellHandler.cs",
+    "replace": {
+      "old": "\tpublic static void MapFlyoutBackground(ShellHandler handler, Shell shell)\n\t{\n\t\thandler.UpdateFlyoutBackground(shell);\n\t}\n",
+      "new": "\tpublic static void MapFlyoutBackground(ShellHandler handler, Shell shell)\n\t{\n\t\tif (handler._sidebarView != null)\n\t\t{\n\t\t\thandler._sidebarView.WantsLayer = true;\n\t\t\thandler._sidebarView.Layer!.BackgroundColor =\n\t\t\t\tshell.FlyoutBackgroundColor?.ToPlatformColor().CGColor;\n\t\t}\n\t}\n"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "shell-flyout-background.material-over-color",
+    "message": "BASELINE_FLYOUT_BACKGROUND: the sidebar material covers Shell.FlyoutBackgroundColor under the title bar."
+  }
+}

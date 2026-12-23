@@ -23,6 +23,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		{
 			[nameof(Shell.CurrentItem)] = MapCurrentItem,
 			[nameof(Shell.FlyoutBackgroundColor)] = MapFlyoutBackground,
+			[nameof(Shell.FlyoutBackground)] = MapFlyoutBackground,
 			[nameof(Shell.FlyoutHeaderTemplate)] = MapFlyoutHeader,
 			[nameof(Shell.FlyoutHeader)] = MapFlyoutHeader,
 			[nameof(Shell.FlyoutFooter)] = MapFlyoutHeader,
@@ -42,6 +43,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	NSSplitViewController? _splitViewController;
 	NSSplitViewItem? _sidebarSplitItem;
 	NSView? _sidebarView;
+	NSView? _sidebarBackground;
 	NSView? _contentView;
 	NSObject? _contentFrameChangedObserver;
 	NSObject? _sidebarFrameChangedObserver;
@@ -902,12 +904,38 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	public static void MapFlyoutBackground(ShellHandler handler, Shell shell)
 	{
-		if (handler._sidebarView != null)
+		handler.UpdateFlyoutBackground(shell);
+	}
+
+	// As on .NET MAUI's other platforms, a FlyoutBackground brush wins over FlyoutBackgroundColor. The sidebar
+	// material draws over the effect view's own layer, so the background is painted by a view beneath the sidebar's
+	// content that fills the whole column, including the strip under the title bar. Without one the material shows.
+	void UpdateFlyoutBackground(Shell shell)
+	{
+		if (_sidebarView == null)
+			return;
+
+		Paint? background = !Brush.IsNullOrEmpty(shell.FlyoutBackground)
+			? shell.FlyoutBackground
+			: shell.FlyoutBackgroundColor is { } color ? new SolidPaint(color) : null;
+		if (background == null)
 		{
-			handler._sidebarView.WantsLayer = true;
-			handler._sidebarView.Layer!.BackgroundColor =
-				shell.FlyoutBackgroundColor?.ToPlatformColor().CGColor;
+			if (_sidebarBackground != null)
+				_sidebarBackground.Hidden = true;
+			return;
 		}
+
+		if (_sidebarBackground == null)
+		{
+			_sidebarBackground = new SidebarBackgroundView
+			{
+				Frame = _sidebarView.Bounds,
+				AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
+			};
+			_sidebarView.AddSubview(_sidebarBackground, NSWindowOrderingMode.Below, null);
+		}
+		_sidebarBackground.Hidden = false;
+		MacOSViewHandler<IView, NSView>.UpdateBackground(_sidebarBackground, background);
 	}
 
 	public static void MapFlyoutHeader(ShellHandler handler, Shell shell)
@@ -1133,6 +1161,12 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			return false;
 		_sidebarSplitItem.Collapsed = false;
 		return true;
+	}
+
+	// Flipped like MAUI's own views, so gradient start and end points follow MAUI's top-left origin.
+	sealed class SidebarBackgroundView : NSView
+	{
+		public override bool IsFlipped => true;
 	}
 
 	sealed class ShellSplitViewController(ShellHandler handler) : NSSplitViewController
