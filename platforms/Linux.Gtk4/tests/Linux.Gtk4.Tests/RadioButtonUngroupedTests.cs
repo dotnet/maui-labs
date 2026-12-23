@@ -35,4 +35,49 @@ public class RadioButtonUngroupedTests
 			layout.DisconnectHandlers();
 		}
 	}
+
+	[GtkRuntimeFact]
+	public void ChangingLeaderToUngrouped_DoesNotUncheckFormerGroup()
+	{
+		VerifyChangingGroup(leaderLeaves: true);
+	}
+
+	[GtkRuntimeFact]
+	public void ChangingMemberToUngrouped_DoesNotUncheckFormerGroup()
+	{
+		VerifyChangingGroup(leaderLeaves: false);
+	}
+
+	static void VerifyChangingGroup(bool leaderLeaves)
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var group = $"group-{Guid.NewGuid():N}";
+		var leader = new RadioButton { Content = "Leader", GroupName = group };
+		var member = new RadioButton { Content = "Member", GroupName = group };
+		var layout = new VerticalStackLayout { Children = { leader, member } };
+		_ = layout.ToPlatform(new GtkMauiContext(app.Services));
+		try
+		{
+			var leaderNative = Assert.IsType<Gtk.CheckButton>(leader.Handler!.PlatformView);
+			var memberNative = Assert.IsType<Gtk.CheckButton>(member.Handler!.PlatformView);
+			memberNative.SetActive(true);
+			Assert.True(member.IsChecked);
+			Assert.False(leader.IsChecked);
+
+			(leaderLeaves ? leader : member).GroupName = null;
+			Assert.True(member.IsChecked);
+			leaderNative.SetActive(true);
+
+			Assert.True(leader.IsChecked);
+			Assert.True(member.IsChecked);
+			Assert.True(leaderNative.GetActive());
+			Assert.True(memberNative.GetActive());
+		}
+		finally
+		{
+			layout.DisconnectHandlers();
+		}
+	}
 }

@@ -60,6 +60,12 @@ public class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.CheckButton>
 			oldRef.TryGetTarget(out var oldLeader) && oldLeader == PlatformView)
 			_groupLeaders.Remove(_groupName);
 
+		if (_groupName != name)
+		{
+			PlatformView.SetGroup(null);
+			_radioAnchor.SetGroup(null);
+		}
+
 		_groupName = name;
 		if (name != null && _groupLeaders.TryGetValue(name, out var leaderRef) &&
 			leaderRef.TryGetTarget(out var leader) && leader != PlatformView)
