@@ -13,6 +13,20 @@ public partial class InteractionTestPage : ContentPage
 
         BindingContext = this;
         InitializeComponent();
+
+#if IOS || MACCATALYST
+        // Native controls whose tap targets are private subviews, as UIColorWell's is.
+        var index = InteractionStack.IndexOf(StatusLabel);
+        foreach (var composite in new[]
+        {
+            new CompositeTapControl { AutomationId = "CompositeTapControl", HeightRequest = 44 },
+            new CompositeTapControl { AutomationId = "CompositeTapPair", HeightRequest = 44, Segments = ["Left", "Right"] }
+        })
+        {
+            composite.Activated += (_, segment) => SetStatus($"composite: {segment}");
+            InteractionStack.Insert(++index, composite);
+        }
+#endif
     }
 
     private void SetStatus(string action)

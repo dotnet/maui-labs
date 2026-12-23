@@ -179,11 +179,8 @@ internal static partial class NativeUi
             return true;
         }
 
-        if (view is UIControl control && control.Enabled)
-        {
-            control.SendActionForControlEvents(UIControlEvent.TouchUpInside);
+        if (view is UIControl control && control.Enabled && UIKitControlTap.Send(control) is not null)
             return true;
-        }
 
         var recognizers = view.GestureRecognizers;
         if (recognizers != null)
