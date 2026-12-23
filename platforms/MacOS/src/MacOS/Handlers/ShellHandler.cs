@@ -66,6 +66,9 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	// A FlyoutWidth set while the sidebar is collapsed (see SetSidebarWidth).
 	nfloat? _pendingSidebarWidth;
 	NSTimer? _sidebarWidthReleaseTimer;
+	// The width an animated reopening is heading for, until it settles (see TrackSidebarReopening).
+	nfloat? _reopeningSidebarWidth;
+	NSTimer? _sidebarReopenTimer;
 	static readonly nfloat DefaultSidebarWidth = 300;
 	static readonly nfloat MinimumSidebarWidth = 150;
 	static readonly nfloat MaximumSidebarWidth = 400;
@@ -252,6 +255,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		_sidebarCollapsedObserver?.Dispose();
 		_sidebarCollapsedObserver = null;
 		StopSidebarWidthRelease();
+		StopSidebarReopenTracking();
 		if (_contentFrameChangedObserver != null)
 		{
 			NSNotificationCenter.DefaultCenter.RemoveObserver(_contentFrameChangedObserver);
@@ -1044,6 +1048,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	void ResetSidebarWidth(Shell? shell)
 	{
 		StopSidebarWidthRelease();
+		StopSidebarReopenTracking();
 		_pendingSidebarWidth = null;
 		_flyoutWidth = shell is { FlyoutWidth: > 0 } ? (nfloat)shell.FlyoutWidth : DefaultSidebarWidth;
 		_sidebarResizable = shell == null || MacOSShell.GetIsSidebarResizable(shell);
@@ -1152,6 +1157,48 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		_sidebarWidthReleaseTimer = null;
 	}
 
+	// The toggle reopens the sidebar with an animation. Collapsing it again before that settles (the toggle clicked
+	// twice, or FlyoutIsPresented set back) leaves AppKit with the partly opened width, at least the minimum, as the
+	// width to reopen to, so FlyoutWidth or the width the user chose would be lost from then on. Until the
+	// reopening settles, a collapse holds the width it was heading for instead, as for a FlyoutWidth set while
+	// collapsed. A held width reopens without the animation, so only an unheld reopening is tracked.
+	void TrackSidebarReopening()
+	{
+		if (_sidebarSplitItem == null || _sidebarView == null)
+			return;
+		if (_sidebarSplitItem.Collapsed)
+		{
+			if (_reopeningSidebarWidth is { } width)
+			{
+				StopSidebarReopenTracking();
+				SetSidebarWidth(width);
+			}
+			return;
+		}
+		if (_pendingSidebarWidth != null || _sidebarReopenTimer != null)
+			return;
+
+		// While collapsed the sidebar view keeps the width AppKit reopens it to; the content shows the animation. An
+		// occluded window can stall the animation, so it is tracked until the content has made room for the sidebar,
+		// or for a few seconds when the window is too narrow for it to.
+		var target = _sidebarView.Frame.Width;
+		_reopeningSidebarWidth = target;
+		var checks = 0;
+		_sidebarReopenTimer = NSTimer.CreateRepeatingScheduledTimer(0.05, timer =>
+		{
+			var room = (_splitViewController?.SplitView?.Frame.Width ?? 0) - (_contentContainer?.Frame.Width ?? 0);
+			if (room >= target - 1 || ++checks >= 100 || _sidebarSplitItem is not { Collapsed: false })
+				StopSidebarReopenTracking();
+		});
+	}
+
+	void StopSidebarReopenTracking()
+	{
+		_sidebarReopenTimer?.Invalidate();
+		_sidebarReopenTimer = null;
+		_reopeningSidebarWidth = null;
+	}
+
 	void OnSidebarFrameChanged()
 	{
 		ReleaseSidebarWidthAfterReopen();
@@ -1163,6 +1210,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	void OnSidebarCollapsedChanged()
 	{
+		TrackSidebarReopening();
 		ReleaseSidebarWidthAfterReopen();
 
 		// AppKit only lets the user collapse a Flyout sidebar (CanCollapse), so other changes are our own.

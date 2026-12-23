@@ -1,0 +1,20 @@
+{
+  "name": "shell-flyout-reopen-width",
+  "expectedCases": 3,
+  "expectedAssertions": 7,
+  "evidence": [
+    "states.jsonl",
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/ShellHandler.cs",
+    "replace": {
+      "old": "\t\tTrackSidebarReopening();\n\t\tReleaseSidebarWidthAfterReopen();\n",
+      "new": "\t\tReleaseSidebarWidthAfterReopen();\n"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "shell-flyout-reopen-width.partial-width-kept",
+    "message": "BASELINE_REOPEN_WIDTH: a sidebar collapsed while reopening reopens at its partly opened width."
+  }
+}
