@@ -127,6 +127,9 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         }
     }
 
+    static bool HasSystemItem(IList<MacOSToolbarLayoutItem>? layout, SystemItemKind kind)
+        => layout != null && layout.Any(entry => entry is SystemItemLayoutItem item && item.Kind == kind);
+
     static T? FindAncestor<T>(Page? page) where T : Page
     {
         while (page != null)
@@ -398,6 +401,15 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         if (hasExplicitContentLayout)
             CollectExplicitLayoutItems(explicitContentLayout!);
 
+        // A Flyout Shell sidebar can be collapsed, so it needs AppKit's toggle-sidebar button to reopen it,
+        // unless the page already places one in an explicit layout.
+        bool hasSidebarToggle = _splitView != null
+            && _shell is IFlyoutView { FlyoutBehavior: FlyoutBehavior.Flyout }
+            && !HasSystemItem(explicitSidebarLayout, SystemItemKind.ToggleSidebar)
+            && !HasSystemItem(explicitContentLayout, SystemItemKind.ToggleSidebar);
+        // A Locked or Disabled Shell sidebar can't be collapsed or reopened, so it shows no toggle at all.
+        bool hidesSidebarToggle = _shell is IFlyoutView { FlyoutBehavior: not FlyoutBehavior.Flyout };
+
         if (toolbarItems != null)
         {
             // Unclaimed secondary items go to the More menu.
@@ -479,14 +491,20 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                 while (_toolbar.Items.Length > 0)
                     _toolbar.RemoveItem(0);
 
+                if (hasSidebarToggle)
+                    _toolbar.InsertItem(NSToolbar.NSToolbarToggleSidebarItemIdentifier, 0);
                 if (_splitView != null)
-                    _toolbar.InsertItem(TrackingSeparatorId, 0);
+                    _toolbar.InsertItem(TrackingSeparatorId, _toolbar.Items.Length);
             }
             ReconcileNativeElements();
             return;
         }
 
         // === Build toolbar item list ===
+
+        // Toggle-sidebar button — leads the sidebar area, and stays beside the traffic lights once collapsed
+        if (hasSidebarToggle)
+            _itemIdentifiers.Add(NSToolbar.NSToolbarToggleSidebarItemIdentifier);
 
         // Sidebar-placed toolbar items
         int sidebarIdx = 0;
@@ -533,7 +551,8 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                 }
                 else if (entry is SystemItemLayoutItem sysItem)
                 {
-                    _itemIdentifiers.Add(SystemItemIdentifier(sysItem.Kind));
+                    if (sysItem.Kind != SystemItemKind.ToggleSidebar || !hidesSidebarToggle)
+                        _itemIdentifiers.Add(SystemItemIdentifier(sysItem.Kind));
                 }
                 else if (entry is SpacerLayoutItem spacer)
                 {
@@ -650,7 +669,8 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
                 }
                 else if (entry is SystemItemLayoutItem sysItem)
                 {
-                    _itemIdentifiers.Add(SystemItemIdentifier(sysItem.Kind));
+                    if (sysItem.Kind != SystemItemKind.ToggleSidebar || !hidesSidebarToggle)
+                        _itemIdentifiers.Add(SystemItemIdentifier(sysItem.Kind));
                 }
                 else if (entry is SpacerLayoutItem spacer)
                 {

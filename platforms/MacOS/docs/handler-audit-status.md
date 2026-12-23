@@ -359,7 +359,7 @@ FormattedText requires special handling as a compound property using `NSAttribut
 | [x] **MenuFlyoutSubItem** | ✅ | Recursive nested submenus via `CreateSubMenuItem()` in `MenuBarManager` — supports arbitrary nesting depth |
 | [x] **MenuFlyoutSeparator** | ✅ | `NSMenuItem.SeparatorItem` |
 | [x] **Integration** | ✅ | `ContentPageHandler.MapMenuBarItems` wires `Page.MenuBarItems` to `MenuBarManager.UpdateMenuBar()` |
-| [x] **Default Menu Configuration** | ✅ | `MacOSMenuBarOptions` — toggle default App/Edit/Window menus; Edit includes Undo, Redo, Cut, Copy, Paste, Delete, Select All; Window includes Minimize, Zoom, Toggle Full Screen; App menu with Quit (⌘Q) always included |
+| [x] **Default Menu Configuration** | ✅ | `MacOSMenuBarOptions` — toggle default App/Edit/View/Window menus (View only for a collapsible Shell sidebar); Edit includes Undo, Redo, Cut, Copy, Paste, Delete, Select All; Window includes Minimize, Zoom, Toggle Full Screen; App menu with Quit (⌘Q) always included |
 
 > **Note:** macOS has a global menu bar (not per-window). `MenuBar` does NOT implement `IView` — it must be managed by the `ContentPage` handler or `Window` handler via `NSApp.MainMenu`. Use `ConfigureMacOSMenuBar()` in `MauiProgram.cs` to configure defaults.
 
@@ -476,6 +476,7 @@ Both FlyoutPage and Shell support a native macOS sidebar via opt-in attached pro
 | [x] **Custom Sidebar** | ✅ | Alternative MAUI-rendered sidebar with `SidebarItemView`/`SidebarGroupHeaderView` when native sidebar is not opted in |
 | [x] **Navigation Stack** | ✅ | Supports Shell pushed pages within navigation stack |
 | [x] **Toolbar Integration** | ✅ | Notifies WindowHandler to refresh toolbar on page change |
+| [x] **Collapsible Flyout** | ✅ | `FlyoutBehavior.Flyout` collapses with `FlyoutIsPresented` (two-way) and adds the toggle-sidebar toolbar item and View ▸ Show Sidebar (⌃⌘S); `Locked` stays open, `Disabled` hidden |
 
 ---
 
