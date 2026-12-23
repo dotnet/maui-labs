@@ -1,10 +1,10 @@
 {
   "name": "shell-flyout",
-  "expectedCases": 13,
-  "expectedAssertions": 106,
+  "expectedCases": 14,
+  "expectedAssertions": 112,
   "evidence": ["assertions.txt", "states.jsonl", "initial.png"],
   "fixedEvidence": ["toolbar-opened.png", "toolbar-closed.png", "locked.png", "flyout-again.png",
-    "fixed-width.png", "custom-sidebar.png", "custom-sidebar-narrowed.png"],
+    "fixed-width.png", "custom-sidebar.png", "custom-sidebar-narrowed.png", "width-pin.png"],
   "baseline": {
     "overlays": [
       {

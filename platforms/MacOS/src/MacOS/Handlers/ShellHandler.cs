@@ -62,6 +62,9 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	bool _sidebarResizable = true;
 	// A FlyoutWidth set while the sidebar is collapsed (see SetSidebarWidth).
 	nfloat? _pendingSidebarWidth;
+	NSTimer? _sidebarWidthReleaseTimer;
+	static readonly nfloat MinimumSidebarWidth = 150;
+	static readonly nfloat MaximumSidebarWidth = 400;
 
 	// Custom sidebar mode
 	NSScrollView? _sidebarScrollView;
@@ -177,7 +180,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			NSView.FrameChangedNotification, OnContentFrameChanged, _contentView);
 
 		// Use NSSplitViewController for native inset sidebar appearance
-		_splitViewController = new NSSplitViewController();
+		_splitViewController = new ShellSplitViewController(this);
 
 		var sidebarVC = new NSViewController();
 		sidebarVC.View = _sidebarView;
@@ -187,8 +190,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		contentVC.View = _contentContainer;
 
 		_sidebarSplitItem = NSSplitViewItem.CreateSidebar(sidebarVC);
-		_sidebarSplitItem.MinimumThickness = 150;
-		_sidebarSplitItem.MaximumThickness = 400;
+		_sidebarSplitItem.MinimumThickness = MinimumSidebarWidth;
+		_sidebarSplitItem.MaximumThickness = MaximumSidebarWidth;
 		_sidebarSplitItem.PreferredThicknessFraction = 0;
 		_sidebarSplitItem.CanCollapse = false;
 		_sidebarSplitItem.AllowsFullHeightLayout = true;
@@ -241,6 +244,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		DisconnectShellEvents();
 		_sidebarCollapsedObserver?.Dispose();
 		_sidebarCollapsedObserver = null;
+		StopSidebarWidthRelease();
 		if (_contentFrameChangedObserver != null)
 		{
 			NSNotificationCenter.DefaultCenter.RemoveObserver(_contentFrameChangedObserver);
@@ -986,28 +990,41 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		{
 			_updatingSidebarCollapse = false;
 		}
-		RestoreSidebarThicknessLimits();
+		ReleaseSidebarWidthAfterReopen();
 	}
 
-	// AppKit reopens a collapsed sidebar at the thickness it had when it collapsed, and repositioning the divider
-	// would reopen it. So a width set while collapsed is held as the sidebar's minimum and maximum thickness:
-	// whatever reopens it (the toggle, the menu, FlyoutIsPresented) lands on that width without any layout while
-	// it stays collapsed, and the normal limits return once it has reopened at that width.
+	// AppKit reopens a collapsed sidebar at the width its hidden view has, and repositioning the divider would
+	// reopen it. So a width set while collapsed is given to the hidden sidebar view only (the page keeps its
+	// width) and held as the sidebar's minimum and maximum thickness: whatever reopens it (the toggle, the menu,
+	// FlyoutIsPresented) lands on that width, and the normal limits return afterwards.
 	void SetSidebarWidth(nfloat width)
 	{
 		if (_sidebarSplitItem == null)
 			return;
+		var target = AlignSidebarWidth(width);
 		if (_sidebarSplitItem.Collapsed)
 		{
-			_pendingSidebarWidth = width;
-			_sidebarSplitItem.MinimumThickness = width;
-			_sidebarSplitItem.MaximumThickness = width;
+			_pendingSidebarWidth = target;
+			_sidebarSplitItem.MinimumThickness = target;
+			_sidebarSplitItem.MaximumThickness = target;
+			_sidebarView?.SetFrameSize(new CGSize(target, _sidebarView.Frame.Height));
 			return;
 		}
 
 		_pendingSidebarWidth = null;
 		ApplySidebarThicknessLimits();
-		_splitViewController?.SplitView?.SetPositionOfDivider(width, 0);
+		_splitViewController?.SplitView?.SetPositionOfDivider(target, 0);
+	}
+
+	// A resizable sidebar keeps to the range the user can drag it in, so a width outside it never shows first and
+	// snaps later. The width is aligned to the display's pixels, where AppKit places the divider.
+	nfloat AlignSidebarWidth(nfloat width)
+	{
+		var scale = (double)(_sidebarView?.Window?.BackingScaleFactor ?? NSScreen.MainScreen?.BackingScaleFactor ?? 1);
+		var aligned = Math.Round((double)width * scale) / scale;
+		return (nfloat)(_sidebarResizable
+			? Math.Clamp(aligned, (double)MinimumSidebarWidth, (double)MaximumSidebarWidth)
+			: aligned);
 	}
 
 	// A fixed-width (IsSidebarResizable=false) sidebar is pinned to FlyoutWidth; otherwise the user can drag it.
@@ -1015,26 +1032,72 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	{
 		if (_sidebarSplitItem == null)
 			return;
-		_sidebarSplitItem.MinimumThickness = _sidebarResizable ? 150 : _flyoutWidth;
-		_sidebarSplitItem.MaximumThickness = _sidebarResizable ? 400 : _flyoutWidth;
+		var fixedWidth = AlignSidebarWidth(_flyoutWidth);
+		_sidebarSplitItem.MinimumThickness = _sidebarResizable ? MinimumSidebarWidth : fixedWidth;
+		_sidebarSplitItem.MaximumThickness = _sidebarResizable ? MaximumSidebarWidth : fixedWidth;
 	}
 
-	// Once the sidebar has reopened at the held width, the user can resize it again. AppKit can resize the hidden
-	// sidebar to that width while it is still collapsed, and then no frame change follows the reopening, so this
-	// runs when it reopens as well as when its frame changes.
-	void RestoreSidebarThicknessLimits()
+	// Once the reopened sidebar has settled, the user can resize it again, whatever width AppKit settled on: the
+	// window may be too narrow for the held width, or the divider rounded to another pixel. The toggle animates
+	// the reopening, so the release waits until the width reaches the held width or stops changing; a sidebar
+	// that settled elsewhere gets one layout pass with the limits still held first. No frame change need follow
+	// the reopening when the hidden sidebar already has the width, so this runs when it reopens as well as when
+	// its frame changes.
+	void ReleaseSidebarWidthAfterReopen()
 	{
-		if (_pendingSidebarWidth is { } width && _sidebarSplitItem is { Collapsed: false } && _sidebarView != null &&
-			Math.Abs(_sidebarView.Frame.Width - width) < 0.5)
+		if (_pendingSidebarWidth == null || _sidebarSplitItem is not { Collapsed: false } || _sidebarWidthReleaseTimer != null)
+			return;
+		nfloat? previousWidth = null;
+		var checks = 0;
+		_sidebarWidthReleaseTimer = NSTimer.CreateRepeatingScheduledTimer(0.05, timer =>
 		{
-			_pendingSidebarWidth = null;
-			ApplySidebarThicknessLimits();
+			var width = _sidebarView?.Frame.Width;
+			var settled = _pendingSidebarWidth is { } target && width is { } current &&
+				(Math.Abs(current - target) < 1 || current == previousWidth || ++checks >= 20);
+			previousWidth = width;
+			if (settled || _pendingSidebarWidth == null || _sidebarSplitItem is not { Collapsed: false })
+			{
+				StopSidebarWidthRelease();
+				if (settled && _sidebarSplitItem is { Collapsed: false })
+				{
+					_splitViewController?.SplitView?.LayoutSubtreeIfNeeded();
+					_pendingSidebarWidth = null;
+					ApplySidebarThicknessLimits();
+				}
+			}
+		});
+	}
+
+	// The toggle animates the sidebar back to the width it had when it collapsed. With a FlyoutWidth set since,
+	// it reopens without the animation instead, as FlyoutIsPresented does, so it lands on that width directly.
+	bool ReopenSidebarAtPendingWidth()
+	{
+		if (_pendingSidebarWidth == null || _sidebarSplitItem is not { Collapsed: true, CanCollapse: true })
+			return false;
+		_sidebarSplitItem.Collapsed = false;
+		return true;
+	}
+
+	sealed class ShellSplitViewController(ShellHandler handler) : NSSplitViewController
+	{
+		readonly WeakReference<ShellHandler> _handler = new(handler);
+
+		public override void ToggleSidebar(NSObject? sender)
+		{
+			if (!_handler.TryGetTarget(out var shellHandler) || !shellHandler.ReopenSidebarAtPendingWidth())
+				base.ToggleSidebar(sender);
 		}
+	}
+
+	void StopSidebarWidthRelease()
+	{
+		_sidebarWidthReleaseTimer?.Invalidate();
+		_sidebarWidthReleaseTimer = null;
 	}
 
 	void OnSidebarFrameChanged()
 	{
-		RestoreSidebarThicknessLimits();
+		ReleaseSidebarWidthAfterReopen();
 		// The custom sidebar's rows have explicit frames, so they follow a reopened or dragged sidebar here.
 		if (!_useNativeSidebar)
 			LayoutSidebarContent();
@@ -1043,7 +1106,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	void OnSidebarCollapsedChanged()
 	{
-		RestoreSidebarThicknessLimits();
+		ReleaseSidebarWidthAfterReopen();
 
 		// AppKit only lets the user collapse a Flyout sidebar (CanCollapse), so other changes are our own.
 		var shell = VirtualView;

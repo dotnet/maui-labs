@@ -10,9 +10,9 @@ static class ShellFlyoutRegistration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(
-        new("shell-flyout", ExpectedCases: 13,
+        new("shell-flyout", ExpectedCases: 14,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 106));
+            ExpectedAssertions: 112));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -198,7 +198,7 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         Require(viewMenu.Items.Any(item => item.Title == "Zoom In"), "the app's own View items are kept");
         viewMenu.Update();
         Require(showSidebar!.Enabled && showSidebar.Title == "Show Sidebar",
-            $"the collapsed sidebar's command reads Show Sidebar (actual '{showSidebar.Title}')");
+            $"the collapsed sidebar's command reads Show Sidebar (actual '{showSidebar.Title}', enabled {showSidebar.Enabled}, {KeyState()})");
         NSApplication.SharedApplication.SendAction(showSidebar.Action!, showSidebar.Target, showSidebar);
         Require(await WaitFor(IsOpen), "View > Show Sidebar expands the sidebar");
         Require(_shell.FlyoutIsPresented, "the menu command sets FlyoutIsPresented=true");
@@ -270,6 +270,59 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         await VerifyRebind(split);
         await VerifyFixedWidthSidebar((Application)window.Parent!);
         await VerifyCustomSidebar((Application)window.Parent!);
+        await VerifyWidthPin((Application)window.Parent!);
+    }
+
+    // A FlyoutWidth held while the sidebar is collapsed keeps to the resizable range and is always released once the
+    // sidebar has reopened, even when AppKit puts the divider on a different pixel than the requested width.
+    async Task VerifyWidthPin(Application application)
+    {
+        var shell = CreateShell(FlyoutBehavior.Flyout);
+        var (window, sidebar, content) = await OpenShellWindowAsync(application, shell, "Width pin");
+        var view = sidebar.ViewController.View;
+        var split = (NSSplitViewController)window.ContentViewController!;
+        var widths = new List<double>();
+        view.PostsFrameChangedNotifications = true;
+        var observer = Foundation.NSNotificationCenter.DefaultCenter.AddObserver(
+            NSView.FrameChangedNotification, _ => widths.Add((double)view.Frame.Width), view);
+        double Width() => (double)view.Frame.Width;
+        bool Open() => !sidebar.Collapsed && Leading(content) >= 150;
+        bool Closed() => sidebar.Collapsed && Leading(content) < 1;
+        try
+        {
+            Require(Closed(), "the width-pin Shell starts collapsed");
+            shell.FlyoutWidth = 500;
+            await Settle();
+            split.ToggleSidebar(split);
+            Require(await WaitFor(Open) && Math.Abs(Width() - 400) < 1 && widths.All(width => width <= 400.5),
+                $"a FlyoutWidth above the maximum set while collapsed reopens at 400 without passing it (actual {Width()}, frames [{string.Join(", ", widths)}])");
+            split.SplitView.SetPositionOfDivider(220, 0);
+            await Settle();
+            Require(Math.Abs(Width() - 220) < 1, $"the clamped sidebar can be dragged after reopening (actual {Width()})");
+
+            // A width between the display's pixels (half a point on a 1x display) is aligned to them, so the release
+            // doesn't depend on AppKit putting the divider exactly at the requested width.
+            split.ToggleSidebar(split);
+            Require(await WaitFor(Closed), "the width-pin sidebar collapses");
+            shell.FlyoutWidth = 287.4;
+            await Settle();
+            shell.FlyoutIsPresented = true;
+            var expected = Math.Round(287.4 * (double)window.BackingScaleFactor) / (double)window.BackingScaleFactor;
+            Require(await WaitFor(Open) && Math.Abs(Width() - expected) < 0.01,
+                $"a fractional FlyoutWidth reopens on the display's pixel grid (expected {expected}, actual {Width()})");
+            split.SplitView.SetPositionOfDivider(240, 0);
+            await Settle();
+            Require(Math.Abs(Width() - 240) < 1 && sidebar.MinimumThickness < 200 && sidebar.MaximumThickness > 300,
+                $"a sidebar reopened at a fractional FlyoutWidth can be dragged (actual {Width()}, limits {sidebar.MinimumThickness}-{sidebar.MaximumThickness})");
+            _context.Capture(window, "width-pin.png");
+        }
+        finally
+        {
+            Foundation.NSNotificationCenter.DefaultCenter.RemoveObserver(observer);
+        }
+        application.CloseWindow(FindMauiWindow(application, window));
+        await Settle();
+        _context.Pass("width-pin");
     }
 
     // Shell.FlyoutBehavior set on the displayed page overrides the Shell's, as IFlyoutView.FlyoutBehavior reports.
