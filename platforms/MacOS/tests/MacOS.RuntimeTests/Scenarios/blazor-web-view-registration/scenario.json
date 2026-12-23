@@ -1,7 +1,6 @@
 {
   "name": "blazor-web-view-registration",
-  "expectedCases": 3,
-  "expectedAssertions": 4,
+  "expectedCases": 4,
   "evidence": ["assertions.txt"],
   "fixedEvidence": ["registration.json"],
   "baseline": {

@@ -72,8 +72,9 @@ Content = blazorView;
 - **Standard MAUI contract**: On .NET 11 `UseMauiAppMacOS` selects the AppKit handler for the standard
   `BlazorWebView` when this package is referenced, whichever of it and `AddMauiBlazorWebView()` runs first. Apps that
   call `AddMacOSBlazorWebView()` (or `AddMauiBlazorWebView().UsePlatformHandler<BlazorWebViewHandler>()`) keep working.
-  The `MacOSBlazorWebView` subtype keeps the public AppKit-specific inset APIs. To use your own handler, register it for
-  the concrete `BlazorWebView` type with `ConfigureMauiHandlers`, after `UseMauiAppMacOS`.
+  The `MacOSBlazorWebView` subtype keeps the public AppKit-specific inset APIs. A handler the app registers itself, with
+  `AddMauiBlazorWebView().UsePlatformHandler<MyHandler>()`, a factory, or a `ConfigureMauiHandlers` mapping for
+  `BlazorWebView`, is kept: the AppKit handler is only added after all registrations, when the app chose none.
 
 ## Conditional Compilation
 
