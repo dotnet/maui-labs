@@ -1033,10 +1033,10 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		SetSidebarWidth(_flyoutWidth);
 	}
 
-	// AppKit reopens a collapsed sidebar at the width its hidden view has, and repositioning the divider would
-	// reopen it. So a width set while collapsed is given to the hidden sidebar view only (the page keeps its
-	// width) and held as the sidebar's minimum and maximum thickness: whatever reopens it (the toggle, the menu,
-	// FlyoutIsPresented) lands on that width, and the normal limits return afterwards.
+	// Repositioning the divider would reopen a collapsed sidebar. So a width set while collapsed is held as the
+	// sidebar's minimum and maximum thickness, with no layout until it reopens: reopening without animation
+	// (FlyoutIsPresented, or the toggle while a width is held) lands on that width, and the normal limits
+	// return afterwards.
 	void SetSidebarWidth(nfloat width)
 	{
 		if (_sidebarSplitItem == null)
@@ -1047,7 +1047,6 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			_pendingSidebarWidth = target;
 			_sidebarSplitItem.MinimumThickness = target;
 			_sidebarSplitItem.MaximumThickness = target;
-			_sidebarView?.SetFrameSize(new CGSize(target, _sidebarView.Frame.Height));
 			return;
 		}
 

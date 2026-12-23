@@ -13,7 +13,7 @@ static class ShellFlyoutRegistration
     public static void Register() => ScenarioRegistry.Register(
         new("shell-flyout", ExpectedCases: 16,
             CreateDelegate: context => new ShellFlyoutScenario().CreateDelegate(context),
-            ExpectedAssertions: 127));
+            ExpectedAssertions: 128));
 }
 
 sealed class ShellFlyoutScenario : MauiRuntimeScenario
@@ -632,8 +632,17 @@ sealed class ShellFlyoutScenario : MauiRuntimeScenario
         _context.Capture(window, "custom-sidebar.png");
         shell.FlyoutIsPresented = false;
         Require(await WaitFor(() => sidebar.Collapsed && Leading(content) < 1), "FlyoutIsPresented=false collapses the custom sidebar");
+        var page = shell.CurrentPage;
+        var pageWidth = page.Width;
+        var pageWidths = new List<double>();
+        void OnPageSizeChanged(object? sender, EventArgs e) => pageWidths.Add(page.Width);
+        page.SizeChanged += OnPageSizeChanged;
         shell.FlyoutWidth = 290;
+        await Task.Delay(300);
         await Settle();
+        page.SizeChanged -= OnPageSizeChanged;
+        Require(sidebar.Collapsed && Leading(content) < 1 && !shell.FlyoutIsPresented && pageWidths.Count == 0,
+            $"a FlyoutWidth set on the collapsed custom sidebar keeps it collapsed and the page at its width (page {pageWidth}, SizeChanged widths [{string.Join(", ", pageWidths)}])");
         var split = (NSSplitViewController)window.ContentViewController!;
         split.ToggleSidebar(split);
         Require(await WaitFor(Open) && shell.FlyoutIsPresented, "the toggle reopens the custom sidebar");
