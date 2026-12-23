@@ -57,6 +57,42 @@ public sealed class BlazorWebViewRegistrationTests
 	}
 #endif
 
+	public sealed class CustomHandler : GtkBlazorWebViewHandler;
+
+	public static TheoryData<string, bool> AppOverrides => new()
+	{
+		{ "type", true }, { "type", false },
+		{ "factory", true }, { "factory", false },
+		{ "concrete", true }, { "concrete", false },
+	};
+
+	// The app's own handler, registered as MAUI documents it (right after AddMauiBlazorWebView()), must stay
+	// whichever of that pair and UseMauiAppLinuxGtk4() comes first.
+	[Theory]
+	[MemberData(nameof(AppOverrides))]
+	public void AppHandlerOverride_IsKept(string kind, bool backendFirst)
+	{
+		var builder = MauiApp.CreateBuilder();
+		if (backendFirst)
+			builder.UseMauiAppLinuxGtk4<Application>();
+		builder.Services.AddMauiBlazorWebView();
+		builder.ConfigureMauiHandlers(handlers =>
+		{
+			switch (kind)
+			{
+				case "type": handlers.AddHandler(typeof(IBlazorWebView), typeof(CustomHandler)); break;
+				case "factory": handlers.AddHandler<IBlazorWebView>(_ => new CustomHandler()); break;
+				default: handlers.AddHandler(typeof(MauiBlazorWebView), typeof(CustomHandler)); break;
+			}
+		});
+		if (!backendFirst)
+			builder.UseMauiAppLinuxGtk4<Application>();
+
+		using var app = builder.Build();
+		var handler = app.Services.GetRequiredService<IMauiHandlersFactory>().GetHandler(typeof(MauiBlazorWebView));
+		Assert.IsType<CustomHandler>(handler);
+	}
+
 	static Type? HandlerFor(MauiAppBuilder builder)
 	{
 		using var app = builder.Build();
