@@ -858,6 +858,7 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		AttachFlyoutPart(ref _flyoutContentView, _flyoutContentHost, controller, static c => c.FlyoutContent);
 		AttachFlyoutPart(ref _flyoutFooterView, _flyoutFooterHost, controller, static c => c.FlyoutFooter);
 		if (!IsCurrentShell(controller)) return;
+		KeepFlyoutPartsParented(VirtualView, controller);
 		UpdateFlyoutPartSubscriptions();
 		_flyoutListScroller?.SetVisible(_flyoutContentView == null);
 
@@ -933,6 +934,20 @@ public partial class ShellHandler : GtkViewHandler<Shell, Gtk.Box>
 		host.Append(native);
 		host.SetVisible(true);
 		current = next;
+	}
+
+	/// <summary>
+	/// Shell removes a part's view from its logical children when that part changes, even while another part still holds
+	/// the view (it moved, e.g. from the footer to FlyoutContent), which would drop its inherited BindingContext. Views a
+	/// part still holds stay the Shell's logical children until the last part releases them.
+	/// </summary>
+	static void KeepFlyoutPartsParented(Shell shell, IShellController controller)
+	{
+		foreach (var view in new[] { controller.FlyoutHeader, controller.FlyoutContent, controller.FlyoutFooter }.OfType<View>().Distinct())
+		{
+			if (view.Parent == null)
+				shell.AddLogicalChild(view);
+		}
 	}
 
 	bool IsShownAsPart(IShellController controller, Gtk.Box host, View view) =>

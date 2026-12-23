@@ -170,23 +170,34 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	[GtkRuntimeFact]
 	public void FlyoutPart_MovedBetweenParts_StaysConnectedAndMeasured() => Run(CreateSidebarShell, async t =>
 	{
-		// The footer shows a view that then moves to FlyoutContent and back, each through two property sets.
-		var moving = new BoxView { HeightRequest = 30, Color = Colors.SeaGreen };
+		// The footer shows a view bound to the Shell's BindingContext; it then moves to FlyoutContent and back, each
+		// through two property sets.
+		var model = new NameModel { Name = "Ada" };
+		t.Shell.BindingContext = model;
+		var name = new Label();
+		name.SetBinding(Label.TextProperty, nameof(NameModel.Name));
+		var moving = new ContentView { HeightRequest = 30, BackgroundColor = Colors.SeaGreen, Content = name };
 		t.Shell.FlyoutFooter = moving;
 		t.Flyout = () => (Gtk.Widget?)moving.Handler?.PlatformView;
 		var widget = () => (Gtk.Widget?)moving.Handler?.PlatformView;
 		var header = () => (Gtk.Widget)t.Header.Handler!.PlatformView!;
-		await t.WaitUntil(() => IsShown(widget()) && widget()!.GetAllocatedHeight() == 30, "footer");
+		var nameShown = (string text) => name.Text == text && ((Gtk.Widget?)name.Handler?.PlatformView) is Gtk.Label label && label.GetText() == text;
+		await t.WaitUntil(() => IsShown(widget()) && widget()!.GetAllocatedHeight() == 30 && nameShown("Ada"), "footer");
 		var handler = moving.Handler;
 		var native = widget();
 
 		t.Shell.FlyoutContent = moving;
 		t.Shell.FlyoutFooter = null;
-		// FlyoutContent expands: the view fills the space under the header, with the same handler and widget.
+		// FlyoutContent expands: the view fills the space under the header, with the same handler and widget, and keeps the
+		// Shell as its parent, so its inherited binding still works.
 		await t.WaitUntil(() => IsShown(widget()) && widget()!.GetAllocatedHeight() > 100
 			&& Y(widget()!, t.Root) == Y(header(), t.Root) + HeaderHeight, "moved-to-content");
 		Assert.Same(handler, moving.Handler);
 		Assert.Same(native, widget());
+		Assert.Same(t.Shell, moving.Parent);
+		Assert.Same(model, moving.BindingContext);
+		model.Name = "Grace";
+		await t.WaitUntil(() => nameShown("Grace"), "binding-in-content");
 
 		t.Shell.FlyoutFooter = moving;
 		t.Shell.FlyoutContent = null;
@@ -194,11 +205,35 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 			&& Y(widget()!, t.Root) + 30 >= t.FlyoutBox!.GetAllocatedHeight() - 2, "moved-back-to-footer");
 		Assert.Same(handler, moving.Handler);
 		Assert.Same(native, widget());
+		Assert.Same(t.Shell, moving.Parent);
+		model.Name = "Linus";
+		await t.WaitUntil(() => nameShown("Linus"), "binding-in-footer");
 
 		// Still measured as the footer: a new height request resizes it.
 		moving.HeightRequest = 60;
 		await t.WaitUntil(() => widget()!.GetAllocatedHeight() == 60, "remeasured");
+
+		// Released by the last part: no longer the Shell's child, and disconnected.
+		t.Shell.FlyoutFooter = null;
+		await t.WaitUntil(() => moving.Handler == null && moving.Parent == null, "released");
 	});
+
+	sealed class NameModel : System.ComponentModel.INotifyPropertyChanged
+	{
+		string? _name;
+
+		public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+		public string? Name
+		{
+			get => _name;
+			set
+			{
+				_name = value;
+				PropertyChanged?.Invoke(this, new(nameof(Name)));
+			}
+		}
+	}
 
 	[GtkRuntimeFact]
 	public void FlyoutWidth_Cleared_UsesTheDefaultWidth() => Run(CreateSidebarShell, async t =>
