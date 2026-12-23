@@ -35,6 +35,7 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 	SwipeDirection? _dragDirection;
 	bool _dragRejected;
 	bool _dragMoved;
+	uint _executeSource;
 
 	public static IPropertyMapper<IView, SwipeViewHandler> Mapper =
 		new PropertyMapper<IView, SwipeViewHandler>(ViewMapper)
@@ -136,6 +137,9 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	protected override void DisconnectHandler(Gtk.Box platformView)
 	{
+		if (_executeSource != 0)
+			GLib.Functions.SourceRemove(_executeSource);
+		_executeSource = 0;
 		_allocationObserver?.Dispose();
 		_allocationObserver = null;
 		if (_contentClick != null)
@@ -264,9 +268,47 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		double threshold = swipe.Threshold > 0 ? Math.Min(swipe.Threshold, extent) : extent * 0.6;
 #endif
 		var open = extent > 0 && Math.Abs(_offset) >= threshold;
-		SetOpenOffset(swipe, open ? Math.CopySign(extent, _offset) : 0);
-		swipe.SwipeEnded(new SwipeViewSwipeEnded(direction, open));
+		var offset = open ? Math.CopySign(extent, _offset) : 0;
+		var items = _offset > 0 ? swipe.LeftItems : swipe.RightItems;
 		_dragDirection = null;
+		if (open && items?.Mode == SwipeMode.Execute)
+		{
+			// Commands may synchronously remove the row. Retiring a gesture controller
+			// inside GTK's drag-end emission can crash GTK, so invoke after it returns.
+			if (_executeSource == 0)
+				_executeSource = GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
+				{
+					_executeSource = 0;
+					if (ReferenceEquals(((IElementHandler)this).VirtualView, swipe))
+						ExecuteSwipe(swipe, items, direction, offset);
+					return false;
+				});
+			return;
+		}
+		SetOpenOffset(swipe, offset);
+		swipe.SwipeEnded(new SwipeViewSwipeEnded(direction, offset != 0));
+	}
+
+	void ExecuteSwipe(ISwipeView swipe, ISwipeItems items, SwipeDirection direction, double offset)
+	{
+		// A swipe executes one visible action, even if invoking it mutates the items.
+		var item = items.FirstOrDefault(item => item is SwipeItem { IsVisible: true } or SwipeItemView { IsVisible: true });
+		bool enabled = item switch
+		{
+			ISwipeItemMenuItem menuItem => menuItem.IsEnabled,
+			ISwipeItemView itemView => itemView.IsEnabled,
+			_ => false,
+		};
+		if (enabled)
+			item!.OnInvoked();
+
+		if (ReferenceEquals(((IElementHandler)this).VirtualView, swipe))
+		{
+			offset = items.SwipeBehaviorOnInvoked == SwipeBehaviorOnInvoked.RemainOpen
+				? Math.CopySign(GetOpenWidth(swipe, offset > 0 ? _leftWidth : _rightWidth), offset) : 0;
+			SetOpenOffset(swipe, offset);
+			swipe.SwipeEnded(new SwipeViewSwipeEnded(direction, offset != 0));
+		}
 	}
 
 	static double GetOpenWidth(ISwipeView swipe, int extent)
