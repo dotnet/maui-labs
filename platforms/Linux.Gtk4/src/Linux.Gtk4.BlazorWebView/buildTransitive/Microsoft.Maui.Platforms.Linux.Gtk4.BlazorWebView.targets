@@ -1,0 +1,50 @@
+<Project>
+  <!-- The GTK4 BlazorWebView serves its content from the wwwroot folder next to the application, and Blazor's own
+       script (_framework/blazor.webview.js) is a static web asset of the Microsoft.AspNetCore.Components.WebView package.
+       The Razor SDK lists such assets in a manifest of absolute paths of the build machine and copies them into the
+       publish folder only, and the plain SDK knows nothing of them, so a build output that moves, or an app on the plain
+       SDK, never finds the script. Copy them into wwwroot at build and publish, as MAUI's own targets do for its
+       platforms. An app that already copies its own wwwroot files can keep doing so.
+       Set EnableLinuxGtk4BlazorStaticWebAssets=false to opt out. -->
+
+  <!-- Razor SDK: the assets of the app, its packages and projects, framework script included. Publish already puts
+       them in wwwroot. -->
+  <Target Name="_IncludeGtkBlazorStaticWebAssets"
+          BeforeTargets="AssignTargetPaths"
+          DependsOnTargets="ResolveProjectReferences;StaticWebAssetsPrepareForRun"
+          Condition="'$(StaticWebAssetsEnabled)' == 'true' and '$(EnableLinuxGtk4BlazorStaticWebAssets)' != 'false'">
+    <ComputeStaticWebAssetsTargetPaths Assets="@(StaticWebAsset)" PathPrefix="wwwroot">
+      <Output TaskParameter="AssetsWithTargetPath" ItemName="_GtkBlazorStaticWebAsset" />
+    </ComputeStaticWebAssetsTargetPaths>
+    <ItemGroup>
+      <ContentWithTargetPath Include="@(_GtkBlazorStaticWebAsset)" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Plain SDK: only the framework script, found beside the Microsoft.AspNetCore.Components.WebView reference. -->
+  <Target Name="_IncludeGtkBlazorFrameworkAssets"
+          BeforeTargets="AssignTargetPaths"
+          DependsOnTargets="ResolveAssemblyReferences"
+          Condition="'$(StaticWebAssetsEnabled)' != 'true' and '$(EnableLinuxGtk4BlazorStaticWebAssets)' != 'false'">
+    <ItemGroup>
+      <_GtkBlazorWebViewReference Include="@(ReferencePath)" Condition="'%(Filename)' == 'Microsoft.AspNetCore.Components.WebView'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_GtkBlazorPackageRoot>@(_GtkBlazorWebViewReference->'%(RootDir)%(Directory)../../')</_GtkBlazorPackageRoot>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_GtkBlazorPackageRoot)' != ''">
+      <ContentWithTargetPath Include="$(_GtkBlazorPackageRoot)staticwebassets/blazor.webview.js"
+                             TargetPath="wwwroot/_framework/blazor.webview.js"
+                             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+                             Condition="Exists('$(_GtkBlazorPackageRoot)staticwebassets/blazor.webview.js')" />
+      <ContentWithTargetPath Include="$(_GtkBlazorPackageRoot)build/blazor.modules.json"
+                             TargetPath="wwwroot/_framework/blazor.modules.json"
+                             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+                             Condition="Exists('$(_GtkBlazorPackageRoot)build/blazor.modules.json')" />
+      <ContentWithTargetPath Include="$(_GtkBlazorPackageRoot)staticwebassets/blazor.modules.json"
+                             TargetPath="wwwroot/_framework/blazor.modules.json"
+                             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+                             Condition="Exists('$(_GtkBlazorPackageRoot)staticwebassets/blazor.modules.json')" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -37,4 +37,5 @@
           Condition="'$(_LinuxGtk4BuildPropsImported)' != 'true'" />
   <Import Project="..\..\src\Linux.Gtk4\buildTransitive\Microsoft.Maui.Platforms.Linux.Gtk4.targets"
           Condition="'$(_LinuxGtk4BuildTargetsImported)' != 'true'" />
+  <Import Project="..\..\src\Linux.Gtk4.BlazorWebView\buildTransitive\Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView.targets" />
 </Project>
