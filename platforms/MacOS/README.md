@@ -34,6 +34,29 @@ Native scrolling and swipe offsets remain in physical coordinates in RTL layouts
 | `Microsoft.Maui.Platforms.MacOS.Essentials` | MAUI Essentials implementations (clipboard, preferences, sensors, …) |
 | `Microsoft.Maui.Platforms.MacOS.BlazorWebView` | Blazor Hybrid (`BlazorWebView`) support |
 
+## Permissions
+
+On .NET 11, static `Permissions.CheckStatusAsync<T>()` and `RequestAsync<T>()` use the
+native macOS location, camera, microphone, Photos, Contacts, Calendar, Reminders, and
+notification authorization APIs. Other standard permissions return `Granted` when there is
+no desktop prompt or `Unknown` when the backend cannot determine access. Custom permission
+types keep their own implementations. Direct permission-instance methods and MAUI 10's static
+facade cannot be intercepted by the backend.
+
+An undetermined permission request checks its usage description before calling macOS and
+throws `PermissionException` when missing: `NSLocationUsageDescription`,
+`NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSPhotoLibraryUsageDescription`
+or `NSPhotoLibraryAddUsageDescription`, `NSContactsUsageDescription`,
+`NSCalendarsFullAccessUsageDescription`, `NSCalendarsWriteOnlyAccessUsageDescription`, and
+`NSRemindersFullAccessUsageDescription`, as applicable. Sandboxed apps must also declare the
+corresponding location, camera, audio-input, photos-library, addressbook, or calendars
+entitlement. A missing sandbox entitlement reports `Denied` on check and throws
+`PermissionException` on request instead of prompting. If entitlements cannot be inspected,
+the check returns `Unknown` and the request throws. Hardened-runtime camera and microphone
+entitlements may also be required by macOS. Location can return `Disabled` if system location
+services are off; an unanswered location request returns `Unknown` after 30 seconds. Granting
+authorization does not guarantee hardware or data are available.
+
 ## Text controls
 
 Labels measure wrapped text within requested/maximum widths, vertically align padded text,
