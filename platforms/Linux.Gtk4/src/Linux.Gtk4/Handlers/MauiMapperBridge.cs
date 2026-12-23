@@ -12,7 +12,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
 		Stock is { } stock ? new PropertyBridge(platform, stock) : platform;
 
 	internal static CommandMapper Commands(CommandMapper platform) =>
-		Stock is { } stock ? new CommandBridge(platform, stock) : platform;
+		Stock is { Commands: { } commands } stock ? new CommandBridge(platform, commands, stock.Accepts) : platform;
 
 	static Sources? GetSources()
 	{
@@ -32,15 +32,31 @@ internal static class MauiMapperBridge<TView> where TView : IView
 				() => MauiHandler.ActivityIndicatorHandler.CommandMapper);
 		if (type == typeof(IEditor))
 			return For<MauiHandler.IEditorHandler>(() => MauiHandler.EditorHandler.Mapper, () => MauiHandler.EditorHandler.CommandMapper);
+		// CheckBox commands require the concrete stock handler. DatePicker commands expect IPicker.
+		if (type == typeof(ICheckBox))
+			return For<MauiHandler.ICheckBoxHandler>(() => MauiHandler.CheckBoxHandler.Mapper,
+				updateOnlyKey: nameof(Controls.CheckBox.Color));
+		if (type == typeof(IDatePicker))
+			return For<MauiHandler.IDatePickerHandler>(() => MauiHandler.DatePickerHandler.Mapper);
+		if (type == typeof(ITimePicker))
+			return For<MauiHandler.ITimePickerHandler>(() => MauiHandler.TimePickerHandler.Mapper, () => MauiHandler.TimePickerHandler.CommandMapper);
+		if (type == typeof(IRadioButton))
+			return For<MauiHandler.IRadioButtonHandler>(() => MauiHandler.RadioButtonHandler.Mapper, () => MauiHandler.RadioButtonHandler.CommandMapper);
 		return null;
 	}
 
-	static Sources For<THandler>(Func<IPropertyMapper> properties, Func<CommandMapper> commands, string? standardNoOp = null)
+	static Sources For<THandler>(Func<IPropertyMapper> properties, Func<CommandMapper>? commands = null,
+		string? standardNoOp = null, string? updateOnlyKey = null)
 		where THandler : IElementHandler =>
-		new(properties, commands, static handler => handler is THandler, standardNoOp);
+		new(properties, commands, static handler => handler is THandler, standardNoOp, updateOnlyKey);
 
-	sealed record Sources(Func<IPropertyMapper> Properties, Func<CommandMapper> Commands,
-		Func<IElementHandler, bool> Accepts, string? StandardNoOp);
+	sealed record Sources(Func<IPropertyMapper> Properties, Func<CommandMapper>? Commands,
+		Func<IElementHandler, bool> Accepts, string? StandardNoOp, string? UpdateOnlyKey)
+	{
+		// Controls' CheckBox.Color redirects to Foreground, which the backend already maps in bulk.
+		public IEnumerable<string> BulkKeys(IPropertyMapper source) =>
+			source.GetKeys().Where(key => key != UpdateOnlyKey);
+	}
 
 	sealed class PropertyBridge(IPropertyMapper platform, Sources stock) : IPropertyMapper
 	{
@@ -48,7 +64,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
 		// mapping must still run once, even when an app omits the MAUI previous delegate.
 		bool CanForward(string key) => key == stock.StandardNoOp || platform.GetProperty(key) is null;
 
-		public IEnumerable<string> GetKeys() => platform.GetKeys().Concat(stock.Properties().GetKeys()).Distinct();
+		public IEnumerable<string> GetKeys() => platform.GetKeys().Concat(stock.BulkKeys(stock.Properties())).Distinct();
 
 		public Action<IElementHandler, IElement>? GetProperty(string key)
 		{
@@ -67,7 +83,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
 		{
 			platform.UpdateProperties(handler, view);
 			var source = stock.Properties();
-			foreach (var key in source.GetKeys().Where(CanForward).Distinct().ToArray())
+			foreach (var key in stock.BulkKeys(source).Where(CanForward).Distinct().ToArray())
 				Forward(source, handler, view, key);
 		}
 
@@ -86,7 +102,8 @@ internal static class MauiMapperBridge<TView> where TView : IView
 		}
 	}
 
-	sealed class CommandBridge(CommandMapper platform, Sources stock) : CommandMapper
+	sealed class CommandBridge(CommandMapper platform, Func<CommandMapper> commands,
+		Func<IElementHandler, bool> accepts) : CommandMapper
 	{
 		public override Action<IElementHandler, IElement, object?>? GetCommand(string key)
 		{
@@ -94,10 +111,10 @@ internal static class MauiMapperBridge<TView> where TView : IView
 			if (native is not null)
 				return native;
 
-			var command = stock.Commands().GetCommand(key);
+			var command = commands().GetCommand(key);
 			return command is null ? null : (handler, view, args) =>
 			{
-				if (stock.Accepts(handler) && view is TView)
+				if (accepts(handler) && view is TView)
 					command(handler, view, args);
 			};
 		}

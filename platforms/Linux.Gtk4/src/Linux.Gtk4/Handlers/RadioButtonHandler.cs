@@ -2,7 +2,7 @@ using Microsoft.Maui;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.CheckButton>
+public partial class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.CheckButton>
 {
 	static readonly Dictionary<string, WeakReference<Gtk.CheckButton>> _groupLeaders = new();
 

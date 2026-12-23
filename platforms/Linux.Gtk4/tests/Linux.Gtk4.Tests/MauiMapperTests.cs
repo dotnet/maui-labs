@@ -1,12 +1,15 @@
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Handlers;
 using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platform;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Hosting;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 using MauiEntryHandler = Microsoft.Maui.Handlers.EntryHandler;
 using MauiSliderHandler = Microsoft.Maui.Handlers.SliderHandler;
 using GtkEntryHandler = Microsoft.Maui.Platforms.Linux.Gtk4.Handlers.EntryHandler;
 using GtkSliderHandler = Microsoft.Maui.Platforms.Linux.Gtk4.Handlers.SliderHandler;
+using GtkCheckBoxHandler = Microsoft.Maui.Platforms.Linux.Gtk4.Handlers.CheckBoxHandler;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 
@@ -21,14 +24,21 @@ public class MauiMapperTests
 		const string decoration = nameof(MauiMapperTests) + ".Decoration";
 		const string command = nameof(MauiMapperTests) + ".Command";
 		const string lateKey = nameof(MauiMapperTests) + ".Late";
-		var entry = new Entry { Text = "initial" };
+		var entry = new Entry { Text = "initial", IsPassword = true };
 		var slider = new Slider { Value = 0.25 };
+		var checkBox = new CheckBox();
+		var observedText = new List<string>();
+		var probes = new List<(VisualElement View, List<IElementHandler> Calls)>();
+		var probeHandlers = new List<IElementHandler>();
+		Gtk.Entry? decoratedField = null;
+		var decorationSawPassword = false;
 		var decorationCalls = 0;
 		var afterHostCalls = 0;
 		var commandCalls = 0;
 		var valueCalls = 0;
 		var baseCalls = 0;
 		var overlappingCalls = 0;
+		var foregroundCalls = 0;
 		var observedValue = double.NaN;
 		ViewHandler.ViewMapper.AppendToMapping(nameof(MauiMapperTests) + ".Base", (_, view) =>
 		{
@@ -40,9 +50,24 @@ public class MauiMapperTests
 			if (ReferenceEquals(view, entry) && handler.PlatformView is Gtk.Entry field)
 			{
 				decorationCalls++;
+				decoratedField = field;
+				decorationSawPassword = !field.GetVisibility();
 				field.SetHasFrame(false);
 			}
 		});
+		GtkCheckBoxHandler.Mapper.AppendToMapping(nameof(ICheckBox.Foreground), (_, view) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+				foregroundCalls++;
+		});
+		Probe(LabelHandler.Mapper, new Label());
+		Probe(SwitchHandler.Mapper, new Switch());
+		Probe(EditorHandler.Mapper, new Editor());
+		Probe(ActivityIndicatorHandler.Mapper, new ActivityIndicator());
+		Probe(CheckBoxHandler.Mapper, checkBox);
+		Probe(DatePickerHandler.Mapper, new DatePicker());
+		Probe(TimePickerHandler.Mapper, new TimePicker());
+		Probe(RadioButtonHandler.Mapper, new RadioButton { Content = "Choice" });
 		MauiSliderHandler.Mapper.ModifyMapping(nameof(ISlider.Value), (handler, view, previous) =>
 		{
 			previous?.Invoke(handler, view);
@@ -53,6 +78,11 @@ public class MauiMapperTests
 			}
 		});
 		var builder = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>();
+		MauiEntryHandler.Mapper.AppendToMapping(nameof(IEntry.Text), (handler, view) =>
+		{
+			if (ReferenceEquals(view, entry) && handler.PlatformView is Gtk.Entry field)
+				observedText.Add(field.GetText());
+		});
 		MauiEntryHandler.Mapper.AppendToMapping(nameof(IEntry.Placeholder), (_, view) =>
 		{
 			if (ReferenceEquals(view, entry))
@@ -82,6 +112,9 @@ public class MauiMapperTests
 			Assert.Equal(1, decorationCalls);
 			Assert.Equal(1, afterHostCalls);
 			Assert.False(entryHandler.PlatformView.GetHasFrame());
+			Assert.True(decorationSawPassword);
+			Assert.Same(decoratedField, entryHandler.PlatformView);
+			Assert.Equal(["initial"], observedText);
 			Assert.Equal(1, baseCalls);
 			entry.Placeholder = "Backend placeholder";
 			Assert.Equal("Backend placeholder", entryHandler.PlatformView.GetPlaceholderText());
@@ -102,16 +135,47 @@ public class MauiMapperTests
 			Assert.Equal(1, commandCalls);
 			entry.Text = "changed";
 			Assert.Equal("changed", entryHandler.PlatformView.GetText());
+			Assert.Equal(["initial", "changed"], observedText);
+			entry.IsPassword = false;
+			Assert.Same(decoratedField, entryHandler.PlatformView);
+			Assert.True(entryHandler.PlatformView.GetVisibility());
+			Assert.False(entryHandler.PlatformView.GetHasFrame());
+			Assert.Equal(2, decorationCalls);
 			Assert.Equal(1, valueCalls);
 			Assert.Equal(0.25, observedValue);
 			slider.Value = 0.75;
 			Assert.Equal(2, valueCalls);
 			Assert.Equal(0.75, observedValue);
+			foreach (var (view, calls) in probes)
+			{
+				var handler = view.ToHandler(context);
+				probeHandlers.Add(handler);
+				Assert.IsAssignableFrom<Gtk.Widget>(handler.PlatformView);
+				Assert.Same(handler, Assert.Single(calls));
+			}
+			Assert.Equal(1, foregroundCalls);
+			checkBox.Color = Colors.Red;
+			Assert.Equal(2, foregroundCalls);
 		}
 		finally
 		{
+			foreach (var handler in probeHandlers)
+				handler.DisconnectHandler();
 			((IElementHandler)sliderHandler).DisconnectHandler();
 			((IElementHandler)entryHandler).DisconnectHandler();
+		}
+
+		void Probe<TView, THandler>(IPropertyMapper<TView, THandler> mapper, VisualElement target)
+			where TView : IElement
+			where THandler : IElementHandler
+		{
+			var calls = new List<IElementHandler>();
+			mapper.AppendToMapping(nameof(MauiMapperTests) + ".Probe", (handler, view) =>
+			{
+				if (ReferenceEquals(view, target))
+					calls.Add(handler);
+			});
+			probes.Add((target, calls));
 		}
 	}
 }

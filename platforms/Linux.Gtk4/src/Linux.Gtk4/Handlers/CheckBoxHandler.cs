@@ -2,7 +2,7 @@ using Microsoft.Maui;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class CheckBoxHandler : GtkViewHandler<ICheckBox, Gtk.CheckButton>
+public partial class CheckBoxHandler : GtkViewHandler<ICheckBox, Gtk.CheckButton>
 {
 	public static IPropertyMapper<ICheckBox, CheckBoxHandler> Mapper =
 		new PropertyMapper<ICheckBox, CheckBoxHandler>(ViewMapper)

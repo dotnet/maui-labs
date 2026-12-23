@@ -2,7 +2,7 @@ using Microsoft.Maui;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class TimePickerHandler : GtkViewHandler<ITimePicker, Gtk.Box>
+public partial class TimePickerHandler : GtkViewHandler<ITimePicker, Gtk.Box>
 {
 	Gtk.Window? _dialog;
 
