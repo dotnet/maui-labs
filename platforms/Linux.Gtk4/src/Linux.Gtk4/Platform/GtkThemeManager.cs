@@ -11,12 +11,17 @@ public static class GtkThemeManager
 {
 	static bool _monitoring;
 	static string? _systemThemeName;
+	static Gtk.InterfaceColorScheme _systemColorScheme;
 	static AppTheme _systemTheme = AppTheme.Unspecified;
 	static bool _suppressNotify;
 
+	static bool SupportsInterfaceColorScheme =>
+		Gtk.Functions.GetMajorVersion() > 4 ||
+		(Gtk.Functions.GetMajorVersion() == 4 && Gtk.Functions.GetMinorVersion() >= 20);
+
 	/// <summary>
 	/// Sets the GTK4 application theme based on MAUI AppTheme.
-	/// Switches both the prefer-dark-theme flag and the actual GTK theme name
+	/// Switches the color scheme, prefer-dark-theme flag, and actual GTK theme name
 	/// (e.g., Adwaita ↔ Adwaita-dark, Yaru ↔ Yaru-dark).
 	/// </summary>
 	public static void SetTheme(AppTheme theme)
@@ -28,13 +33,19 @@ public static class GtkThemeManager
 		if (_systemThemeName == null)
 		{
 			_systemThemeName = settings.GtkThemeName;
-			_systemTheme = DetectThemeFromName(_systemThemeName);
+			if (SupportsInterfaceColorScheme)
+				_systemColorScheme = settings.GtkInterfaceColorScheme;
+			_systemTheme = DetectTheme(settings);
 		}
 
 		_suppressNotify = true;
 		try
 		{
 			settings.GtkApplicationPreferDarkTheme = theme == AppTheme.Dark;
+			// WebKitGTK built against GTK 4.20+ observes this instead of the legacy prefer-dark-theme flag.
+			if (SupportsInterfaceColorScheme)
+				settings.GtkInterfaceColorScheme = theme == AppTheme.Dark
+					? Gtk.InterfaceColorScheme.Dark : Gtk.InterfaceColorScheme.Light;
 
 			var baseName = (_systemThemeName ?? "Adwaita").Replace("-dark", "", StringComparison.OrdinalIgnoreCase);
 			var targetTheme = theme == AppTheme.Dark ? $"{baseName}-dark" : baseName;
@@ -61,6 +72,8 @@ public static class GtkThemeManager
 		{
 			settings.GtkThemeName = _systemThemeName;
 			settings.GtkApplicationPreferDarkTheme = _systemThemeName.Contains("-dark", StringComparison.OrdinalIgnoreCase);
+			if (SupportsInterfaceColorScheme)
+				settings.GtkInterfaceColorScheme = _systemColorScheme;
 		}
 		finally
 		{
@@ -87,8 +100,22 @@ public static class GtkThemeManager
 			return AppTheme.Unspecified;
 
 		_systemThemeName ??= settings.GtkThemeName;
-		_systemTheme = DetectThemeFromName(settings.GtkThemeName);
+		if (SupportsInterfaceColorScheme)
+			_systemColorScheme = settings.GtkInterfaceColorScheme;
+		_systemTheme = DetectTheme(settings);
 		return _systemTheme;
+	}
+
+	static AppTheme DetectTheme(Gtk.Settings settings)
+	{
+		if (SupportsInterfaceColorScheme)
+		{
+			if (settings.GtkInterfaceColorScheme == Gtk.InterfaceColorScheme.Dark)
+				return AppTheme.Dark;
+			if (settings.GtkInterfaceColorScheme == Gtk.InterfaceColorScheme.Light)
+				return AppTheme.Light;
+		}
+		return DetectThemeFromName(settings.GtkThemeName);
 	}
 
 	static AppTheme DetectThemeFromName(string? themeName)
@@ -117,11 +144,13 @@ public static class GtkThemeManager
 		{
 			if (_suppressNotify) return;
 
-			if (args.Pspec.GetName() is "gtk-application-prefer-dark-theme" or "gtk-theme-name")
+			if (args.Pspec.GetName() is "gtk-application-prefer-dark-theme" or "gtk-theme-name" or "gtk-interface-color-scheme")
 			{
 				// System theme actually changed (not our override) — update cached value
 				_systemThemeName = settings.GtkThemeName;
-				_systemTheme = DetectThemeFromName(_systemThemeName);
+				if (SupportsInterfaceColorScheme)
+					_systemColorScheme = settings.GtkInterfaceColorScheme;
+				_systemTheme = DetectTheme(settings);
 
 				var app = IPlatformApplication.Current as GtkMauiApplication;
 				(app?.Application as IApplication)?.ThemeChanged();
