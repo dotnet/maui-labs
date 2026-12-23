@@ -11,7 +11,8 @@ There are two sidebar implementations: **Shell sidebar** and **FlyoutPage sideba
 Enable the native sidebar on a `Shell`:
 
 ```csharp
-var shell = new Shell();
+// Locked keeps the sidebar open; with the default Flyout it starts collapsed (see Collapsing the Sidebar).
+var shell = new Shell { FlyoutBehavior = FlyoutBehavior.Locked };
 MacOSShell.SetUseNativeSidebar(shell, true);
 ```
 
@@ -84,9 +85,10 @@ sidebar with the button, the menu command or by dragging the divider closed upda
 `FlyoutIsPresented`, so a binding to it stays two-way. `FlyoutBehavior` can change at any time, and a
 `Shell.FlyoutBehavior` set on the displayed page overrides the Shell's, as on other platforms. As on iOS
 and Mac Catalyst, switching to `Locked` sets `FlyoutIsPresented` to `true` and switching to `Disabled`
-sets it to `false`, so a later switch back to `Flyout` keeps that state. While the behavior is `Locked` or
-`Disabled`, setting `FlyoutIsPresented` from code is written back to that value, so a binding to it always
-matches the screen.
+sets it to `false`, so a later switch back to `Flyout` keeps that state. A page that overrides the
+behavior only borrows the sidebar: whether it was open before comes back when the override ends. While the
+behavior is `Locked` or `Disabled`, setting `FlyoutIsPresented` from code is written back to that value, so a
+binding to it always matches the screen.
 
 Because `FlyoutIsPresented` defaults to `false`, a `Flyout` Shell starts with the sidebar collapsed.
 Use `Locked` for a sidebar that is always open. To place the toggle yourself, add
@@ -105,8 +107,9 @@ Set the sidebar width via `Shell.FlyoutWidth`:
 shell.FlyoutWidth = 280;
 ```
 
-The default width is 300px. The minimum is 150px and maximum is 400px. A width set while a `Flyout`
-sidebar is collapsed applies when it reopens; a width the user dragged to is kept otherwise. A sidebar that
+The default width is 300px. The minimum is 150px and maximum is 400px; a resizable sidebar keeps
+`FlyoutWidth` within that range. A width set while a `Flyout` sidebar is collapsed applies when it reopens
+(the toggle then reopens it without animating); a width the user dragged to is kept otherwise. A sidebar that
 isn't resizable (`IsSidebarResizable` is `false`) follows `FlyoutWidth` changes at runtime, open or collapsed.
 
 ## FlyoutPage Sidebar
