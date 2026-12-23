@@ -283,40 +283,54 @@ public class ShellFlyoutRuntimeTests(ITestOutputHelper output)
 	[GtkRuntimeFact]
 	public void ItemList_Long_ScrollsInsteadOfGrowingTheWindow() => Run(app =>
 	{
+		// More rows than fit on the screen (Xvfb's default screen is 640x480; the window asks for 900x600).
 		var shell = CreateListShell(app);
-		for (var i = 1; i <= 40; i++)
+		var screenHeight = 1200;
+		if (Gdk.Display.GetDefault()?.GetMonitors().GetObject(0) is Gdk.Monitor monitor)
+		{
+			monitor.GetGeometry(out var geometry);
+			screenHeight = geometry.Height;
+		}
+		for (var i = 1; i <= screenHeight / 20; i++)
 			shell.Items.Add(new MenuItem { Text = $"Extra {i}" });
 		return shell;
 	}, async t =>
 	{
 		var scroller = () => t.List?.GetAncestor(Gtk.ScrolledWindow.GetGType()) as Gtk.ScrolledWindow;
 		var offset = () => scroller()!.GetVadjustment().GetValue();
-		await t.WaitUntil(() => IsShown(t.List) && Rows(t.List!).Count() == 44, "list");
-		// Locked: the 44 rows don't raise the window's 600px height; the list scrolls inside the flyout.
-		await t.WaitUntil(() => t.GtkWindow.GetHeight() == 600 && scroller() is { } s && s.GetVadjustment().GetUpper() > s.GetVadjustment().GetPageSize()
-			&& t.FlyoutBox!.GetAllocatedHeight() <= 600, "locked");
-		FakeButton(t.GtkWindow, 120, 300, 5);
+		var rowCount = t.Shell.Items.Count(item => item is not FlyoutItem || Shell.GetFlyoutItemIsVisible(item)) + 1;
+		await t.WaitUntil(() => IsShown(t.List) && Rows(t.List!).Count() == rowCount, "list");
+		t.List!.Measure(Gtk.Orientation.Vertical, -1, out var listHeight, out _, out _, out _);
+		var windowHeight = () => t.GtkWindow.GetHeight();
+		var overList = () => windowHeight() / 2;
+
+		// Locked: the list scrolls inside the flyout; the window doesn't grow to the list's height.
+		await t.WaitUntil(() => scroller() is { } s && s.GetVadjustment().GetUpper() > s.GetVadjustment().GetPageSize()
+			&& windowHeight() < listHeight && t.FlyoutBox!.GetAllocatedHeight() <= t.Root.GetAllocatedHeight(), "locked");
+		t.Output.WriteLine($"list {listHeight}px in a {windowHeight()}px window");
+		var lockedWindowHeight = windowHeight();
+		FakeButton(t.GtkWindow, 120, overList(), 5);
 		await t.WaitUntil(() => offset() > 0, "wheel-scrolls");
 
-		// FlyoutVerticalScrollMode.Disabled: no scrollbar and the wheel doesn't scroll; Enabled scrolls again.
+		// FlyoutVerticalScrollMode.Disabled: no scrollbar, and neither the wheel nor a touch drag scrolls; Enabled scrolls again.
 		t.Shell.FlyoutVerticalScrollMode = ScrollMode.Disabled;
 		scroller()!.GetVadjustment().SetValue(0);
 		await t.WaitUntil(() => scroller()!.VscrollbarPolicy == Gtk.PolicyType.External && scroller()!.GetVscrollbar()?.GetMapped() != true && offset() == 0, "disabled");
-		FakeButton(t.GtkWindow, 120, 300, 5);
+		FakeButton(t.GtkWindow, 120, overList(), 5);
 		await t.WaitFrames(10);
 		Assert.Equal(0, offset());
-		Assert.Equal(600, t.GtkWindow.GetHeight());
+		Assert.Equal(lockedWindowHeight, windowHeight());
 		t.Shell.FlyoutVerticalScrollMode = ScrollMode.Enabled;
 		// GTK shows the scrollbar (and scrolls) again once it has laid the list out.
 		await t.WaitUntil(() => scroller()!.VscrollbarPolicy == Gtk.PolicyType.Automatic && scroller()!.GetVscrollbar()?.GetMapped() == true, "enabled");
-		FakeButton(t.GtkWindow, 120, 300, 5);
+		FakeButton(t.GtkWindow, 120, overList(), 5);
 		await t.WaitUntil(() => offset() > 0, "wheel-scrolls-again");
 
 		// Over the page (Flyout): the open flyout fits the window too.
 		t.Shell.FlyoutBehavior = FlyoutBehavior.Flyout;
 		t.Shell.FlyoutIsPresented = true;
 		await t.WaitUntil(() => IsShown(t.FlyoutBox) && t.FlyoutBox!.GetAllocatedHeight() <= t.Root.GetAllocatedHeight()
-			&& t.GtkWindow.GetHeight() == 600 && IsShown(scroller()), "overlay");
+			&& windowHeight() == lockedWindowHeight && IsShown(scroller()), "overlay");
 	});
 
 	[GtkRuntimeFact]
