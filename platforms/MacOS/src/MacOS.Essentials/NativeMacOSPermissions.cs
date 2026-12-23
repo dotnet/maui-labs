@@ -1,5 +1,6 @@
 #if NET11_0_OR_GREATER
 using AVFoundation;
+using AppKit;
 using Contacts;
 using CoreFoundation;
 using CoreLocation;
@@ -23,7 +24,8 @@ internal sealed class NativeMacOSPermissions : IMacOSNativePermissions
             return PermissionStatus.Unknown;
         return permission switch
         {
-            NativePermission.Location => GetLocationStatus(),
+            NativePermission.LocationWhenInUse => GetLocationStatus(true),
+            NativePermission.LocationAlways => GetLocationStatus(false),
             NativePermission.Camera => Convert(AVCaptureDevice.GetAuthorizationStatus(AVAuthorizationMediaType.Video)),
             NativePermission.Microphone => Convert(AVCaptureDevice.GetAuthorizationStatus(AVAuthorizationMediaType.Audio)),
             NativePermission.Photos => Convert(PHPhotoLibrary.GetAuthorizationStatus(PHAccessLevel.ReadWrite)),
@@ -49,8 +51,9 @@ internal sealed class NativeMacOSPermissions : IMacOSNativePermissions
 
         switch (permission)
         {
-            case NativePermission.Location:
-                return await RequestLocationAsync();
+            case NativePermission.LocationWhenInUse:
+            case NativePermission.LocationAlways:
+                return await RequestLocationAsync(permission == NativePermission.LocationWhenInUse);
             case NativePermission.Camera:
                 await AVCaptureDevice.RequestAccessForMediaTypeAsync(AVAuthorizationMediaType.Video);
                 break;
@@ -96,7 +99,7 @@ internal sealed class NativeMacOSPermissions : IMacOSNativePermissions
     {
         string? key = permission switch
         {
-            NativePermission.Location => "NSLocationUsageDescription",
+            NativePermission.LocationWhenInUse or NativePermission.LocationAlways => "NSLocationUsageDescription",
             NativePermission.Camera => "NSCameraUsageDescription",
             NativePermission.Microphone => "NSMicrophoneUsageDescription",
             NativePermission.Photos => "NSPhotoLibraryUsageDescription",
@@ -112,50 +115,82 @@ internal sealed class NativeMacOSPermissions : IMacOSNativePermissions
             throw new PermissionException($"You must set `{key}` in Info.plist before requesting {permission}.");
     }
 
-    static PermissionStatus GetLocationStatus()
+    static PermissionStatus GetLocationStatus(bool whenInUse)
     {
-        if (!CLLocationManager.LocationServicesEnabled)
-            return PermissionStatus.Disabled;
         using var manager = new CLLocationManager();
-        return manager.AuthorizationStatus switch
+        return GetLocationStatus(manager, whenInUse);
+    }
+
+    static PermissionStatus GetLocationStatus(CLLocationManager manager, bool whenInUse) =>
+        ConvertLocationStatus(manager.AuthorizationStatus, whenInUse, CLLocationManager.LocationServicesEnabled);
+
+    static PermissionStatus ConvertLocationStatus(CLAuthorizationStatus status, bool whenInUse, bool enabled)
+    {
+        if (!enabled)
+            return PermissionStatus.Disabled;
+#pragma warning disable CA1422 // macOS still reports this deprecated authorization status.
+        return status switch
         {
             CLAuthorizationStatus.AuthorizedAlways => PermissionStatus.Granted,
+            CLAuthorizationStatus.AuthorizedWhenInUse => whenInUse ? PermissionStatus.Granted : PermissionStatus.Denied,
             CLAuthorizationStatus.Denied => PermissionStatus.Denied,
             CLAuthorizationStatus.Restricted => PermissionStatus.Restricted,
             _ => PermissionStatus.Unknown
         };
+#pragma warning restore CA1422
     }
 
-    static async Task<PermissionStatus> RequestLocationAsync()
+    static Task<PermissionStatus> RequestLocationAsync(bool whenInUse, CancellationToken cancellationToken = default)
     {
         var completion = new TaskCompletionSource<PermissionStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
-        CLLocationManager? manager = null;
-        EventHandler<CLAuthorizationChangedEventArgs>? changed = null;
         DispatchQueue.MainQueue.DispatchAsync(() =>
         {
-            manager = new CLLocationManager();
-            changed = (_, _) =>
+            PendingLocationAuthorization? pending = null;
+            try
             {
-                var result = GetLocationStatus();
-                if (result != PermissionStatus.Unknown)
-                    completion.TrySetResult(result);
-            };
-            manager.AuthorizationChanged += changed;
-            manager.StartUpdatingLocation();
-        });
+                var manager = new CLLocationManager();
+                EventHandler? changed = null;
+                IDisposable? termination = null;
+                CancellationTokenRegistration registration = default;
+                pending = new PendingLocationAuthorization(
+                    () => GetLocationStatus(manager, whenInUse),
+                    () =>
+                    {
+                        manager.DidChangeAuthorization -= changed;
+                        termination?.Dispose();
+                        registration.Dispose();
+                        manager.Dispose();
+                    },
+                    completion);
+                changed = (_, _) => pending.StatusChanged();
+                manager.DidChangeAuthorization += changed;
+                termination = NSApplication.Notifications.ObserveWillTerminate((_, _) => pending.Cancel());
+                registration = cancellationToken.Register(() => DispatchQueue.MainQueue.DispatchAsync(pending.Cancel));
 
-        var result = await Task.WhenAny(completion.Task, Task.Delay(TimeSpan.FromSeconds(30))) == completion.Task
-            ? await completion.Task : PermissionStatus.Unknown;
-        DispatchQueue.MainQueue.DispatchAsync(() =>
-        {
-            if (manager is not null)
+                if (cancellationToken.IsCancellationRequested)
+                    pending.Cancel();
+                else
+                {
+                    pending.StatusChanged();
+                    if (!pending.Task.IsCompleted)
+                    {
+                        if (whenInUse)
+                            manager.RequestWhenInUseAuthorization();
+                        else
+                            manager.RequestAlwaysAuthorization();
+                    }
+                }
+
+            }
+            catch (Exception exception)
             {
-                manager.AuthorizationChanged -= changed;
-                manager.StopUpdatingLocation();
-                manager.Dispose();
+                if (pending is null)
+                    completion.TrySetException(exception);
+                else
+                    pending.Fail(exception);
             }
         });
-        return result;
+        return completion.Task;
     }
 
     static PermissionStatus Convert(AVAuthorizationStatus status) => status switch
@@ -169,6 +204,9 @@ internal sealed class NativeMacOSPermissions : IMacOSNativePermissions
     static PermissionStatus Convert(PHAuthorizationStatus status) => status switch
     {
         PHAuthorizationStatus.Authorized => PermissionStatus.Granted,
+#pragma warning disable CA1416 // Preserve the limited native value despite the binding's platform annotations.
+        PHAuthorizationStatus.Limited => PermissionStatus.Limited,
+#pragma warning restore CA1416
         PHAuthorizationStatus.Denied => PermissionStatus.Denied,
         PHAuthorizationStatus.Restricted => PermissionStatus.Restricted,
         _ => PermissionStatus.Unknown
@@ -177,6 +215,9 @@ internal sealed class NativeMacOSPermissions : IMacOSNativePermissions
     static PermissionStatus Convert(CNAuthorizationStatus status) => status switch
     {
         CNAuthorizationStatus.Authorized => PermissionStatus.Granted,
+#pragma warning disable CA1416 // Preserve the limited native value despite the binding's platform annotations.
+        CNAuthorizationStatus.Limited => PermissionStatus.Limited,
+#pragma warning restore CA1416
         CNAuthorizationStatus.Denied => PermissionStatus.Denied,
         CNAuthorizationStatus.Restricted => PermissionStatus.Restricted,
         _ => PermissionStatus.Unknown
@@ -205,7 +246,7 @@ internal sealed class NativeMacOSPermissions : IMacOSNativePermissions
 
     static string? RequiredEntitlement(NativePermission permission) => permission switch
     {
-        NativePermission.Location => "com.apple.security.personal-information.location",
+        NativePermission.LocationWhenInUse or NativePermission.LocationAlways => "com.apple.security.personal-information.location",
         NativePermission.Camera => "com.apple.security.device.camera",
         NativePermission.Microphone => "com.apple.security.device.audio-input",
         NativePermission.Photos or NativePermission.PhotosAddOnly => "com.apple.security.personal-information.photos-library",

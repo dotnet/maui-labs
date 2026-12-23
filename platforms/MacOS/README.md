@@ -54,8 +54,12 @@ entitlement. A missing sandbox entitlement reports `Denied` on check and throws
 `PermissionException` on request instead of prompting. If entitlements cannot be inspected,
 the check returns `Unknown` and the request throws. Hardened-runtime camera and microphone
 entitlements may also be required by macOS. Location can return `Disabled` if system location
-services are off; an unanswered location request returns `Unknown` after 30 seconds. Granting
-authorization does not guarantee hardware or data are available.
+services are off. An unanswered request waits for the authorization change; backend cancellation
+or app termination completes it with the current status. MAUI's static permission API does not expose
+a cancellation token. When Core Location reports when-in-use access,
+`LocationWhenInUse` is granted and `LocationAlways` is denied; an already determined result is
+returned without another prompt. Granting authorization does not guarantee hardware or data are
+available.
 
 ## Text controls
 

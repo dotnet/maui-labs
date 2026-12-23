@@ -5,7 +5,7 @@ namespace Microsoft.Maui.Platforms.MacOS.Essentials;
 
 internal enum NativePermission
 {
-    Location, Camera, Microphone, Photos, PhotosAddOnly, Contacts, CalendarRead, CalendarWrite, Reminders, Notifications
+    LocationWhenInUse, LocationAlways, Camera, Microphone, Photos, PhotosAddOnly, Contacts, CalendarRead, CalendarWrite, Reminders, Notifications
 }
 
 internal interface IMacOSNativePermissions
@@ -30,7 +30,8 @@ internal sealed class MacOSPermissions(IMacOSNativePermissions native) : IPermis
     ];
 
     static NativePermission? GetNative(Type type) =>
-        type == typeof(Permissions.LocationWhenInUse) || type == typeof(Permissions.LocationAlways) ? NativePermission.Location :
+        type == typeof(Permissions.LocationWhenInUse) ? NativePermission.LocationWhenInUse :
+        type == typeof(Permissions.LocationAlways) ? NativePermission.LocationAlways :
         type == typeof(Permissions.Camera) ? NativePermission.Camera :
         type == typeof(Permissions.Microphone) ? NativePermission.Microphone :
         type == typeof(Permissions.Photos) ? NativePermission.Photos :
