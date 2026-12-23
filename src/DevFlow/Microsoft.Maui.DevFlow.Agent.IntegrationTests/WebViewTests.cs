@@ -71,9 +71,64 @@ public class WebViewTests : IntegrationTestBase
 
     Task EnsureOnBlazorPageAsync() => App.EnsureBlazorReadyAsync();
 
+    /// <summary>
+    /// Sends a CDP command, resending it once only when the agent rejected it before running it
+    /// because this client's mutation lease had lapsed and no other session holds it. A request
+    /// that waits behind a slow mutation or a stalled simulator can outlive the lease TTL after the
+    /// client's own claim; the rejection happens before the route runs, so the resend cannot
+    /// repeat the command. A lease held by anyone else still fails the test. Only applies when the
+    /// client sends a single attempt: with transport retries (Android), an earlier attempt may
+    /// have run before a later one was rejected.
+    /// </summary>
+    async Task<JsonElement> SendCdpAsync(string method, JsonNode? @params = null, string? webviewId = null)
+    {
+        try
+        {
+            return await Client.SendCdpCommandAsync(method, @params, webviewId);
+        }
+        catch (HttpRequestException ex) when (Client.TransientFailureRetryCount == 0 && IsLeaseRejection(ex))
+        {
+            MutationLeaseStatus lease;
+            try
+            {
+                lease = await Client.ControlMutationLeaseAsync("claim");
+            }
+            catch (Exception claimError)
+            {
+                throw new AggregateException("Mutation lease re-claim failed after a lease rejection.", ex, claimError);
+            }
+            if (!lease.YouHold)
+                throw;
+            Output.WriteLine($"Mutation lease lapsed before CDP '{method}' ran; re-claimed and resending once: {ex.Message}");
+        }
+
+        return await Client.SendCdpCommandAsync(method, @params, webviewId);
+    }
+
+    static bool IsLeaseRejection(HttpRequestException ex)
+    {
+        if (ex.StatusCode != System.Net.HttpStatusCode.Conflict)
+            return false;
+        var start = ex.Message.IndexOf('{');
+        if (start < 0)
+            return false;
+        try
+        {
+            using var body = JsonDocument.Parse(ex.Message[start..]);
+            return body.RootElement.ValueKind == JsonValueKind.Object
+                && body.RootElement.TryGetProperty("reason", out var reason)
+                && reason.ValueKind == JsonValueKind.String
+                && reason.GetString() == "lease";
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     async Task<string> EvaluateStringAsync(string expression, string contextId)
     {
-        var result = await Client.SendCdpCommandAsync("Runtime.evaluate", new JsonObject
+        var result = await SendCdpAsync("Runtime.evaluate", new JsonObject
         {
             ["expression"] = expression,
             ["returnByValue"] = true,
@@ -252,7 +307,7 @@ public class WebViewTests : IntegrationTestBase
         await EnsureOnBlazorPageAsync();
 
         var paramsJson = JsonNode.Parse("""{"expression": "document.title"}""");
-        var result = await Client.SendCdpCommandAsync("Runtime.evaluate", paramsJson);
+        var result = await SendCdpAsync("Runtime.evaluate", paramsJson);
 
         var text = result.ToString();
         Assert.False(text.Contains("\"error\"", StringComparison.OrdinalIgnoreCase),
@@ -268,7 +323,7 @@ public class WebViewTests : IntegrationTestBase
         await EnsureOnBlazorPageAsync();
 
         var paramsJson = JsonNode.Parse("""{"expression": "1 + 1"}""");
-        var result = await Client.SendCdpCommandAsync("Runtime.evaluate", paramsJson);
+        var result = await SendCdpAsync("Runtime.evaluate", paramsJson);
 
         var text = result.ToString();
         Assert.False(text.Contains("\"error\"", StringComparison.OrdinalIgnoreCase),
@@ -287,7 +342,7 @@ public class WebViewTests : IntegrationTestBase
               "expression": "(() => { const old = document.getElementById('{{fixtureId}}'); if (old) old.remove(); const element = document.createElement('div'); element.id = '{{fixtureId}}'; element.textContent = 'This text is deliberately too wide for the fixture'; element.style.cssText = 'width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:fixed;left:10px;top:10px;'; document.body.appendChild(element); return true; })()"
             }
             """);
-        _ = await Client.SendCdpCommandAsync("Runtime.evaluate", createFixture);
+        _ = await SendCdpAsync("Runtime.evaluate", createFixture);
 
         try
         {
@@ -312,7 +367,7 @@ public class WebViewTests : IntegrationTestBase
         {
             var removeFixture = JsonNode.Parse(
                 $$"""{"expression":"document.getElementById('{{fixtureId}}')?.remove()"}""");
-            _ = await Client.SendCdpCommandAsync("Runtime.evaluate", removeFixture);
+            _ = await SendCdpAsync("Runtime.evaluate", removeFixture);
         }
     }
 
@@ -393,7 +448,7 @@ public class WebViewTests : IntegrationTestBase
 
     async Task AssertWebViewPathAsync(string contextId, string expectedPath)
     {
-        var result = await Client.SendCdpCommandAsync(
+        var result = await SendCdpAsync(
             "Runtime.evaluate",
             new JsonObject
             {
@@ -840,7 +895,7 @@ public class WebViewTests : IntegrationTestBase
         await EnsureOnBlazorPageAsync();
 
         var paramsJson = JsonNode.Parse("""{"expression": "document.querySelectorAll('*').length"}""");
-        var result = await Client.SendCdpCommandAsync("Runtime.evaluate", paramsJson);
+        var result = await SendCdpAsync("Runtime.evaluate", paramsJson);
 
         var text = result.ToString();
         Assert.False(text.Contains("\"error\"", StringComparison.OrdinalIgnoreCase),
@@ -921,7 +976,7 @@ public class WebViewTests : IntegrationTestBase
                 EnumerateContexts(contexts).Count(IsReadyContext) >= 2,
                 $"Expected both multi-Blazor contexts to be ready. Last response: {contexts}");
 
-            await Client.SendCdpCommandAsync(
+            await SendCdpAsync(
                 "Runtime.evaluate",
                 JsonNode.Parse("""{"expression":"window.__devflowContext = 'right'"}"""),
                 "BlazorRight");
@@ -930,11 +985,11 @@ public class WebViewTests : IntegrationTestBase
             App.InvalidateBlazorReady();
             await EnsureOnBlazorPageAsync();
 
-            await Client.SendCdpCommandAsync(
+            await SendCdpAsync(
                 "Runtime.evaluate",
                 JsonNode.Parse("""{"expression":"window.__devflowContext = 'main'"}"""),
                 "BlazorWebView");
-            var defaultResult = await Client.SendCdpCommandAsync(
+            var defaultResult = await SendCdpAsync(
                 "Runtime.evaluate",
                 JsonNode.Parse("""{"expression":"window.__devflowContext"}"""));
 

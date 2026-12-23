@@ -118,6 +118,13 @@ public abstract class IntegrationTestBase
     protected Task<HttpResponseMessage> PostRawAsync(string path, object? body = null)
         => SendMutationRawAsync(HttpMethod.Post, path, body);
 
+    /// <summary>
+    /// Posts once, without transport retries, for requests that must not be replayed: a resend
+    /// after a dropped connection could repeat an action the app already received.
+    /// </summary>
+    protected Task<HttpResponseMessage> PostRawOnceAsync(string path, object? body = null)
+        => SendMutationRawAsync(HttpMethod.Post, path, body, retryTransport: false);
+
     protected async Task<JsonElement> PutJsonAsync(string path, object? body = null)
     {
         using var response = await SendMutationRawAsync(HttpMethod.Put, path, body);
@@ -137,7 +144,11 @@ public abstract class IntegrationTestBase
         return JsonSerializer.Deserialize<JsonElement>(responseBody, JsonOptions);
     }
 
-    async Task<HttpResponseMessage> SendMutationRawAsync(HttpMethod method, string path, object? body = null)
+    async Task<HttpResponseMessage> SendMutationRawAsync(
+        HttpMethod method,
+        string path,
+        object? body = null,
+        bool retryTransport = true)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -145,7 +156,7 @@ public abstract class IntegrationTestBase
             if (!lease.YouHold)
                 throw new MutationLeaseException(lease);
 
-            var response = await SendHttpWithTransportRetryAsync(async () =>
+            Func<Task<HttpResponseMessage>> send = async () =>
             {
                 using var request = new HttpRequestMessage(method, path);
                 request.Headers.TryAddWithoutValidation("X-DevFlow-Lease", Client.MutationLeaseId);
@@ -154,7 +165,10 @@ public abstract class IntegrationTestBase
                     request.Headers.TryAddWithoutValidation("X-DevFlow-Label", Client.MutationLeaseLabel);
                 request.Content = CreateJsonContent(body);
                 return await Http.SendAsync(request);
-            });
+            };
+            var response = retryTransport
+                ? await SendHttpWithTransportRetryAsync(send)
+                : await send();
 
             if (attempt > 0 || !await IsLeaseConflictAsync(response))
                 return response;
