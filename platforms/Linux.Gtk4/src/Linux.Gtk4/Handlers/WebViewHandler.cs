@@ -14,6 +14,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 	string _lastUrl = "about:blank";
 	bool _loadFailed;
 	bool _failedLoadFinishPending;
+	bool _errorPageReplaced;
 	ErrorPage? _errorPage;
 	bool _connected;
 	string? _htmlTransportUrl;
@@ -234,6 +235,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 				return;
 			}
 
+			_errorPageReplaced = false;
 			_lastUrl = sender.GetUri() ?? _lastUrl;
 			VirtualView?.Navigated(_currentNavigationEvent, _lastUrl, WebNavigationResult.Success);
 		}
@@ -250,6 +252,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		{
 			// The error page was cancelled by a newer load.
 			_errorPage = null;
+			_errorPageReplaced = true;
 			ReportFailure(outstanding);
 			return false;
 		}
@@ -267,6 +270,14 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 			return false;
 		}
 
+		// WebKit ignores the error page of a failed load once an earlier error page was replaced, and nothing would
+		// ever finish: report the failure without a page until a load has completed.
+		if (_errorPageReplaced)
+		{
+			ReportFailure(page);
+			return true;
+		}
+
 		// Take over from WebKit's handler of this signal, which would load an error page that the handler could not
 		// tell from a load of the app's.
 		_errorPage = page;
@@ -279,6 +290,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		using var signalArgs = args;
 		ReportFailure(_errorPage);
 		_errorPage = null;
+		_errorPageReplaced = false;
 		_failedLoadFinishPending = false;
 	}
 
@@ -354,6 +366,8 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		_htmlRequestedUrl = null;
 		// The app navigates while the error page is on its way: the failure is reported now, and the page still
 		// finishes or is cancelled on its own.
+		if (_errorPage != null)
+			_errorPageReplaced = true;
 		ReportFailure(_errorPage);
 	}
 

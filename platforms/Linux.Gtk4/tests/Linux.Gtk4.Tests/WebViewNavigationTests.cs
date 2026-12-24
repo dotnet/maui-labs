@@ -223,6 +223,65 @@ public sealed class WebViewNavigationDuringErrorPageTests
 }
 
 [Collection("GTK runtime")]
+public sealed class WebViewFailureReplacingErrorPageTests
+{
+	[GtkRuntimeFact]
+	public void FailedNavigationThatReplacesAnErrorPage_ReportsItsFailure()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var web = new WebView { Source = "web/index.html" };
+		var navigated = new List<WebNavigatedEventArgs>();
+		web.Navigated += (_, e) => navigated.Add(e);
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var load = NativeLoadEvents.Watch(native);
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(400, 300);
+		window.SetChild(native);
+		window.Present();
+		try
+		{
+			WebViewPackageTests.WaitUntil(() => navigated.Count == 1);
+
+			// The app navigates to another missing page as soon as the first failed load has finished, which replaces
+			// the error page of the first one. The second load fails too.
+			var finished = load.Finished;
+			var navigatedAway = false;
+			load.Observe = (loadEvent, _) =>
+			{
+				if (loadEvent == WebKit.LoadEvent.Finished && !navigatedAway)
+				{
+					navigatedAway = true;
+					web.Source = "maui-app://package/web/also-missing.html";
+				}
+			};
+			var missing = native.EvaluateJavaScriptToStringAsync("location.href = 'missing.html'");
+			WebViewPackageTests.WaitUntil(() => missing.IsCompleted);
+			WebViewPackageTests.WaitUntil(() => navigated.Count == 3);
+			WebViewPackageTests.PumpFor(TimeSpan.FromMilliseconds(500));
+
+			Assert.Equal(
+				[WebNavigationResult.Success, WebNavigationResult.Failure, WebNavigationResult.Failure],
+				navigated.Select(e => e.Result));
+			Assert.EndsWith("/web/missing.html", navigated[1].Url);
+			Assert.EndsWith("/web/also-missing.html", navigated[2].Url);
+
+			// Finished: the first failed load, the replaced error page, the second failed load. WebKit may ignore the
+			// error page of the second one, so none is waited for or loaded.
+			Assert.Equal(finished + 3, load.Finished);
+		}
+		finally
+		{
+			window.SetChild(null);
+			web.Handler?.DisconnectHandler();
+			window.Destroy();
+			WebViewPackageTests.ReleaseNativeObjects();
+		}
+	}
+}
+
+[Collection("GTK runtime")]
 public sealed class WebViewTerminatedErrorPageTests
 {
 	[GtkRuntimeFact]
