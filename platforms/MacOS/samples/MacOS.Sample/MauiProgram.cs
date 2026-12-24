@@ -4,7 +4,6 @@ using Microsoft.Maui.Hosting;
 using Microsoft.Maui.LifecycleEvents;
 using Microsoft.Maui.Platforms.MacOS.Handlers;
 using Microsoft.Maui.Platforms.MacOS.Hosting;
-using Microsoft.Maui.Platforms.MacOS.Essentials;
 using MauiIcons.Cupertino;
 #if MAUIDEVFLOW
 using Microsoft.Maui.DevFlow.Agent;
@@ -20,8 +19,7 @@ public static class MauiProgram
         var builder = MauiApp
             .CreateBuilder()
             .UseMauiAppMacOS<MacOSApp>()
-            .UseCupertinoMauiIcons()
-            .AddMacOSEssentials();
+            .UseCupertinoMauiIcons();
 
         builder.AddMacOSBlazorWebView();
 

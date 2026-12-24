@@ -47,7 +47,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MacOS\MacOS.csproj" />
-    <ProjectReference Include="..\..\src\MacOS.Essentials\MacOS.Essentials.csproj" />
     <ProjectReference Include="..\..\src\MacOS.BlazorWebView\MacOS.BlazorWebView.csproj" />
   </ItemGroup>
 

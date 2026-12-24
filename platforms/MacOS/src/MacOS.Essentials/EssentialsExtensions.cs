@@ -19,6 +19,10 @@ namespace Microsoft.Maui.Platforms.MacOS.Essentials;
 
 public static class EssentialsExtensions
 {
+    /// <summary>
+    /// Registers AppKit Essentials defaults without replacing existing app services.
+    /// The AppKit host calls this automatically; calling it again is safe.
+    /// </summary>
     public static MauiAppBuilder AddMacOSEssentials(this MauiAppBuilder builder)
     {
         builder.Services.TryAddSingleton<IAppInfo, AppInfoImplementation>();
