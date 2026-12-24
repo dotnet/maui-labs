@@ -9,19 +9,12 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 	// WEBKIT_MEDIA_ERROR_WILL_HANDLE_LOAD, which the bindings don't have.
 	const int WebKitMediaErrorWillHandleLoad = 204;
 
-	// How long WebKit gets to start the error page of a failed load before the failure is reported without it.
-	const uint ErrorPageStartTimeoutMilliseconds = 1000;
-
-	enum ErrorPageLoad { None, Expected, Loading }
-
 	static bool _moduleInitialized;
 	WebNavigationEvent _currentNavigationEvent = WebNavigationEvent.NewPage;
 	string _lastUrl = "about:blank";
 	bool _loadFailed;
-	int _failedLoadFinishes;
-	ErrorPageLoad _errorPage;
-	string? _errorPageUri;
-	(WebNavigationEvent Event, string Url)? _pendingFailure;
+	bool _failedLoadFinishPending;
+	ErrorPage? _errorPage;
 	bool _connected;
 	string? _htmlTransportUrl;
 	string? _htmlRequestedUrl;
@@ -66,15 +59,17 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		_connected = true;
 		GtkWebViewSignals.LoadChanged.Connect(platformView, OnLoadChanged);
 		GtkWebViewSignals.LoadFailed.Connect(platformView, OnLoadFailed);
+		GtkWebViewSignals.WebProcessTerminated.Connect(platformView, OnWebProcessTerminated);
 	}
 
 	protected override void DisconnectHandler(WebKit.WebView platformView)
 	{
 		_connected = false;
-		_pendingFailure = null;
+		_errorPage = null;
 		InvalidatePendingHtmlLoad();
 		GtkWebViewSignals.LoadChanged.Disconnect(platformView, OnLoadChanged);
 		GtkWebViewSignals.LoadFailed.Disconnect(platformView, OnLoadFailed);
+		GtkWebViewSignals.WebProcessTerminated.Disconnect(platformView, OnWebProcessTerminated);
 		base.DisconnectHandler(platformView);
 	}
 
@@ -195,38 +190,37 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		}
 	}
 
+	// The page the handler loads in place of WebKit's own error page for a failed load. It is exactly one load of
+	// its own, which finishes or is cancelled, and never a navigation of the app's: the failure is reported once,
+	// when the page has finished or the app has navigated elsewhere.
+	sealed class ErrorPage(string failedUrl, WebNavigationEvent navigationEvent)
+	{
+		public string FailedUrl { get; } = failedUrl;
+		public WebNavigationEvent NavigationEvent { get; } = navigationEvent;
+		public bool Reported { get; set; }
+	}
+
 	void OnLoadChanged(WebKit.WebView sender, GtkWebViewSignals.LoadChangedArgs args)
 	{
 		using var signalArgs = args;
 		UpdateNavigationState();
 
 		if (args.LoadEvent == WebKit.LoadEvent.Started)
-		{
-			// WebKit starts its error page right after the failed load, as a load of the failing URL.
-			var errorPage = _errorPage == ErrorPageLoad.Expected && sender.GetUri() == _errorPageUri;
-			_errorPage = errorPage ? ErrorPageLoad.Loading : ErrorPageLoad.None;
-			_errorPageUri = null;
-			_failedLoadFinishes = 0;
-			if (!errorPage)
-			{
-				_loadFailed = false;
-				ReportPendingFailure();
-			}
-		}
+			_loadFailed = false;
 
 		if (args.LoadEvent == WebKit.LoadEvent.Finished)
 		{
-			// The failure of a load was reported already, and so is not a navigation that finished.
-			if (_failedLoadFinishes > 0)
+			// WebKit emits Finished for a failed load right after its load-failed signal, which reported the failure.
+			if (_failedLoadFinishPending)
 			{
-				_failedLoadFinishes--;
+				_failedLoadFinishPending = false;
 				return;
 			}
 
-			if (_errorPage == ErrorPageLoad.Loading)
+			if (_errorPage is { } page)
 			{
-				_errorPage = ErrorPageLoad.None;
-				ReportPendingFailure();
+				_errorPage = null;
+				ReportFailure(page);
 				return;
 			}
 
@@ -249,14 +243,14 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 	{
 		using var signalArgs = args;
 		UpdateNavigationState();
-		// WebKit emits Finished for the failed load right after this signal.
-		_failedLoadFinishes = 1;
-		ReportPendingFailure();
-		if (_errorPage != ErrorPageLoad.None)
+		var error = args.Error;
+		var shownPage = ShowsErrorPage(error);
+		_failedLoadFinishPending = true;
+		if (_errorPage is { } outstanding && !shownPage)
 		{
-			// The error page was replaced by a newer load: nothing of the app's to report.
-			_errorPage = ErrorPageLoad.None;
-			_errorPageUri = null;
+			// The error page was cancelled by a newer load.
+			_errorPage = null;
+			ReportFailure(outstanding);
 			return false;
 		}
 
@@ -266,42 +260,44 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 			string.IsNullOrWhiteSpace(failingUri) ? _lastUrl : failingUri;
 		_htmlTransportUrl = null;
 		_htmlRequestedUrl = null;
-		_pendingFailure = (_currentNavigationEvent, failedUrl);
-		if (string.IsNullOrWhiteSpace(failingUri) || !ShowsErrorPage(args.Error))
+		var page = new ErrorPage(failedUrl, _currentNavigationEvent);
+		if (string.IsNullOrWhiteSpace(failingUri) || !shownPage)
 		{
-			ReportPendingFailure();
+			ReportFailure(page);
 			return false;
 		}
 
-		// WebKit loads its error page inside this signal. A navigation the app requests from Navigated while that page
-		// is still on its way would be taken over by it, so the failure is reported once the page has loaded.
-		_errorPage = ErrorPageLoad.Expected;
-		_errorPageUri = failingUri;
-		GLib.Functions.TimeoutAdd(0, ErrorPageStartTimeoutMilliseconds, () =>
-		{
-			if (_errorPage == ErrorPageLoad.Expected && _errorPageUri == failingUri)
-			{
-				_errorPage = ErrorPageLoad.None;
-				_errorPageUri = null;
-				ReportPendingFailure();
-			}
-
-			return false;
-		});
-		return false;
+		// Take over from WebKit's handler of this signal, which would load an error page that the handler could not
+		// tell from a load of the app's.
+		_errorPage = page;
+		PlatformView.LoadAlternateHtml(ErrorPageHtml(failingUri, error.Message ?? string.Empty), failingUri, failingUri);
+		return true;
 	}
 
-	// The app may navigate from Navigated, which must not happen inside the signals of WebKit's own load handling.
-	void ReportPendingFailure()
+	void OnWebProcessTerminated(WebKit.WebView sender, GtkWebViewSignals.WebProcessTerminatedArgs args)
 	{
-		if (_pendingFailure is not { } failure)
+		using var signalArgs = args;
+		ReportFailure(_errorPage);
+		_errorPage = null;
+		_failedLoadFinishPending = false;
+	}
+
+	// Like WebKit's own page, but with the failing URL as its title.
+	static string ErrorPageHtml(string failingUri, string message) =>
+		$"<html><head><meta charset=\"utf-8\"><title>{System.Net.WebUtility.HtmlEncode(failingUri)}</title></head>" +
+		$"<body>{System.Net.WebUtility.HtmlEncode(message)}</body></html>";
+
+	// The app may navigate from Navigated, which must not happen inside the signals of WebKit's own load handling.
+	void ReportFailure(ErrorPage? page)
+	{
+		if (page == null || page.Reported)
 			return;
 
-		_pendingFailure = null;
+		page.Reported = true;
 		GLib.Functions.IdleAdd(0, () =>
 		{
 			if (_connected)
-				VirtualView?.Navigated(failure.Event, failure.Url, WebNavigationResult.Failure);
+				VirtualView?.Navigated(page.NavigationEvent, page.FailedUrl, WebNavigationResult.Failure);
 			return false;
 		});
 	}
@@ -356,6 +352,9 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		_navigationGeneration++;
 		_htmlTransportUrl = null;
 		_htmlRequestedUrl = null;
+		// The app navigates while the error page is on its way: the failure is reported now, and the page still
+		// finishes or is cancelled on its own.
+		ReportFailure(_errorPage);
 	}
 
 	void UpdateNavigationState()

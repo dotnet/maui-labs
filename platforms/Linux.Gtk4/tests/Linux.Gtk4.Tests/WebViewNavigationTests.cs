@@ -114,26 +114,199 @@ public sealed class WebViewFailedNavigationRetryTests
 	}
 }
 
+[Collection("GTK runtime")]
+public sealed class WebViewLateErrorPageTests
+{
+	[GtkRuntimeFact]
+	public void ErrorPageThatArrivesLate_IsNotANavigation()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var web = new WebView { Source = "web/index.html" };
+		var navigated = new List<WebNavigatedEventArgs>();
+		web.Navigated += (_, e) => navigated.Add(e);
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var load = NativeLoadEvents.Watch(native);
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(400, 300);
+		window.SetChild(native);
+		window.Present();
+		try
+		{
+			WebViewPackageTests.WaitUntil(() => navigated.Count == 1);
+
+			// Block the main loop when the failed load finishes, which holds back the events of the error page for
+			// longer than any timeout of the handler's.
+			var stalled = false;
+			load.Observe = (loadEvent, _) =>
+			{
+				if (loadEvent == WebKit.LoadEvent.Finished && !stalled)
+				{
+					stalled = true;
+					Thread.Sleep(2000);
+				}
+			};
+			var finished = load.Finished;
+			var missing = native.EvaluateJavaScriptToStringAsync("location.href = 'missing.html'");
+			WebViewPackageTests.WaitUntil(() => missing.IsCompleted);
+			WebViewPackageTests.WaitUntil(() => load.Finished >= finished + 2);
+			WebViewPackageTests.WaitUntil(() => navigated.Count > 1);
+
+			Assert.Equal([WebNavigationResult.Success, WebNavigationResult.Failure], navigated.Select(e => e.Result));
+			Assert.EndsWith("/web/missing.html", navigated[1].Url);
+		}
+		finally
+		{
+			window.SetChild(null);
+			web.Handler?.DisconnectHandler();
+			window.Destroy();
+			WebViewPackageTests.ReleaseNativeObjects();
+		}
+	}
+}
+
+[Collection("GTK runtime")]
+public sealed class WebViewNavigationDuringErrorPageTests
+{
+	[GtkRuntimeFact]
+	public void NavigationWhileTheErrorPageLoads_ReportsTheFailureAndWins()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var web = new WebView { Source = "web/index.html" };
+		var navigated = new List<WebNavigatedEventArgs>();
+		web.Navigated += (_, e) => navigated.Add(e);
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var load = NativeLoadEvents.Watch(native);
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(400, 300);
+		window.SetChild(native);
+		window.Present();
+		try
+		{
+			WebViewPackageTests.WaitUntil(() => navigated.Count == 1);
+
+			// The app navigates as soon as the failed load has finished, while the error page is still on its way.
+			var navigatedAway = false;
+			load.Observe = (loadEvent, _) =>
+			{
+				if (loadEvent == WebKit.LoadEvent.Finished && !navigatedAway)
+				{
+					navigatedAway = true;
+					web.Source = "web/second.html";
+				}
+			};
+			var missing = native.EvaluateJavaScriptToStringAsync("location.href = 'missing.html'");
+			WebViewPackageTests.WaitUntil(() => missing.IsCompleted);
+			WebViewPackageTests.WaitUntil(() => navigated.Count == 3);
+			WebViewPackageTests.PumpFor(TimeSpan.FromMilliseconds(500));
+
+			Assert.Equal(
+				[WebNavigationResult.Success, WebNavigationResult.Failure, WebNavigationResult.Success],
+				navigated.Select(e => e.Result));
+			Assert.EndsWith("/web/missing.html", navigated[1].Url);
+			Assert.EndsWith("/web/second.html", navigated[2].Url);
+			var path = native.EvaluateJavaScriptToStringAsync("location.pathname");
+			WebViewPackageTests.WaitUntil(() => path.IsCompleted);
+			Assert.Equal("/web/second.html", path.GetAwaiter().GetResult());
+		}
+		finally
+		{
+			window.SetChild(null);
+			web.Handler?.DisconnectHandler();
+			window.Destroy();
+			WebViewPackageTests.ReleaseNativeObjects();
+		}
+	}
+}
+
+[Collection("GTK runtime")]
+public sealed class WebViewTerminatedErrorPageTests
+{
+	[GtkRuntimeFact]
+	public void RendererTerminatingDuringTheErrorPage_ReportsTheFailureOnce()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var web = new WebView { Source = "web/index.html" };
+		var navigated = new List<WebNavigatedEventArgs>();
+		web.Navigated += (_, e) => navigated.Add(e);
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var load = NativeLoadEvents.Watch(native);
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(400, 300);
+		window.SetChild(native);
+		window.Present();
+		try
+		{
+			WebViewPackageTests.WaitUntil(() => navigated.Count == 1);
+
+			var terminated = false;
+			load.Observe = (loadEvent, uri) =>
+			{
+				if (loadEvent == WebKit.LoadEvent.Started && uri != null && uri.EndsWith("/web/missing.html") && !terminated)
+				{
+					terminated = true;
+					native.TerminateWebProcess();
+				}
+			};
+			var missing = native.EvaluateJavaScriptToStringAsync("location.href = 'missing.html'");
+			WebViewPackageTests.WaitUntil(() => missing.IsCompleted);
+			WebViewPackageTests.WaitUntil(() => load.Terminated >= 1);
+			WebViewPackageTests.WaitUntil(() => navigated.Count > 1);
+			// Anything else the termination causes has been delivered by now.
+			WebViewPackageTests.PumpFor(TimeSpan.FromMilliseconds(500));
+
+			Assert.Equal([WebNavigationResult.Success, WebNavigationResult.Failure], navigated.Select(e => e.Result));
+			Assert.EndsWith("/web/missing.html", navigated[1].Url);
+		}
+		finally
+		{
+			window.SetChild(null);
+			web.Handler?.DisconnectHandler();
+			window.Destroy();
+			WebViewPackageTests.ReleaseNativeObjects();
+		}
+	}
+}
+
 // Counts the native load events of a WebKit view, in addition to what the handler raises.
 sealed class NativeLoadEvents : IDisposable
 {
 	readonly WebKit.WebView _view;
 	int _started;
 	int _finished;
+	int _terminated;
 
 	NativeLoadEvents(WebKit.WebView view) => _view = view;
 
 	public int Started => _started;
 	public int Finished => _finished;
+	public int Terminated => _terminated;
+	public Action<WebKit.LoadEvent, string?>? Observe { get; set; }
 
 	public static NativeLoadEvents Watch(WebKit.WebView view)
 	{
 		var events = new NativeLoadEvents(view);
 		GtkWebViewSignals.LoadChanged.Connect(view, events.OnLoadChanged);
+		GtkWebViewSignals.WebProcessTerminated.Connect(view, events.OnWebProcessTerminated);
 		return events;
 	}
 
-	public void Dispose() => GtkWebViewSignals.LoadChanged.Disconnect(_view, OnLoadChanged);
+	public void Dispose()
+	{
+		GtkWebViewSignals.LoadChanged.Disconnect(_view, OnLoadChanged);
+		GtkWebViewSignals.WebProcessTerminated.Disconnect(_view, OnWebProcessTerminated);
+	}
+
+	void OnWebProcessTerminated(WebKit.WebView sender, GtkWebViewSignals.WebProcessTerminatedArgs args)
+	{
+		using var signalArgs = args;
+		_terminated++;
+	}
 
 	void OnLoadChanged(WebKit.WebView sender, GtkWebViewSignals.LoadChangedArgs args)
 	{
@@ -142,6 +315,7 @@ sealed class NativeLoadEvents : IDisposable
 			_started++;
 		else if (args.LoadEvent == WebKit.LoadEvent.Finished)
 			_finished++;
+		Observe?.Invoke(args.LoadEvent, sender.GetUri());
 	}
 }
 

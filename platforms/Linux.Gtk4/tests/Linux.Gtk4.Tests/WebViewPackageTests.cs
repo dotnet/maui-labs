@@ -546,7 +546,7 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	static void PumpFor(TimeSpan duration)
+	internal static void PumpFor(TimeSpan duration)
 	{
 		var elapsed = Stopwatch.StartNew();
 		while (elapsed.Elapsed < duration)

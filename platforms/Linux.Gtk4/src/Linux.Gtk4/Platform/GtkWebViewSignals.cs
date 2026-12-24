@@ -6,6 +6,8 @@ public static class GtkWebViewSignals
 		new("load-changed", "LoadChanged");
 	public static readonly GObject.ReturningSignal<WebKit.WebView, LoadFailedArgs, bool> LoadFailed =
 		new("load-failed", "LoadFailed");
+	public static readonly GObject.Signal<WebKit.WebView, WebProcessTerminatedArgs> WebProcessTerminated =
+		new("web-process-terminated", "WebProcessTerminated");
 	public static readonly GObject.ReturningSignal<WebKit.WebView, DecidePolicyArgs, bool> DecidePolicy =
 		new("decide-policy", "DecidePolicy");
 	public static readonly GObject.Signal<WebKit.UserContentManager, ScriptMessageArgs> ScriptMessageReceived =
@@ -25,6 +27,10 @@ public static class GtkWebViewSignals
 	public sealed class LoadChangedArgs : OwnedArgs
 	{
 		public WebKit.LoadEvent LoadEvent => (WebKit.LoadEvent)Extract<int>(Args[1]);
+	}
+
+	public sealed class WebProcessTerminatedArgs : OwnedArgs
+	{
 	}
 
 	public sealed class LoadFailedArgs : OwnedArgs
