@@ -37,13 +37,18 @@ internal sealed class GtkContextFlyout : IDisposable
 	// removing and re-inserting the whole entry at the same spot in its own (section or
 	// submenu) menu. Button/Image are non-null only while the row is currently a custom child.
 	// RootOrdinal is this row's 0-based position among every row (plain or custom, counting a
-	// submenu's own header but not its children) at the root menu level - see FindRowByOrdinal.
+	// submenu's own header but not its children) WITHIN ITS OWN MENU SCOPE (the root menu, or
+	// one specific submenu's own menu - see MenuScope) - see FindRowByOrdinal. A nested
+	// submenu's own rows are numbered independently from the root's, starting over at 0, so the
+	// same ordinal number can legitimately occur in two different scopes at once; MenuScope is
+	// what tells them apart.
 	sealed class RowSlot
 	{
 		public required Gio.Menu Owner;
 		public required int Index;
 		public required string DetailedAction;
 		public required int RootOrdinal;
+		public required Gio.Menu MenuScope;
 		public Gtk.Button? Button;
 		public Gtk.Image? Image;
 		public CancellationTokenSource? LoadCts;
@@ -78,16 +83,18 @@ internal sealed class GtkContextFlyout : IDisposable
 		CollectPopovers(popover, _popovers);
 
 		// A Nested popover creates one child GtkPopoverMenu per submenu level up front, each
-		// only accepting the custom children whose "custom" attribute belongs to its own
-		// model; AddChild on the wrong one (e.g. the root, for a child inside a submenu)
-		// fails. Register each against whichever popover in the tree owns it - and remember
-		// which one, so its icon can wait for that specific popover rather than the whole menu
-		// - falling back to a plain action row (rather than a silently empty one) if none do.
+		// showing only its own specific submenu's model - resolved via FindPopoverForScope,
+		// the same lookup RowHadFocus/DowngradeToPlainRow/OnIconImageSourceChanged use, rather
+		// than trying every popover's AddChild in turn (that happened to work because GTK only
+		// accepts a "custom" id on the one popover whose model actually declares it, but doesn't
+		// generalize to a plain row's own focus/ordinal lookups the way MenuScope does) -
+		// falling back to a plain action row (rather than a silently empty one) if the popover
+		// for a row's own scope somehow isn't found or still rejects it.
 		var byOwner = new Dictionary<Gtk.PopoverMenu, List<MenuFlyoutItem>>();
 		foreach (var (id, widget, item) in pendingCustomChildren)
 		{
-			var owner = _popovers.FirstOrDefault(p => p.AddChild(widget, id));
-			if (owner == null)
+			var owner = _slots.TryGetValue(item, out var slot) ? FindPopoverForScope(slot.MenuScope) : null;
+			if (owner == null || !owner.AddChild(widget, id))
 			{
 				DowngradeToPlainRow(item);
 				continue;
@@ -168,7 +175,9 @@ internal sealed class GtkContextFlyout : IDisposable
 					// (out of scope: GTK's "custom" attribute and a "submenu" link on the same
 					// entry are untested together), but its children do. Its own row order is a
 					// separate, independent scope - a child's ordinal there isn't comparable to
-					// (and never looked up against) the root's.
+					// the root's (the same ordinal NUMBER can occur in both at once); submenu
+					// itself, passed down as the nested call's own "menu", is what tells those
+					// two scopes apart - see MenuScope/FindPopoverForScope.
 					var submenu = Gio.Menu.New();
 					_ownedMenus.Add(submenu);
 					var nestedOrdinal = 0;
@@ -181,7 +190,7 @@ internal sealed class GtkContextFlyout : IDisposable
 					break;
 				}
 				case MenuFlyoutItem item:
-					AppendEntry(section, item, group, pendingCustomChildren, ordinal++);
+					AppendEntry(menu, section, item, group, pendingCustomChildren, ordinal++);
 					break;
 			}
 		}
@@ -189,11 +198,18 @@ internal sealed class GtkContextFlyout : IDisposable
 			menu.AppendSection(null, section);
 	}
 
-	void AppendEntry(Gio.Menu section, MenuFlyoutItem item, Gio.SimpleActionGroup group,
+	void AppendEntry(Gio.Menu scope, Gio.Menu section, MenuFlyoutItem item, Gio.SimpleActionGroup group,
 		List<(string Id, Gtk.Widget Widget, MenuFlyoutItem Item)> pendingCustomChildren, int ordinal)
 	{
 		var detailedAction = AddAction(group, item, activate: true);
-		var slot = new RowSlot { Owner = section, Index = section.GetNItems(), DetailedAction = detailedAction, RootOrdinal = ordinal };
+		var slot = new RowSlot
+		{
+			Owner = section,
+			Index = section.GetNItems(),
+			DetailedAction = detailedAction,
+			RootOrdinal = ordinal,
+			MenuScope = scope,
+		};
 		_slots[item] = slot;
 
 		if (item.IconImageSource is { IsEmpty: false })
@@ -335,11 +351,15 @@ internal sealed class GtkContextFlyout : IDisposable
 	// one through the public GtkActionable action-name property at all (confirmed empirically:
 	// GTK_IS_ACTIONABLE is true for it, but gtk_actionable_get_action_name still returns an empty
 	// string - it's wired to its action some other, private way). What's left, and what's
-	// actually stable, is `slot.RootOrdinal`: this row's 0-based position among every root-level
-	// row, which FindRowByOrdinal re-locates the same way regardless of what any row is labelled
-	// or currently showing as. Scoped to the root popover only - a row inside a submenu isn't
-	// locatable this way, a narrower limitation than before but an explicit, intentional one
-	// (nothing currently needs it, and nothing silently matches the wrong row either).
+	// actually stable, is `slot.RootOrdinal`: this row's 0-based position among every row in its
+	// OWN menu scope (slot.MenuScope - the root menu, or one specific submenu's own menu), which
+	// FindRowByOrdinal re-locates the same way regardless of what any row is labelled or
+	// currently showing as. A root-level row and a row inside a submenu can validly share the
+	// same ordinal NUMBER at once (each scope starts counting from 0 independently - see
+	// AddSections), so this has to be searched within the one popover that actually shows
+	// slot.MenuScope (FindPopoverForScope), not always the root: searching the root popover for
+	// a submenu row's own ordinal would, at best, find nothing and, at worst, silently match an
+	// unrelated root row that happens to share the same number.
 	static Gtk.Widget? FindRowByOrdinal(Gtk.Widget root, int ordinal)
 	{
 		var index = 0;
@@ -350,8 +370,9 @@ internal sealed class GtkContextFlyout : IDisposable
 	{
 		for (var child = root.GetFirstChild(); child != null; child = child.GetNextSibling())
 		{
-			// A nested submenu's own rows have their own, separate root-ordinal scope (see
-			// AddSections) - they're never part of this walk.
+			// A nested submenu's own rows have their own, separate ordinal scope (see
+			// AddSections) - they're never part of this walk; look them up by starting from
+			// their own popover (FindPopoverForScope) instead.
 			if (child is Gtk.PopoverMenu)
 				continue;
 			if (IsRow(child))
@@ -378,9 +399,29 @@ internal sealed class GtkContextFlyout : IDisposable
 	[DllImport("libgobject-2.0.so.0")]
 	static extern IntPtr g_type_name_from_instance(IntPtr instance);
 
+	// Resolves a row's own menu scope (the root menu, or one specific submenu's own menu - see
+	// RowSlot.MenuScope) to whichever popover in this session is CURRENTLY showing it.
+	// PopoverMenuFlags.Nested builds one child GtkPopoverMenu per submenu up front, and each
+	// one's own GetMenuModel() reports back the exact same underlying GMenuModel it was built
+	// from (confirmed on GTK 4.20.4), so this never has to guess from widget-tree order which
+	// popover an auto-created nested one corresponds to. Comparing by native handle rather than
+	// by C# reference: GirCore doesn't intern a wrapper by handle past that original wrapper's
+	// own lifetime, and slot.MenuScope can outlive the "using var menu"/"using var submenu" that
+	// first created it (OnPressed's own disposes when it returns, well before a later
+	// IconImageSource change on an already-open popover calls this) - a later GetMenuModel() call
+	// for the very same native model then returns a different managed wrapper instance, which
+	// ReferenceEquals would wrongly treat as a non-match despite it being the same object GTK-side.
+	Gtk.PopoverMenu? FindPopoverForScope(Gio.Menu scope)
+	{
+		var scopeHandle = scope.Handle.DangerousGetHandle();
+		return _popovers.FirstOrDefault(p => p.GetMenuModel()?.Handle.DangerousGetHandle() == scopeHandle);
+	}
+
 	bool RowHadFocus(RowSlot slot) =>
 		slot.Button?.GetHasFocus()
-			?? (_popover is { } popover && FindRowByOrdinal(popover, slot.RootOrdinal) is { } row && row.GetHasFocus());
+			?? (FindPopoverForScope(slot.MenuScope) is { } popover
+				&& FindRowByOrdinal(popover, slot.RootOrdinal) is { } row
+				&& row.GetHasFocus());
 
 	void DowngradeToPlainRow(MenuFlyoutItem item, bool hadFocus = false)
 	{
@@ -399,8 +440,8 @@ internal sealed class GtkContextFlyout : IDisposable
 		// The newly (re)created native row needs its own OnRowFocused controller before
 		// GrabFocus() below can rely on it to mark the row selected again.
 		InstrumentNativeRows(popover);
-		if (hadFocus)
-			FindRowByOrdinal(popover, slot.RootOrdinal)?.GrabFocus();
+		if (hadFocus && FindPopoverForScope(slot.MenuScope) is { } owningPopover)
+			FindRowByOrdinal(owningPopover, slot.RootOrdinal)?.GrabFocus();
 	}
 
 	void OnIconImageSourceChanged(MenuFlyoutItem item)
@@ -427,7 +468,8 @@ internal sealed class GtkContextFlyout : IDisposable
 				slot.Owner.InsertItem(slot.Index, entry);
 			}
 
-			if (!_popovers.Any(p => p.AddChild(button, id)))
+			var owner = FindPopoverForScope(slot.MenuScope);
+			if (owner == null || !owner.AddChild(button, id))
 			{
 				DowngradeToPlainRow(item, hadFocus);
 				return;

@@ -117,6 +117,67 @@ public class ContextFlyoutIconRuntimeTests
 	}
 
 	[GtkRuntimeFact]
+	public void RightClick_DemotingANestedIconRowWhoseOrdinalMatchesAnUnrelatedRootRow_RestoresFocusWithinItsOwnSubmenu()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var clicked = new List<string>();
+		// "Delete" is the first root-level row - RootOrdinal 0 in the root popover's own
+		// counting scope. "Archive" is the first (and only) row inside "Move To" - RootOrdinal 0
+		// too, but in its OWN, separate nested-submenu scope. Looking this ordinal up against the
+		// wrong (root) popover's widget tree would find "Delete" instead of "Archive".
+		var delete = new MenuFlyoutItem { Text = "Delete", Command = new Command(() => clicked.Add("Delete")) };
+		var archive = new MenuFlyoutItem
+		{
+			Text = "Archive",
+			IconImageSource = new FontImageSource { Glyph = "+", Size = 24 },
+			Command = new Command(() => clicked.Add("Archive")),
+		};
+		var moveTo = new MenuFlyoutSubItem { Text = "Move To" };
+		moveTo.Add(archive);
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { delete, moveTo });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var nested = Descendants(popover).OfType<Gtk.PopoverMenu>().Single();
+			nested.Popup();
+			var button = Assert.Single(Descendants(nested).OfType<Gtk.Button>());
+			button.GrabFocus();
+			PumpUntil(button.GetHasFocus, "The nested icon row never took keyboard focus.");
+
+			archive.IconImageSource = null;
+
+			PumpUntil(() => !Descendants(nested).OfType<Gtk.Button>().Any(),
+				"The nested row was not demoted to a plain row.");
+			var plainRow = Descendants(nested).First(w => TypeName(w) == "GtkModelButton" && RowText(w) == "Archive");
+			PumpUntil(plainRow.GetHasFocus,
+				"Demoting the focused nested \"Archive\" row never moved focus onto its own replacement row.");
+
+			// The bug this guards against moves focus to the root's same-ordinal row instead.
+			var deleteRow = Descendants(popover).First(w => TypeName(w) == "GtkModelButton" && RowText(w) == "Delete");
+			Assert.False(deleteRow.GetHasFocus(), "Focus incorrectly landed on the unrelated root \"Delete\" row.");
+
+			Click(plainRow);
+			PumpUntil(() => !HasPopover(widget), "The restored nested row did not activate.");
+			Assert.Equal(["Archive"], clicked);
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void RightClick_IconInNestedSubmenu_ShowsIconAndStaysClickable()
 	{
 		Gtk.Module.Initialize();
@@ -701,14 +762,20 @@ public class ContextFlyoutIconRuntimeTests
 	}
 
 	[GtkRuntimeFact]
-	public void RightClick_ANativeRowWithStaleSelection_RestoresItOnItsOwnFocusControllerFiring()
+	public void RightClick_FocusMovingPlainToIconToTheSamePlainRow_RestoresOnlyThatRowsSelection()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
 		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
 		var open = new MenuFlyoutItem { Text = "Open", Command = new Command(() => { }) };
+		var copyLink = new MenuFlyoutItem
+		{
+			Text = "Copy Link",
+			IconImageSource = new FontImageSource { Glyph = "+", Size = 24 },
+			Command = new Command(() => { }),
+		};
 		var grid = new Grid { new Label { Text = "Right-click target" } };
-		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open });
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open, copyLink });
 		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(320, 240);
@@ -718,34 +785,41 @@ public class ContextFlyoutIconRuntimeTests
 		try
 		{
 			var popover = RightClick(widget, 20, 20);
-			var plainRow = Descendants(popover).First(w => TypeName(w) == "GtkModelButton");
+			var plainRow = Descendants(popover).First(w => TypeName(w) == "GtkModelButton" && RowText(w) == "Open");
+			var iconRow = Assert.Single(Descendants(popover).OfType<Gtk.Button>());
+
+			// Real focus moves, through this class's own public API (GrabFocus), the same way a
+			// pointer hover or keyboard arrow navigation ultimately would - no controller probing,
+			// no synthetic signal emission.
 			plainRow.GrabFocus();
 			PumpUntil(plainRow.GetHasFocus, "The plain row never took keyboard focus.");
-
-			// A native row's own GTK_STATE_FLAG_SELECTED can go stale relative to its real focus
-			// for reasons outside this row's own control (e.g. this class's ClearSelectionStateFlags,
-			// which an *other* row's own OnRowFocused calls, touches every row in the popover -
-			// simulate that directly rather than relying on a specific sequence of other actions
-			// to reproduce it incidentally.
-			plainRow.UnsetStateFlags(Gtk.StateFlags.Selected);
-			Assert.False((plainRow.GetStateFlags() & Gtk.StateFlags.Selected) != 0);
-
-			// InstrumentNativeRows wires every native row's own EventControllerFocus the same
-			// way a custom icon row's is wired; GTK itself won't re-fire "enter" for a widget
-			// that already has focus, so emit the signal directly - exactly what that controller
-			// would see on a real re-focus - to exercise its handler in isolation. GtkModelButton
-			// already has its own native focus controller (PropagationLimit SameNative); this
-			// class's own one (added by InstrumentNativeRows, default PropagationLimit None) is
-			// a distinct, second instance.
-			using var controllers = plainRow.ObserveControllers();
-			var focus = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
-				.Select(index => controllers.GetObject((uint)index))
-				.OfType<Gtk.EventControllerFocus>(),
-				f => f.GetPropagationLimit() == Gtk.PropagationLimit.None);
-			g_signal_emit_by_name(focus.Handle.DangerousGetHandle(), "enter");
-
 			PumpUntil(() => (plainRow.GetStateFlags() & Gtk.StateFlags.Selected) != 0,
-				"A native row's own focus controller did not restore its SELECTED state.");
+				"The plain row was never selected after taking focus.");
+
+			iconRow.GrabFocus();
+			PumpUntil(iconRow.GetHasFocus, "The icon row never took keyboard focus.");
+			// GtkModelButton's own built-in sync only ever acts on itself; without this class's
+			// own ClearSelectionStateFlags (run from the icon row's own focus controller, added
+			// in CreateCustomRow), "Open" - a widget type GTK's popover keynav doesn't manage at
+			// all - would keep showing SELECTED after real focus has already left it.
+			PumpUntil(() => (plainRow.GetStateFlags() & Gtk.StateFlags.Selected) == 0,
+				"\"Open\" kept its SELECTED state after real focus moved to the icon row.");
+			Assert.True((iconRow.GetStateFlags() & Gtk.StateFlags.Selected) != 0,
+				"The icon row was never selected after taking focus.");
+
+			plainRow.GrabFocus();
+			PumpUntil(plainRow.GetHasFocus, "\"Open\" never took keyboard focus back.");
+			// The gap this covers: GTK's own GtkModelButton controller only sets SELECTED when
+			// *it* still believes a real focus transition occurred; this class's own
+			// ClearSelectionStateFlags call above already touched every row's CSS state flags
+			// directly (not through GTK's internal active-row bookkeeping), so restoring "Open"'s
+			// own highlight on this return trip depends on this class's own controller - added to
+			// every native row in InstrumentNativeRows - firing again, not solely on GtkModelButton's
+			// built-in one.
+			PumpUntil(() => (plainRow.GetStateFlags() & Gtk.StateFlags.Selected) != 0,
+				"\"Open\" did not regain its SELECTED state when real focus returned to it.");
+			Assert.True((iconRow.GetStateFlags() & Gtk.StateFlags.Selected) == 0,
+				"The icon row kept its SELECTED state after real focus moved away from it.");
 		}
 		finally
 		{
