@@ -69,7 +69,8 @@ public sealed class BlazorStaticAssetsBuildTests
 				RedirectStandardOutput = true,
 				RedirectStandardError = true,
 			};
-			foreach (var argument in new[] { "publish", "-o", output, "-nologo", "-v:q" })
+			// No apphost: only the published wwwroot matters, and the offline feed may lack the host pack for this TFM.
+			foreach (var argument in new[] { "publish", "-o", output, "-nologo", "-v:q", "-p:UseAppHost=false" })
 				info.ArgumentList.Add(argument);
 			// A test host started by `dotnet test` leaks MSBuild settings that must not steer this nested build.
 			foreach (var name in info.Environment.Keys.Where(key => key.StartsWith("MSBUILD", StringComparison.OrdinalIgnoreCase)).ToList())
