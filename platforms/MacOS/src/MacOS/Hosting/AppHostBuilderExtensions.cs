@@ -31,7 +31,7 @@ public static partial class AppHostBuilderExtensions
     // .NET MAUI's UseMauiMaps registers its own Map handlers, which have no AppKit implementation, and a later
     // registration replaces an earlier one. So the backend's are added after every ConfigureMauiHandlers delegate has
     // run, whether the app calls UseMauiMaps before or after UseMauiAppMacOS, or not at all; a handler the app registered
-    // for the control itself stays.
+    // for the control or its interface stays.
     static void RegisterLateHandlers(this IServiceCollection services)
     {
         var descriptor = services.LastOrDefault(d => d.ServiceType == typeof(IMauiHandlersCollection));
@@ -43,8 +43,8 @@ public static partial class AppHostBuilderExtensions
             var handlers = (IMauiHandlersCollection)createCollection(provider);
             var maps = typeof(Microsoft.Maui.Controls.Maps.Map).Assembly;
             var mapHandlers = typeof(Microsoft.Maui.Maps.Handlers.MapHandler).Assembly;
-            handlers.AddFallbackHandler<Microsoft.Maui.Controls.Maps.Map, MapHandler>(maps, mapHandlers);
-            handlers.AddFallbackHandler<Microsoft.Maui.Controls.Maps.Pin, MapPinHandler>(maps, mapHandlers);
+            handlers.AddFallbackHandler<Microsoft.Maui.Controls.Maps.Map, Microsoft.Maui.Maps.IMap, MapHandler>(maps, mapHandlers);
+            handlers.AddFallbackHandler<Microsoft.Maui.Controls.Maps.Pin, Microsoft.Maui.Maps.IMapPin, MapPinHandler>(maps, mapHandlers);
             return handlers;
         }));
     }

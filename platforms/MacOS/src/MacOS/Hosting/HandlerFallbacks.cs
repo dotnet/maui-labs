@@ -10,16 +10,22 @@ namespace Microsoft.Maui.Platforms.MacOS.Hosting;
 // so a handler the app registered itself wins.
 static class HandlerFallbacks
 {
-    public static void AddFallbackHandler<TView, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] THandler>(
+    // TInterface is the control's handler interface (IMap): the concrete registration added here would resolve before
+    // an app's registration for it.
+    public static void AddFallbackHandler<TView, TInterface, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] THandler>(
         this IMauiHandlersCollection handlers, params Assembly[] mauiAssemblies)
-        where TView : IElement
+        where TView : TInterface
+        where TInterface : IElement
         where THandler : IElementHandler
     {
-        if (handlers.TryGetService(typeof(TView), out var registered) && !IsMauiDefault(registered, mauiAssemblies))
+        if (IsAppRegistered(handlers, typeof(TView), mauiAssemblies) || IsAppRegistered(handlers, typeof(TInterface), mauiAssemblies))
             return;
 
         handlers.AddHandler<TView, THandler>();
     }
+
+    static bool IsAppRegistered(IMauiHandlersCollection handlers, Type type, Assembly[] mauiAssemblies) =>
+        handlers.TryGetService(type, out var registered) && !IsMauiDefault(registered, mauiAssemblies);
 
     // .NET MAUI registers either a handler type of its own or a factory it declares (UseMauiMaps on MAUI 11 registers
     // `_ => new MapHandler()`), never the app's.
