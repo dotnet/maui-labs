@@ -75,14 +75,22 @@ public partial class MapHandler
 
     void OnAnnotationSelected(MKMapView mapView, MKAnnotationView view)
     {
-        if (FindPin(view.Annotation) is not { } pin)
+        if (view.Annotation is not { } annotation || FindPin(annotation) is not { } pin)
             return;
 
         if (pin.SendMarkerClick())
-            mapView.DeselectAnnotation(view.Annotation, false);
-        else
+        {
+            mapView.DeselectAnnotation(annotation, false);
+            return;
+        }
+
+        // The MarkerClicked subscriber may have removed the pin or hidden its info window.
+        if (ReferenceEquals(FindPin(annotation), pin) && IsSelected(mapView, annotation) && view.Window is not null)
             ShowCallout(pin, view);
     }
+
+    static bool IsSelected(MKMapView mapView, IMKAnnotation annotation) =>
+        mapView.SelectedAnnotations?.Any(selected => selected.Handle == annotation.Handle) == true;
 
     void ShowCallout(IMapPin pin, MKAnnotationView view)
     {

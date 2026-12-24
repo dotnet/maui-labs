@@ -20,8 +20,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("map-overlays", 5, context => new MapOverlaysScenario().CreateDelegate(context),
-            ExpectedAssertions: 24, TimeoutSeconds: 180));
+        ScenarioRegistry.Register(new("map-overlays", 6, context => new MapOverlaysScenario().CreateDelegate(context),
+            ExpectedAssertions: 26, TimeoutSeconds: 180));
 }
 
 /// <summary>
@@ -44,6 +44,7 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
     readonly List<string> _events = [];
     readonly List<Location> _mapClicks = [];
     bool _hideInfoWindow;
+    Action? _onMarkerClicked;
 
     public override void Configure(MauiAppBuilder builder) => builder.UseMauiMaps();
 
@@ -65,6 +66,7 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
         await LiveUpdatesAsync(evidence, mapView);
         await MapClicksAsync(evidence, mapView);
         await PinClicksAsync(evidence, mapView);
+        await MarkerClickedSubscribersAsync(evidence, mapView);
         await TeardownAsync(evidence, mapView);
     }
 
@@ -262,6 +264,42 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
         evidence.Pass("pin-clicks");
     }
 
+    // MarkerClicked subscribers that change the pin before the handler shows its callout.
+    async Task MarkerClickedSubscribersAsync(RuntimeTestContext evidence, MKMapView mapView)
+    {
+        var annotation = (IMKAnnotation)_pin.MarkerId!;
+        _events.Clear();
+        _onMarkerClicked = () => _map.Pins.Remove(_pin);
+        mapView.SelectAnnotation(annotation, false);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        _onMarkerClicked = null;
+        evidence.Assert(_events.SequenceEqual(["marker"]) && _pin.MarkerId is null && await FindCalloutAsync() is null,
+            $"A pin removed by its MarkerClicked subscriber shows no callout; {string.Join(", ", _events)}, " +
+            $"marker {_pin.MarkerId?.GetType().Name ?? "none"}.",
+            "map-overlays.removed-in-marker-clicked");
+
+        _map.Pins.Add(_pin);
+        annotation = (IMKAnnotation)_pin.MarkerId!;
+#if NET11_0_OR_GREATER
+        _events.Clear();
+        _onMarkerClicked = () => _pin.HideInfoWindow();
+        mapView.SelectAnnotation(annotation, false);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        _onMarkerClicked = null;
+        // Here AppKit doesn't order a popover anchored to the deselected marker on screen, so ask the handler whether
+        // it opened one.
+        var opened = HandlerCallout(_map) is not null;
+        evidence.Assert(_events.SequenceEqual(["marker"]) && (mapView.SelectedAnnotations?.Length ?? 0) == 0 &&
+            !opened && await FindCalloutAsync() is null,
+            $"A MarkerClicked subscriber that calls HideInfoWindow() keeps the callout closed; handler opened a popover " +
+            $"{opened}, selected {mapView.SelectedAnnotations?.Length ?? 0}.",
+            "map-overlays.hidden-in-marker-clicked");
+#else
+        evidence.Assert(true, "Pin.HideInfoWindow() is MAUI 11 API.", "map-overlays.hidden-in-marker-clicked");
+#endif
+        evidence.Pass("marker-clicked-subscribers");
+    }
+
     async Task TeardownAsync(RuntimeTestContext evidence, MKMapView mapView)
     {
         var recognizers = mapView.GestureRecognizers?.Length ?? 0;
@@ -302,21 +340,25 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
     static async Task<NSView?> FindCalloutAsync()
     {
         NSView? callout = null;
-        await WaitForAsync(() =>
-        {
-            foreach (NSWindow window in NSApplication.SharedApplication.DangerousWindows)
-            {
-                if (window.IsVisible && window.ContentView is { } content &&
-                    Find(content, v => v.GetType().Name == "CalloutView") is { } found)
-                {
-                    callout = found;
-                    return true;
-                }
-            }
-
-            return false;
-        });
+        await WaitForAsync(() => (callout = FindCallout()) is not null);
         return callout;
+    }
+
+    static NSPopover? HandlerCallout(Map map) =>
+        typeof(Microsoft.Maui.Platforms.MacOS.Handlers.MapHandler)
+            .GetField("_callout", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?
+            .GetValue(map.Handler) as NSPopover;
+
+    static NSView? FindCallout()
+    {
+        foreach (NSWindow window in NSApplication.SharedApplication.DangerousWindows)
+        {
+            if (window.IsVisible && window.ContentView is { } content &&
+                Find(content, v => v.GetType().Name == "CalloutView") is { } found)
+                return found;
+        }
+
+        return null;
     }
 
     static NSView? Find(NSView root, Func<NSView, bool> match)
@@ -474,7 +516,12 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
         _map.Pins.Add(_pin);
         _map.MoveToRegion(MapSpan.FromCenterAndRadius(Center, Distance.FromKilometers(2.2)));
         _map.MapClicked += (_, e) => { _events.Add("map"); _mapClicks.Add(e.Location); };
-        _pin.MarkerClicked += (_, e) => { _events.Add("marker"); e.HideInfoWindow = _hideInfoWindow; };
+        _pin.MarkerClicked += (_, e) =>
+        {
+            _events.Add("marker");
+            e.HideInfoWindow = _hideInfoWindow;
+            _onMarkerClicked?.Invoke();
+        };
         _pin.InfoWindowClicked += (_, _) => _events.Add("info-window");
 #if NET11_0_OR_GREATER
         _route.PolylineClicked += (_, _) => _events.Add("polyline");
