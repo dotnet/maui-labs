@@ -413,6 +413,9 @@ public class CarouselViewPeekTests
 			var handler = (Handlers.CarouselViewHandler)carousel.Handler!;
 			var first = (Gtk.Widget)((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>().First().Handler!.PlatformView!;
 
+			// Focus starts outside the pages, so asking for it in page 0 is a new request.
+			((Gtk.Window)((Gtk.Widget)carousel.Handler!.PlatformView!).GetRoot()!).SetFocus(null);
+			Settle();
 			carousel.Position = 1;
 			Assert.True(handler.IsSliding);
 			first.GrabFocus();
@@ -450,6 +453,123 @@ public class CarouselViewPeekTests
 			Assert.Equal(1, carousel.Position);
 			Assert.True(FocusIsInShownPage(carousel), "Focus stayed in the page that was left, or was lost.");
 		});
+	}
+
+	[GtkRuntimeFact]
+	public void Tab_BeforeGtkRelocatesFocusOutOfAHiddenPage_IsNotSwallowed()
+	{
+		var items = new System.Collections.ObjectModel.ObservableCollection<string>(new[] { "A", "B", "C", "D" });
+		WithCarousel(0, carousel =>
+		{
+			carousel.Loop = false;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+			carousel.ItemsSource = items;
+		}, carousel =>
+		{
+			AwaitPages(carousel, "second item peeking", pages => pages.Length == 4 && pages[1].Shown && Near(pages[1].X, 290));
+			Settle();
+			var handler = (Handlers.CarouselViewHandler)carousel.Handler!;
+			var first = (Gtk.Widget)((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>().First().Handler!.PlatformView!;
+			first.GrabFocus();
+			Settle();
+			Assert.True(FocusIsInShownPage(carousel));
+
+			// Removing the item the slide is going to makes the carousel land on item 2, which hides the page that has
+			// focus. A Tab that is already queued moves focus to the peeking page 1 before GTK has moved the focus on
+			// its own.
+			carousel.Position = 3;
+			Assert.True(handler.IsSliding);
+			items.RemoveAt(3);
+			var second = (Gtk.Widget)((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>().ElementAt(1).Handler!.PlatformView!;
+			second.GrabFocus();
+
+			WaitUntilIdle(handler);
+			Settle();
+			Assert.True(FocusIsInShownPage(carousel), "Focus is left in a clipped neighbour page.");
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void LayoutPass_SuspendedInAppCodeThatMovesAPage_DoesNotOverwriteItsNewPlace()
+	{
+		var items = new System.Collections.ObjectModel.ObservableCollection<string>(new[] { "A", "B", "C" });
+		WithCarousel(0, carousel =>
+		{
+			carousel.Loop = true;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+			carousel.ItemsSource = items;
+			carousel.Position = 1;
+			carousel.ItemTemplate = new DataTemplate(() => new RemoveOnMeasureView { Content = new BoxView { Color = Colors.Orange } });
+		}, carousel =>
+		{
+			var handler = (Handlers.CarouselViewHandler)carousel.Handler!;
+			var timeout = Stopwatch.StartNew();
+			while (timeout.Elapsed < TimeSpan.FromSeconds(5) && !(handler.ShownPage is { } shown && shown.GetMapped() && shown.GetAllocatedWidth() > 1))
+			{
+				while (GLib.MainContext.Default().Pending())
+					GLib.MainContext.Default().Iteration(false);
+				Thread.Sleep(10);
+			}
+			Settle();
+			var views = ((IVisualTreeElement)carousel).GetVisualChildren().OfType<RemoveOnMeasureView>().ToDictionary(v => (string)v.BindingContext);
+			Assert.True(Near(BoxOf(carousel, views["A"]).X, -210), "A is the item before the selected B.");
+
+			// Measuring A, while it is laid out again, moves it behind B. Later layout passes would put A right
+			// again, so the bounds the strip holds are read as soon as the interrupted pass has finished.
+			double? storedX = null;
+			RemoveOnMeasureView.MeasureHook = view =>
+			{
+				if (!ReferenceEquals(view, views["A"]))
+					return;
+				RemoveOnMeasureView.MeasureHook = null;
+				items.Move(0, 1);
+				GLib.Functions.IdleAdd(-100, () =>
+				{
+					storedX = ((GtkLayoutPanel)Strip(carousel)).GetChildBounds(HostOf(carousel, views["A"]))?.X;
+					return false;
+				});
+			};
+			try
+			{
+				views["A"].Padding = new Thickness(2);
+				Settle();
+			}
+			finally
+			{
+				RemoveOnMeasureView.MeasureHook = null;
+			}
+
+			Assert.Equal(new[] { "B", "A", "C" }, items);
+			Assert.True(storedX is { } x && Near(x, 290), $"The strip stored A at x={storedX} when the interrupted pass finished; it follows B at x=290.");
+			var a = BoxOf(carousel, views["A"]);
+			Assert.True(a.Shown && Near(a.X, 290), $"A should follow B at x=290 but is at x={a.X}.");
+			Assert.True(Near(BoxOf(carousel, views["C"]).X, -210), "C is now the item before B.");
+		});
+	}
+
+	static Gtk.Widget Strip(CarouselView carousel) => ((Gtk.Widget)carousel.Handler!.PlatformView!).GetFirstChild()!;
+
+	// What the carousel's container places for a view: the view's widget, or a host around it.
+	static Gtk.Widget HostOf(CarouselView carousel, View view)
+	{
+		var container = Strip(carousel);
+		var page = (Gtk.Widget)view.Handler!.PlatformView!;
+		while (page.GetParent() is { } parent && !ReferenceEquals(parent, container))
+			page = parent;
+		return page;
+	}
+
+	static PageBox BoxOf(CarouselView carousel, View view)
+	{
+		var outer = (Gtk.Widget)carousel.Handler!.PlatformView!;
+		var origin = Graphene.Point.Alloc();
+		origin.Init(0, 0);
+		var page = HostOf(carousel, view);
+		return page.GetMapped() && page.GetAllocatedWidth() > 0 && page.ComputePoint(outer, origin, out var position)
+			? new PageBox(true, position.X, position.Y, page.GetAllocatedWidth(), page.GetAllocatedHeight())
+			: default;
 	}
 
 	static void WaitUntilIdle(Handlers.CarouselViewHandler handler)

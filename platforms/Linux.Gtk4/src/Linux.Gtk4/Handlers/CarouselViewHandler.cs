@@ -51,7 +51,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	// Bumped whenever the realized pages are replaced, so a layout pass that was suspended in app code knows.
 	int _pagesVersion;
 	RealizedPage? _focusRequestedPage;
-	bool _focusRelocated;
+	// Focus was taken from a page that a layout hid; it goes to the shown page once that can have it.
+	bool _focusStranded;
 	// Until the first layout every page is shown, and the focus GTK gives the window's first control isn't a request.
 	bool _hasLaidOut;
 
@@ -590,6 +591,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 
 		applied = ApplyPendingRequest(cv);
+		if (_focusStranded && _slideTick == 0)
+			SettleFocus();
 		if (Volatile.Read(ref _dirty) == 1)
 			_uiThread.Post(() => ReconcileIfDirty());
 		if (fromMapping)
@@ -848,7 +851,6 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	{
 		page.FocusController = Gtk.EventControllerFocus.New();
 		page.FocusController.OnEnter += OnPageFocusEnter;
-		page.FocusController.OnLeave += OnPageFocusLeave;
 		page.Widget.AddController(page.FocusController);
 	}
 
@@ -858,7 +860,6 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			return;
 
 		page.FocusController.OnEnter -= OnPageFocusEnter;
-		page.FocusController.OnLeave -= OnPageFocusLeave;
 		page.Widget.RemoveController(page.FocusController);
 		page.FocusController = null;
 	}
@@ -870,10 +871,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	/// </summary>
 	void OnPageFocusEnter(Gtk.EventControllerFocus sender, EventArgs args)
 	{
-		// When a slide hides the page that had focus, GTK hands focus to another page. That isn't a request.
-		bool relocated = _focusRelocated;
-		_focusRelocated = false;
-		if (relocated || !_hasLaidOut || _reconciling || _placing || VirtualView is not CarouselView cv)
+		if (!_hasLaidOut || _reconciling || _placing || VirtualView is not CarouselView cv)
 			return;
 
 		var host = sender.GetWidget()?.Handle.DangerousGetHandle();
@@ -891,33 +889,30 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 	}
 
-	void OnPageFocusLeave(Gtk.EventControllerFocus sender, EventArgs args)
-	{
-		if (sender.GetWidget() is not { } host || host.GetVisible())
-			return;
-
-		// GTK reports the focus it moves on its own right after the page that had it was hidden.
-		_focusRelocated = true;
-		_uiThread.Post(() => _focusRelocated = false);
-	}
-
 	/// <summary>
 	/// Keeps keyboard focus out of a page that is only a clipped neighbour. Focus that was asked for in a page
 	/// during the slide takes the carousel there, as when idle. Otherwise the page that had focus was left
-	/// behind by a selection (or GTK moved focus itself), and focus goes to the shown page.
+	/// behind by a selection, and focus goes to the shown page.
 	/// </summary>
 	void SettleFocus()
 	{
-		var requested = _focusRequestedPage;
-		_focusRequestedPage = null;
-		_focusRelocated = false;
 		if (_strip == null || _pages.Count == 0 || _reconciling || VirtualView is not CarouselView cv)
 			return;
 
+		var requested = _focusRequestedPage;
+		_focusRequestedPage = null;
 		var holder = PageHoldingFocus();
-		int holderIndex = holder == null ? -1 : _pages.IndexOf(holder);
 		int shown = ShownIndex();
-		if (holderIndex < 0 || holderIndex == shown)
+		if (holder == null)
+		{
+			if (_focusStranded)
+				GiveFocusToShownPage(shown);
+			return;
+		}
+
+		_focusStranded = false;
+		int holderIndex = _pages.IndexOf(holder);
+		if (holderIndex == shown)
 			return;
 
 		if (ReferenceEquals(requested, holder))
@@ -925,10 +920,36 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			SelectIndex(holderIndex, animate: true);
 			PublishSelection(cv);
 		}
-		else if (!_pages[shown].Widget.ChildFocus(Gtk.DirectionType.TabForward))
+		else
 		{
-			(_strip.GetRoot() as Gtk.Window)?.SetFocus(null);
+			GiveFocusToShownPage(shown);
 		}
+	}
+
+	void GiveFocusToShownPage(int shown)
+	{
+		var host = _pages[shown].Widget;
+		if (!host.GetMapped())
+			return;
+
+		_focusStranded = false;
+		if (!host.ChildFocus(Gtk.DirectionType.TabForward))
+			(_strip?.GetRoot() as Gtk.Window)?.SetFocus(null);
+	}
+
+	/// <summary>
+	/// Takes focus out of a page before it is hidden. Left to GTK, the focus moves to another page some time
+	/// after the layout, and that move can't be told apart from a key press or a request.
+	/// </summary>
+	void ReleaseFocusFrom(RealizedPage page)
+	{
+		var window = _strip?.GetRoot() as Gtk.Window;
+		var focus = window?.GetFocus();
+		if (focus == null || !(focus.IsAncestor(page.Widget) || focus.Handle.DangerousGetHandle() == page.Widget.Handle.DangerousGetHandle()))
+			return;
+
+		window!.SetFocus(null);
+		_focusStranded = true;
 	}
 
 	RealizedPage? PageHoldingFocus()
@@ -1057,6 +1078,9 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		{
 			_placing = wasPlacing;
 		}
+
+		if (_focusStranded && _slideTick == 0)
+			SettleFocus();
 	}
 
 	void PlacePages(CarouselView cv, double width, double height, double lead, double itemMain, double stride,
@@ -1082,11 +1106,15 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 			bool repeated = repeatsNeighbour && InViewport(repeatedOffset);
 			bool show = (InViewport(offset) || repeated) && (page.View?.IsVisible ?? true);
 			if (page.Widget.GetVisible() != show)
+			{
+				if (!show)
+					ReleaseFocusFrom(page);
 				page.Widget.SetVisible(show);
+			}
 			if (show)
 			{
 				var (x, y) = Position(offset);
-				PlacePage(page, x, y, pageWidth, pageHeight);
+				PlacePage(page, x, y, pageWidth, pageHeight, version);
 			}
 
 			if (version == _pagesVersion)
@@ -1097,8 +1125,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 	}
 
-	/// <returns>False when the page is no longer in the strip, because app layout code removed it.</returns>
-	bool PlacePage(RealizedPage page, double x, double y, int width, int height)
+	/// <returns>False when the page was removed or the pages changed while app layout code ran.</returns>
+	bool PlacePage(RealizedPage page, double x, double y, int width, int height, int version)
 	{
 		if (page.PlacedSize == (width, height) && !page.Stale)
 		{
@@ -1107,7 +1135,9 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 
 		bool arranged = page.View is not { } view || ArrangeRealizedPage(view, page.Content, width, height);
-		if (!arranged || _strip == null || !ReferenceEquals(page.Widget.GetParent(), _strip))
+		// App layout code that ran above may have moved or removed pages; the pass that handled that has
+		// already placed this page for where it is now, and what this pass computed is stale.
+		if (!arranged || version != _pagesVersion || _strip == null || !ReferenceEquals(page.Widget.GetParent(), _strip))
 			return false;
 
 		(page.PlacedSize, page.Stale) = ((width, height), false);
