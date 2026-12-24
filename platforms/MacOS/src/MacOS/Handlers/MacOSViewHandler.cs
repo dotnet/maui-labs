@@ -41,7 +41,9 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
     {
     }
 
-    protected MacOSViewHandler(IPropertyMapper mapper, CommandMapper? commandMapper) : base(mapper, commandMapper)
+    protected MacOSViewHandler(IPropertyMapper mapper, CommandMapper? commandMapper)
+        : base(MauiMapperBridge<TVirtualView>.Properties(mapper),
+            MauiMapperBridge<TVirtualView>.Commands(commandMapper ?? ViewHandler.ViewCommandMapper))
     {
         MacOSViewMappings.Initialize();
     }
@@ -153,6 +155,11 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         if (handler.PlatformView is not NSView platformView)
             return;
 
+        UpdateBackground(platformView, view.Background);
+    }
+
+    internal static void UpdateBackground(NSView platformView, Paint? background)
+    {
         platformView.WantsLayer = true;
         if (platformView.Layer == null)
             return;
@@ -160,7 +167,7 @@ public abstract class MacOSViewHandler<TVirtualView, TPlatformView> : ViewHandle
         // Remove any existing gradient sublayer
         RemoveGradientLayer(platformView);
 
-        switch (view.Background)
+        switch (background)
         {
             case LinearGradientPaint linear:
                 ApplyLinearGradient(platformView, linear);

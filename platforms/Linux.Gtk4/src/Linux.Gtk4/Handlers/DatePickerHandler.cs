@@ -2,7 +2,7 @@ using Microsoft.Maui;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class DatePickerHandler : GtkViewHandler<IDatePicker, Gtk.Box>
+public partial class DatePickerHandler : GtkViewHandler<IDatePicker, Gtk.Box>
 {
 	Gtk.Window? _dialog;
 

@@ -1,0 +1,17 @@
+{
+  "name": "blazor-web-view-registration",
+  "expectedCases": 4,
+  "evidence": ["assertions.txt"],
+  "fixedEvidence": ["registration.json"],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Hosting/AppHostBuilderExtensions.cs",
+    "replace": {
+      "old": "        OptionalPackageExtensions.Apply(builder.Services);",
+      "new": "        // Regression baseline: do not discover the optional BlazorWebView package."
+    },
+    "exitCode": 1,
+    "outcome": "failed",
+    "failureId": "blazor-web-view-registration.add-maui-blazor-web-view",
+    "message": "AddMauiBlazorWebView() alone selects the AppKit BlazorWebView handler."
+  }
+}

@@ -2,7 +2,7 @@ using Microsoft.Maui;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class SliderHandler : GtkViewHandler<ISlider, Gtk.Scale>
+public partial class SliderHandler : GtkViewHandler<ISlider, Gtk.Scale>
 {
 	public static IPropertyMapper<ISlider, SliderHandler> Mapper =
 		new PropertyMapper<ISlider, SliderHandler>(ViewMapper)
