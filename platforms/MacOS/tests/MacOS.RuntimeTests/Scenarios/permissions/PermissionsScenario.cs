@@ -16,7 +16,7 @@ static class Registration
     [ModuleInitializer]
     public static void Register() =>
         ScenarioRegistry.Register(new("permissions", 1, context => new PermissionsScenario().CreateDelegate(context),
-            ExpectedAssertions: 15));
+            ExpectedAssertions: 16));
 }
 
 sealed class PermissionsScenario : MauiRuntimeScenario
@@ -49,21 +49,12 @@ sealed class PermissionsScenario : MauiRuntimeScenario
         };
         evidence.Assert(await Permissions.CheckStatusAsync<Permissions.Camera>() == expectedCamera,
             "Camera status matches AVCaptureDevice.");
-        var microphone = await Permissions.CheckStatusAsync<Permissions.Microphone>();
-        var microphoneHandled = false;
-        try
-        {
-            microphoneHandled = microphone != PermissionStatus.Unknown &&
-                await Permissions.RequestAsync<Permissions.Microphone>() == microphone;
-            if (microphone == PermissionStatus.Unknown)
-                await Permissions.RequestAsync<Permissions.Microphone>();
-        }
-        catch (PermissionException ex)
-        {
-            microphoneHandled = microphone == PermissionStatus.Unknown &&
-                ex.Message.Contains("NSMicrophoneUsageDescription", StringComparison.Ordinal);
-        }
-        evidence.Assert(microphoneHandled, "An undetermined microphone request without its usage key fails before prompting.");
+        var microphoneCheck = await MissingDeclaration(() => Permissions.CheckStatusAsync<Permissions.Microphone>());
+        evidence.Assert(microphoneCheck?.Message.Contains("NSMicrophoneUsageDescription", StringComparison.Ordinal) == true,
+            "Checking the microphone without its usage key throws, as on iOS and Mac Catalyst.");
+        var microphoneRequest = await MissingDeclaration(() => Permissions.RequestAsync<Permissions.Microphone>());
+        evidence.Assert(microphoneRequest?.Message.Contains("NSMicrophoneUsageDescription", StringComparison.Ordinal) == true,
+            "Requesting the microphone without its usage key fails before prompting or reporting a status.");
         evidence.Assert(await Permissions.CheckStatusAsync<CustomPermission>() == PermissionStatus.Restricted,
             "Custom permission checks are dispatched to the app.");
         evidence.Assert(await Permissions.RequestAsync<CustomPermission>() == PermissionStatus.Denied,
@@ -102,6 +93,19 @@ sealed class PermissionsScenario : MauiRuntimeScenario
         evidence.Assert(cancelledStatus == Location(locationManager.AuthorizationStatus, true, CLLocationManager.LocationServicesEnabled),
             "A cancelled native location request returns the current authorization status.");
         evidence.Pass("permissions");
+    }
+
+    static async Task<PermissionException?> MissingDeclaration(Func<Task<PermissionStatus>> action)
+    {
+        try
+        {
+            await action();
+            return null;
+        }
+        catch (PermissionException ex)
+        {
+            return ex;
+        }
     }
 
     public override Window CreateWindow(IActivationState? activationState) =>

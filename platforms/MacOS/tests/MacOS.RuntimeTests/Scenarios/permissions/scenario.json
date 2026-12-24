@@ -1,7 +1,7 @@
 {
   "name": "permissions",
   "expectedCases": 1,
-  "expectedAssertions": 15,
+  "expectedAssertions": 16,
   "evidence": ["assertions.txt"],
   "baseline": {
     "source": "platforms/MacOS/src/MacOS.Essentials/EssentialsExtensions.cs",

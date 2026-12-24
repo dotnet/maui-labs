@@ -17,6 +17,7 @@ internal sealed class NativeMacOSPermissions : IMacOSNativePermissions
 {
     public async Task<PermissionStatus> CheckAsync(NativePermission permission)
     {
+        EnsureDeclared(permission);
         var entitled = HasRequiredEntitlement(permission);
         if (entitled == false)
             return PermissionStatus.Denied;
@@ -41,13 +42,11 @@ internal sealed class NativeMacOSPermissions : IMacOSNativePermissions
 
     public async Task<PermissionStatus> RequestAsync(NativePermission permission)
     {
-        EnsureEntitlement(permission);
         var status = await CheckAsync(permission);
+        EnsureEntitlement(permission);
         if (status != PermissionStatus.Unknown &&
             !(permission == NativePermission.CalendarRead && status == PermissionStatus.Limited))
             return status;
-
-        EnsureDeclared(permission);
 
         switch (permission)
         {
