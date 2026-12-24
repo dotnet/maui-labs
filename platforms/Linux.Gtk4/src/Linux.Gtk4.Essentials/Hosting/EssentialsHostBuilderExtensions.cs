@@ -32,6 +32,9 @@ public static class EssentialsHostBuilderExtensions
 		builder.Services.TryAddSingleton<Microsoft.Maui.ApplicationModel.IBrowser, LinuxBrowser>();
 		builder.Services.TryAddSingleton<Microsoft.Maui.ApplicationModel.IMap, LinuxMap>();
 		builder.Services.TryAddSingleton<Microsoft.Maui.ApplicationModel.Communication.IEmail, LinuxEmail>();
+#if NET11_0_OR_GREATER
+		builder.Services.TryAddSingleton<Microsoft.Maui.ApplicationModel.IPermissions, LinuxPermissions>();
+#endif
 
 		// Tier 2 — GTK4
 		builder.Services.TryAddSingleton<Microsoft.Maui.ApplicationModel.DataTransfer.IClipboard, LinuxClipboard>();

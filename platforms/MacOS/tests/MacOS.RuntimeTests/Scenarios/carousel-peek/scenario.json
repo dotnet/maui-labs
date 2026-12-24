@@ -1,0 +1,27 @@
+{
+  "name": "carousel-peek",
+  "expectedCases": 3,
+  "expectedAssertions": 23,
+  "evidence": [
+    "initial.json",
+    "assertions.txt"
+  ],
+  "fixedEvidence": [
+    "rest.png",
+    "position-1.png",
+    "position-2.png",
+    "asymmetric.png",
+    "cleared.png"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/CarouselViewHandler.cs",
+    "replace": {
+      "old": "VirtualView?.PeekAreaInsets ?? Thickness.Zero;",
+      "new": "Thickness.Zero;"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "carousel-peek.full-width",
+    "message": "BASELINE_CAROUSEL_PEEK: PeekAreaInsets did not narrow the items."
+  }
+}

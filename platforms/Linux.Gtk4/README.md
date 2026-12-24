@@ -46,12 +46,18 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 | **Layouts** | StackLayout, Grid, FlexLayout, AbsoluteLayout, ScrollView, ContentView, Border, Frame |
 | **Pages & Navigation** | ContentPage, NavigationPage, TabbedPage, FlyoutPage, Shell (flyout, tabs, route navigation) |
 | **Shapes** | Rectangle, Ellipse, Line, Path, Polygon, Polyline — Cairo-rendered with solid or gradient fills and strokes, and dash patterns |
-| **Other** | GraphicsView (Cairo), WebView (WebKitGTK) |
+| **Other** | GraphicsView (Cairo), WebView and HybridWebView (WebKitGTK) |
 
 > **Layout architecture:** StackLayout, Grid, FlexLayout, and AbsoluteLayout all share a single `LayoutHandler` — the MAUI `Layout` base class is mapped once, and all concrete layout types resolve through it.
 
 ### Platform Features
 
+- **Permissions (.NET 11)** — Static `Permissions` checks and requests report `Granted` for ungated
+  desktop capabilities and `Unknown` for permissions whose availability may be mediated by the
+  desktop, device access, or a sandbox. Requests do not themselves show a portal prompt. Flatpak
+  finish-args and portals can restrict access independently of these statuses. The status does not
+  guarantee that hardware or an Essentials implementation exists. App-defined permissions retain
+  their own implementations. MAUI 10 and direct permission-instance calls cannot be bridged.
 - **Native GTK4 rendering** — Every control maps to a real GTK4 widget, styled via GTK CSS.
 - **UI synchronization context** — Async UI event handlers resume on the GTK main thread after `await` (unless they explicitly opt out with `ConfigureAwait(false)`).
 - **Blazor Hybrid** — Host Blazor components inside a native GTK window via WebKitGTK.
@@ -59,13 +65,17 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **Animations** — `TranslateTo`, `FadeTo`, `ScaleTo`, `RotateTo` via `GtkPlatformTicker` + `Gsk.Transform` at ~60fps.
 - **Transforms** — TranslationX/Y, Rotation, Scale via `Gsk.Transform`; Shadow (CSS `box-shadow`), Clip, ZIndex.
 - **VisualStateManager** — Normal, PointerOver, Pressed, Disabled, Focused states via GTK4 event controllers.
+- **RadioButton** — Ungrouped buttons use round GTK radio indicators; MAUI keeps sibling selection mutually exclusive within each parent. Changing `GroupName` detaches the old native group before joining the new one.
 - **ControlTemplate** — Full ContentPresenter and TemplatedView support via `IContentView` handler mapping.
+- **IndicatorTemplate** — IndicatorView hosts MAUI's templated indicator layout, including item binding contexts, selected visual states, collection changes, and a return to native dots when the template is cleared.
+- **RadioButton templates** — Explicit ControlTemplates and View content render through MAUI's PresentedContent; View content without a template uses the MAUI default template.
 - **Font icons** — Embedded fonts are registered process-locally with fontconfig/Pango (no persistent user-font copy), with FontImageSource rendering via Cairo.
 - **FormattedText** — Rich text via Pango markup: Span colors, fonts, sizes, bold/italic, underline/strikethrough, character spacing.
+- **Label TextTransform** — Plain and formatted text support live uppercase/lowercase updates. Spans inherit the label's transform unless explicitly overridden, using MAUI's invariant text transformations without changing source text.
 - **Alerts & Dialogs** — `DisplayAlert`, `DisplayActionSheet`, `DisplayPromptAsync` via native GTK4 modal windows and MAUI 11's public typed `IAlertManagerSubscription` contract. Results are delivered after the native dialog closes or is destroyed, so awaiting a dialog before opening another won't leave the new window parented to the dismissed dialog.
 - **Modal Pages** — `PushModalAsync` presents pages as native GTK4 dialog windows by default, with attached properties for custom sizing, content-fit sizing, and inline (legacy) presentation via `GtkPage`.
 - **Brushes & Gradients** — SolidColorBrush, LinearGradientBrush, RadialGradientBrush via CSS gradients.
-- **MenuBar** — `MenuBarItem` / `MenuFlyoutItem` via `Gtk.PopoverMenuBar`, integrated into Window and NavigationPage handlers via `GtkMenuBarManager` (not a standalone handler). Item text, enabled state, and menu collections refresh on the next GTK main-loop turn; commands execute once per activation.
+- **MenuBar** — `MenuBarItem` / `MenuFlyoutItem` via `Gtk.PopoverMenuBar`, integrated into Window and NavigationPage handlers via `GtkMenuBarManager` (not a standalone handler). Item text, enabled state, and menu collections refresh on the next GTK main-loop turn; commands execute once per activation. In a `Shell`, the Shell's own `MenuBarItems` and the current page's are shown together (ordered by `Priority`) and follow navigation. `KeyboardAccelerators` on `MenuFlyoutItem` become GTK shortcuts that run the item once and show as accelerator labels in menu bar and `ContextFlyout` menus; accelerators using `Cmd` (Mac only) are ignored.
 - **Tooltips & Context Menus** — `ToolTipProperties.Text` and native right-click `MenuFlyout` menus via `Gtk.PopoverMenu`, with disabled items, separators, and submenus.
 - **Shell flyout** — Follows `FlyoutBehavior` for any number of items: `Locked` docks the flyout beside the content, `Flyout` adds a menu button (`FlyoutIcon`, or the theme's menu icon) to the navigation bar and shows the flyout over the content while `FlyoutIsPresented` is true, dimmed by `FlyoutBackdrop` (it takes the keyboard focus; a click outside or Escape closes it and gives the focus back; a binding on `FlyoutIsPresented` keeps working), and `Disabled` hides it. The flyout uses the theme background unless `FlyoutBackground`/`FlyoutBackgroundColor` is set. The item list follows Shell's flyout items (`FlyoutDisplayOptions`, `FlyoutItemIsVisible`, menu items; live titles; disabled items are insensitive), scrolls per `FlyoutVerticalScrollMode`, marks the current destination and lets Up/Down move the selection; `FlyoutContent`/`FlyoutContentTemplate` replace it. `FlyoutHeader`, `FlyoutFooter`, `FlyoutWidth` and a right-to-left `FlowDirection` apply.
 - **Theming** — Automatic light/dark theme detection via `GtkThemeManager`. `Application.UserAppTheme` also updates the WebKitGTK color scheme in WebView and BlazorWebView, including live changes; web pages can use `prefers-color-scheme` to respond. On GTK 4.20+ the backend sets `gtk-interface-color-scheme` only for explicit app overrides and observes `Gdk.Display` setting changes to keep the system theme live; older GTK uses `gtk-application-prefer-dark-theme`. Returning to `Unspecified` restores the desktop's current GTK theme name (including non-default themes such as Yaru), and later desktop theme changes remain observable.
@@ -122,6 +132,19 @@ the current content page excludes navigation chrome. Their `SizeChanged` and
 Vertical `CollectionView` templates reflow at their allocated row width.
 CollectionView has a transparent native list surface: an unset background shows
 the parent, and `BackgroundColor` / `Background` brushes paint behind the items.
+`RemainingItemsThresholdReached` and its command support incremental loading in
+linear and grid layouts, vertically and horizontally. `-1` disables loading;
+`0` triggers when the last data item is visible. A positive threshold triggers
+when that many data items remain after the last visible item. The event fires
+once per approach to the end and is re-armed when the items change or the user
+scrolls away. Headers, footers, group headers and EmptyView do not count as data.
+Notifications run after GTK layout so commands can safely append items.
+Only scrolling (a change to a native scroll adjustment value) evaluates the
+threshold; initial layout, threshold changes and item changes alone do not load
+another page. Item changes still re-arm the next scroll notification.
+If replacing a scrolled source clamps its nonzero offset back into range, that
+clamp counts as scrolling and can request another page even when the new items
+fit the viewport. A fresh short source at the origin still does not auto-load.
 Item templates retain their own backgrounds and GTK retains its selection styling.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.
@@ -202,7 +225,48 @@ and a disconnected handler. It sends real key and button presses through XTest, 
 needs the X11 backend (`GDK_BACKEND=x11`) and `libXtst`. It runs with
 `RUN_GTK_RUNTIME_TESTS=1` and `--filter FullyQualifiedName~ShellFlyoutRuntimeTests`.
 
+### Handler mapper customization
+
+Register new keys with `AppendToMapping` on the standard `Microsoft.Maui.Handlers`
+mapper for `ActivityIndicator`, `CheckBox`, `DatePicker`, `Editor`, `Entry`, `Label`,
+`RadioButton`, `Slider`, `Switch`, and `TimePicker`. These registrations can run
+before or after `UseMauiAppLinuxGtk4`. The callback receives the actual GTK handler;
+pattern-match `PlatformView` to the native type. Use `UpdateValue(key)` to rerun a
+custom mapping.
+
+The same controls also support new standard command keys, except for `CheckBox`
+(whose stock command mapper casts to MAUI's concrete `CheckBoxHandler`) and
+`DatePicker` (whose stock command mapper expects an `IPicker` view). Use the
+backend command mappers for native commands.
+
+GTK still owns its existing keys. `Entry.Text` and `Slider.Value` also run the
+standard mapper after the GTK update because MAUI's default implementations
+are no-ops here. Register `Entry.Text` customizations after `UseMauiAppLinuxGtk4`
+because MAUI Controls replaces its stock Text mapping during hosting.
+`ModifyMapping` on either key adds behavior but cannot suppress or replace the
+GTK update.
+
+`Picker`, `ProgressBar`, and `Stepper` use stock property mappers that cast to
+concrete MAUI handlers despite their interface-typed public mapper fields.
+`Button`, `Image`, and `ImageButton` depend on stock image-loading services or
+handler contracts. For these controls, and to replace an existing GTK mapping,
+use the backend's own mapper.
+
 ### Handler styling
+
+Wrapping labels measure height against the available MAUI width, including
+explicit and maximum width constraints, rather than GTK's rounded natural
+width. This avoids an extra measured line when character spacing makes the
+natural width slightly smaller than the text. If that rounded width would wrap,
+the reported width grows just enough to preserve the measured line count,
+without exceeding the constraint. Height is measured again at that same width,
+so Auto columns and non-Fill alignment cannot clip an unexpected extra line.
+One Pango layout copy per measure avoids GTK's cached arranged height request
+without changing the live rendering layout.
+Native `LabelMeasureTests` cover
+the sidebar-style Grid header, narrow/wide remeasurement, formatted text,
+padding, rendered Auto/Start-aligned arrangement, and native line-breaking/line-limit
+configurations on both target frameworks.
 
 `SwipeView` measures and arranges its content with MAUI's content layout, including
 padding and the child's desired size. Horizontal drags reveal the configured
@@ -210,6 +274,17 @@ padding and the child's desired size. Horizontal drags reveal the configured
 drags remain available to a parent scroll view. Tapping open content dismisses the
 row without activating the content. Action visibility, text, background, icon and
 enabled state update live; custom action widths follow content measurement changes.
+With `SwipeItems.Mode="Execute"`, releasing past the threshold invokes the first
+visible action (its command and `Invoked` event) rather than just revealing it.
+Disabled actions are not invoked. `Auto` and `Close` close the row after execution;
+`RemainOpen` leaves the actions open. Reveal mode still requires tapping an action.
+The existing target-specific threshold behavior is preserved: MAUI 10's threshold
+sets the open distance, while MAUI 11's threshold sets the trigger distance.
+Execution is deferred until GTK's drag callback returns, so commands can remove
+the row synchronously without retiring an active native gesture controller.
+Dragging an already-open Execute side snaps it like Reveal without invoking
+again. Close the row before executing the same side again; crossing from an open
+side to the opposite Execute side can invoke that opposite action.
 
 `CarouselView` renders a MAUI `ItemTemplate` (including `DataTemplateSelector`)
 with each item as its binding context. Template roots inherit the carousel's
@@ -220,8 +295,15 @@ removed items are released, and the visible page doesn't slide. The linked `Indi
 redraws on the GTK thread too. `CurrentItem` prefers the exact collection instance, then the
 nearest value-equal item. Assigning `CurrentItem` a different instance that is `Equals` to the
 current one is a no-op, because MAUI raises no property change for an equal value; use `Position`
-to switch between value-equal items. All items are still realized up front (no virtualization), and
-`PeekAreaInsets` does not yet reveal neighboring items.
+to switch between value-equal items. All items are still realized up front (no virtualization), but
+only the items that reach into the viewport are shown. Like iOS and Android, `PeekAreaInsets` narrow
+each item by the leading and trailing inset along the scroll axis (`Left`/`Right`, or `Top`/`Bottom`
+for a vertical `LinearItemsLayout`) so the neighbouring items show in the insets, and
+`LinearItemsLayout.ItemSpacing` separates items. Swipes and position changes slide to the next item,
+and with `Loop` the neighbours wrap around the ends (a two-item loop shows the other item on both
+sides, drawing it a second time as a picture). A right-to-left `FlowDirection` mirrors the strip and the
+swipe direction. Moving keyboard focus into a neighbouring item brings that item into view, and an item
+whose layout changes is arranged again without a resize.
 
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
 scale, rotation, anchors, and MAUI-arranged offsets use the same native allocation
@@ -450,7 +532,12 @@ by the same build. `UseMauiAppLinuxGtk4()` registers Linux Essentials, including
 `SemanticScreenReader`, without a separate reference or registration. The legacy
 `--essentials true` option emits the redundant explicit wiring for compatibility;
 `--essentials false` does not disable Essentials. Use `--blazor true` to include the BlazorWebView package and its
-`AddMauiBlazorWebView().UsePlatformHandler<BlazorWebViewHandler>()` registration.
+`AddLinuxGtk4BlazorWebView()` registration. With the `Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView`
+package referenced, the standard `builder.Services.AddMauiBlazorWebView()` is enough: `UseMauiAppLinuxGtk4`
+finds the package and selects its handler for `BlazorWebView`, whichever call comes first.
+`AddLinuxGtk4BlazorWebView()` and `AddMauiBlazorWebView().UsePlatformHandler<BlazorWebViewHandler>()` keep working, and a
+handler the app registers itself (`UsePlatformHandler<MyHandler>()`, a factory, or a mapping for `BlazorWebView`) is kept: the
+GTK4 handler is only added after all registrations, when the app chose none.
 
 ### Option 2: Add to an existing project manually
 
@@ -574,7 +661,7 @@ The `net11.0` asset opts into MAUI 11's Resizetizer with
 (for both .NET 10 and 11). `FileSystem.OpenAppPackageFileAsync` and
 `AppPackageFileExistsAsync` check `maui-assets/` first, then fall back to the
 executable's output root for `MauiImage`, `MauiFont`, and ordinary `Content`/`None`
-files. Only WebView's package scheme is confined to `maui-assets/`; managed code
+files. WebView's and HybridWebView's package schemes are confined to `maui-assets/`; managed code
 is not restricted. Callers constructing absolute paths to raw assets from
 `AppContext.BaseDirectory` must now include `maui-assets/`. `MauiIcon`
 continues to emit the Linux `hicolor` icon-theme layout, and runtime sets the GTK
@@ -590,6 +677,17 @@ does not publish these external-backend processed-item contracts.
 
 GTK uses portable SDK projects and MAUI NuGet build assets, not `UseMaui=true`
 or a platform workload. The `maui` workload is not supported on Linux.
+
+`UseMauiAppLinuxGtk4` registers the standard `HybridWebView`. Set `HybridRoot` and
+`DefaultFile` to load packaged `MauiAsset` content, and reference
+`_framework/hybridwebview.js` for raw messaging and typed invocation. Pages load from
+`app://0.0.0.1/`, the same app-local origin as MAUI on iOS and Mac Catalyst, in a
+private WebKit context. Both JavaScript-to-.NET channels (raw messages and
+`InvokeDotNet`) are `fetch` POSTs to that origin; the handler accepts them only
+from requests with that origin (or its Referer when WebKit omits Origin). Do not
+suppress the Referer on the hybrid page: same-origin WebKitGTK fetches can omit
+Origin. The desktop MAUI assemblies do not expose usable `WebResourceRequested` or
+native initialization event data.
 
 The package-only consumer fixture exercises .NET 10 and .NET 11 images, fonts,
 raw assets, icons, splash assets, referenced-library logical names (including
@@ -730,6 +828,12 @@ and visual-state controller replacement.
 
 `GtkBlazorWebViewLifetimeTests` requires WebKitGTK 6.0 and covers script-message
 handler cleanup on disposal.
+
+`HybridWebViewRuntimeTests` loads a packaged page through the standard MAUI
+`HybridWebView` and covers asset serving (including 404s and path escapes), raw
+messages both ways, concurrent JavaScript and .NET invocation, top-level `const`
+methods, exceptions and null results, rejected foreign-origin calls, and pending
+calls being cancelled on disconnect. CI runs it on MAUI 11 and MAUI 10.
 
 `GtkSignalLifetimeTests` repeatedly connects real MAUI button and layout handlers,
 forces collection, emits native clicks, and verifies that click and visual-state

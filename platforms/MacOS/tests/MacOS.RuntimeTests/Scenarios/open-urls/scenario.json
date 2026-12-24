@@ -1,0 +1,22 @@
+{
+  "name": "open-urls",
+  "expectedCases": 4,
+  "expectedAssertions": 12,
+  "evidence": [
+    "assertions.txt"
+  ],
+  "fixedEvidence": [
+    "delivery.json"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Platform/MacOSMauiApplication.cs",
+    "replace": {
+      "old": "    public override void OpenUrls(NSApplication application, NSUrl[] urls)\n    {\n        var files = urls.Where(url => url.IsFileUrl).Select(url => url.Path).OfType<string>().ToArray();\n        if (files.Length > 0)\n        {\n            if (RespondsToSelector(new Selector(\"application:openFiles:\")))\n                OpenFiles(application, files);\n            else if (RespondsToSelector(new Selector(\"application:openFile:\")))\n            {\n                foreach (var file in files)\n                    OpenFile(application, file);\n            }\n        }\n\n        var links = urls.Where(url => !url.IsFileUrl).ToArray();\n        if (links.Length == 0)\n            return;\n\n        if (!_readyForUrls)\n            _pendingUrls.Enqueue((application, links));\n        else\n            DispatchOpenUrls(application, links);\n    }\n\n",
+      "new": ""
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "open-urls.missing-delegate",
+    "message": "BASELINE_OPEN_URLS: AppKit does not handle application:openURLs:."
+  }
+}

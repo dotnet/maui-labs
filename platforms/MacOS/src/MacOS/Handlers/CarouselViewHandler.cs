@@ -22,12 +22,14 @@ public partial class CarouselViewHandler : MacOSViewHandler<CarouselView, NSScro
 			[nameof(CarouselView.Position)] = MapPosition,
 			[nameof(CarouselView.IsSwipeEnabled)] = MapIsSwipeEnabled,
 			[nameof(CarouselView.PeekAreaInsets)] = MapPeekAreaInsets,
+			[nameof(CarouselView.ItemsLayout)] = MapItemsLayout,
 			[nameof(CarouselView.Loop)] = MapLoop,
 		};
 
 	FlippedDocumentView? _documentView;
 	NSView? _itemsContainer;
 	INotifyCollectionChanged? _observableSource;
+	ItemsLayout? _observedLayout;
 	NSObject? _scrollObserver;
 	int _itemCount;
 	bool _isScrolling;
@@ -80,6 +82,7 @@ public partial class CarouselViewHandler : MacOSViewHandler<CarouselView, NSScro
 			_scrollObserver = null;
 		}
 		UnsubscribeCollection();
+		UnsubscribeLayout();
 		base.DisconnectHandler(platformView);
 	}
 
@@ -109,11 +112,11 @@ public partial class CarouselViewHandler : MacOSViewHandler<CarouselView, NSScro
 			return;
 
 		var scrollX = PlatformView.ContentView.Bounds.X;
-		var pageWidth = PlatformView.Bounds.Width;
-		if (pageWidth <= 0)
+		var stride = ItemStride;
+		if (stride <= 0)
 			return;
 
-		var pageIndex = (int)Math.Round(scrollX / pageWidth);
+		var pageIndex = (int)Math.Round(scrollX / stride);
 		pageIndex = Math.Clamp(pageIndex, 0, _itemCount - 1);
 
 		ScrollToPosition(pageIndex, true);
@@ -130,8 +133,7 @@ public partial class CarouselViewHandler : MacOSViewHandler<CarouselView, NSScro
 		if (PlatformView == null || _itemCount == 0)
 			return;
 
-		var pageWidth = PlatformView.Bounds.Width;
-		var targetX = position * pageWidth;
+		var targetX = position * ItemStride;
 		var scrollView = PlatformView;
 
 		if (animated)
@@ -187,18 +189,24 @@ public partial class CarouselViewHandler : MacOSViewHandler<CarouselView, NSScro
 		if (subviews.Length == 0)
 			return;
 
-		var pageWidth = rect.Width;
+		// Like iOS and Android, PeekAreaInsets narrows every item along the scroll axis. The first item rests
+		// at the leading inset, so the next one shows in the trailing inset.
+		var peek = PeekInsets;
+		var pageWidth = Math.Max(0, rect.Width - peek.Left - peek.Right);
 		var pageHeight = rect.Height;
-		nfloat x = 0;
+		var spacing = ItemSpacing;
+		var x = (nfloat)peek.Left;
 
 		foreach (var subview in subviews)
 		{
 			subview.SetLayoutFrame(new CGRect(x, 0, pageWidth, pageHeight));
-			x += (nfloat)pageWidth;
+			x += (nfloat)(pageWidth + spacing);
 		}
 
-		_itemsContainer.Frame = new CGRect(0, 0, x, pageHeight);
-		_documentView.Frame = new CGRect(0, 0, x, pageHeight);
+		// The last item rests at the leading inset too, so the content ends one trailing inset past it.
+		var contentWidth = Math.Max(rect.Width, x - (nfloat)spacing + (nfloat)peek.Right);
+		_itemsContainer.Frame = new CGRect(0, 0, contentWidth, pageHeight);
+		_documentView.Frame = new CGRect(0, 0, contentWidth, pageHeight);
 
 		// Maintain current position after layout
 		if (VirtualView != null)
@@ -232,11 +240,48 @@ public partial class CarouselViewHandler : MacOSViewHandler<CarouselView, NSScro
 		}
 	}
 
-	public static void MapPeekAreaInsets(CarouselViewHandler handler, CarouselView view)
+	public static void MapPeekAreaInsets(CarouselViewHandler handler, CarouselView view) => handler.RelayoutItems();
+
+	public static void MapItemsLayout(CarouselViewHandler handler, CarouselView view)
 	{
-		// Re-layout to account for peek insets
-		if (handler.PlatformView?.Bounds.Width > 0)
-			handler.LayoutItems(new Rect(0, 0, handler.PlatformView.Bounds.Width, handler.PlatformView.Bounds.Height));
+		handler.UnsubscribeLayout();
+		if (view.ItemsLayout is ItemsLayout layout)
+		{
+			handler._observedLayout = layout;
+			layout.PropertyChanged += handler.OnItemsLayoutPropertyChanged;
+		}
+		handler.RelayoutItems();
+	}
+
+	void OnItemsLayoutPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => RelayoutItems();
+
+	void UnsubscribeLayout()
+	{
+		if (_observedLayout != null)
+		{
+			_observedLayout.PropertyChanged -= OnItemsLayoutPropertyChanged;
+			_observedLayout = null;
+		}
+	}
+
+	void RelayoutItems()
+	{
+		if (PlatformView?.Bounds.Width > 0)
+			LayoutItems(new Rect(0, 0, PlatformView.Bounds.Width, PlatformView.Bounds.Height));
+	}
+
+	Thickness PeekInsets => VirtualView?.PeekAreaInsets ?? Thickness.Zero;
+
+	double ItemSpacing => VirtualView?.ItemsLayout is LinearItemsLayout linear ? linear.ItemSpacing : 0;
+
+	/// <summary>The distance between the leading edges of neighbouring items.</summary>
+	double ItemStride
+	{
+		get
+		{
+			var peek = PeekInsets;
+			return Math.Max(0, PlatformView.Bounds.Width - peek.Left - peek.Right) + ItemSpacing;
+		}
 	}
 
 	public static void MapLoop(CarouselViewHandler handler, CarouselView view)

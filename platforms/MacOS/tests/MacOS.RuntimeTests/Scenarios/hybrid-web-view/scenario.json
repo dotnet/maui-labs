@@ -1,0 +1,23 @@
+{
+  "name": "hybrid-web-view",
+  "expectedCases": 1,
+  "expectedAssertions": 30,
+  "evidence": [
+    "assertions.txt"
+  ],
+  "fixedEvidence": [
+    "lexical-methods.json",
+    "unicode-invocations.json"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Hosting/AppHostBuilderExtensions.cs",
+    "replace": {
+      "old": "        handlersCollection.AddHandler<HybridWebView, HybridWebViewHandler>();\n",
+      "new": ""
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "hybrid-web-view.missing-platform-handler",
+    "message": "BASELINE_HYBRID_WEBVIEW: the default handler throws in CreatePlatformView."
+  }
+}
