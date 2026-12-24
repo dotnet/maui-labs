@@ -2,7 +2,7 @@ using Microsoft.Maui;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class EditorHandler : GtkViewHandler<IEditor, Gtk.TextView>
+public partial class EditorHandler : GtkViewHandler<IEditor, Gtk.TextView>
 {
 	int? _maxLength;
 
@@ -118,7 +118,7 @@ public class EditorHandler : GtkViewHandler<IEditor, Gtk.TextView>
 
 	public static void MapCharacterSpacing(EditorHandler handler, IEditor editor)
 	{
-		handler.UpdateCss(handler.PlatformView, $"letter-spacing: {editor.CharacterSpacing}px;");
+		handler.UpdateCss(handler.PlatformView, $"letter-spacing: {CssPx(editor.CharacterSpacing)};");
 	}
 
 	public static void MapCursorPosition(EditorHandler handler, IEditor editor)

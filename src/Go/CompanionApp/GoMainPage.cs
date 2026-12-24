@@ -196,7 +196,7 @@ new BoxView().Frame(height: 1).Background(new SolidPaint(borderColor)).VerticalL
 
 new Spacer().Frame(height: 28),
 
-new TextField(new Signal<string>(State.ServerUrl), "ws://192.168.x.x:9000/maui-go")
+new TextField(new Signal<string>(State.ServerUrl), "ws://192.168.x.x:9000/maui-go#key=...")
 .OnTextChanged(url => SetState(s => s.ServerUrl = url))
 .Color(textColor)
 .FontSize(16)
@@ -300,7 +300,7 @@ async void OnConnectTapped()
 			SetState(s =>
 			{
 				s.Status = "Invalid server URL";
-				s.ErrorMessage = $"\"{rawUrl}\" isn't a valid ws:// or wss:// URL. Example: ws://192.168.0.10:9000/maui-go";
+				s.ErrorMessage = $"\"{rawUrl}\" isn't a valid ws:// or wss:// URL. Paste the full URL printed by the dev server, including its #key=... part.";
 			});
 			return;
 		}

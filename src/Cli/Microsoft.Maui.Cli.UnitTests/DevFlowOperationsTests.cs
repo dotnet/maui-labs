@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using Microsoft.Maui.Cli.DevFlow;
 using Microsoft.Maui.Cli.UnitTests.Fixtures;
@@ -96,6 +95,42 @@ public sealed class NativeUiOperationsTests
         Assert.Equal(42, document.RootElement.GetProperty("captureEpoch").GetInt64());
         Assert.Equal(7, document.RootElement.GetProperty("registryGeneration").GetInt64());
         Assert.NotNull(await client.GetStatusAsync());
+    }
+
+    [Fact]
+    public async Task Drag_OntoAnotherElement_SendsBothFromOneTreeCapture()
+    {
+        await using var server = new MockAgentServer();
+        await server.StartAsync();
+        using var client = new AgentClient("localhost", server.Port);
+        // Resolved by a query that never saw the drop target: its capture cannot validate both.
+        var source = new ElementInfo { Id = "el-root", CaptureEpoch = 42, RegistryGeneration = 7 };
+
+        var result = await new NativeUiOperations(client).DragAsync(source, 10, 10, null, null, "el-1", null, null, null);
+
+        Assert.True(result.Success, result.Error);
+        Assert.Single(server.RecordedRequests, r => r.Path == "/api/v1/ui/tree");
+        var request = Assert.Single(server.RecordedRequests, r => r.Path == "/api/v1/ui/actions/gesture");
+        using var document = JsonDocument.Parse(request.Body!);
+        Assert.Equal("el-root", document.RootElement.GetProperty("elementId").GetString());
+        Assert.Equal("el-1", document.RootElement.GetProperty("toElementId").GetString());
+        // The tree's capture replaces the query's, so the stale epoch is not forwarded.
+        Assert.False(document.RootElement.TryGetProperty("captureEpoch", out _));
+    }
+
+    [Fact]
+    public async Task Drag_OntoAnElementNotInTheTree_FailsWithoutTouching()
+    {
+        await using var server = new MockAgentServer();
+        await server.StartAsync();
+        using var client = new AgentClient("localhost", server.Port);
+        var source = new ElementInfo { Id = "el-root", CaptureEpoch = 42, RegistryGeneration = 7 };
+
+        var result = await new NativeUiOperations(client).DragAsync(source, 10, 10, null, null, "el-gone", null, null, null);
+
+        Assert.False(result.Success);
+        Assert.Contains("el-gone", result.Error);
+        Assert.DoesNotContain(server.RecordedRequests, r => r.Path == "/api/v1/ui/actions/gesture");
     }
 
     [Fact]
@@ -288,6 +323,98 @@ public sealed class ThemeOperationsTests
 [Collection("CLI")]
 public sealed class ScreenshotOperationsTests
 {
+    [Theory]
+    [InlineData("iOS")]
+    [InlineData("tvOS")]
+    public async Task FullCapture_UsesSelectedSimulatorAndPreservesSizing(string platform)
+    {
+        await using var server = new MockAgentServer
+        {
+            AgentStatusResponse = JsonSerializer.Serialize(new AgentStatus
+            {
+                Device = new() { Platform = platform, DeviceType = "Virtual", Id = "SELECTED-SIMULATOR" }
+            })
+        };
+        await server.StartAsync();
+        using var client = new AgentClient("localhost", server.Port);
+        var captures = 0;
+        var operations = new ScreenshotOperations(client, (udid, maxWidth, scale) =>
+        {
+            Assert.Equal("SELECTED-SIMULATOR", udid);
+            Assert.Equal(300, maxWidth);
+            Assert.Equal("native", scale);
+            captures++;
+            return Task.FromResult<byte[]?>(MockAgentResponses.ScreenshotPng);
+        });
+
+        var result = await operations.CaptureAsync(null, null, null, 300, "native");
+
+        Assert.True(result.Success);
+        Assert.Equal(1, captures);
+        Assert.DoesNotContain(server.RecordedRequests, r => r.Path == "/api/v1/ui/screenshot");
+    }
+
+    [Theory]
+    [InlineData(null, 42L, null)]
+    [InlineData(null, null, 7L)]
+    [InlineData(2, null, null)]
+    public async Task ScopedCapture_DoesNotReplaceAgentSnapshotWithSimulatorDisplay(
+        int? window, long? epoch, long? generation)
+    {
+        await using var server = new MockAgentServer();
+        await server.StartAsync();
+        using var client = new AgentClient("localhost", server.Port);
+        var operations = new ScreenshotOperations(client, (_, _, _) =>
+            throw new InvalidOperationException("Must not capture the simulator"));
+
+        var result = await operations.CaptureAsync(window, null, null, null, null, epoch, generation);
+
+        Assert.True(result.Success);
+        Assert.Single(server.RecordedRequests, r => r.Path == "/api/v1/ui/screenshot");
+        Assert.DoesNotContain(server.RecordedRequests, r => r.Path == "/api/v1/agent/status");
+    }
+
+    [Fact]
+    public async Task FullCapture_PhysicalTvOS_DoesNotCaptureUnrelatedSimulator()
+    {
+        await using var server = new MockAgentServer
+        {
+            AgentStatusResponse = JsonSerializer.Serialize(new AgentStatus
+            {
+                Device = new() { Platform = "tvOS", DeviceType = "Physical" }
+            })
+        };
+        await server.StartAsync();
+        using var client = new AgentClient("localhost", server.Port);
+        var operations = new ScreenshotOperations(client, (_, _, _) =>
+            throw new InvalidOperationException("Must not capture the simulator"));
+
+        var result = await operations.CaptureAsync(null, null, null, null, null);
+
+        Assert.True(result.Success);
+        Assert.Single(server.RecordedRequests, r => r.Path == "/api/v1/ui/screenshot");
+    }
+
+    [Fact]
+    public async Task FullCapture_SimctlUnavailable_FallsBackToAgent()
+    {
+        await using var server = new MockAgentServer
+        {
+            AgentStatusResponse = JsonSerializer.Serialize(new AgentStatus
+            {
+                Device = new() { Platform = "tvOS", DeviceType = "Virtual", Id = "SELECTED-TV" }
+            })
+        };
+        await server.StartAsync();
+        using var client = new AgentClient("localhost", server.Port);
+        var operations = new ScreenshotOperations(client, (_, _, _) => Task.FromResult<byte[]?>(null));
+
+        var result = await operations.CaptureAsync(null, null, null, null, null);
+
+        Assert.True(result.Success);
+        Assert.Single(server.RecordedRequests, r => r.Path == "/api/v1/ui/screenshot");
+    }
+
     [Fact]
     public async Task ElementCapture_ForwardsScopingWithoutSimulatorProbe()
     {
@@ -306,11 +433,46 @@ public sealed class ScreenshotOperationsTests
     }
 
     [Fact]
-    public void Resize_InvalidImageAndNativeScale_PreserveFallback()
+    public async Task SelectorCapture_ForwardsScopingWithoutSimulatorProbe()
     {
-        var invalid = Encoding.UTF8.GetBytes("not a png");
+        await using var server = new MockAgentServer();
+        await server.StartAsync();
+        using var client = new AgentClient("localhost", server.Port);
 
-        Assert.Same(invalid, ScreenshotOperations.ResizeSimctlScreenshot(invalid, 100, null));
-        Assert.Same(invalid, ScreenshotOperations.ResizeSimctlScreenshot(invalid, null, "native"));
+        var result = await new ScreenshotOperations(client).CaptureAsync(2, null, "#target", 300, "full");
+
+        Assert.True(result.Success);
+        Assert.Equal(MockAgentResponses.ScreenshotPng, result.Data);
+        var request = Assert.Single(server.RecordedRequests, r => r.Path == "/api/v1/ui/screenshot");
+        Assert.Contains("window=2", request.QueryString);
+        Assert.Contains("selector=%23target", request.QueryString);
+        Assert.Contains("maxWidth=300", request.QueryString);
+        Assert.Contains("scale=full", request.QueryString);
+        Assert.DoesNotContain(server.RecordedRequests, r => r.Path == "/api/v1/agent/status");
+    }
+
+    [Theory]
+    [InlineData("Android")]
+    [InlineData("MacCatalyst")]
+    [InlineData("Windows")]
+    [InlineData("Linux")]
+    public async Task FullCapture_NonIosAgents_KeepAgentSizing(string platform)
+    {
+        await using var server = new MockAgentServer
+        {
+            AgentStatusResponse = MockAgentResponses.AgentStatus.Replace(
+                "\"MacCatalyst\"", JsonSerializer.Serialize(platform), StringComparison.Ordinal)
+        };
+        await server.StartAsync();
+        using var client = new AgentClient("localhost", server.Port);
+
+        var result = await new ScreenshotOperations(client).CaptureAsync(2, null, null, 300, "native");
+
+        Assert.True(result.Success);
+        Assert.Equal(MockAgentResponses.ScreenshotPng, result.Data);
+        var request = Assert.Single(server.RecordedRequests, r => r.Path == "/api/v1/ui/screenshot");
+        Assert.Contains("window=2", request.QueryString);
+        Assert.Contains("maxWidth=300", request.QueryString);
+        Assert.Contains("scale=native", request.QueryString);
     }
 }

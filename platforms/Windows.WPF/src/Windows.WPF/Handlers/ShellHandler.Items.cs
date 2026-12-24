@@ -25,7 +25,11 @@ public partial class ShellHandler
 			return;
 
 		UpdateItemCollectionSubscriptions();
+		((IShellController)_observedShell).FlyoutItemsChanged += OnFlyoutItemsChanged;
 	}
+
+	// Raised for Shell.FlyoutItemIsVisible changes, which the item collections don't report.
+	void OnFlyoutItemsChanged(object? sender, EventArgs e) => OnItemsCollectionChanged(sender, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
 
 	void DisconnectShellItems()
 	{
@@ -35,6 +39,8 @@ public partial class ShellHandler
 		foreach (var collection in _itemCollections)
 			collection.CollectionChanged -= OnItemsCollectionChanged;
 		_itemCollections.Clear();
+		if (_observedShell != null)
+			((IShellController)_observedShell).FlyoutItemsChanged -= OnFlyoutItemsChanged;
 		foreach (var controller in _itemControllers)
 			controller.ItemsCollectionChanged -= OnItemsCollectionChanged;
 		_itemControllers.Clear();

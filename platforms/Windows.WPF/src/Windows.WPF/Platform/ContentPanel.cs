@@ -30,16 +30,32 @@ namespace Microsoft.Maui.Platforms.Windows.WPF
 				return base.MeasureOverride(availableSize);
 			}
 
-			var measure = CrossPlatformMeasure(availableSize.Width, availableSize.Height);
-
-			// WPF requires all children to be measured during MeasureOverride.
-			var resultSize = new Size(measure.Width, measure.Height);
+			// WPF reports never-measured elements as valid, and some handlers (e.g. ShapeView) don't
+			// measure their platform view. Invalidate first so any child MAUI doesn't measure in this
+			// pass is still dirty afterwards and gets measured below instead of keeping a stale size.
 			foreach (System.Windows.UIElement child in Children)
 			{
-				child.Measure(resultSize);
+				child.InvalidateMeasure();
 			}
 
-			return resultSize;
+			var measure = CrossPlatformMeasure(availableSize.Width, availableSize.Height);
+
+			// CrossPlatformMeasure has already measured the content through its handler at the
+			// constraint MAUI chose. Measuring it again with this panel's (narrower) desired size
+			// would re-run MAUI's measure and overwrite the DesiredSize that MAUI's arrange uses,
+			// so only measure children MAUI skipped. On unbounded axes (ScrollView) use MAUI's
+			// size so they don't cache an unconstrained size.
+			var fallbackSize = new Size(
+				double.IsInfinity(availableSize.Width) ? measure.Width : availableSize.Width,
+				double.IsInfinity(availableSize.Height) ? measure.Height : availableSize.Height);
+
+			foreach (System.Windows.UIElement child in Children)
+			{
+				if (!child.IsMeasureValid)
+					child.Measure(fallbackSize);
+			}
+
+			return new Size(measure.Width, measure.Height);
 		}
 
 		protected override global::System.Windows.Size ArrangeOverride(global::System.Windows.Size finalSize)

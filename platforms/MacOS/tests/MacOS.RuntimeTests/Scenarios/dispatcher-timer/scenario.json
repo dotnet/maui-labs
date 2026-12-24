@@ -1,0 +1,16 @@
+{
+  "name": "dispatcher-timer",
+  "expectedCases": 4,
+  "expectedAssertions": 11,
+  "evidence": [
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Platform/MacOSDispatcherTimer.cs",
+    "commit": "ac8cabae030b2d3f3b0808470cca9be02cfc0eb8",
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "dispatcher-timer.restart-lost",
+    "message": "BASELINE_TIMER: a non-repeating timer restarted from its own Tick never ticked again."
+  }
+}

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
@@ -117,6 +118,13 @@ public abstract class IntegrationTestBase
     protected Task<HttpResponseMessage> PostRawAsync(string path, object? body = null)
         => SendMutationRawAsync(HttpMethod.Post, path, body);
 
+    /// <summary>
+    /// Posts once, without transport retries, for requests that must not be replayed: a resend
+    /// after a dropped connection could repeat an action the app already received.
+    /// </summary>
+    protected Task<HttpResponseMessage> PostRawOnceAsync(string path, object? body = null)
+        => SendMutationRawAsync(HttpMethod.Post, path, body, retryTransport: false);
+
     protected async Task<JsonElement> PutJsonAsync(string path, object? body = null)
     {
         using var response = await SendMutationRawAsync(HttpMethod.Put, path, body);
@@ -136,22 +144,55 @@ public abstract class IntegrationTestBase
         return JsonSerializer.Deserialize<JsonElement>(responseBody, JsonOptions);
     }
 
-    async Task<HttpResponseMessage> SendMutationRawAsync(HttpMethod method, string path, object? body = null)
+    async Task<HttpResponseMessage> SendMutationRawAsync(
+        HttpMethod method,
+        string path,
+        object? body = null,
+        bool retryTransport = true)
     {
-        var lease = await Client.ControlMutationLeaseAsync("claim");
-        if (!lease.YouHold)
-            throw new MutationLeaseException(lease);
-
-        return await SendHttpWithTransportRetryAsync(async () =>
+        for (var attempt = 0; ; attempt++)
         {
-            using var request = new HttpRequestMessage(method, path);
-            request.Headers.TryAddWithoutValidation("X-DevFlow-Lease", Client.MutationLeaseId);
-            request.Headers.TryAddWithoutValidation("X-DevFlow-Holder", Client.MutationLeaseHolderKind);
-            if (!string.IsNullOrWhiteSpace(Client.MutationLeaseLabel))
-                request.Headers.TryAddWithoutValidation("X-DevFlow-Label", Client.MutationLeaseLabel);
-            request.Content = CreateJsonContent(body);
-            return await Http.SendAsync(request);
-        });
+            var lease = await Client.ControlMutationLeaseAsync("claim");
+            if (!lease.YouHold)
+                throw new MutationLeaseException(lease);
+
+            Func<Task<HttpResponseMessage>> send = async () =>
+            {
+                using var request = new HttpRequestMessage(method, path);
+                request.Headers.TryAddWithoutValidation("X-DevFlow-Lease", Client.MutationLeaseId);
+                request.Headers.TryAddWithoutValidation("X-DevFlow-Holder", Client.MutationLeaseHolderKind);
+                if (!string.IsNullOrWhiteSpace(Client.MutationLeaseLabel))
+                    request.Headers.TryAddWithoutValidation("X-DevFlow-Label", Client.MutationLeaseLabel);
+                request.Content = CreateJsonContent(body);
+                return await Http.SendAsync(request);
+            };
+            var response = retryTransport
+                ? await SendHttpWithTransportRetryAsync(send)
+                : await send();
+
+            if (attempt > 0 || !await IsLeaseConflictAsync(response))
+                return response;
+
+            response.Dispose();
+        }
+    }
+
+    static async Task<bool> IsLeaseConflictAsync(HttpResponseMessage response)
+    {
+        if (response.StatusCode != HttpStatusCode.Conflict)
+            return false;
+
+        var responseBody = await response.Content.ReadAsStringAsync();
+        try
+        {
+            var json = JsonSerializer.Deserialize<JsonElement>(responseBody, JsonOptions);
+            return json.TryGetProperty("reason", out var reason) &&
+                reason.GetString() == "lease";
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     static StringContent? CreateJsonContent(object? body)
@@ -192,7 +233,11 @@ public abstract class IntegrationTestBase
 
         while (DateTime.UtcNow < deadline)
         {
-            results = await Client.QueryAsync(automationId: automationId);
+            var remainingMs = Math.Max(1, (int)(deadline - DateTime.UtcNow).TotalMilliseconds);
+            var capture = await SendHttpWithTransportRetryAsync(() => AppFixture.ReadCaptureAsync(
+                Http, $"/api/v1/ui/elements?automationId={Uri.EscapeDataString(automationId)}", remainingMs));
+            results = capture.Deserialize<List<ElementInfo>>(JsonOptions)
+                ?? throw new JsonException("The element query returned a null capture.");
             if (results.Count > 0)
                 return results[0];
             await Task.Delay(250);

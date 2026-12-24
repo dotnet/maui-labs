@@ -143,6 +143,42 @@ public class AgentHttpServerTests : IDisposable
     }
 
     [Fact]
+    public void Start_PortInUse_Throws()
+    {
+        using var other = new TcpListener(IPAddress.Loopback, _port);
+        other.Start();
+        using var server = new AgentHttpServer(_port);
+
+        var error = Assert.Throws<SocketException>(() => server.Start());
+
+        Assert.Equal(SocketError.AddressAlreadyInUse, error.SocketErrorCode);
+        Assert.False(server.IsRunning);
+    }
+
+    [Fact]
+    public async Task Start_PortInUse_FallsBackToFreePort()
+    {
+        using var other = new TcpListener(IPAddress.Loopback, _port);
+        other.Start();
+        using var server = new AgentHttpServer(_port);
+        server.MapGet("/ping", _ => Task.FromResult(HttpResponse.Json(new { ok = true })));
+
+        server.Start(fallbackToFreePort: true);
+        try
+        {
+            Assert.True(server.IsRunning);
+            Assert.NotEqual(_port, server.Port);
+            using var http = new HttpClient();
+            var body = await http.GetStringAsync($"http://localhost:{server.Port}/ping");
+            Assert.Contains("true", body);
+        }
+        finally
+        {
+            await server.StopAsync();
+        }
+    }
+
+    [Fact]
     public async Task Start_ListensOnPort()
     {
         // We test the server independently using the Driver's AgentClient

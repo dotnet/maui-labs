@@ -51,7 +51,7 @@ Attached properties on `MacOSWindow` for native titlebar configuration:
 | Property | Status | Notes |
 |----------|--------|-------|
 | [x] **TitlebarStyle** | ✅ | `Automatic` / `Expanded` / `Preference` / `Unified` (default) / `UnifiedCompact` → `NSWindowToolbarStyle` |
-| [x] **TitlebarTransparent** | ✅ | Transparent titlebar blends with content (default: `true`) |
+| [x] **TitlebarTransparent** | ✅ | Transparent titlebar blends with content (default: `false`; opt in explicitly) |
 | [x] **TitleVisibility** | ✅ | `Visible` / `Hidden` (default) → `NSWindowTitleVisibility` |
 | [x] **FullSizeContentView** | ✅ | Content extends behind titlebar for edge-to-edge appearance (default: `true`) |
 | [x] **TitlebarSeparatorStyle** | ✅ | `Automatic` (default) / `None` / `Line` → `NSTitlebarSeparatorStyle` |
@@ -150,7 +150,7 @@ Attached properties on `MacOSWindow` for native titlebar configuration:
 
 | Dialog | Status | Notes |
 |--------|--------|-------|
-| [x] **DisplayAlert** | ✅ | Title, message, accept/cancel buttons via `NSAlert` + `RunModal()`; managed by `AlertManagerSubscription` with reflection-based AlertManager proxy |
+| [x] **DisplayAlert** | ✅ | Title, message, accept/cancel buttons via `NSAlert` + `RunModal()`; MAUI 11 uses the public typed `IAlertManagerSubscription`, while the reflection proxy is isolated to the MAUI 10 compatibility target |
 | [x] **DisplayActionSheet** | ✅ | Multi-button action sheet via `NSAlert` with button mapping; supports destruction buttons (`HasDestructiveAction`), cancel button |
 | [x] **DisplayPromptAsync** | ✅ | Text input dialog via `NSAlert` with `NSTextField` accessory view, placeholder, initial value support |
 
@@ -324,6 +324,7 @@ Every handler inherits these property mappings from `MacOSViewHandler`.
 | Feature | Status | Notes |
 |---------|--------|-------|
 | [x] **URL loading** | ✅ | Navigate to URLs via `WKWebView.LoadRequest` |
+| [x] **Local files** | ✅ | App-package files via `LoadFileUrl` with read access to the package; extra directories opt in with `ConfigureMacOSWebView(o => o.AddReadAccessDirectory(path))` |
 | [x] **HTML content** | ✅ | Display raw HTML via `WKWebView.LoadHtmlString` |
 | [x] **JavaScript execution** | ✅ | `EvaluateJavaScriptAsync` via `WKWebView.EvaluateJavaScript` |
 | [x] **Navigation commands** | ✅ | GoBack, GoForward, Reload commands mapped |
@@ -358,7 +359,7 @@ FormattedText requires special handling as a compound property using `NSAttribut
 | [x] **MenuFlyoutSubItem** | ✅ | Recursive nested submenus via `CreateSubMenuItem()` in `MenuBarManager` — supports arbitrary nesting depth |
 | [x] **MenuFlyoutSeparator** | ✅ | `NSMenuItem.SeparatorItem` |
 | [x] **Integration** | ✅ | `ContentPageHandler.MapMenuBarItems` wires `Page.MenuBarItems` to `MenuBarManager.UpdateMenuBar()` |
-| [x] **Default Menu Configuration** | ✅ | `MacOSMenuBarOptions` — toggle default App/Edit/Window menus; Edit includes Undo, Redo, Cut, Copy, Paste, Delete, Select All; Window includes Minimize, Zoom, Toggle Full Screen; App menu with Quit (⌘Q) always included |
+| [x] **Default Menu Configuration** | ✅ | `MacOSMenuBarOptions` — toggle default App/Edit/View/Window menus (View only for a collapsible Shell sidebar); Edit includes Undo, Redo, Cut, Copy, Paste, Delete, Select All; Window includes Minimize, Zoom, Toggle Full Screen; App menu with Quit (⌘Q) always included |
 
 > **Note:** macOS has a global menu bar (not per-window). `MenuBar` does NOT implement `IView` — it must be managed by the `ContentPage` handler or `Window` handler via `NSApp.MainMenu`. Use `ConfigureMacOSMenuBar()` in `MauiProgram.cs` to configure defaults.
 
@@ -475,6 +476,7 @@ Both FlyoutPage and Shell support a native macOS sidebar via opt-in attached pro
 | [x] **Custom Sidebar** | ✅ | Alternative MAUI-rendered sidebar with `SidebarItemView`/`SidebarGroupHeaderView` when native sidebar is not opted in |
 | [x] **Navigation Stack** | ✅ | Supports Shell pushed pages within navigation stack |
 | [x] **Toolbar Integration** | ✅ | Notifies WindowHandler to refresh toolbar on page change |
+| [x] **Collapsible Flyout** | ✅ | `FlyoutBehavior.Flyout` collapses with `FlyoutIsPresented` (two-way) and adds the toggle-sidebar toolbar item and View ▸ Show Sidebar (⌃⌘S); `Locked` stays open, `Disabled` hidden |
 
 ---
 
@@ -491,7 +493,7 @@ Full Blazor Hybrid support via the `Microsoft.Maui.Platforms.MacOS.BlazorWebView
 | [x] **Content Insets** | ✅ | Auto-calculates toolbar height on FullSizeContentView for proper content offset |
 | [x] **Scroll Pocket Overlay** | ✅ | `HideScrollPocketOverlay` property to hide the overscroll area for clean toolbar appearance |
 | [x] **Titlebar Drag Overlay** | ✅ | Enables window dragging even when WebView covers titlebar area |
-| [x] **Registration** | ✅ | `AddMacOSBlazorWebView()` extension method registers handler in MAUI pipeline |
+| [x] **Registration** | ✅ | .NET 11 uses `AddMauiBlazorWebView().UsePlatformHandler<BlazorWebViewHandler>()`; `AddMacOSBlazorWebView()` remains the public AppKit convenience API |
 | [x] **Bindable Properties** | ✅ | `HostPage`, `StartPath`, `ContentInsets`, `HideScrollPocketOverlay` on `MacOSBlazorWebView` |
 | [x] **Root Components** | ✅ | `BlazorRootComponent` list with selector, component type, and parameters |
 

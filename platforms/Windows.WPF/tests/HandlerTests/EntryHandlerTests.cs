@@ -137,4 +137,46 @@ public class EntryHandlerTests
 			Assert.Equal(1, System.Windows.Media.VisualTreeHelper.GetChildrenCount(adorner));
 		});
 	}
+
+	[Fact]
+	public void PlaceholderAdorner_IsHiddenWhileAnAncestorHidesTheBox()
+	{
+		StaHelper.RunOnSta(() =>
+		{
+			var textBox = new WTextBox { Width = 200 };
+			var parent = new StackPanel { Children = { textBox } };
+			var window = new System.Windows.Window
+			{
+				Content = parent, Width = 300, Height = 200, Left = -10000, Top = -10000,
+				ShowInTaskbar = false, ShowActivated = false, WindowStyle = System.Windows.WindowStyle.None,
+			};
+			try
+			{
+				window.Show();
+				var adorner = new PlaceholderAdorner(textBox, new TextBlock { Text = "Placeholder" });
+				System.Windows.Documents.AdornerLayer.GetAdornerLayer(textBox)!.Add(adorner);
+				Flush(window);
+				Assert.True(adorner.IsVisible);
+
+				parent.Visibility = System.Windows.Visibility.Collapsed;
+				Flush(window);
+				Assert.False(textBox.IsVisible);
+				Assert.False(adorner.IsVisible);
+
+				parent.Visibility = System.Windows.Visibility.Visible;
+				Flush(window);
+				Assert.True(adorner.IsVisible);
+			}
+			finally
+			{
+				window.Close();
+			}
+		});
+	}
+
+	static void Flush(System.Windows.Window window)
+	{
+		window.UpdateLayout();
+		window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+	}
 }

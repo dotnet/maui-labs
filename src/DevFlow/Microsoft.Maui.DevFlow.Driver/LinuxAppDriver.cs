@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 
 namespace Microsoft.Maui.DevFlow.Driver;
 
@@ -68,6 +69,41 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
             await client.TapAsync(buttons[0].Id);
     }
 
+    public async Task<AlertActionResult> PressAlertButtonSafelyAsync(
+        AlertInfo reviewedDialog,
+        string buttonLabel)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(buttonLabel);
+        var matches = reviewedDialog.Buttons
+            .Where(button => button.Label.Equals(buttonLabel, StringComparison.Ordinal))
+            .ToArray();
+        if (matches.Length != 1 || string.IsNullOrEmpty(matches[0].Identifier))
+        {
+            return new AlertActionResult(
+                false,
+                true,
+                matches.Length == 0
+                    ? $"Button '{buttonLabel}' was not found by exact label."
+                    : "The exact dialog button could not be resolved safely.",
+                reviewedDialog);
+        }
+
+        var pressed = await EnsureClient().TapAsync(matches[0].Identifier!);
+        return new AlertActionResult(
+            pressed,
+            !pressed,
+            pressed
+                ? $"Pressed '{buttonLabel}' through the connected app agent."
+                : $"The connected app agent could not invoke '{buttonLabel}'. Ask the user to respond manually.",
+            reviewedDialog);
+    }
+
+    internal IDisposable UseMutationLease(AgentClient source)
+        => EnsureClient().UseMutationLease(
+            source.MutationLeaseId,
+            source.MutationLeaseHolderKind,
+            source.MutationLeaseLabel);
+
     /// <summary>
     /// Convenience: detect and dismiss an alert if present.
     /// </summary>
@@ -95,14 +131,7 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
 
         var captureFormat = LinuxDisplayServer.GetFfmpegCaptureFormat();
         var captureInput = LinuxDisplayServer.GetDefaultCaptureDisplay();
-        var psi = new ProcessStartInfo("ffmpeg",
-            $"-f {captureFormat} -framerate 30 -t {timeoutSeconds} -i {captureInput} -y \"{fullPath}\"")
-        {
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false
-        };
+        var psi = CreateRecordingProcessStartInfo(captureFormat, captureInput, fullPath, timeoutSeconds);
 
         var process = Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start ffmpeg");
@@ -121,6 +150,18 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
             TimeoutSeconds = timeoutSeconds
         });
     }
+
+    internal static ProcessStartInfo CreateRecordingProcessStartInfo(
+        string captureFormat, string captureInput, string fullPath, int timeoutSeconds)
+        => new("ffmpeg",
+            ["-f", captureFormat, "-framerate", "30", "-t", timeoutSeconds.ToString(CultureInfo.InvariantCulture),
+             "-i", captureInput, "-y", fullPath])
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
 
     public override async Task<string> StopRecordingAsync()
     {
@@ -291,12 +332,7 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
 
         if (!string.IsNullOrEmpty(AppName))
         {
-            var psi = new ProcessStartInfo("pgrep", $"-f {AppName}")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            };
+            var psi = CreateProcessLookupStartInfo(AppName);
             using var proc = Process.Start(psi);
             if (proc is not null)
             {
@@ -313,6 +349,14 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
 
         throw new InvalidOperationException("ProcessId or AppName must be set for Linux operations.");
     }
+
+    internal static ProcessStartInfo CreateProcessLookupStartInfo(string appName)
+        => new("pgrep", ["-f", "--", appName])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
 
     /// <summary>
     /// Searches the MAUI visual tree for dialog/alert patterns.
@@ -338,7 +382,15 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
             var title = element.Text;
             CollectButtons(element, buttons);
             if (buttons.Count > 0)
-                return new AlertInfo(title, buttons);
+            {
+                var text = new List<string>();
+                CollectText(element, text);
+                return new AlertInfo(title, buttons)
+                {
+                    InstanceId = element.Id,
+                    Text = text.Distinct(StringComparer.Ordinal).ToArray()
+                };
+            }
         }
 
         if (element.Children != null)
@@ -357,13 +409,27 @@ public class LinuxAppDriver : AppDriverBase, IAlertDriver
     {
         if (element.Type == "Button" && element.Text != null)
         {
-            buttons.Add(new AlertButton(element.Text, 0, 0, 0, 0));
+            buttons.Add(new AlertButton(element.Text, 0, 0, 0, 0)
+            {
+                Identifier = element.Id
+            });
         }
 
         if (element.Children != null)
         {
             foreach (var child in element.Children)
                 CollectButtons(child, buttons);
+        }
+    }
+
+    private static void CollectText(ElementInfo element, List<string> text)
+    {
+        if (!string.IsNullOrWhiteSpace(element.Text))
+            text.Add(element.Text);
+        if (element.Children != null)
+        {
+            foreach (var child in element.Children)
+                CollectText(child, text);
         }
     }
 

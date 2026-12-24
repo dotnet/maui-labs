@@ -148,6 +148,9 @@ X-AppImage-Version=$(ApplicationDisplayVersion)
 
       <_DesktopFileContent Condition="'$(AppImageGenericName)' != ''">$(_DesktopFileContent)GenericName=$(AppImageGenericName)
 </_DesktopFileContent>
+
+      <!-- Windows-built packages may contain CRLF targets; desktop entries need LF on Linux. -->
+      <_DesktopFileContent>$(_DesktopFileContent.Replace('&#xD;', ''))</_DesktopFileContent>
     </PropertyGroup>
 
     <WriteLinesToFile File="$(_AppDirPath)/$(ApplicationId).desktop"
@@ -310,6 +313,7 @@ _APPRUN_EOF_" />
     &lt;/requires&gt;$(_WebKitRecommends)
 &lt;/component&gt;
 </_AppStreamContent>
+      <_AppStreamContent>$(_AppStreamContent.Replace('&#xD;', ''))</_AppStreamContent>
     </PropertyGroup>
 
     <WriteLinesToFile File="$(_AppDirMetainfoPath)/$(ApplicationId).appdata.xml"

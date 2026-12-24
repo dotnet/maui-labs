@@ -197,6 +197,11 @@ public class ScrollViewHandler : GtkViewHandler<IScrollView, Gtk.ScrolledWindow>
 		if (VirtualView is ICrossPlatformLayout crossPlatform)
 		{
 			var measured = crossPlatform.CrossPlatformMeasure(widthConstraint, heightConstraint);
+
+			// Without vertical scrolling the content's height is the natural height; capping it would clip the content.
+			if (VirtualView.Orientation is ScrollOrientation.Horizontal or ScrollOrientation.Neither)
+				return new Size(measured.Width, Math.Min(measured.Height, heightConstraint));
+
 			return new Size(measured.Width, Math.Max(1, Math.Min(50, heightConstraint)));
 		}
 

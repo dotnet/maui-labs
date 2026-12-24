@@ -2,6 +2,8 @@
 
 This guide covers how to add agent skills to the maui-labs marketplace.
 
+When adding or changing a plugin entry, keep `.github/plugin/marketplace.json` and `.claude-plugin/marketplace.json` in sync.
+
 ## Skill Structure
 
 ```

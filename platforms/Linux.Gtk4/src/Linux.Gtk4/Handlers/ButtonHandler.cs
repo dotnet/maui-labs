@@ -75,15 +75,16 @@ public class ButtonHandler : GtkViewHandler<IButton, Gtk.Button>
 
 	public static void MapPadding(ButtonHandler handler, IButton button)
 	{
+		// An unset Padding (NaN) keeps the theme's default button padding, as on the other platforms.
 		var p = button.Padding;
-		handler.UpdateCss(handler.PlatformView,
+		handler.UpdateCss(handler.PlatformView, p.IsNaN ? null :
 			$"padding: {(int)p.Top}px {(int)p.Right}px {(int)p.Bottom}px {(int)p.Left}px;");
 	}
 
 	public static void MapCharacterSpacing(ButtonHandler handler, IButton button)
 	{
 		if (button is ITextStyle textStyle)
-			handler.UpdateCss(handler.PlatformView, $"letter-spacing: {textStyle.CharacterSpacing}px;");
+			handler.UpdateCss(handler.PlatformView, $"letter-spacing: {CssPx(textStyle.CharacterSpacing)};");
 	}
 
 	public static void MapCornerRadius(ButtonHandler handler, IButton button)
@@ -102,7 +103,7 @@ public class ButtonHandler : GtkViewHandler<IButton, Gtk.Button>
 	{
 		handler.UpdateCss(handler.PlatformView,
 			button is IButtonStroke stroke && stroke.StrokeThickness >= 0
-				? $"border-width: {stroke.StrokeThickness}px; border-style: solid;" : null);
+				? $"border-width: {CssPx(stroke.StrokeThickness)}; border-style: solid;" : null);
 	}
 
 	public static void MapImageSource(ButtonHandler handler, IButton button)

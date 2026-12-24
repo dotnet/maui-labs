@@ -40,7 +40,7 @@ public static class AgentServiceExtensions
 
         if (options.EnableFileLogging)
         {
-            var logDir = Path.Combine(FileSystem.CacheDirectory, "mauidevflow-logs");
+            var logDir = Path.Combine(AgentFileSystem.GetCacheDirectory(builder.Services), "mauidevflow-logs");
             var logProvider = new FileLogProvider(logDir, options.MaxLogFileSize, options.MaxLogFiles);
             service.SetLogProvider(logProvider);
 
@@ -123,6 +123,10 @@ public static class AgentServiceExtensions
                 {
                     EnsureAgentStarted();
                 });
+                android.OnStop(activity =>
+                {
+                    _ = service.CancelPointerSessionForHostAsync("app-backgrounded");
+                });
             });
 #elif IOS || MACCATALYST
             lifecycle.AddiOS(ios =>
@@ -132,6 +136,10 @@ public static class AgentServiceExtensions
                     var mainDispatcher = Dispatching.Dispatcher.GetForCurrentThread();
                     EnsureAgentStarted(mainDispatcher);
                     return true;
+                });
+                ios.DidEnterBackground(app =>
+                {
+                    _ = service.CancelPointerSessionForHostAsync("app-backgrounded");
                 });
             });
 #elif WINDOWS
@@ -153,6 +161,15 @@ public static class AgentServiceExtensions
             });
 #endif
         });
+
+#if TVOS
+        // MAUI has no tvOS lifecycle events; the backend that hosts MAUI on tvOS defines its own.
+        // Start from MAUI's initialization hook instead. It runs inside the backend's
+        // FinishedLaunching, before the application and dispatcher exist, so queue the start
+        // behind it on the main thread.
+        builder.Services.AddSingleton<IMauiInitializeService>(new StartupInitializeService(() =>
+            CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() => EnsureAgentStarted())));
+#endif
 
         return builder;
     }
@@ -205,6 +222,13 @@ public static class AgentServiceExtensions
         Console.WriteLine("[Microsoft.Maui.DevFlow] Application.Current was still null after late-bind retries; continuing in app-less mode");
     }
 
+#if TVOS
+    private sealed class StartupInitializeService(Action start) : IMauiInitializeService
+    {
+        public void Initialize(IServiceProvider services) => start();
+    }
+#endif
+
     private static Application? ResolveCurrentApplication()
     {
         if (Application.Current is { } current)
@@ -232,6 +256,7 @@ public static class AgentServiceExtensions
             var platform = OperatingSystem.IsAndroid() ? "Android"
                 : OperatingSystem.IsIOS() ? "iOS"
                 : OperatingSystem.IsMacCatalyst() ? "MacCatalyst"
+                : OperatingSystem.IsTvOS() ? "tvOS"
                 : OperatingSystem.IsMacOS() ? "macOS"
                 : OperatingSystem.IsWindows() ? "Windows"
                 : "Unknown";

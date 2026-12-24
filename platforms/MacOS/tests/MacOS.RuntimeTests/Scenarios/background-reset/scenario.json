@@ -1,0 +1,20 @@
+{
+  "name": "background-reset",
+  "expectedCases": 4,
+  "expectedAssertions": 10,
+  "evidence": [
+    "states.json",
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/LayoutHandler.cs",
+    "replace": {
+      "old": "        => MacOSViewHandler<ILayout, MacOSContainerView>.MapBackground(handler, layout);\n",
+      "new": "    {\n        if (handler.PlatformView.Layer is { } layer && layout.Background is Graphics.SolidPaint { Color: { } color })\n            layer.BackgroundColor = color.ToPlatformColor().CGColor;\n    }\n"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "background-reset.layout-kept-color",
+    "message": "BASELINE_BACKGROUND: clearing a Grid's BackgroundColor left the old colour on its layer."
+  }
+}

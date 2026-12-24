@@ -1,4 +1,5 @@
 import argparse
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -152,6 +153,42 @@ with (output / "app.log").open("w", encoding="utf-8") as log:
         selected = with_capture_retry(set_selected_index, "set SelectedIndex")
         assert selected["property"] == "SelectedIndex" and selected["value"] == "3", selected
 
+        def set_collection_background():
+            collection = wait_for(lambda: query(type="CollectionView"), "CollectionView")[0]
+            return request("ui/elements/" + collection["id"] + "/properties/BackgroundColor",
+                           {"value": "#FF00FF", "captureEpoch": collection["captureEpoch"]}, "PUT")
+
+        with_capture_retry(set_collection_background, "set collection background")
+
+        # Decode the agent's real element snapshot using GTK itself (no Pillow dependency).
+        gtk = ctypes.CDLL("libgtk-4.so.1")
+        gtk.gdk_texture_new_from_filename.argtypes = [ctypes.c_char_p, ctypes.c_void_p]
+        gtk.gdk_texture_new_from_filename.restype = ctypes.c_void_p
+        gtk.gdk_texture_get_width.argtypes = [ctypes.c_void_p]
+        gtk.gdk_texture_get_height.argtypes = [ctypes.c_void_p]
+        gtk.gdk_texture_download.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+        gobject = ctypes.CDLL("libgobject-2.0.so.0")
+        gobject.g_object_unref.argtypes = [ctypes.c_void_p]
+
+        def background_is_visible():
+            collection = query(type="CollectionView")[0]
+            path = output / "collection-background.png"
+            path.write_bytes(request("ui/screenshot?elementId=" +
+                                     urllib.parse.quote(collection["id"], safe=""), raw=True))
+            texture = gtk.gdk_texture_new_from_filename(os.fsencode(path), None)
+            assert texture, "GTK could not decode the CollectionView screenshot"
+            try:
+                width = gtk.gdk_texture_get_width(texture)
+                height = gtk.gdk_texture_get_height(texture)
+                pixels = (ctypes.c_ubyte * (width * height * 4))()
+                gtk.gdk_texture_download(texture, pixels, width * 4)
+                offset = (15 * width + width - 20) * 4
+                return list(pixels[offset:offset + 4]) == [255, 0, 255, 255]
+            finally:
+                gobject.g_object_unref(texture)
+
+        wait_for(background_is_visible, "CollectionView background through the native list")
+
         for name, filters in [
             ("Alice Johnson", {"text": "Alice Johnson"}),
             ("Bob Smith", {"automationId": "Bob Smith"}),
@@ -182,6 +219,48 @@ with (output / "app.log").open("w", encoding="utf-8") as log:
                 name + " BindingContext.Name property read")
             assert property_read["value"] == name, property_read
             save(name + "-property-read.json", property_read)
+
+        def set_horizontal_layout():
+            collection = wait_for(lambda: query(type="CollectionView"), "CollectionView")[0]
+            return request("ui/elements/" + collection["id"] + "/properties/ItemsLayout",
+                           {"value": "HorizontalList", "captureEpoch": collection["captureEpoch"]}, "PUT")
+
+        with_capture_retry(set_horizontal_layout, "set horizontal layout")
+
+        def horizontal_cards():
+            alice = query(automationId="Alice Johnson")
+            bob = query(automationId="Bob Smith")
+            if not alice or not bob:
+                return None
+            first, second = alice[0]["windowBounds"], bob[0]["windowBounds"]
+            return [alice[0], bob[0]] if (first["width"] > 0 and
+                second["x"] >= first["x"] + first["width"] and abs(first["y"] - second["y"]) <= 1) else None
+
+        save("horizontal-cards.json", wait_for(horizontal_cards, "non-overlapping horizontal contact cards"))
+
+        for horizontal in (False, True):
+            layout = "HorizontalGrid, 2" if horizontal else "VerticalGrid, 2"
+
+            def set_grid_layout():
+                collection = wait_for(lambda: query(type="CollectionView"), "CollectionView")[0]
+                return request("ui/elements/" + collection["id"] + "/properties/ItemsLayout",
+                               {"value": layout, "captureEpoch": collection["captureEpoch"]}, "PUT")
+
+            with_capture_retry(set_grid_layout, "set " + layout)
+
+            def grid_cards():
+                # The header occupies position 0; Bob and Carol are positions 2 and 3.
+                bob, carol = query(automationId="Bob Smith"), query(automationId="Carol White")
+                if not bob or not carol:
+                    return None
+                first, second = bob[0]["windowBounds"], carol[0]["windowBounds"]
+                aligned = abs(first["x"] - second["x"]) <= 1 if horizontal else abs(first["y"] - second["y"]) <= 1
+                separated = (second["y"] >= first["y"] + first["height"] if horizontal else
+                             second["x"] >= first["x"] + first["width"])
+                return [bob[0], carol[0]] if aligned and separated and first["width"] > 0 else None
+
+            save(("horizontal" if horizontal else "vertical") + "-grid-cards.json",
+                 wait_for(grid_cards, layout + " contact allocations"))
 
         save("tree.json", with_retry(
             lambda: request("ui/tree?depth=20"), READ_RETRYABLE_REASONS, "final tree capture"))

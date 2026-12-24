@@ -18,7 +18,7 @@ public class AgentHttpServer : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
     private bool _disposed;
-    private readonly int _port;
+    private int _port;
     private readonly Dictionary<string, RouteHandler> _getRoutes = new();
     private readonly Dictionary<string, RouteHandler> _postRoutes = new();
     private readonly Dictionary<string, RouteHandler> _putRoutes = new();
@@ -26,9 +26,11 @@ public class AgentHttpServer : IDisposable
     private readonly Dictionary<string, Func<TcpClient, NetworkStream, HttpRequest, CancellationToken, Task>> _wsRoutes = new();
     private readonly SemaphoreSlim _mutationAdmissionGate = new(1, 1);
 
+    /// <summary>The port the server listens on: after a fallback (<see cref="Start(bool)"/>), the one the system picked.</summary>
     public int Port => _port;
     public bool IsRunning => _listenTask != null && !_listenTask.IsCompleted;
     internal Func<HttpRequest, Task<MutationLeaseStatus>>? MutationLeaseValidator { get; set; }
+    internal Func<HttpRequest, HttpResponse?>? MutationAdmissionValidator { get; set; }
     internal Func<HttpRequest, HttpResponse, Task>? MutationObserver { get; set; }
     /// <summary>
     /// How long a mutation waits for the one ahead of it before giving up with a retryable 503.
@@ -46,14 +48,28 @@ public class AgentHttpServer : IDisposable
         => _getRoutes[path.TrimEnd('/')] = new RouteHandler(handler, RequiresMutationLease: false);
 
     public void MapPost(string path, Func<HttpRequest, Task<HttpResponse>> handler, bool requiresMutationLease = true)
-        => MapPost(path, handler, requiresMutationLease, mutationLeaseExemption: null);
+        => MapPost(path, handler, requiresMutationLease, mutationLeaseExemption: null, serializeMutation: true);
 
     public void MapPost(
         string path,
         Func<HttpRequest, Task<HttpResponse>> handler,
         bool requiresMutationLease,
         Func<HttpRequest, bool>? mutationLeaseExemption)
-        => _postRoutes[path.TrimEnd('/')] = new RouteHandler(handler, requiresMutationLease, mutationLeaseExemption);
+        => MapPost(path, handler, requiresMutationLease, mutationLeaseExemption, serializeMutation: true);
+
+    public void MapPost(
+        string path,
+        Func<HttpRequest, Task<HttpResponse>> handler,
+        bool requiresMutationLease,
+        Func<HttpRequest, bool>? mutationLeaseExemption,
+        bool serializeMutation,
+        Func<HttpRequest, Task>? beforeMutationAdmission = null)
+        => _postRoutes[path.TrimEnd('/')] = new RouteHandler(
+            handler,
+            requiresMutationLease,
+            mutationLeaseExemption,
+            serializeMutation,
+            beforeMutationAdmission);
 
     public void MapPut(string path, Func<HttpRequest, Task<HttpResponse>> handler, bool requiresMutationLease = true)
         => _putRoutes[path.TrimEnd('/')] = new RouteHandler(handler, requiresMutationLease);
@@ -64,14 +80,32 @@ public class AgentHttpServer : IDisposable
     public void MapWebSocket(string path, Func<TcpClient, NetworkStream, HttpRequest, CancellationToken, Task> handler)
         => _wsRoutes[path.TrimEnd('/')] = handler;
 
-    public void Start()
+    public void Start() => Start(fallbackToFreePort: false);
+
+    /// <summary>
+    /// Starts listening. When <paramref name="fallbackToFreePort"/> is true and another process already uses the
+    /// port, listens on a free port the system picks instead; <see cref="Port"/> then answers that port.
+    /// </summary>
+    public void Start(bool fallbackToFreePort)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(AgentHttpServer));
         if (IsRunning) return;
 
+        var listener = new TcpListener(IPAddress.Loopback, _port);
+        try
+        {
+            listener.Start();
+        }
+        catch (SocketException ex) when (fallbackToFreePort && ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            listener.Stop();
+            listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            _port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+
         _cts = new CancellationTokenSource();
-        _listener = new TcpListener(IPAddress.Loopback, _port);
-        _listener.Start();
+        _listener = listener;
         _listenTask = AcceptLoop(_cts.Token);
     }
 
@@ -415,11 +449,24 @@ public class AgentHttpServer : IDisposable
         var requiresMutationLease = route.RequiresMutationLease &&
             !(route.MutationLeaseExemption?.Invoke(request) ?? false);
 
-        // Only mutations are admitted one at a time. Lease control (/api/v1/agent/lease) must
+        if (route.BeforeMutationAdmission is not null)
+        {
+            if (await ValidateMutationLeaseAsync(request, requiresMutationLease).ConfigureAwait(false)
+                is { } leaseFailure)
+            {
+                return leaseFailure;
+            }
+
+            await route.BeforeMutationAdmission(request).ConfigureAwait(false);
+        }
+
+        // Most mutations are admitted one at a time. A route may opt out while keeping lease
+        // validation when it exists to cancel the mutation currently holding this gate.
+        // Lease control (/api/v1/agent/lease) must
         // stay OUT of this gate: a forced takeover exists precisely to preempt a mutation that
         // is stuck — typically on a blocked UI dispatcher — so queueing it behind that mutation
         // would deadlock the one escape hatch. MutationLeaseCoordinator serializes itself.
-        if (!route.RequiresMutationLease)
+        if (!route.RequiresMutationLease || !route.SerializeMutation)
             return await RunRouteAsync(route, request, requiresMutationLease).ConfigureAwait(false);
 
         if (!await _mutationAdmissionGate.WaitAsync(MutationAdmissionTimeout, ct).ConfigureAwait(false))
@@ -457,24 +504,14 @@ public class AgentHttpServer : IDisposable
         HttpRequest request,
         bool requiresMutationLease)
     {
-        if (requiresMutationLease && MutationLeaseValidator is not null)
+        if (await ValidateMutationLeaseAsync(request, requiresMutationLease).ConfigureAwait(false)
+            is { } leaseFailure)
+            return leaseFailure;
+
+        if (requiresMutationLease
+            && MutationAdmissionValidator?.Invoke(request) is { } admissionFailure)
         {
-            var status = await MutationLeaseValidator(request).ConfigureAwait(false);
-            request.MutationLease = status;
-            if (!status.Allowed)
-            {
-                return HttpResponse.Error(
-                    "Another DevFlow session is driving this app. Take control before mutating it.",
-                    statusCode: 409,
-                    reason: "lease",
-                    details: new Dictionary<string, object?>
-                    {
-                        ["HolderKind"] = status.HolderKind,
-                        ["Label"] = status.Label,
-                        ["ExpiresInMs"] = status.ExpiresInMs,
-                        ["Authority"] = status.Authority
-                    }.Where(pair => pair.Value is not null).ToDictionary(pair => pair.Key, pair => pair.Value));
-            }
+            return admissionFailure;
         }
 
         var response = await route.Handler(request).ConfigureAwait(false);
@@ -486,6 +523,31 @@ public class AgentHttpServer : IDisposable
             catch { }
         }
         return response;
+    }
+
+    private async Task<HttpResponse?> ValidateMutationLeaseAsync(
+        HttpRequest request,
+        bool requiresMutationLease)
+    {
+        if (!requiresMutationLease || MutationLeaseValidator is null)
+            return null;
+
+        var status = await MutationLeaseValidator(request).ConfigureAwait(false);
+        request.MutationLease = status;
+        if (status.Allowed)
+            return null;
+
+        return HttpResponse.Error(
+            "Another DevFlow session is driving this app. Take control before mutating it.",
+            statusCode: 409,
+            reason: "lease",
+            details: new Dictionary<string, object?>
+            {
+                ["HolderKind"] = status.HolderKind,
+                ["Label"] = status.Label,
+                ["ExpiresInMs"] = status.ExpiresInMs,
+                ["Authority"] = status.Authority
+            }.Where(pair => pair.Value is not null).ToDictionary(pair => pair.Key, pair => pair.Value));
     }
 
     private static async Task WriteResponseAsync(
@@ -547,7 +609,9 @@ public class AgentHttpServer : IDisposable
     private sealed record RouteHandler(
         Func<HttpRequest, Task<HttpResponse>> Handler,
         bool RequiresMutationLease,
-        Func<HttpRequest, bool>? MutationLeaseExemption = null);
+        Func<HttpRequest, bool>? MutationLeaseExemption = null,
+        bool SerializeMutation = true,
+        Func<HttpRequest, Task>? BeforeMutationAdmission = null);
 
     private sealed class RequestBodyTooLargeException : Exception;
 

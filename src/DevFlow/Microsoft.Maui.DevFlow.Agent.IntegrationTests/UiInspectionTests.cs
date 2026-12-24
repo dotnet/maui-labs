@@ -210,6 +210,14 @@ public class UiInspectionTests : IntegrationTestBase
     {
         await NavigateToMainPageAsync();
 
+        // Scan only once the page has been laid out, not while navigation is still settling.
+        await WaitForAsync(
+            async () => (await FindElementAsync("AddButton")) is { IsVisible: true, Bounds: { Width: > 0, Height: > 0 } },
+            timeoutMs: 10000);
+
+        // In immediate mode the timeout only bounds the single UI-thread capture. The 2.5 s
+        // default is too tight on hosted macOS runners, where an overrun reports the capture
+        // deadline instead of the missing root this test is about.
         var result = await Client.AnalyzeLayoutAsync(
             new LayoutInspectionRequest
             {
@@ -220,7 +228,8 @@ public class UiInspectionTests : IntegrationTestBase
                 },
                 Stability = new LayoutStabilityOptions
                 {
-                    Mode = "immediate"
+                    Mode = "immediate",
+                    TimeoutMs = 10000
                 }
             });
 

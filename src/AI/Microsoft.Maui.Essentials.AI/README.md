@@ -1,84 +1,188 @@
 # Microsoft.Maui.Essentials.AI
 
-On-device chat and embeddings using platform-native models and
-[`Microsoft.Extensions.AI`](https://learn.microsoft.com/dotnet/ai/ai-extensions).
-No cloud service is required.
+On-device chat and text embeddings for .NET MAUI through
+[`Microsoft.Extensions.AI`](https://learn.microsoft.com/dotnet/ai/ai-extensions),
+backed by Apple Intelligence, Apple NaturalLanguage, Windows AI, and Gemini Nano.
+No cloud service is used.
 
 > **Experimental:** this package ships as a preview. APIs may change.
 
-## Supported platforms
+## Requirements and platform support
+
+Supports .NET 10 and .NET 11 with matching MAUI workloads.
 
 | Platform | Chat (`IChatClient`) | Image input | Embeddings (`IEmbeddingGenerator`) |
 |----------|---------------------|-------------|-----------------------------------|
-| iOS / Mac Catalyst / macOS 26+ | Apple Intelligence, including tools and structured responses | OS 27+ with a ready vision model | Apple NaturalLanguage |
-| Windows | Not supported | Not supported | Not supported |
-| Android | Not supported | Not supported | Not supported |
+| iOS 26+ | Apple Intelligence, with tools and structured responses | OS 27+ | NaturalLanguage, iOS 13+ |
+| Mac Catalyst 26+ | Apple Intelligence, with tools and structured responses | OS 27+ | NaturalLanguage, Mac Catalyst 13.1+ |
+| macOS 26+ | Apple Intelligence, with tools and structured responses | OS 27+ | NaturalLanguage, macOS 10.15+ |
+| Windows 11 24H2+ | Windows AI on Copilot+ hardware, with structured responses | Not supported | Not supported |
+| Android API 26+ | Gemini Nano on supported AICore hardware, with structured responses; tools on capable models | In-memory images | Not supported |
 
-The Apple chat client does not generate images. On-device models must be
-enabled and available on a supported device.
+Requires .NET 10 and the matching MAUI workloads.
 
-## Install and use
+## Install
 
-Requires .NET 10 and the MAUI workload.
-
-| Package | Purpose |
-|---------|---------|
-| `Microsoft.Maui.Essentials.AI` | Platform-native chat and embeddings through M.E.AI abstractions |
-
-```sh
+```bash
 dotnet add package Microsoft.Maui.Essentials.AI --prerelease
 ```
 
-Register the Apple client in a supported iOS, macOS, or Mac Catalyst app:
+## Set up a chat client
+
+Register the client for the current platform, and check that its model is ready
+before offering chat. Generation never downloads a model.
+
+### Apple
+
+Apple Intelligence must be available and enabled. Image input, token usage and
+explicit tool modes need OS 27+ and a native bridge built with Xcode 27+. Response
+and tool schemas that allow `null` values need OS 26.4+.
 
 ```csharp
 using Microsoft.Extensions.AI;
 using Microsoft.Maui.Essentials.AI;
 
-builder.Services.AddSingleton<IChatClient>(new AppleIntelligenceChatClient());
+#if IOS || MACCATALYST || MACOS
+if (OperatingSystem.IsIOSVersionAtLeast(26) ||
+    OperatingSystem.IsMacCatalystVersionAtLeast(26) ||
+    OperatingSystem.IsMacOSVersionAtLeast(26))
+{
+    builder.Services.AddSingleton<IChatClient>(new AppleIntelligenceChatClient());
+}
+#endif
 ```
+
+```csharp
+var status = await AppleIntelligenceChatClient.GetModelStatusAsync();
+if (status.Availability != ChatModelAvailability.Available)
+    Console.WriteLine(status.Availability);
+```
+
+### Windows
+
+The app must be MSIX-packaged, declare the `systemAIModels` capability, and use a
+compatible Windows App SDK with the applicable model-access configuration.
+
+```csharp
+#if WINDOWS
+if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
+{
+    builder.Services.AddSingleton<IChatClient>(new WindowsAIChatClient());
+}
+#endif
+```
+
+```csharp
+var status = await WindowsAIChatClient.GetModelStatusAsync();
+if (status.Availability == ChatModelAvailability.NotReady)
+    await WindowsAIChatClient.EnsureReadyAsync(cancellationToken);
+```
+
+### Android
+
+```csharp
+#if ANDROID
+if (OperatingSystem.IsAndroidVersionAtLeast(26))
+{
+    builder.Services.AddSingleton<IChatClient>(new GeminiNanoChatClient());
+}
+#endif
+```
+
+Download the model only after an explicit app or user decision.
+`PrepareModelAsync` waits for the download to finish; use `DownloadModelAsync`
+to show ML Kit's progress, then query the status again.
+
+```csharp
+var status = await GeminiNanoChatClient.GetModelStatusAsync(cancellationToken);
+if (status.Availability == ChatModelAvailability.NotReady)
+    await GeminiNanoChatClient.PrepareModelAsync(cancellationToken);
+```
+
+The status lists the model's capabilities, such as
+`ChatModelCapability.StructuredOutput` and `ChatModelCapability.ToolCalling`.
+Set `MaxOutputTokens` for longer responses: when it is unset, the default Nano V3
+model stops after about 40 tokens.
 
 ## Chat
 
-Use the injected `IChatClient` (`chat` below) to request a response or stream:
+Use the injected `IChatClient`:
 
 ```csharp
 var response = await chat.GetResponseAsync("Plan a day trip to Tokyo");
 Console.WriteLine(response.Text);
 
 await foreach (var update in chat.GetStreamingResponseAsync("Suggest a walking route"))
-{
     Console.Write(update.Text);
-}
 ```
 
-Structured responses stream only when the native provider emits partial
-updates; otherwise a completed response can arrive as one update.
+## Structured responses
 
-### Apple tools
-
-Supply `AIFunction` tools through standard `ChatOptions`. The native client
-invokes them and returns their results to the model:
+Use `GetResponseAsync<T>` to generate a schema and deserialize a typed response.
+For trimmed and AOT apps, pass source-generated `JsonSerializerOptions`:
 
 ```csharp
-var options = new ChatOptions
-{
-    Tools =
-    [
-        AIFunctionFactory.Create(
-            (string city) => $"Weather for {city}: sunny.",
-            name: "GetWeather"),
-    ],
-};
-var response = await chat.GetResponseAsync("What's the weather in Boston?", options);
+using System.ComponentModel;
+using System.Text.Json.Serialization;
+
+var response = await chat.GetResponseAsync<TripSuggestion>(
+    "Suggest a day trip near Seattle.",
+    AppJsonContext.Default.Options);
+
+Console.WriteLine($"{response.Result.Destination}: {response.Result.Reason}");
+
+[Description("A day trip recommendation.")]
+public sealed record TripSuggestion(
+    [property: Description("The destination name.")] string Destination,
+    [property: Description("A short reason to visit.")] string Reason);
+
+[JsonSerializable(typeof(TripSuggestion))]
+internal partial class AppJsonContext : JsonSerializerContext;
 ```
 
-This example returns fixed demonstration data. Set `ChatOptions.ToolMode` to `ChatToolMode.None` to
-disable tools for a request.
+Each platform supports its own subset of JSON Schema; see the platform guides.
+Streamed structured responses can arrive as one update when the platform doesn't
+report partial output.
 
-### Apple image input
+On Android, the selected model must report structured output support. As with
+OpenAI, the schema root must be an object and the JSON is returned unchanged.
+Schema-free JSON is not supported. Structured output works with streaming, tools
+and thinking; see the
+[structured output guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/gemini-nano-structured-output.md)
+for supported keywords.
 
-Image input requires Apple OS 27 and a ready vision-capable model:
+## Tools
+
+Supply `AIFunction` tools through `ChatOptions`. Set `ChatOptions.ToolMode` to
+`ChatToolMode.None` to disable them for a request.
+
+```csharp
+using System.ComponentModel;
+
+var options = new ChatOptions
+{
+    Tools = [AIFunctionFactory.Create(GetWeather, name: nameof(GetWeather))],
+};
+var weather = await chat.GetResponseAsync("What's the weather in Boston?", options);
+Console.WriteLine(weather.Text);
+
+[Description("Get demonstration weather for a city.")]
+static string GetWeather(
+    [Description("The city to check.")] string city) => $"{city}: sunny.";
+```
+
+- **Apple** runs the tools itself and returns their results to the model.
+- **Android** returns the model's tool calls, so wrap the client to run them:
+  `chat.AsBuilder().UseFunctionInvocation().Build()`. Tools need a model that
+  reports `ChatModelCapability.ToolCalling`, such as `gemini-nano-preview-fast`;
+  the default Nano V3 model has no tool support. `ChatToolMode.RequireAny` is
+  not supported. See the
+  [tool-calling guide](https://github.com/dotnet/maui-labs/blob/main/docs/ai/gemini-nano-android.md#native-tool-calling).
+- **Windows** doesn't support tools.
+
+## Image input
+
+Add images as `DataContent` parts:
 
 ```csharp
 var message = new ChatMessage(ChatRole.User,
@@ -89,72 +193,66 @@ var message = new ChatMessage(ChatRole.User,
 var response = await chat.GetResponseAsync([message]);
 ```
 
-For native images, set `RawRepresentation` on the `DataContent` to a `CGImage`,
-`UIImage` (iOS/Mac Catalyst), or `NSImage` (macOS), while retaining valid encoded
-bytes for recording and cross-platform use. Local `file://` image `UriContent`
-is supported; remote URLs are rejected rather than fetched silently.
-On Apple OS 26, the client is text-only and image requests throw an explicit error.
+- **Apple** needs OS 27+ and a ready vision-capable model; on OS 26 image
+  requests throw. `RawRepresentation` can carry a `CGImage`, `UIImage` or
+  `NSImage`, and local `file://` image `UriContent` is supported. Remote URLs are
+  rejected rather than fetched.
+- **Android** accepts in-memory images.
 
-### Token usage
-
-Apple token usage requires OS 27 and a native bridge built with Xcode 27+:
+## Token usage
 
 ```csharp
 var response = await chat.GetResponseAsync("Summarize this text.");
 Console.WriteLine($"Input: {response.Usage?.InputTokenCount}");
 Console.WriteLine($"Output: {response.Usage?.OutputTokenCount}");
-Console.WriteLine($"Cached input: {response.Usage?.CachedInputTokenCount}");
-Console.WriteLine($"Reasoning: {response.Usage?.ReasoningTokenCount}");
-Console.WriteLine($"Total: {response.Usage?.TotalTokenCount}");
 ```
 
-Streaming includes a final `UsageContent` update. Use `ToChatResponseAsync()`
-to aggregate the stream and read `ChatResponse.Usage`. Usage is per request;
-accumulate it with `UsageDetails.Add` for conversation totals. Counts come
-from Foundation Models, not estimates, and usage is `null` on Apple OS 26.
+Usage is per request; add it up with `UsageDetails.Add`. Streams end with a
+`UsageContent` update, and `ToChatResponseAsync()` collects it into
+`ChatResponse.Usage`.
 
-## Diagnostics
+- **Apple** reports input, output, cached-input, reasoning and total counts on
+  OS 27+, and none on OS 26.
+- **Android** reports input tokens.
+- **Windows** doesn't report usage.
 
-Reference `Microsoft.Extensions.AI` to use its telemetry middleware:
+## Telemetry
+
+Wrap any client with the `Microsoft.Extensions.AI` OpenTelemetry middleware:
 
 ```csharp
-using var client = new AppleIntelligenceChatClient().AsBuilder()
+var instrumentedChat = chat.AsBuilder()
     .UseOpenTelemetry(
         sourceName: "MyApp.AI",
         configure: telemetry => telemetry.EnableSensitiveData = false)
     .Build();
 ```
 
-Configure your application's listeners or exporters for the `MyApp.AI` activity
-source and meter. Middleware records request timings, model metadata, and usage
-when supplied by the provider. Fully enumerate streams to capture final usage.
-Streaming also produces time-to-first-chunk and time-per-output-chunk metrics.
-The explicit sensitive-data setting above excludes prompt and response content.
+Configure listeners or exporters for the `MyApp.AI` activity source and meter.
+The middleware records request timing, time to first chunk and between chunks,
+model metadata and token usage. Fully enumerate streams to capture final usage.
+With `EnableSensitiveData = false`, prompts and responses are excluded.
 
-With the repository's pinned M.E.AI 10.4.1, input/output tokens are span tags
-and `gen_ai.client.token.usage` measurements; cached input is also a span tag
-(`gen_ai.usage.cache_read.input_tokens`). Total and reasoning counts remain
-available on `UsageDetails`, without separate built-in span tags or metrics.
-On OS 26, timing and model metadata remain available without token usage.
-Response IDs and finish reasons are emitted only when supplied by the provider.
-
-For Apple tool diagnostics, supply an `ILoggerFactory` to the client.
-Lifecycle logs use Debug; arguments and results require Trace. Native callbacks
-preserve the originating .NET execution context, including an active chat
-trace/span and async tool code. No correlation is invented when no span exists.
+For Apple tool diagnostics, pass an `ILoggerFactory` to the client: lifecycle
+logs use Debug, and tool arguments and results use Trace.
 
 ## Embeddings
 
 ```csharp
-var generator = new NLEmbeddingGenerator(NLEmbeddingType.Sentence);
+using var generator = new NLEmbeddingGenerator();
 var embeddings = await generator.GenerateAsync(["sunset beach", "mountain hiking"]);
 ```
 
-The corresponding NaturalLanguage model asset must be installed on the device.
+The default generator uses English sentence embeddings. Pass an `NLLanguage` to
+the constructor for another supported language, or wrap an existing
+`NLEmbedding`. The language's model asset must be installed.
 
-## Examples and source
+## Guides and samples
 
-- [Chat Playground](https://github.com/dotnet/maui-labs/tree/main/samples/AIExtensions.Sample.ChatPlayground)
-- [Essentials AI sample](https://github.com/dotnet/maui-labs/tree/main/samples/EssentialsAISample)
-- [Apple image input](https://github.com/dotnet/maui-labs/blob/main/docs/ai/apple-foundation-models-image-input.md)
-- [Source and contributor build instructions](https://github.com/dotnet/maui-labs/tree/main/src/AI)
+- [Apple Foundation Models](https://github.com/dotnet/maui-labs/blob/main/docs/ai/apple-foundation-models.md) — availability, images, tools, and native bridge.
+- [Windows AI language models](https://github.com/dotnet/maui-labs/blob/main/docs/ai/windows-ai-language-models.md) — packaging, readiness, and dependencies.
+- [Gemini Nano Android](https://github.com/dotnet/maui-labs/blob/main/docs/ai/gemini-nano-android.md) — AICore readiness, download, models, and tools.
+- [Gemini Nano structured output](https://github.com/dotnet/maui-labs/blob/main/docs/ai/gemini-nano-structured-output.md) — supported schemas, streaming, tools, and thinking.
+- [Chat provider contract](https://github.com/dotnet/maui-labs/blob/main/docs/ai/local-chat-provider.md) — shared behavior across providers.
+- [Chat Playground](https://github.com/dotnet/maui-labs/tree/main/samples/AIExtensions.Sample.ChatPlayground) and [Essentials AI sample](https://github.com/dotnet/maui-labs/tree/main/samples/EssentialsAISample)
+- [Source and build instructions](https://github.com/dotnet/maui-labs/tree/main/src/AI)

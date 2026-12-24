@@ -140,16 +140,17 @@ public class GtkSignalLifetimeTests
 			{
 				box.Remove(panel);
 				layoutHandler.DisconnectHandler();
-				GC.KeepAlive(ownedControllers);
+				foreach (var controller in ownedControllers)
+					controller.Dispose();
 			}
 		}
 	}
 
 	static void CollectAndDrain()
 	{
-		// GirCore 0.7 removes cache entries on the finalizer thread and frees
-		// boxed GValues there. Do not mutate that cache through GTK callbacks
-		// until finalizers finish; the owned context defers toggle-ref teardown.
+		// GirCore can free boxed GValues and invoke toggle notifications on the
+		// finalizer thread. Wait before doing more GTK work; the owned context
+		// keeps queued toggle-ref teardown on the GTK thread.
 		var collect = Task.Run(() =>
 		{
 			GC.Collect();

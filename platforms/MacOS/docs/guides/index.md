@@ -30,7 +30,8 @@ builder.UseMauiApp<App>()
 ### Native Sidebar with Shell
 
 ```csharp
-var shell = new Shell();
+// Locked keeps the sidebar open; with the default Flyout it starts collapsed and the toolbar gets a toggle.
+var shell = new Shell { FlyoutBehavior = FlyoutBehavior.Locked };
 MacOSShell.SetUseNativeSidebar(shell, true);
 ```
 

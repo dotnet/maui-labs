@@ -60,6 +60,15 @@ public class AgentOptions
     public bool CaptureTrace { get; set; } = true;
 
     /// <summary>
+    /// Captures MAUI visual-tree, binding-failure and available incremental XAML Hot Reload
+    /// events through the logs API with source "maui-diagnostics". Default: false.
+    /// Requires <see cref="EnableFileLogging"/> and enabled MAUI diagnostic producers.
+    /// Register the agent before creating the UI to capture startup events.
+    /// This does not enable MAUI diagnostics or Hot Reload.
+    /// </summary>
+    public bool CaptureMauiDiagnostics { get; set; } = false;
+
+    /// <summary>
     /// Whether to intercept HttpClient requests for network monitoring. Default: true.
     /// When enabled, all IHttpClientFactory-created HttpClients are automatically monitored.
     /// </summary>
@@ -152,6 +161,30 @@ public class AgentOptions
     /// Default: 10 seconds.
     /// </summary>
     public int MutationLeaseTimeoutMs { get; set; } = 10_000;
+
+    /// <summary>
+    /// Maximum coalesced samples accepted by one pointer-session move request.
+    /// Default: 64.
+    /// </summary>
+    public int PointerSessionMaxSamplesPerMove { get; set; } = 64;
+
+    /// <summary>
+    /// Maximum UTF-8 request body size accepted by pointer-session endpoints.
+    /// Default: 16 KB.
+    /// </summary>
+    public int PointerSessionMaxRequestBytes { get; set; } = 16 * 1024;
+
+    /// <summary>
+    /// How long an active pointer session may remain idle before the backend receives a cancel.
+    /// Default: 5 seconds.
+    /// </summary>
+    public int PointerSessionIdleTimeoutMs { get; set; } = 5_000;
+
+    /// <summary>
+    /// Maximum lifetime of one pointer session before the backend receives a cancel.
+    /// Default: 60 seconds.
+    /// </summary>
+    public int PointerSessionMaxDurationMs { get; set; } = 60_000;
 
     /// <summary>
     /// Custom routes registered under /api/v1/ext/{namespace}/...

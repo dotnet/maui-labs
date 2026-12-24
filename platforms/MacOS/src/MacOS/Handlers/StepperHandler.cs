@@ -61,6 +61,9 @@ public partial class StepperHandler : MacOSViewHandler<IStepper, NSStepper>
 		}
 	}
 
+	public override void PlatformArrange(Rect rect) =>
+		base.PlatformArrange(IntrinsicSizeArrangement.KeepIntrinsicWidth(VirtualView, PlatformView, rect));
+
 	public static void MapMinimum(StepperHandler handler, IStepper stepper)
 	{
 		handler.PlatformView.MinValue = stepper.Minimum;

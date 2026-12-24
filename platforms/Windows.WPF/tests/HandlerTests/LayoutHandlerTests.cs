@@ -259,6 +259,120 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 		});
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ContentPanel_WrappingLabel_UsesAvailableWidthAcrossResize(bool useBorder)
+	{
+		Run(context =>
+		{
+			var shortCaption = new Label { Text = "Language" };
+			var caption = new Label { Text = "Copyright of this tree" };
+			var columns = new Grid
+			{
+				ColumnSpacing = 24,
+				ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star) },
+			};
+			columns.Add(new VerticalStackLayout { Children = { shortCaption, new Entry() } }, 0, 0);
+			columns.Add(new VerticalStackLayout { Children = { caption, new Entry() } }, 1, 0);
+			View container = useBorder
+				? new Border { StrokeThickness = 0, Content = columns }
+				: new ContentView { Content = columns };
+			var root = new VerticalStackLayout { Children = { container } };
+			var page = new ContentPage { Content = root };
+			try
+			{
+				var panel = Assert.IsType<ContentPanel>(page.ToPlatform(context));
+				void Measure(double width)
+				{
+					panel.Measure(new WSize(width, 800));
+					panel.Arrange(new WRect(0, 0, width, 800));
+				}
+
+				Measure(1000);
+				var singleLineHeight = shortCaption.Frame.Height;
+				Assert.True(singleLineHeight > 0);
+				Assert.InRange(caption.Frame.Height, singleLineHeight - 0.1, singleLineHeight + 0.1);
+				Measure(140);
+				Assert.True(caption.Frame.Height > singleLineHeight);
+				Measure(1000);
+				Assert.InRange(caption.Frame.Height, singleLineHeight - 0.1, singleLineHeight + 0.1);
+			}
+			finally
+			{
+				Disconnect(columns);
+				Disconnect(root);
+				page.Handler?.DisconnectHandler();
+			}
+		});
+	}
+
+	[Fact]
+	public void ContentPanel_UnmeasuredChild_UsesAvailableConstraint()
+	{
+		Run(context =>
+		{
+			var content = new Grid { WidthRequest = 120 };
+			var view = new ContentView { Content = content };
+			var page = new ContentPage { Content = view };
+			try
+			{
+				var panel = Assert.IsType<ContentPanel>(view.ToPlatform(context));
+				// A brand-new element reports IsMeasureValid == true even though nothing measured it.
+				var child = new MeasureProbe();
+				panel.Children.Add(child);
+				var available = new WSize(500, 300);
+				panel.Measure(available);
+				Assert.True(child.IsMeasureValid);
+				Assert.Equal(available, child.LastConstraint);
+
+				// Still valid from the previous pass; the new constraint must reach it anyway.
+				panel.Measure(new WSize(double.PositiveInfinity, 300));
+				Assert.True(child.IsMeasureValid);
+				Assert.Equal(120, child.LastConstraint.Width);
+				Assert.Equal(300, child.LastConstraint.Height);
+			}
+			finally
+			{
+				Disconnect(content);
+				view.Handler?.DisconnectHandler();
+				GC.KeepAlive(page);
+			}
+		});
+	}
+
+	[Fact]
+	public void ContentPanel_ChildMauiDoesNotMeasure_RemeasuredWhenPanelWidens()
+	{
+		Run(context =>
+		{
+			// ShapeViewHandler returns WidthRequest/HeightRequest without measuring its platform view.
+			var ellipse = new Microsoft.Maui.Controls.Shapes.Ellipse { WidthRequest = 140, HeightRequest = 40 };
+			var view = new ContentView { Content = ellipse };
+			var page = new ContentPage { Content = view };
+			try
+			{
+				var panel = Assert.IsType<ContentPanel>(view.ToPlatform(context));
+				var shape = Assert.IsAssignableFrom<WElement>(ellipse.Handler?.PlatformView);
+				void Layout(double width)
+				{
+					panel.Measure(new WSize(width, 300));
+					panel.Arrange(new WRect(0, 0, width, 300));
+				}
+
+				Layout(60);
+				Layout(500);
+				Assert.Equal(new WSize(140, 40), shape.DesiredSize);
+			}
+			finally
+			{
+				ellipse.Handler?.DisconnectHandler();
+				view.Handler?.DisconnectHandler();
+				GC.KeepAlive(page);
+			}
+		});
+	}
+
 	[Fact]
 	public void NestedFlexLayout_WidthChanges_RefreshesNativeMeasurements()
 	{
@@ -395,6 +509,17 @@ public class LayoutHandlerTests(ITestOutputHelper output)
 			Arranges++;
 			LastBounds = bounds;
 			return bounds.Size;
+		}
+	}
+
+	sealed class MeasureProbe : WElement
+	{
+		public WSize LastConstraint { get; private set; }
+
+		protected override WSize MeasureOverride(WSize availableSize)
+		{
+			LastConstraint = availableSize;
+			return new WSize(30, 20);
 		}
 	}
 

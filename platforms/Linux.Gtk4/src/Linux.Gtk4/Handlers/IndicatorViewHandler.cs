@@ -1,3 +1,6 @@
+using System.Collections;
+using System.Collections.Specialized;
+using System.Reflection;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -13,6 +16,11 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 public class IndicatorViewHandler : GtkViewHandler<IView, Gtk.Box>
 {
 	readonly List<Gtk.DrawingArea> _dots = new();
+	readonly Platform.GtkUiThread _uiThread = new();
+	Gtk.Widget? _templatedWidget;
+	ILayout? _templatedLayout;
+	IEnumerable? _lastItemsSource;
+	INotifyCollectionChanged? _observableItemsSource;
 
 	public static IPropertyMapper<IView, IndicatorViewHandler> Mapper =
 		new PropertyMapper<IView, IndicatorViewHandler>(ViewMapper)
@@ -25,6 +33,10 @@ public class IndicatorViewHandler : GtkViewHandler<IView, Gtk.Box>
 			["IndicatorsShape"] = MapIndicators,
 			["MaximumVisible"] = MapIndicators,
 			["HideSingle"] = MapIndicators,
+			[nameof(IndicatorView.IndicatorTemplate)] = MapIndicators,
+			[nameof(IndicatorView.IndicatorLayout)] = MapIndicators,
+			[nameof(ITemplatedIndicatorView.IndicatorsLayoutOverride)] = MapIndicators,
+			[nameof(IndicatorView.ItemsSource)] = MapItemsSource,
 		};
 
 	public IndicatorViewHandler() : base(Mapper) { }
@@ -40,32 +52,170 @@ public class IndicatorViewHandler : GtkViewHandler<IView, Gtk.Box>
 	protected override void ConnectHandler(Gtk.Box platformView)
 	{
 		base.ConnectHandler(platformView);
-		// Rebuild dots on connect since Count may already be set
 		if (VirtualView is IndicatorView iv)
-			RebuildDots(iv);
+		{
+			SubscribeItemsSource(iv.ItemsSource);
+			UpdateIndicators(iv);
+		}
+	}
+
+	protected override void DisconnectHandler(Gtk.Box platformView)
+	{
+		SubscribeItemsSource(null);
+		ClearDots();
+		ClearTemplatedLayout();
+		base.DisconnectHandler(platformView);
 	}
 
 	public static void MapIndicators(IndicatorViewHandler handler, IView view)
 	{
-		handler.RebuildDots(view as IndicatorView);
+		handler.RunOnUiThread(() => handler.UpdateIndicators(handler.VirtualView as IndicatorView));
 	}
 
 	public static void MapPosition(IndicatorViewHandler handler, IView view)
 	{
-		handler.UpdateSelection(view as IndicatorView);
+		handler.RunOnUiThread(() =>
+		{
+			if (handler._templatedLayout == null)
+				handler.UpdateSelection(handler.VirtualView as IndicatorView);
+		});
 	}
 
 	public static void MapIndicatorColor(IndicatorViewHandler handler, IView view)
 	{
-		handler.UpdateSelection(view as IndicatorView);
+		MapPosition(handler, view);
+	}
+
+	static void MapItemsSource(IndicatorViewHandler handler, IView view)
+	{
+		handler.RunOnUiThread(() =>
+		{
+			if (handler.VirtualView is IndicatorView iv)
+			{
+				handler.SubscribeItemsSource(iv.ItemsSource);
+				handler.RebindTemplatedIndicators();
+				handler.UpdateIndicators(iv);
+			}
+		});
+	}
+
+	void SubscribeItemsSource(IEnumerable? itemsSource)
+	{
+		if (ReferenceEquals(_observableItemsSource, itemsSource))
+			return;
+
+		if (_observableItemsSource != null)
+			_observableItemsSource.CollectionChanged -= OnItemsSourceCollectionChanged;
+
+		_observableItemsSource = itemsSource as INotifyCollectionChanged;
+		if (_observableItemsSource != null)
+			_observableItemsSource.CollectionChanged += OnItemsSourceCollectionChanged;
+	}
+
+	void OnItemsSourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+	{
+		RunOnUiThread(() =>
+		{
+			RebindTemplatedIndicators(force: true);
+			UpdateIndicators(VirtualView as IndicatorView);
+		});
+	}
+
+	ILayout? TemplatedLayout => (VirtualView as ITemplatedIndicatorView)?.IndicatorsLayoutOverride;
+
+	void RebindTemplatedIndicators(bool force = false)
+	{
+		var layout = TemplatedLayout;
+		if (layout == null || VirtualView is not IndicatorView iv)
+			return;
+
+		if (!force && ReferenceEquals(_lastItemsSource, iv.ItemsSource))
+			return;
+
+		_lastItemsSource = iv.ItemsSource;
+		var reset = layout.GetType().GetMethod("ResetIndicators",
+			BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+		if (reset != null)
+			reset.Invoke(layout, null);
+		else if (layout is BindableObject bindable)
+			BindableLayout.SetItemsSource(bindable, iv.ItemsSource);
+	}
+
+	void ClearDots()
+	{
+		foreach (var dot in _dots)
+			if (dot.GetParent() is Gtk.Box parent)
+				parent.Remove(dot);
+		_dots.Clear();
+	}
+
+	void ClearTemplatedLayout()
+	{
+		if (_templatedWidget?.GetParent() is Gtk.Box parent)
+			parent.Remove(_templatedWidget);
+		if (_templatedLayout is VisualElement oldLayout)
+			oldLayout.DisconnectHandlers();
+		_templatedWidget = null;
+		_templatedLayout = null;
+		_lastItemsSource = null;
+	}
+
+	void UpdateIndicators(IndicatorView? iv)
+	{
+		var layout = TemplatedLayout;
+		if (layout != null && iv != null && MauiContext != null)
+		{
+			ClearDots();
+			if (!ReferenceEquals(layout, _templatedLayout))
+			{
+				ClearTemplatedLayout();
+				_templatedWidget = (Gtk.Widget)layout.ToPlatform(MauiContext);
+				_templatedLayout = layout;
+				PlatformView.Append(_templatedWidget);
+			}
+			RebindTemplatedIndicators();
+			iv.InvalidateMeasure();
+			return;
+		}
+
+		ClearTemplatedLayout();
+		RebuildDots(iv);
+	}
+
+	public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
+	{
+		if (TemplatedLayout is { } layout)
+			return layout.Measure(widthConstraint, heightConstraint);
+		return base.GetDesiredSize(widthConstraint, heightConstraint);
+	}
+
+	public override void PlatformArrange(Rect rect)
+	{
+		base.PlatformArrange(rect);
+		if (TemplatedLayout is { } layout)
+		{
+			var size = layout.Measure(rect.Width, rect.Height);
+			layout.Arrange(new Rect((rect.Width - size.Width) / 2, (rect.Height - size.Height) / 2,
+				size.Width, size.Height));
+		}
+	}
+
+	// Count and Position follow the carousel's collection, which can change on any thread.
+	void RunOnUiThread(Action action)
+	{
+		if (_uiThread.IsCurrent)
+			action();
+		else
+			_uiThread.Post(() =>
+			{
+				if (VirtualView != null)
+					action();
+			});
 	}
 
 	void RebuildDots(IndicatorView? iv)
 	{
-		// Clear existing
-		foreach (var dot in _dots)
-			PlatformView.Remove(dot);
-		_dots.Clear();
+		ClearDots();
 
 		if (iv == null) return;
 
@@ -93,7 +243,7 @@ public class IndicatorViewHandler : GtkViewHandler<IView, Gtk.Box>
 			int capturedIdx = i;
 			gesture.OnReleased += (s, e) =>
 			{
-				if (iv != null) iv.Position = capturedIdx;
+				if (iv != null) ((IIndicatorView)iv).Position = capturedIdx;
 			};
 			dot.AddController(gesture);
 

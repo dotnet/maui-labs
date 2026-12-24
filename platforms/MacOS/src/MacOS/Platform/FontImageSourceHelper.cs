@@ -13,7 +13,8 @@ namespace Microsoft.Maui.Platforms.MacOS.Platform;
 /// </summary>
 internal static class FontImageSourceHelper
 {
-	public static NSImage? CreateImage(IFontImageSource fontImageSource, IMauiContext? mauiContext)
+	public static NSImage? CreateImage(IFontImageSource fontImageSource, IMauiContext? mauiContext,
+		double? iconSize = null, bool template = false)
 	{
 		if (string.IsNullOrEmpty(fontImageSource.Glyph))
 			return null;
@@ -23,10 +24,10 @@ internal static class FontImageSourceHelper
 			return null;
 
 		var font = fontImageSource.Font;
-		var size = font.Size > 0 ? font.Size : 30.0;
+		var size = iconSize ?? (font.Size > 0 ? font.Size : 30.0);
 		var nsFont = fontManager.GetFont(font, size);
 
-		var color = fontImageSource.Color ?? Graphics.Colors.Black;
+		var color = template ? Graphics.Colors.Black : fontImageSource.Color ?? Graphics.Colors.Black;
 		var nsColor = NSColor.FromRgba(
 			(nfloat)color.Red,
 			(nfloat)color.Green,
@@ -49,7 +50,7 @@ internal static class FontImageSourceHelper
 		image.LockFocus();
 		nsString.DrawAtPoint(CGPoint.Empty);
 		image.UnlockFocus();
-		image.Template = false;
+		image.Template = template;
 
 		return image;
 	}

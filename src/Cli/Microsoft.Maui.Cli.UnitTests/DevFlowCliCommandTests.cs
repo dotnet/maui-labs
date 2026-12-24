@@ -533,6 +533,65 @@ public class DevFlowCliCommandTests
         }
     }
 
+    [Fact]
+    public async Task UiScroll_UnderCommaDecimalCulture_AcceptsDotDecimalDelta()
+    {
+        var (server, cli) = await CreateFixturesAsync();
+        await using var _ = server;
+
+        var originalCulture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            var result = await cli.InvokeAsync("devflow", "ui", "scroll", "--dy", "-100.5", "--json");
+
+            Assert.Equal(0, result.ExitCode);
+            var req = Assert.Single(server.RecordedRequests, r => r.Path == "/api/v1/ui/actions/scroll");
+            Assert.Contains("-100.5", req.Body);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
+
+    [Fact]
+    public async Task UiGesture_UnderCommaDecimalCulture_AcceptsDotDecimalOptions()
+    {
+        var (server, cli) = await CreateFixturesAsync();
+        await using var _ = server;
+
+        var originalCulture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            var result = await cli.InvokeAsync("devflow", "ui", "gesture", "pinch", "--element", "el-1",
+                "--scale", "2.5", "--origin-x", "0.25", "--origin-y", "0.75", "--json");
+
+            Assert.Equal(0, result.ExitCode);
+            var req = Assert.Single(server.RecordedRequests, r => r.Path == "/api/v1/ui/actions/gesture");
+            Assert.Contains("2.5", req.Body);
+            Assert.Contains("0.25", req.Body);
+            Assert.Contains("0.75", req.Body);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
+
+    [Fact]
+    public async Task UiGesture_InvalidNumber_FailsWithoutCallingAgent()
+    {
+        var (server, cli) = await CreateFixturesAsync();
+        await using var _ = server;
+
+        var result = await cli.InvokeAsync("devflow", "ui", "gesture", "pinch", "--element", "el-1", "--scale", "big", "--json");
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.DoesNotContain(server.RecordedRequests, r => r.Path == "/api/v1/ui/actions/gesture");
+    }
+
     // ========== logs ==========
 
     [Fact]
@@ -735,6 +794,9 @@ public class DevFlowCliCommandTests
     [Theory]
     [InlineData("ios", "Virtual", null, null, true)]
     [InlineData("ios", "Physical", null, null, false)]
+    [InlineData("tvos", "Virtual", null, null, false)]
+    [InlineData("tvos", "Physical", null, null, false)]
+    [InlineData("tvossimulator", "Virtual", null, "TV-SIMULATOR-UDID", false)]
     [InlineData("ios", null, null, "A-SIMULATOR-UDID", true)]
     [InlineData("android", "Virtual", null, null, true)]
     [InlineData("android", "Physical", null, null, false)]
@@ -767,6 +829,16 @@ public class DevFlowCliCommandTests
             simulatorUdid: null);
 
         Assert.False(actual);
+    }
+
+    [Fact]
+    public async Task ThemeHostSelector_TvOSSystemScope_ReportsUnsupported()
+    {
+        var result = await ThemeHostSelector.SetHostThemeAsync(
+            "tvos", "Virtual", DevFlowTheme.Dark, null, "TV-SIMULATOR-UDID", "--scope app");
+
+        Assert.False(result.Success);
+        Assert.Contains("--scope app", result.Message);
     }
 
     // ========== device/platform info ==========

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using Microsoft.Maui.DevFlow.Driver;
 
 namespace Microsoft.Maui.DevFlow.Agent.IntegrationTests.Fixtures;
 
@@ -29,6 +30,8 @@ public sealed class AndroidEmulatorFixture : AppFixtureBase
     string _sdkRoot = null!;
 
     public override string Platform => "android";
+    public override string? DeviceId => _serialNumber;
+    public override string? AppIdentifier => PackageId;
 
     protected override async Task InitializePlatformAsync()
     {
@@ -60,7 +63,7 @@ public sealed class AndroidEmulatorFixture : AppFixtureBase
             }
 
             var projectPath = GetSampleProjectPath("android");
-            await BuildSampleAsync(projectPath, "net10.0-android",
+            await BuildSampleAsync(projectPath, "net11.0-android",
                 $"-p:EmbedAssembliesIntoApk=true -p:MauiDevFlowPort={AgentPort}");
 
             var apkPath = FindApk();
@@ -128,6 +131,31 @@ public sealed class AndroidEmulatorFixture : AppFixtureBase
         }
 
         _emulatorProcess?.Dispose();
+    }
+
+    public override async Task ResetPermissionAsync(PermissionService permission)
+    {
+        var platformPermissions = permission switch
+        {
+            PermissionService.Contacts => new[] { "android.permission.READ_CONTACTS" },
+            PermissionService.Location => new[]
+            {
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.ACCESS_COARSE_LOCATION"
+            },
+            _ => throw new NotSupportedException($"Permission reset for {permission} is not configured on Android.")
+        };
+
+        foreach (var platformPermission in platformPermissions)
+        {
+            await AdbAsync($"shell pm revoke {PackageId} {platformPermission}", timeoutSeconds: 10);
+            await AdbAsync(
+                $"shell pm clear-permission-flags {PackageId} {platformPermission} user-set user-fixed",
+                timeoutSeconds: 10);
+        }
+
+        await LaunchAppAsync();
+        await WaitForAgentAsync(timeoutSeconds: 60);
     }
 
     void StartAppMonitor()
@@ -805,7 +833,7 @@ public sealed class AndroidEmulatorFixture : AppFixtureBase
 
     static string FindApk()
     {
-        var binDir = Path.Combine(GetSampleBuildOutputRoot("android"), "net10.0-android");
+        var binDir = Path.Combine(GetSampleBuildOutputRoot("android"), "net11.0-android");
 
         if (!Directory.Exists(binDir))
             throw new InvalidOperationException($"Android build output not found at: {binDir}");
@@ -820,8 +848,19 @@ public sealed class AndroidEmulatorFixture : AppFixtureBase
         return apks[0];
     }
 
-    Task InstallApkAsync(string apkPath) =>
-        AdbCheckedAsync($"install -r \"{apkPath}\"", timeoutSeconds: 120);
+    async Task InstallApkAsync(string apkPath)
+    {
+        try
+        {
+            await AdbCheckedAsync($"install -r \"{apkPath}\"", timeoutSeconds: 120);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE", StringComparison.Ordinal))
+        {
+            // A cached emulator snapshot can hold a build signed with another debug key.
+            await AdbCheckedAsync($"uninstall {PackageId}", timeoutSeconds: 60);
+            await AdbCheckedAsync($"install \"{apkPath}\"", timeoutSeconds: 120);
+        }
+    }
 
     async Task LaunchAppAsync()
     {

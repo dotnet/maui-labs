@@ -271,6 +271,32 @@ public partial class VisualTreeWalker
         return true;
     }
 
+    private static string? GetNavigationTitle(Page page)
+    {
+        if (page is Shell)
+            return null;
+
+        var shell = FindAncestor<Shell>(page.Parent);
+        if (shell is null)
+            return page.Title;
+
+        if (shell.CurrentPage != page)
+            return null;
+
+        // Match MAUI's first explicitly set TitleView, including a null override.
+        Element titleViewOwner = page;
+        while (titleViewOwner != shell && !titleViewOwner.IsSet(Shell.TitleViewProperty))
+            titleViewOwner = titleViewOwner.Parent ?? shell;
+
+        if (Shell.GetTitleView(titleViewOwner) is not null)
+            return null;
+
+        if (!string.IsNullOrEmpty(page.Title))
+            return page.Title;
+
+        return FindAncestor<ShellContent>(page)?.Title;
+    }
+
     private static bool IsInParentChain(Element element, Element ancestor)
     {
         for (Element? current = element; current is not null; current = current.Parent)
@@ -372,6 +398,7 @@ public partial class VisualTreeWalker
                 props["flyoutIsPresented"] = m.Shell.FlyoutIsPresented.ToString();
                 break;
             case ShellFlyoutItemMarker m when m.Item is BaseShellItem bsi:
+                info.IsVisible = IsShellFlyoutItemVisible(m);
                 props["title"] = bsi.Title;
                 props["route"] = bsi.Route;
                 props["flyoutItemIsVisible"] = bsi.FlyoutItemIsVisible.ToString();
@@ -1668,7 +1695,7 @@ public partial class VisualTreeWalker
         }
         catch { return null; }
 
-        var title = page.Title;
+        var title = GetNavigationTitle(page);
         if (string.IsNullOrEmpty(title)) return null;
 
         var marker = new NavBarTitleMarker { Title = title, Page = page };
@@ -1806,7 +1833,7 @@ public partial class VisualTreeWalker
         if (!IsNavigationBarVisible(page))
             return;
 
-        var title = page.Title;
+        var title = GetNavigationTitle(page);
         if (string.IsNullOrEmpty(title)) return;
 
         var marker = new NavBarTitleMarker { Title = title, Page = page };
@@ -1900,7 +1927,7 @@ public partial class VisualTreeWalker
                         FullType = "Microsoft.Maui.DevFlow.Agent.Core.FlyoutItem",
                         AutomationId = bsi.AutomationId,
                         Text = bsi.Title,
-                        IsVisible = bsi.IsVisible,
+                        IsVisible = IsShellFlyoutItemVisible(fiMarker),
                         IsEnabled = bsi.IsEnabled,
                         IsSelected = isSelected,
                         IsFocused = isSelected,
@@ -2071,6 +2098,11 @@ public partial class VisualTreeWalker
     public class SearchHandlerMarker { public SearchHandler Handler { get; init; } = null!; }
     public class FlyoutButtonMarker { public Shell Shell { get; init; } = null!; }
     public class ShellFlyoutItemMarker { public ShellItem Item { get; init; } = null!; public Shell Shell { get; init; } = null!; }
+
+    private static bool IsShellFlyoutItemVisible(ShellFlyoutItemMarker marker)
+        => marker.Item.IsVisible && marker.Item.FlyoutItemIsVisible
+            && (marker.Shell.FlyoutBehavior == FlyoutBehavior.Locked
+                || marker.Shell.FlyoutBehavior == FlyoutBehavior.Flyout && marker.Shell.FlyoutIsPresented);
     public class ShellTabMarker { public ShellSection Section { get; init; } = null!; public Shell Shell { get; init; } = null!; }
     public class FlyoutToggleMarker { public FlyoutPage FlyoutPage { get; init; } = null!; }
     public class TabbedPageTabMarker { public Page Page { get; init; } = null!; public TabbedPage TabbedPage { get; init; } = null!; }

@@ -1,0 +1,20 @@
+{
+  "name": "web-view-sizing",
+  "expectedCases": 3,
+  "expectedAssertions": 8,
+  "evidence": [
+    "sizes.json",
+    "assertions.txt"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/WebViewHandler.cs",
+    "replace": {
+      "old": "    public override Size GetDesiredSize(double widthConstraint, double heightConstraint) =>\n        WebViewSizing.Measure(VirtualView, widthConstraint, heightConstraint);\n",
+      "new": "    public override Size GetDesiredSize(double widthConstraint, double heightConstraint) =>\n        new(double.IsPositiveInfinity(widthConstraint) ? 400 : widthConstraint, double.IsPositiveInfinity(heightConstraint) ? 400 : heightConstraint);\n"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "web-view-sizing.height-request-ignored",
+    "message": "BASELINE_WEBVIEW: a WebView with a HeightRequest was not that tall."
+  }
+}

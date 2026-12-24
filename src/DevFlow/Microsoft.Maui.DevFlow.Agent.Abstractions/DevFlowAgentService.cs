@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text.Json;
 
@@ -34,6 +35,7 @@ public partial class DevFlowAgentService : IDisposable, IMarkerPublisher
             _options.MutationLeaseTimeoutMs);
         _server = new AgentHttpServer(_options.Port);
         _server.MutationLeaseValidator = ValidateMutationLeaseAsync;
+        _server.MutationAdmissionValidator = RejectMutationDuringPointerSession;
         _server.MutationObserver = ObserveMutationAsync;
         NetworkStore = new NetworkRequestStore(_options.MaxNetworkBufferSize);
         _profilerCollector = CreateProfilerCollector();
@@ -101,6 +103,9 @@ public partial class DevFlowAgentService : IDisposable, IMarkerPublisher
     /// <summary>Device type ("Physical" / "Virtual") reported to clients.</summary>
     protected virtual string DeviceTypeName => "Unknown";
 
+    /// <summary>Platform-specific device identifier when the app can report one safely.</summary>
+    protected virtual string? DeviceIdentifier => null;
+
     /// <summary>Device idiom ("Phone" / "Tablet" / "Desktop") reported to clients.</summary>
     protected virtual string IdiomName => "Unknown";
 
@@ -153,6 +158,13 @@ public partial class DevFlowAgentService : IDisposable, IMarkerPublisher
     protected virtual Task StopBackendAsync() => Task.CompletedTask;
 
     /// <summary>
+    /// Starts or reattaches backend-owned runtime hooks.
+    /// </summary>
+    protected virtual void StartBackendResources()
+    {
+    }
+
+    /// <summary>
     /// Notifies the active backend that a successful UI operation completed.
     /// </summary>
     protected virtual void OnUiOperationSucceeded()
@@ -168,15 +180,45 @@ public partial class DevFlowAgentService : IDisposable, IMarkerPublisher
     {
         if (_disposed || !_options.Enabled) return;
         _dispatcher = dispatcher ?? _dispatcher;
+        var requestedPort = _options.Port;
+        // A port the broker handed out is the one clients will use: no fallback there, the failure is reported.
+        var brokerAssigned = _brokerRegistration?.AssignedPort == requestedPort;
         try
         {
-            _server.Start();
+            StartBackendResources();
+            _server.Start(fallbackToFreePort: !brokerAssigned);
+            if (_server.Port != requestedPort)
+            {
+                _options.Port = _server.Port;
+                if (_brokerRegistration != null)
+                    _brokerRegistration.CurrentPort = _server.Port;
+                Console.WriteLine(PortInUseMessage(requestedPort, _server.Port));
+            }
             Console.WriteLine($"[Microsoft.Maui.DevFlow.Agent] HTTP server started on port {_options.Port}");
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            Console.WriteLine(PortInUseMessage(requestedPort, fallbackPort: null));
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[Microsoft.Maui.DevFlow.Agent] Failed to start HTTP server: {ex.Message}");
+            Console.WriteLine($"[Microsoft.Maui.DevFlow.Agent] Failed to start HTTP server on port {requestedPort}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// What to log when the agent's port is taken, most often by another app's agent (apps on one Android emulator or
+    /// device, or on one Mac, share the loopback ports): requests to that port reach the other app.
+    /// </summary>
+    internal static string PortInUseMessage(int requestedPort, int? fallbackPort)
+    {
+        var where = fallbackPort is { } port
+            ? $"listening on port {port} instead"
+                + (OperatingSystem.IsAndroid() ? $" (adb forward tcp:{port} tcp:{port})" : "")
+            : "this agent is not reachable";
+        return $"[Microsoft.Maui.DevFlow.Agent] Port {requestedPort} is already in use, probably by another app's DevFlow agent: "
+            + $"{where}. Requests to port {requestedPort} reach that other app. "
+            + "Give each app its own port with -p:MauiDevFlowPort=<port> or a .mauidevflow file, or run the DevFlow broker to assign ports.";
     }
 
     // ── Status / capabilities ─────────────────────────────────────────────
@@ -217,6 +259,7 @@ public partial class DevFlowAgentService : IDisposable, IMarkerPublisher
                 },
                 ["device"] = new Dictionary<string, object?>
                 {
+                    ["id"] = DeviceIdentifier,
                     ["platform"] = PlatformName,
                     ["deviceType"] = DeviceTypeName,
                     ["idiom"] = IdiomName,
@@ -249,6 +292,7 @@ public partial class DevFlowAgentService : IDisposable, IMarkerPublisher
                     ["theme"] = IsThemeSupported,
                     ["mutationLease"] = _options.RequireMutationLease,
                     ["syntheticTouch"] = IsSyntheticTouchSupported,
+                    ["pointerStream"] = IsPointerStreamSupported,
                 },
                 ["running"] = IsAppBound,
                 // Current navigation route (null for backends without a router). Powers the
@@ -324,9 +368,10 @@ public partial class DevFlowAgentService : IDisposable, IMarkerPublisher
             ["css-selector", "type", "text", "accessibility-id"], reason);
         capabilities["ui.actions"] = Capability(1, IsUiSupported,
             ["tap", "fill", "clear", "focus", "scroll", "navigate", "resize", "back", "key", "gesture", "batch", "properties"], reason);
+        capabilities["ui.pointerStream"] = BuildPointerStreamCapability();
         capabilities["ui.screenshot"] = Capability(1, IsScreenshotSupported,
             ["element", "fullscreen", "selector"], reason);
-        capabilities["ui.events"] = Capability(1, true, ["stream", "subscribe"], null);
+        capabilities["ui.events"] = Capability(1, true, ["stream", "subscribe", "action-lifecycle"], null);
         capabilities["ui.menus"] = Capability(1, IsMenusSupported, ["list", "invoke"], reason);
 
         if (_options.EnableLayoutDiagnostics)
@@ -525,139 +570,16 @@ public partial class DevFlowAgentService : IDisposable, IMarkerPublisher
         var body = request.BodyAs<BatchRequest>();
         if (body?.Actions == null || body.Actions.Count == 0)
             return HttpResponse.Error("actions are required");
+        if (body.Actions.Count > MaxUiBatchActions)
+            return HttpResponse.Error(
+                $"A batch can contain at most {MaxUiBatchActions} actions.",
+                statusCode: 400,
+                reason: "batch-too-large");
 
-        var results = new List<object>(body.Actions.Count);
-        var allSucceeded = true;
-
-        foreach (var action in body.Actions)
-        {
-            var actionName = (action.Action ?? action.Type ?? string.Empty).Trim().ToLowerInvariant();
-            HttpResponse response;
-
-            switch (actionName)
-            {
-                case "tap":
-                    response = await HandleTap(new HttpRequest { Method = "POST", Body = AgentJson.Serialize(new ActionRequest { ElementId = action.ElementId }) });
-                    break;
-                case "fill":
-                    response = await HandleFill(new HttpRequest
-                    {
-                        Method = "POST",
-                        Body = AgentJson.Serialize(new FillRequest { ElementId = action.ElementId, Text = action.Text ?? string.Empty })
-                    });
-                    break;
-                case "clear":
-                    response = await HandleClear(new HttpRequest { Method = "POST", Body = AgentJson.Serialize(new ActionRequest { ElementId = action.ElementId }) });
-                    break;
-                case "focus":
-                    response = await HandleFocus(new HttpRequest { Method = "POST", Body = AgentJson.Serialize(new ActionRequest { ElementId = action.ElementId }) });
-                    break;
-                case "navigate":
-                    response = await HandleNavigate(new HttpRequest
-                    {
-                        Method = "POST",
-                        Body = AgentJson.Serialize(new NavigateRequest { Route = action.Route ?? string.Empty })
-                    });
-                    break;
-                case "resize":
-                    response = await HandleResize(new HttpRequest { Method = "POST", Body = AgentJson.Serialize(new ResizeRequest(action.Width, action.Height)) });
-                    break;
-                case "scroll":
-                    response = await HandleScroll(new HttpRequest
-                    {
-                        Method = "POST",
-                        Body = AgentJson.Serialize(new ScrollRequest
-                        {
-                            ElementId = action.ElementId,
-                            DeltaX = action.DeltaX ?? 0,
-                            DeltaY = action.DeltaY ?? 0,
-                            ItemIndex = action.ItemIndex,
-                            GroupIndex = action.GroupIndex,
-                            ScrollToPosition = action.ScrollToPosition,
-                            Animated = action.Animated
-                        })
-                    });
-                    break;
-                case "back":
-                    response = await HandleBack(new HttpRequest { Method = "POST" });
-                    break;
-                case "key":
-                    response = await HandleKey(new HttpRequest
-                    {
-                        Method = "POST",
-                        Body = AgentJson.Serialize(new KeyActionRequest { ElementId = action.ElementId, Key = action.Key, Text = action.Text })
-                    });
-                    break;
-                case "gesture":
-                    response = await HandleGesture(new HttpRequest
-                    {
-                        Method = "POST",
-                        Body = AgentJson.Serialize(new GestureActionRequest
-                        {
-                            ElementId = action.ElementId,
-                            Type = action.Type ?? action.Action,
-                            Direction = action.Direction,
-                            Distance = action.Distance,
-                            DurationMs = action.DurationMs,
-                            Scale = action.Scale,
-                            Rotation = action.Rotation,
-                            DeltaX = action.DeltaX,
-                            DeltaY = action.DeltaY,
-                            OriginX = action.OriginX,
-                            OriginY = action.OriginY,
-                            Steps = action.Steps
-                        })
-                    });
-                    break;
-                case "set-property":
-                case "set_property":
-                    response = await HandleSetProperty(new HttpRequest
-                    {
-                        Method = "PUT",
-                        RouteParams = new Dictionary<string, string>
-                        {
-                            ["id"] = action.ElementId ?? string.Empty,
-                            ["name"] = action.Property ?? string.Empty
-                        },
-                        Body = AgentJson.Serialize(new SetPropertyRequest { Value = action.Value ?? string.Empty })
-                    });
-                    break;
-                case "invoke-action":
-                case "invoke_action":
-                    response = await HandleInvokeAction(new HttpRequest
-                    {
-                        Method = "POST",
-                        RouteParams = new Dictionary<string, string>
-                        {
-                            ["name"] = action.Name ?? string.Empty
-                        },
-                        Body = AgentJson.Serialize(new InvokeActionRequest { Args = action.Args })
-                    });
-                    break;
-                default:
-                    response = HttpResponse.Error($"Unsupported batch action '{actionName}'");
-                    break;
-            }
-
-            var succeeded = response.StatusCode < 400;
-            allSucceeded &= succeeded;
-            results.Add(new Dictionary<string, object?>
-            {
-                ["action"] = actionName,
-                ["success"] = succeeded,
-                ["statusCode"] = response.StatusCode,
-                ["response"] = response.Body
-            });
-
-            if (!succeeded && !body.ContinueOnError)
-                break;
-        }
-
-        return HttpResponse.Json(new Dictionary<string, object?>
-        {
-            ["success"] = allSucceeded,
-            ["results"] = results
-        });
+        return await ExecuteBatchActionsWithLifecycleAsync(
+            request,
+            body,
+            action => ExecuteBatchActionHandlerAsync(action));
     }
 
     /// <summary>Handles <c>POST /api/v1/ui/scroll</c>.</summary>

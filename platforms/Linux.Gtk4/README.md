@@ -42,34 +42,78 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 |----------|----------|
 | **Basic Controls** | Label, Button, Entry, Editor, CheckBox, Switch, Slider, Stepper, ProgressBar, ActivityIndicator, Image, ImageButton, BoxView, RadioButton |
 | **Input & Selection** | Picker, DatePicker, TimePicker, SearchBar |
-| **Collections** | CollectionView (virtualized `Gtk.ListView`), ListView, TableView, CarouselView, SwipeView, RefreshView, IndicatorView |
+| **Collections** | CollectionView (virtualized `Gtk.ListView` / `Gtk.GridView`), ListView, TableView, CarouselView, SwipeView, RefreshView, IndicatorView |
 | **Layouts** | StackLayout, Grid, FlexLayout, AbsoluteLayout, ScrollView, ContentView, Border, Frame |
 | **Pages & Navigation** | ContentPage, NavigationPage, TabbedPage, FlyoutPage, Shell (flyout, tabs, route navigation) |
-| **Shapes** | Rectangle, Ellipse, Line, Path, Polygon, Polyline — Cairo-rendered with fill, stroke, dash patterns |
-| **Other** | GraphicsView (Cairo), WebView (WebKitGTK) |
+| **Shapes** | Rectangle, Ellipse, Line, Path, Polygon, Polyline — Cairo-rendered with solid or gradient fills and strokes, and dash patterns |
+| **Other** | GraphicsView (Cairo), WebView and HybridWebView (WebKitGTK) |
 
 > **Layout architecture:** StackLayout, Grid, FlexLayout, and AbsoluteLayout all share a single `LayoutHandler` — the MAUI `Layout` base class is mapped once, and all concrete layout types resolve through it.
 
 ### Platform Features
 
+- **Permissions (.NET 11)** — Static `Permissions` checks and requests report `Granted` for ungated
+  desktop capabilities and `Unknown` for permissions whose availability may be mediated by the
+  desktop, device access, or a sandbox. Requests do not themselves show a portal prompt. Flatpak
+  finish-args and portals can restrict access independently of these statuses. The status does not
+  guarantee that hardware or an Essentials implementation exists. App-defined permissions retain
+  their own implementations. MAUI 10 and direct permission-instance calls cannot be bridged.
 - **Native GTK4 rendering** — Every control maps to a real GTK4 widget, styled via GTK CSS.
 - **UI synchronization context** — Async UI event handlers resume on the GTK main thread after `await` (unless they explicitly opt out with `ConfigureAwait(false)`).
 - **Blazor Hybrid** — Host Blazor components inside a native GTK window via WebKitGTK.
-- **Gestures** — Tap, Pan, Swipe, Pinch, and Pointer gesture recognizers via GTK4 event controllers.
+- **Gestures** — Tap, Pan, Swipe, Pinch, and Pointer gesture recognizers via GTK4 event controllers, integrated through MAUI 11's public `IGesturePlatformManagerFactory`.
 - **Animations** — `TranslateTo`, `FadeTo`, `ScaleTo`, `RotateTo` via `GtkPlatformTicker` + `Gsk.Transform` at ~60fps.
 - **Transforms** — TranslationX/Y, Rotation, Scale via `Gsk.Transform`; Shadow (CSS `box-shadow`), Clip, ZIndex.
 - **VisualStateManager** — Normal, PointerOver, Pressed, Disabled, Focused states via GTK4 event controllers.
+- **RadioButton** — Ungrouped buttons use round GTK radio indicators; MAUI keeps sibling selection mutually exclusive within each parent. Changing `GroupName` detaches the old native group before joining the new one.
 - **ControlTemplate** — Full ContentPresenter and TemplatedView support via `IContentView` handler mapping.
-- **Font icons** — Embedded font registration with fontconfig/Pango, FontImageSource rendering via Cairo. FontAwesome and custom icon fonts work out of the box.
+- **IndicatorTemplate** — IndicatorView hosts MAUI's templated indicator layout, including item binding contexts, selected visual states, collection changes, and a return to native dots when the template is cleared.
+- **RadioButton templates** — Explicit ControlTemplates and View content render through MAUI's PresentedContent; View content without a template uses the MAUI default template.
+- **Font icons** — Embedded fonts are registered process-locally with fontconfig/Pango (no persistent user-font copy), with FontImageSource rendering via Cairo.
 - **FormattedText** — Rich text via Pango markup: Span colors, fonts, sizes, bold/italic, underline/strikethrough, character spacing.
-- **Alerts & Dialogs** — `DisplayAlert`, `DisplayActionSheet`, `DisplayPromptAsync` via native GTK4 modal windows. Registration supports both the nested MAUI 10.0.41–10.0.60 subscription interface and the top-level 10.0.70+ interface; an unrecognized contract fails during registration instead of leaving dialog tasks pending.
+- **Label TextTransform** — Plain and formatted text support live uppercase/lowercase updates. Spans inherit the label's transform unless explicitly overridden, using MAUI's invariant text transformations without changing source text.
+- **Alerts & Dialogs** — `DisplayAlert`, `DisplayActionSheet`, `DisplayPromptAsync` via native GTK4 modal windows and MAUI 11's public typed `IAlertManagerSubscription` contract. Results are delivered after the native dialog closes or is destroyed, so awaiting a dialog before opening another won't leave the new window parented to the dismissed dialog.
 - **Modal Pages** — `PushModalAsync` presents pages as native GTK4 dialog windows by default, with attached properties for custom sizing, content-fit sizing, and inline (legacy) presentation via `GtkPage`.
 - **Brushes & Gradients** — SolidColorBrush, LinearGradientBrush, RadialGradientBrush via CSS gradients.
-- **MenuBar** — `MenuBarItem` / `MenuFlyoutItem` via `Gtk.PopoverMenuBar`, integrated into Window and NavigationPage handlers via `GtkMenuBarManager` (not a standalone handler).
-- **Tooltips & Context Menus** — `ToolTipProperties.Text` and `ContextFlyout` via `Gtk.PopoverMenu`.
+- **MenuBar** — `MenuBarItem` / `MenuFlyoutItem` via `Gtk.PopoverMenuBar`, integrated into Window and NavigationPage handlers via `GtkMenuBarManager` (not a standalone handler). Item text, enabled state, and menu collections refresh on the next GTK main-loop turn; commands execute once per activation. In a `Shell`, the Shell's own `MenuBarItems` and the current page's are shown together (ordered by `Priority`) and follow navigation. `KeyboardAccelerators` on `MenuFlyoutItem` become GTK shortcuts that run the item once and show as accelerator labels in menu bar and `ContextFlyout` menus; accelerators using `Cmd` (Mac only) are ignored.
+- **Tooltips & Context Menus** — `ToolTipProperties.Text` and native right-click `MenuFlyout` menus via `Gtk.PopoverMenu`, with disabled items, separators, and submenus.
+- **Shell flyout** — Follows `FlyoutBehavior` for any number of items: `Locked` docks the flyout beside the content, `Flyout` adds a menu button (`FlyoutIcon`, or the theme's menu icon) to the navigation bar and shows the flyout over the content while `FlyoutIsPresented` is true, dimmed by `FlyoutBackdrop` (it takes the keyboard focus; a click outside or Escape closes it and gives the focus back; a binding on `FlyoutIsPresented` keeps working), and `Disabled` hides it. The flyout uses the theme background unless `FlyoutBackground`/`FlyoutBackgroundColor` is set. The item list follows Shell's flyout items (`FlyoutDisplayOptions`, `FlyoutItemIsVisible`, menu items; live titles; disabled items are insensitive), scrolls per `FlyoutVerticalScrollMode`, marks the current destination and lets Up/Down move the selection; `FlyoutContent`/`FlyoutContentTemplate` replace it. `FlyoutHeader`, `FlyoutFooter`, `FlyoutWidth` and a right-to-left `FlowDirection` apply.
 - **Theming** — Automatic light/dark theme detection via `GtkThemeManager`.
 - **Lifecycle Events** — `ConfigureLifecycleEvents().AddGtk()` hooks for `OnWindowCreated` and `OnMauiApplicationCreated`.
 - **Desktop integration** — App icons via hicolor icon theme, `.desktop` file generation, `MauiImage`/`MauiFont`/`MauiAsset` resource processing.
+
+WebView resolves relative `UrlWebViewSource` paths and explicit relative
+`HtmlWebViewSource.BaseUrl` against the published `maui-assets/` folder beside the executable.
+Relative stylesheets and links work there; query strings and fragments are preserved.
+Replacing HTML at the same package base URL reloads and still reports the requested
+base URL after navigation. On WebKitGTK before 2.54, this uses a temporary URL
+to work around a hang observed in 2.52.6; 2.54.2 loads without the workaround
+(the exact first fixed version is unverified). Known limitation on older versions:
+the temporary URL can add a history entry when replacing HTML, so Back may
+revisit stale markup or reload the package base instead of the previous markup.
+Packaged pages use a `maui-app://package/` URI so **web content** can access only
+files within that folder, not assemblies and configuration beside it. Managed
+code using `FileSystem` remains able to open output-root resources. A missing or empty
+`HtmlWebViewSource.BaseUrl` uses opaque `about:blank`: untrusted generated HTML
+cannot read package assets unless the app explicitly supplies a package base.
+Missing or escaping relative paths fail rather than falling back to the process
+working directory.
+The scheme is display-isolated from remote web pages and streams packaged files
+without buffering them in memory. Core web MIME types have built-in mappings,
+independent of the host MIME database. It registers once per native WebContext;
+requests resolve the current package root without holding a handler or app.
+Explicit absolute `file://` URLs (and absolute
+file base URLs) outside the package remain the app's responsibility and pass
+through unchanged, as do absolute HTTP(S) addresses. WebKitGTK's default
+`allow-file-access-from-file-urls` setting is left untouched; explicit file
+pages retain access to their relative stylesheets.
+`WebViewPackage*Tests` exercise this with real WebKitGTK processes on Xvfb,
+including stylesheets, links, missing files, traversal, and symbolic links.
+The native CI matrix isolates each browser scenario in its own testhost and
+also checks repeated WebView lifetimes within one app. The independent-WebContext
+test alone disables WebKit's sandbox in its test launcher before the testhost starts:
+it creates raw contexts before the handler's sandbox preflight can run. Production
+WebViews and the other test classes retain their usual sandbox policy.
 
 ### Window sizing
 
@@ -86,6 +130,56 @@ Pages, including `NavigationPage` and `Shell`, report their own native allocatio
 the current content page excludes navigation chrome. Their `SizeChanged` and
 `OnSizeAllocated` callbacks and top-level layout frames can be used for responsive UI.
 Vertical `CollectionView` templates reflow at their allocated row width.
+CollectionView has a transparent native list surface: an unset background shows
+the parent, and `BackgroundColor` / `Background` brushes paint behind the items.
+`RemainingItemsThresholdReached` and its command support incremental loading in
+linear and grid layouts, vertically and horizontally. `-1` disables loading;
+`0` triggers when the last data item is visible. A positive threshold triggers
+when that many data items remain after the last visible item. The event fires
+once per approach to the end and is re-armed when the items change or the user
+scrolls away. Headers, footers, group headers and EmptyView do not count as data.
+Notifications run after GTK layout so commands can safely append items.
+Only scrolling (a change to a native scroll adjustment value) evaluates the
+threshold; initial layout, threshold changes and item changes alone do not load
+another page. Item changes still re-arm the next scroll notification.
+If replacing a scrolled source clamps its nonzero offset back into range, that
+clamp counts as scrolling and can request another page even when the new items
+fit the viewport. A fresh short source at the origin still does not auto-load.
+Item templates retain their own backgrounds and GTK retains its selection styling.
+The surface rule uses one shared display-level CSS provider, so rebuilding a
+CollectionView does not retain retired widget style contexts.
+Horizontal linear CollectionView templates are measured without a width bound
+and publish that width to GTK, so cards do not overlap. Changing orientation
+remeasures the templates along the new scrolling axis.
+Templated group headers retain their measured extent instead of default header
+sizing. In horizontal lists, EmptyView fills the usable scrolling viewport minus
+the header/footer widths and native row insets, so all three fit in one viewport.
+Adjustment page sizes account for non-overlay scrollbars; changes are observed
+even without a window resize. Adjustment notifications only invalidate deferred
+tick work, avoiding size requests inside GTK's layout pass. Row overhead is
+measured from the row and its child, without deprecated style-context insets.
+EmptyView also tracks orientation changes.
+String Header/Footer values are measured through their bound native rows too,
+so theme padding is included in the reserved scrolling extent in either orientation.
+Horizontal lists in auto-height parents still use the existing 50-pixel fallback
+when no `HeightRequest` is set; deriving an intrinsic height from virtualized
+items is a separate sizing follow-up.
+`GridItemsLayout` uses a virtualized `Gtk.GridView`: `Span` sets the number of
+columns for a vertical grid or rows for a horizontal grid, including live span
+changes. Selection, templates, and ScrollTo share the list's model/factory path.
+When there are no data rows, the grid uses one column (or one row horizontally)
+so Header, EmptyView and Footer use the full cross axis and fit together in the
+usable viewport. The requested Span is restored when items return. With data,
+supplementary headers and footers still occupy individual grid cells rather
+than spanning all columns/rows.
+`HorizontalItemSpacing` and `VerticalItemSpacing` are not mapped yet; GTK's theme
+controls the native inter-cell gaps. Explicit spacing is a known limitation,
+not supported layout parity.
+Only grid Span changes are observed; static linear-layout singletons
+do not retain handlers through a `PropertyChanged` subscription. Switching
+between native grid and list widgets preserves selection. The first vertical
+grid template measure uses the cell width, and native grid accessibility uses
+the Grid role while linear lists retain List.
 
 The existing native sizing host covers initial sizing, minimum sizes, nested
 layouts, scrolling, NavigationPage/Shell frames and events, independent windows,
@@ -104,6 +198,8 @@ RUN_GTK_RUNTIME_TESTS=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none \
 
 Shell section navigation displays the top pushed page and restores the previous
 page when popped, including route navigation, `PushAsync`, and `PopToRootAsync`.
+The tab strip follows the displayed page's effective `Shell.TabBarIsVisible`,
+including changes and navigation; by default it is shown for multiple sections.
 Managed observer tests run with the normal GTK test project. The native regression
 test additionally checks the selected notebook child, its mapped state, and a
 positive GTK allocation in a real window. Run it on Linux with GTK and Xvfb:
@@ -115,9 +211,99 @@ MAUI_GTK_RUNTIME_TESTS=1 GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a \
   --logger "console;verbosity=detailed"
 ```
 
-The test uses its own GTK application and does not require a DevFlow broker.
+The test uses a process-specific GTK application ID so concurrent net10/net11
+test hosts cannot forward activation to each other on the shared D-Bus session.
+It asserts that its own application completes with exactly one activation and
+does not require a DevFlow broker.
+
+`ShellFlyoutRuntimeTests` has one fact per flyout scenario: `FlyoutBehavior` switching
+with `FlyoutContent`, header and footer, replacing content, `FlyoutWidth`, the item list
+(items, live titles, scrolling, background, keyboard selection, disabled items), the
+default background and `FlyoutBackdrop` over the page, a `FlyoutIsPresented` binding, a view
+moving between parts, `FlowDirection`, the keyboard and back input while the flyout is open, `FlyoutIcon`
+and a disconnected handler. It sends real key and button presses through XTest, so it
+needs the X11 backend (`GDK_BACKEND=x11`) and `libXtst`. It runs with
+`RUN_GTK_RUNTIME_TESTS=1` and `--filter FullyQualifiedName~ShellFlyoutRuntimeTests`.
+
+### Handler mapper customization
+
+Register new keys with `AppendToMapping` on the standard `Microsoft.Maui.Handlers`
+mapper for `ActivityIndicator`, `CheckBox`, `DatePicker`, `Editor`, `Entry`, `Label`,
+`RadioButton`, `Slider`, `Switch`, and `TimePicker`. These registrations can run
+before or after `UseMauiAppLinuxGtk4`. The callback receives the actual GTK handler;
+pattern-match `PlatformView` to the native type. Use `UpdateValue(key)` to rerun a
+custom mapping.
+
+The same controls also support new standard command keys, except for `CheckBox`
+(whose stock command mapper casts to MAUI's concrete `CheckBoxHandler`) and
+`DatePicker` (whose stock command mapper expects an `IPicker` view). Use the
+backend command mappers for native commands.
+
+GTK still owns its existing keys. `Entry.Text` and `Slider.Value` also run the
+standard mapper after the GTK update because MAUI's default implementations
+are no-ops here. Register `Entry.Text` customizations after `UseMauiAppLinuxGtk4`
+because MAUI Controls replaces its stock Text mapping during hosting.
+`ModifyMapping` on either key adds behavior but cannot suppress or replace the
+GTK update.
+
+`Picker`, `ProgressBar`, and `Stepper` use stock property mappers that cast to
+concrete MAUI handlers despite their interface-typed public mapper fields.
+`Button`, `Image`, and `ImageButton` depend on stock image-loading services or
+handler contracts. For these controls, and to replace an existing GTK mapping,
+use the backend's own mapper.
 
 ### Handler styling
+
+Wrapping labels measure height against the available MAUI width, including
+explicit and maximum width constraints, rather than GTK's rounded natural
+width. This avoids an extra measured line when character spacing makes the
+natural width slightly smaller than the text. If that rounded width would wrap,
+the reported width grows just enough to preserve the measured line count,
+without exceeding the constraint. Height is measured again at that same width,
+so Auto columns and non-Fill alignment cannot clip an unexpected extra line.
+One Pango layout copy per measure avoids GTK's cached arranged height request
+without changing the live rendering layout.
+Native `LabelMeasureTests` cover
+the sidebar-style Grid header, narrow/wide remeasurement, formatted text,
+padding, rendered Auto/Start-aligned arrangement, and native line-breaking/line-limit
+configurations on both target frameworks.
+
+`SwipeView` measures and arranges its content with MAUI's content layout, including
+padding and the child's desired size. Horizontal drags reveal the configured
+`SwipeItem` or `SwipeItemView` actions without changing that layout. Vertical-first
+drags remain available to a parent scroll view. Tapping open content dismisses the
+row without activating the content. Action visibility, text, background, icon and
+enabled state update live; custom action widths follow content measurement changes.
+With `SwipeItems.Mode="Execute"`, releasing past the threshold invokes the first
+visible action (its command and `Invoked` event) rather than just revealing it.
+Disabled actions are not invoked. `Auto` and `Close` close the row after execution;
+`RemainOpen` leaves the actions open. Reveal mode still requires tapping an action.
+The existing target-specific threshold behavior is preserved: MAUI 10's threshold
+sets the open distance, while MAUI 11's threshold sets the trigger distance.
+Execution is deferred until GTK's drag callback returns, so commands can remove
+the row synchronously without retiring an active native gesture controller.
+Dragging an already-open Execute side snaps it like Reveal without invoking
+again. Close the row before executing the same side again; crossing from an open
+side to the opposite Execute side can invoke that opposite action.
+
+`CarouselView` renders a MAUI `ItemTemplate` (including `DataTemplateSelector`)
+with each item as its binding context. Template roots inherit the carousel's
+resources, and the active item stays in sync with `Position` and `IndicatorView`.
+Collection changes, from any thread, are reconciled by item identity on the GTK thread: items
+that are still present keep their views and state, templates are realized only for new items,
+removed items are released, and the visible page doesn't slide. The linked `IndicatorView`
+redraws on the GTK thread too. `CurrentItem` prefers the exact collection instance, then the
+nearest value-equal item. Assigning `CurrentItem` a different instance that is `Equals` to the
+current one is a no-op, because MAUI raises no property change for an equal value; use `Position`
+to switch between value-equal items. All items are still realized up front (no virtualization), but
+only the items that reach into the viewport are shown. Like iOS and Android, `PeekAreaInsets` narrow
+each item by the leading and trailing inset along the scroll axis (`Left`/`Right`, or `Top`/`Bottom`
+for a vertical `LinearItemsLayout`) so the neighbouring items show in the insets, and
+`LinearItemsLayout.ItemSpacing` separates items. Swipes and position changes slide to the next item,
+and with `Loop` the neighbours wrap around the ends (a two-item loop shows the other item on both
+sides, drawing it a second time as a picture). A right-to-left `FlowDirection` mirrors the strip and the
+swipe direction. Moving keyboard focus into a neighbouring item brings that item into view, and an item
+whose layout changes is arranged again without a resize.
 
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
 scale, rotation, anchors, and MAUI-arranged offsets use the same native allocation
@@ -148,6 +334,13 @@ evidence when `GTK_TEST_ARTIFACTS` is set. `ContentViewRootLayoutTests` covers
 ContentView/Border nesting and all ScrollView orientations; `GtkRootLayoutDriverTests`
 checks root ownership, reparenting, callback disposal, and logged layout failures.
 
+`Border` honors explicit and minimum/maximum sizes, including contentless color
+swatches, and measures wrapping content within the resolved constraints. Ellipse
+stroke shapes use a CSS ellipse for both the background and outline; a zero-width
+stroke leaves no outline. `BorderHandlerTests` checks native swatch allocations,
+constrained content measurement, and rendered shape/stroke transitions. It also
+writes PNG evidence when `GTK_TEST_ARTIFACTS` is set.
+
 GTK CSS font sizes use logical pixels (`px`), matching MAUI's device-independent
 font sizes. Handler CSS is composed per widget, selector, and mapper, so font,
 color, spacing, background, and border updates preserve one another. Custom
@@ -166,20 +359,77 @@ Do not call its native `Free()` method after passing it to `Gsk.Transform.Transl
 the handle still owns the allocation and will free it again during finalization.
 This applies to layout-position points as well as anchor points.
 
-### Essentials (20 of 36 services)
+### Blazor link navigation
+
+BlazorWebView keeps `app://localhost/` navigation inside the app and opens external
+links (including `mailto:` and `tel:`) through the desktop's registered URI handler.
+Handle the MAUI `BlazorWebView.UrlLoading` event to select `CancelLoad` or
+`OpenInWebView` instead. As on MAUI's Apple backend, new-window links such as
+`target="_blank"` open externally without raising `UrlLoading`.
+If no desktop application can handle a URI, the failure is logged and the Blazor
+page remains loaded. GTK uses MAUI's internal event-args factory through a cached
+delegate because that factory is not public in MAUI 10 or 11.
+Automatic frame loads, reloads, scripted navigations, and web-only `blob:`/`data:`
+URLs retain WebKit's native behavior rather than launching desktop applications.
+`UrlLoading` applies to link activations, including links clicked inside embedded
+frames; `blob:`/`data:` links default to `OpenInWebView` and can still be overridden.
+
+### Screenshot and WebKit signal ownership
+
+Screenshot capture uses `Gtk.Snapshot.ToNode()` and disposes the snapshot on the
+GTK thread. Do not use `FreeToNode()` with a GirCore-owned snapshot: it consumes
+the native object while its managed handle still owns it, causing invalid
+toggle-ref removal or a native crash during subsequent collection.
+
+`GtkWebViewSignals` supplies disposable signal arguments for WebKit navigation, load and
+script-message notifications. Each connected callback must dispose its arguments
+before returning. GirCore 0.8.1 copies signal `GValue`s, including references to
+the sender and message; leaving those copies to finalization can destroy WebKit
+objects on the .NET finalizer thread. Disposing only the extracted `JSCValue`
+does not release the enclosing signal argument's reference.
+
+### Essentials
 
 | Status | Services |
 |--------|----------|
-| ✅ **Done** (20) | AppInfo, AppActions, Battery (UPower), Browser (`xdg-open`), Clipboard (`Gdk.Clipboard`), Connectivity (NetworkManager), DeviceDisplay, DeviceInfo, Email (`xdg-open mailto:`), FilePicker (`Gtk.FileDialog`), FileSystem (XDG dirs), Launcher, Map, MediaPicker, Preferences (JSON), Screenshot, SemanticScreenReader (AT-SPI), Share (XDG Portal), TextToSpeech (`espeak-ng`), VersionTracking |
-| ⚠️ **Partial** (2) | Geolocation (GeoClue — basic location only), WebAuthenticator (basic OAuth via system browser) |
+| ✅ **Done** | AppInfo, AppActions, Battery (UPower), Browser (`xdg-open`), Clipboard (`Gdk.Clipboard`), Connectivity (NetworkManager), DeviceDisplay, DeviceInfo, Email (`xdg-open mailto:`), FilePicker (`Gtk.FileDialog`), FileSystem (XDG dirs), Launcher, Map, MediaPicker selection and GStreamer photo/video capture, Preferences (JSON), Screenshot, SecretStorage (Secret Service), SemanticScreenReader (`Gtk.Accessible`), Share (XDG Portal), TextToSpeech (`speech-dispatcher`/`espeak`), VersionTracking |
+| ⚠️ **Partial** | Geolocation (GeoClue `where-am-i` one-shot and foreground polling; no long-lived D-Bus subscription), WebAuthenticator (basic OAuth via system browser) |
 | ❌ **Stub** (13) | Accelerometer, Barometer, Compass, Contacts, Flashlight, Geocoding, Gyroscope, HapticFeedback, Magnetometer, OrientationSensor, PhoneDialer, SMS, Vibration — sensors and phone-specific APIs not applicable to desktop Linux |
-| ❌ **Unsupported** (1) | SecureStorage — all storage operations throw `PlatformNotSupportedException` |
 
-**Behavior change:** Linux SecureStorage no longer uses libsecret or encrypted files.
-`GetAsync`, `SetAsync`, `Remove`, `RemoveAll`, and `LinuxSecureStorage.Backend`
-throw `PlatformNotSupportedException` immediately. The public type, method signatures,
-and service registration remain available. `Dispose` has no effect. Existing secrets
-and files are not read, migrated, or deleted.
+Linux SecureStorage uses libsecret's `secret-tool` client and an unlocked
+freedesktop.org Secret Service provider. Values are passed over standard input,
+not command-line arguments, and this backend never falls back to plaintext files.
+A missing `secret-tool` throws `FeatureNotSupportedException`; locked or unavailable
+providers return an explicit operation error. Install the distribution's libsecret
+tools package and configure a provider such as GNOME Keyring or KWallet.
+Without that provider, an explicit SecureStorage error is expected, not a
+successful in-memory fallback. The sample's **Clipboard & Storage** page has a
+read-only availability check that displays this error without interrupting the
+clipboard or preferences demos.
+
+Linux camera capture requires `gst-launch-1.0`, `gst-inspect-1.0`, and the
+GStreamer `v4l2src`, `videoconvert`, `jpegenc`, `vp8enc`, and `webmmux`
+plugins. Photo capture writes JPEG and video capture writes VP8/WebM. The native
+capture window supports cancellation and graceful video Stop; partial files are
+deleted after cancellation, failure, empty output, or finalization timeout.
+Capture opens candidates read/write and queries V4L2 capabilities, skipping inaccessible,
+metadata-only and output-only nodes. Per-device capabilities take precedence over
+aggregate capabilities. Capture selects the first usable `/dev/video*` device and never uses
+`autovideosrc`, because that element can silently substitute `videotestsrc`
+when no camera is available. Portal-only cameras without a V4L2 device are
+therefore reported as unsupported. Missing tools/plugins, absent devices,
+permission failures, and pipeline failures are explicit rather than an empty or
+synthetic successful result.
+
+Media selection recognizes GTK's cancellation/dismissal error domain and code before
+GirCore wraps the error, so translated messages do not affect cancellation. Other
+dialog errors propagate rather than being treated as an empty selection.
+
+Semantic announcements use the active GTK window's accessibility context, not a
+separate speech process. Nonblank announcements without an active application window
+throw `InvalidOperationException`; call after activation, on the application dispatcher.
+Blank announcements are ignored. This explicit precondition is not a best-effort
+speech fallback and does not guarantee delivery by an assistive technology.
 
 #### Use your own ISecureStorage implementation
 
@@ -228,15 +478,22 @@ store an encryption key beside the encrypted data.
 | Base View Properties | 100% | Opacity, visibility, transforms, shadow, clip, automation |
 | FormattedText | 100% | All Span properties via Pango markup |
 | MenuBar | 100% | MenuBarItem, MenuFlyoutItem, popover menus — integrated into Window and NavigationPage handlers |
-| Essentials | 61% | 20 done + 2 partial of 36 total; 13 stubs (sensors/phone N/A on desktop), 1 unsupported |
+| Essentials | Partial desktop coverage | Secure storage, media selection/capture, speech, battery, accessibility and desktop integration are implemented; location uses foreground GeoClue polling, while sensors and phone APIs remain limited or unsupported. |
 
 ## Prerequisites
 
 | Requirement | Version |
 |---|---|
-| .NET SDK | 10.0+ |
+| .NET SDK | 11.0.100 (GA); workloads installed from `eng/workloads/dotnet11-ga.json` when required |
 | GTK 4 libraries | 4.12+ (system package) |
 | WebKitGTK *(Blazor only)* | 6.x (system package) |
+| GStreamer *(camera capture only)* | 1.0 command-line tools plus base/good plugins |
+
+The templates and default documentation target `net11.0`. The shipping platform,
+Essentials, BlazorWebView, and test projects retain `net10.0` assets for the
+intentional MAUI 10 compatibility lane. A .NET 11 SDK can build both targets.
+Private/reflection compatibility shims are compiled only into the `net10.0`
+assets; the `net11.0` assets use public MAUI contracts exclusively.
 
 ### Install GTK4 & WebKitGTK (Debian / Ubuntu)
 
@@ -275,7 +532,13 @@ The packaged template pins its GTK4 package references to the package version pr
 by the same build. Essentials is enabled by default: the generated `MauiProgram.cs`
 calls `AddLinuxGtk4Essentials()` to register Linux services and static API defaults,
 including `SemanticScreenReader`. Use `--essentials false` to omit both the package
-and registration, or `--blazor true` to include the BlazorWebView package.
+and registration, or `--blazor true` to include the BlazorWebView package and its
+`AddLinuxGtk4BlazorWebView()` registration. With the `Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView`
+package referenced, the standard `builder.Services.AddMauiBlazorWebView()` is enough: `UseMauiAppLinuxGtk4`
+finds the package and selects its handler for `BlazorWebView`, whichever call comes first.
+`AddLinuxGtk4BlazorWebView()` and `AddMauiBlazorWebView().UsePlatformHandler<BlazorWebViewHandler>()` keep working, and a
+handler the app registers itself (`UsePlatformHandler<MyHandler>()`, a factory, or a mapping for `BlazorWebView`) is kept: the
+GTK4 handler is only added after all registrations, when the app chose none.
 
 ### Option 2: Add to an existing project manually
 
@@ -337,6 +600,18 @@ configuring the builder. Unsupported desktop capabilities retain their existing
 stub behavior. Facades are process-wide: the most recently built app sets their
 instances, and callers must not use them after disposing that app.
 
+The `net11.0` GTK package only registers services in DI. MAUI 11's built-in
+Essentials DI bridge connects those services to the static facades during
+`Build()`; that asset does not link or invoke MAUI's private initializer
+implementation. The linked compatibility initializer remains isolated to the
+`net10.0` asset because MAUI 10 has no public equivalent.
+
+`DeviceInfo.Platform` reports `DevicePlatform.Create("GTK")`. On MAUI 11,
+screenshot support implements both `IScreenshot` and `IViewScreenshot`;
+whole-window failures throw instead of returning a null value, while view capture
+returns null only when the supplied platform object is not a GTK widget. PNG
+results are reusable. The MAUI 10 asset retains `IScreenshot`.
+
 `FileSystem.AppDataDirectory` and `CacheDirectory` use `XDG_DATA_HOME` and
 `XDG_CACHE_HOME`, falling back to `~/.local/share` and `~/.cache`, respectively,
 with the application name appended. Both getters create the directory before
@@ -364,9 +639,57 @@ Linux head projects can use MAUI resource item groups for common `Resources/*` p
 - `MauiFont` from `Resources/Fonts/**`
 - `MauiAsset` from `Resources/Raw/**` (with `LogicalName` defaulting to `%(RecursiveDir)%(Filename)%(Extension)`)
 - `MauiIcon` from explicit items, or default `Resources/AppIcon/appicon.{svg|png|ico}`
+- `MauiSplashScreen` from explicit items, copied to `splash/` for GTK packaging
 
-These are copied into build/publish output so image/file lookups can resolve at runtime.
-When `MauiIcon` is present, Linux builds emit `hicolor` icon-theme files in output and runtime sets the GTK window default icon name from that icon.
+The `net11.0` asset opts into MAUI 11's Resizetizer with
+`ResizetizerPlatformType=linux`, selects the neutral-TFM backend with
+`MauiActiveBackend=linux`, and consumes the public `MauiProcessedImage`,
+`MauiProcessedFont`, and `MauiProcessedAsset` outputs through the public
+`ResizetizerAfter*ProcessingTargets` hooks. Image and font output filenames and
+`MauiAsset` logical names are preserved inside `maui-assets/` next to the executable
+(for both .NET 10 and 11). `FileSystem.OpenAppPackageFileAsync` and
+`AppPackageFileExistsAsync` check `maui-assets/` first, then fall back to the
+executable's output root for `MauiImage`, `MauiFont`, and ordinary `Content`/`None`
+files. WebView's and HybridWebView's package schemes are confined to `maui-assets/`; managed code
+is not restricted. Callers constructing absolute paths to raw assets from
+`AppContext.BaseDirectory` must now include `maui-assets/`. `MauiIcon`
+continues to emit the Linux `hicolor` icon-theme layout, and runtime sets the GTK
+window default icon name from that icon. MAUI 11 does not expose a generic
+processed splash output for external backends, so GTK packages the declared
+`MauiSplashScreen` source as its platform launch asset.
+
+`Platforms/Linux/**` is registered through the public
+`MauiPlatformSpecificFolder`/`BackendIdentity` contract, so a Linux head can keep
+platform-only source and resources in that folder without affecting other heads.
+The `net10.0` asset retains the established raw-copy resource path because MAUI 10
+does not publish these external-backend processed-item contracts.
+
+GTK uses portable SDK projects and MAUI NuGet build assets, not `UseMaui=true`
+or a platform workload. The `maui` workload is not supported on Linux.
+
+`UseMauiAppLinuxGtk4` registers the standard `HybridWebView`. Set `HybridRoot` and
+`DefaultFile` to load packaged `MauiAsset` content, and reference
+`_framework/hybridwebview.js` for raw messaging and typed invocation. Pages load from
+`app://0.0.0.1/`, the same app-local origin as MAUI on iOS and Mac Catalyst, in a
+private WebKit context. Both JavaScript-to-.NET channels (raw messages and
+`InvokeDotNet`) are `fetch` POSTs to that origin; the handler accepts them only
+from requests with that origin (or its Referer when WebKit omits Origin). Do not
+suppress the Referer on the hybrid page: same-origin WebKitGTK fetches can omit
+Origin. The desktop MAUI assemblies do not expose usable `WebResourceRequested` or
+native initialization event data.
+
+The package-only consumer fixture exercises .NET 10 and .NET 11 images, fonts,
+raw assets, icons, splash assets, referenced-library logical names (including
+Unicode and empty files), incremental changes and removal, no-build publish,
+and collision failures:
+
+```powershell
+./eng/smoke-tests/community-resource-acceptance.ps1 -Backend gtk
+```
+
+GTK is the harness default while the community backend migration is being
+landed in layers. Its explicit AppKit, WPF, and backend-switch modes are reserved
+for their later platform layers; GTK CI does not invoke them.
 
 ## Adding Linux to a Multi-Targeted MAUI App
 
@@ -374,7 +697,7 @@ Since there is no official `-linux` TFM (Target Framework Moniker) from Microsof
 
 ```
 MyApp/                              ← Your existing multi-targeted MAUI project
-├── MyApp.csproj                       (net10.0-android;net10.0-ios;...)
+├── MyApp.csproj                       (net11.0-android;net11.0-ios;...)
 ├── App.cs
 ├── MainPage.xaml
 ├── ViewModels/
@@ -385,7 +708,7 @@ MyApp/                              ← Your existing multi-targeted MAUI projec
     └── ...
 
 MyApp.Linux/                        ← New Linux-specific project
-├── MyApp.Linux.csproj                 (net10.0, references Microsoft.Maui.Platforms.Linux.Gtk4)
+├── MyApp.Linux.csproj                 (net11.0, references Microsoft.Maui.Platforms.Linux.Gtk4)
 ├── Program.cs                         (GtkMauiApplication entry point)
 └── MauiProgram.cs                     (builder.UseMauiAppLinuxGtk4<App>())
 ```
@@ -415,7 +738,7 @@ dotnet run --project MyApp.Linux
 
 ### Why a separate project?
 
-The platform-specific TFMs (`net10.0-android`, `net10.0-ios`, etc.) are powered by .NET workloads that Microsoft ships. Creating a custom `net10.0-linux` TFM would require building and distributing a full .NET workload — complex infrastructure that's unnecessary for most use cases.
+The platform-specific TFMs (`net11.0-android`, `net11.0-ios`, etc.) are powered by .NET workloads that Microsoft ships. Creating a custom `net11.0-linux` TFM would require building and distributing a full .NET workload — complex infrastructure that's unnecessary for most use cases.
 
 The separate project approach works with standard `dotnet build`/`dotnet run`, is NuGet-distributable, and keeps your existing MAUI project unchanged.
 
@@ -471,10 +794,9 @@ From `platforms/Linux.Gtk4`, run:
 dotnet test tests/Linux.Gtk4.Tests/Linux.Gtk4.Tests.csproj
 ```
 
-The `ci-linux-gtk4.yml` compatibility matrix runs `AlertManagerSubscriptionTests`
-in this existing project against MAUI 10.0.41, 10.0.60, 10.0.70 and 10.0.110
-through the shared build workflow's targeted test mode. These managed registration
-checks do not require GTK initialization and do not claim native UI coverage.
+The Linux GTK4 CI build uses .NET 11 and runs the managed registration, public
+build-contract, handler-selection, and Essentials DI-bridge tests. These checks
+do not require GTK initialization and do not claim native UI coverage.
 
 ### Native regression tests in the shared test host
 
@@ -496,20 +818,24 @@ and visual-state controller replacement.
 `GtkBlazorWebViewLifetimeTests` requires WebKitGTK 6.0 and covers script-message
 handler cleanup on disposal.
 
+`HybridWebViewRuntimeTests` loads a packaged page through the standard MAUI
+`HybridWebView` and covers asset serving (including 404s and path escapes), raw
+messages both ways, concurrent JavaScript and .NET invocation, top-level `const`
+methods, exceptions and null results, rejected foreign-origin calls, and pending
+calls being cancelled on disconnect. CI runs it on MAUI 11 and MAUI 10.
+
 `GtkSignalLifetimeTests` repeatedly connects real MAUI button and layout handlers,
 forces collection, emits native clicks, and verifies that click and visual-state
 controller signals are disconnected before retiring their owners across 400
 button and 400 layout lifecycles. The test owns the default GLib main context,
 checks that worker dispatch is deferred to the GTK thread, and waits for forced
 finalizers to finish before pumping GTK or accessing more native objects.
-GirCore 0.7 removes instance-cache entries and frees boxed GValues on the
-finalizer thread, using different locks for cache reads and writes. Pumping GTK
-or creating/retiring objects concurrently with forced finalization can therefore
-abort the test host in `GObject.Internal.InstanceCache.ToggleNotify`. This
-test-harness sequencing avoids that overlap without suppressing signal cleanup
-assertions or replacing finalization with explicit controller disposal; it does
-not fix GirCore's underlying cache synchronization or guarantee that applications
-cannot encounter it during automatic collection.
+GirCore can free boxed GValues and invoke toggle notifications on the finalizer
+thread. Pumping GTK or creating and retiring objects during forced finalization
+can crash the test host in `GObject.Internal.InstanceCache.ToggleNotify`. The
+test still forces finalization and checks native signal cleanup; sequencing
+those phases does not fix GirCore's underlying lifetime or cache behavior in
+applications.
 
 `ContentViewRootLayoutTests` covers child-size changes without window resizing,
 measure invalidation and idle layout convergence.
@@ -521,8 +847,11 @@ the hidden content becomes visible, without navigation or window resizing, then
 expands the collection viewport to check both realized cards.
 
 The Picker regression checks item replacement, no selection, collection
-mutations, managed selection mapping, native selection notifications, and
-disconnect/reconnect behavior.
+mutations, managed selection mapping, native selection notifications, the
+`Title` placeholder row, and disconnect/reconnect behavior. GTK 4.16+ cannot
+leave a non-empty `GtkDropDown` unselected, so while `SelectedIndex` is `-1`
+the handler shows `Title` (or a blank row) at position 0 and removes it once
+an item is picked.
 
 The synchronization-context regression starts a real `GtkMauiApplication`,
 invokes an async MAUI button handler from the GTK main loop, and checks thread
@@ -535,20 +864,50 @@ From the repository root on Linux, use the shared class runner (PowerShell 7,
 ```bash
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass CollectionViewHandlerTests
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass GtkBlazorWebViewLifetimeTests
-pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass GtkSignalLifetimeTests -MauiVersion 10.0.70
+pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass BlazorLinkNavigationTests
+pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass GtkSignalLifetimeTests
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass PickerSelectionTests
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass GtkSynchronizationContextTests
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass ContentViewRootLayoutTests
-pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass StartupLayoutTests -MauiVersion 10.0.70
+pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass StartupLayoutTests
 pwsh -File platforms/Linux.Gtk4/tests/run-native-tests.ps1 -TestClass GtkTransformTests
 ```
 
-The runner creates a private DBus session and display, requires nonzero executed
+The runner requires a .NET 11 SDK, creates a private DBus session and display, requires nonzero executed
 tests with no failures or skips in the TRX, and rejects missing/empty filtered
 classes. Use a fresh `-ResultsDirectory` when repeating a run to preserve prior
 evidence. Use `-TestProject` and `-TestNamespace` to select tests in another project.
+For a project with a different target framework, pass `-TestFramework` explicitly
+(the DevFlow GTK snapshot project targets both `net10.0` and `net11.0`, and CI runs each).
+Without an override, the runner selects `net11.0`, or `net10.0` for a MAUI 10 version.
 CI's `runtime` matrix runs one existing native class per process; retain
 the union of native class entries when integrating other platform changes.
+The runner also keeps `--blame-crash` enabled and uploads mini dumps. GirCore
+0.8.1 includes [gircore/gir.core@70f5465090b0](https://github.com/gircore/gir.core/commit/70f5465090b0),
+which catches exceptions in the unmanaged `InstanceCache.ToggleNotify` callback.
+Its diagnostic still looks up the native instance's type, which can itself
+crash or throw if the instance is no longer valid. Native tests dispose owned
+GObject wrappers on the GTK thread and run target frameworks in separate test
+hosts without sharing GTK global state.
+
+JavaScript evaluation in the backend and the DevFlow GTK bridge goes through
+`WebViewJavaScriptExtensions.EvaluateJavaScriptToStringAsync`/`RunJavaScriptAsync`
+rather than GirCore's `WebView.EvaluateJavascriptAsync`. GirCore wraps the returned
+`JSCValue` in a toggle-referenced object whose release is queued onto the main loop
+when it is collected or disposed; that release could run after navigation destroyed
+the JavaScript context (or after JavaScriptCore reused the pointer), crashing inside
+`libjavascriptcoregtk`. The helpers convert the result and unref the native value
+inside WebKit's completion callback on the GTK thread instead. Use them in
+application code too.
+
+Sample validation identified two additional concrete ownership defects:
+consuming a GirCore-owned screenshot snapshot, and finalizer-thread release of
+copied WebKit signal `GValue`s. Both now have native regression coverage with
+forced finalization. Native snapshot and repeated evaluation/navigation tests
+pass on .NET 10 and .NET 11. The complete shared integration suite also passed
+against the .NET 11 GTK sample (226 tests). Both GTK integration lanes are
+blocking, including SecureStorage's explicit unavailable-provider contract;
+crash reports and backtraces remain uploaded on failure.
 
 The transform regression creates a real GTK window and repeatedly scales and
 rotates a button at origin, off-origin, translated, and translation-cancelled
@@ -574,7 +933,9 @@ realizes them.
 
 The native CI job also builds the DevFlow-enabled sample and runs
 `tests/devflow_collectionview_smoke.py` under dbus/Xvfb. It verifies the owned
-process identity before mutation and asserts both command outcomes, then uploads
+process identity before mutation, checks a CollectionView background pixel through
+the native list, asserts both command outcomes and checks that horizontal contact
+cards do not overlap, checks allocations in vertical and horizontal grids, then uploads
 the application log, query/tap JSON, tree and screenshot as
 `gtk-collectionview-devflow-evidence`.
 

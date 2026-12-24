@@ -101,7 +101,7 @@ You'll see something like:
 
 ```
 [Go] Watching: /Users/you/HelloGo/HelloGo.csproj
-[Go] Listening on ws://192.168.1.42:9000
+[Go] Listening on ws://192.168.1.42:9000/maui-go#key=...
 [Go] Scan to connect:
    ░░██████░░░░██░░...   (QR code)
 ```
@@ -115,7 +115,9 @@ Useful flags:
 
 ## 5. Connect the companion
 
-Tap **Scan QR** in the companion app and point it at the terminal. (On Mac Catalyst or Windows, where there's no camera, paste the URL manually.) Within a second or two you should see your `HelloGo` app rendered on the device.
+Tap **Scan QR** in the companion app and point it at the terminal. (On Mac Catalyst or Windows, where there's no camera, paste the full URL manually — including the `#key=...` part.) Within a second or two you should see your `HelloGo` app rendered on the device.
+
+The `#key=...` fragment is a per-run secret that authenticates and encrypts the connection; it is never sent over the network, and the server serves nothing to clients that don't have it. Don't share the URL or QR code with anyone you wouldn't let run code on your device. Restarting the server generates a new key, so rescan after a restart.
 
 ## 6. Edit, save, watch it update
 
@@ -140,7 +142,7 @@ The server logs rude edits as warnings; the app keeps running on the previous ve
 
 **"Couldn't apply update"** in the companion app log → it was a rude edit. Save again with a smaller change, or restart the app to pick up the new full assembly.
 
-**Companion app fails to connect** → check that your phone and laptop are on the same Wi-Fi network. Corporate / guest networks often block peer-to-peer traffic.
+**Companion app fails to connect** → check that your phone and laptop are on the same Wi-Fi network. Corporate / guest networks often block peer-to-peer traffic. If the server logs `Rejected unauthenticated connection`, the app is using a stale or incomplete URL — rescan the QR code (the key changes on every server start).
 
 **`MetadataUpdater.IsSupported` is `false`** → the app was built `Release`, or `DOTNET_MODIFIABLE_ASSEMBLIES` wasn't set early enough. Rebuild `Debug` and confirm the env var is set before `MauiApp.CreateBuilder()`.
 

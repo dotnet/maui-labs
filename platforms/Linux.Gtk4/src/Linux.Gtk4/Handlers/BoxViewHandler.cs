@@ -11,7 +11,10 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 public class BoxViewHandler : GtkViewHandler<IView, Gtk.DrawingArea>
 {
 	public static IPropertyMapper<IView, BoxViewHandler> Mapper =
-		new PropertyMapper<IView, BoxViewHandler>(ViewMapper);
+		new PropertyMapper<IView, BoxViewHandler>(ViewMapper)
+		{
+			[nameof(Microsoft.Maui.Controls.BoxView.Color)] = MapColor,
+		};
 
 	public BoxViewHandler() : base(Mapper) { }
 
@@ -34,6 +37,8 @@ public class BoxViewHandler : GtkViewHandler<IView, Gtk.DrawingArea>
 		}
 	}
 
+	public static void MapColor(BoxViewHandler handler, IView view) => handler.PlatformView?.QueueDraw();
+
 	private void OnDraw(Gtk.DrawingArea area, Cairo.Context cr, int width, int height)
 	{
 		if (VirtualView is Microsoft.Maui.Controls.BoxView boxView && boxView.Color != null)
@@ -43,11 +48,7 @@ public class BoxViewHandler : GtkViewHandler<IView, Gtk.DrawingArea>
 			cr.Rectangle(0, 0, width, height);
 			cr.Fill();
 		}
-		else
-		{
-			cr.SetSourceRgba(0.85, 0.85, 0.85, 1.0);
-			cr.Rectangle(0, 0, width, height);
-			cr.Fill();
-		}
+
+		// Without a Color the BoxView is transparent, so a Background brush applied through CSS shows through.
 	}
 }

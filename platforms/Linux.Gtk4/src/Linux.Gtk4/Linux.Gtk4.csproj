@@ -1,13 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFrameworks>$(LinuxGtk4TargetFrameworks)</TargetFrameworks>
     <RootNamespace>Microsoft.Maui.Platforms.Linux.Gtk4</RootNamespace>
     <AssemblyName>Microsoft.Maui.Platforms.Linux.Gtk4</AssemblyName>
     <PackageId>Microsoft.Maui.Platforms.Linux.Gtk4</PackageId>
     <Version>$(PlatformMauiLinuxGtk4Version)</Version>
     <Description>A .NET MAUI backend for Linux using GTK4. Run your MAUI apps natively on Linux desktops with real GTK4 widgets via GirCore bindings.</Description>
     <PackageTags>maui;linux;gtk;gtk4;desktop;dotnet;cross-platform;gircore</PackageTags>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>true</IsPackable>
     <IsPackable Condition="'$(PackLinuxGtk4NuGet)' == 'false'">false</IsPackable>
     <IsShipping>true</IsShipping>
@@ -15,19 +16,34 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView" />
+    <InternalsVisibleTo Include="Microsoft.Maui.Platforms.Linux.Gtk4.Essentials" />
     <InternalsVisibleTo Include="Microsoft.Maui.Platforms.Linux.Gtk4.Tests" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="GirCore.Gtk-4.0" Version="0.7.0" />
-    <PackageReference Include="GirCore.GdkPixbuf-2.0" Version="0.7.0" />
-    <PackageReference Include="GirCore.WebKit-6.0" Version="0.7.0" />
-    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+    <PackageReference Include="GirCore.Gtk-4.0" Version="0.8.1" />
+    <PackageReference Include="GirCore.GdkPixbuf-2.0" Version="0.8.1" />
+    <PackageReference Include="GirCore.WebKit-6.0" Version="0.8.1" />
+    <PackageReference Include="Microsoft.Maui.Controls" Version="$(LinuxGtk4Maui10Version)" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <PackageReference Include="Microsoft.Maui.Controls" Version="$(LinuxGtk4Maui11Version)" Condition="'$(TargetFramework)' == 'net11.0'" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" />
     <None Include="buildTransitive/**" Pack="true" PackagePath="buildTransitive/" />
   </ItemGroup>
+
+  <!-- buildTransitive files are consumed on Linux; CRLF leaks into generated packaging files (#1018). -->
+  <Target Name="_EnsureLinuxGtk4BuildTransitiveUsesLf" BeforeTargets="GenerateNuspec">
+    <ItemGroup>
+      <_LinuxGtk4CrlfFile Include="@(None)"
+                          Condition="'%(None.PackagePath)' == 'buildTransitive/' and $([System.IO.File]::ReadAllText('%(None.FullPath)').Contains('&#xD;'))" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_LinuxGtk4CrlfMessage>GTK4 buildTransitive files must use LF line endings, but these contain CR: @(_LinuxGtk4CrlfFile). Delete them and run 'git checkout -- platforms/Linux.Gtk4/src/Linux.Gtk4/buildTransitive' to restore them with the LF endings from .gitattributes.</_LinuxGtk4CrlfMessage>
+    </PropertyGroup>
+    <Error Condition="'@(_LinuxGtk4CrlfFile)' != '' and '$(ContinuousIntegrationBuild)' == 'true'" Text="$(_LinuxGtk4CrlfMessage)" />
+    <Warning Condition="'@(_LinuxGtk4CrlfFile)' != '' and '$(ContinuousIntegrationBuild)' != 'true'" Text="$(_LinuxGtk4CrlfMessage)" />
+  </Target>
 
 </Project>

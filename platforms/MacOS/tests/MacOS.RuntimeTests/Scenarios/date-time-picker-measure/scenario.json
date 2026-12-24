@@ -1,0 +1,38 @@
+{
+  "name": "date-time-picker-measure",
+  "expectedCases": 3,
+  "expectedAssertions": 9,
+  "evidence": [
+    "sizes.json",
+    "assertions.txt"
+  ],
+  "baseline": {
+    "overlays": [
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/TimePickerHandler.cs",
+        "replace": {
+          "old": "    public override Size GetDesiredSize(double widthConstraint, double heightConstraint) =>\n        DatePickerMeasurement.Measure(PlatformView, VirtualView, base.GetDesiredSize(widthConstraint, heightConstraint), widthConstraint, heightConstraint);\n",
+          "new": ""
+        }
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/DatePickerHandler.cs",
+        "replace": {
+          "old": "    public override Size GetDesiredSize(double widthConstraint, double heightConstraint) =>\n        DatePickerMeasurement.Measure(PlatformView, VirtualView, base.GetDesiredSize(widthConstraint, heightConstraint), widthConstraint, heightConstraint);\n",
+          "new": ""
+        }
+      },
+      {
+        "source": "platforms/MacOS/src/MacOS/Handlers/DatePickerMeasurement.cs",
+        "replace": {
+          "old": "        picker.InvalidateIntrinsicContentSize();\n        view.InvalidateMeasure();\n",
+          "new": ""
+        }
+      }
+    ],
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "date-time-picker-measure.cut-off",
+    "message": "BASELINE_PICKER: a TimePicker stayed narrower than the time it shows."
+  }
+}

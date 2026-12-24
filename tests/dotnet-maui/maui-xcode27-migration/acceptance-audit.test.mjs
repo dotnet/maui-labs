@@ -21,9 +21,15 @@ function fixture(t, source) {
   return root;
 }
 
-function run(root, prelude = '') {
+function run(root, mockResult) {
+  const prelude = mockResult === undefined
+    ? ''
+    : "require('node:child_process').spawnSync=()=>JSON.parse(process.env.MAUI_AUDIT_TEST_RESULT);";
   const result = spawnSync(process.execPath, ['--eval', prelude + script], {
     cwd: root, encoding: 'utf8', timeout: 20_000,
+    env: mockResult === undefined
+      ? process.env
+      : { ...process.env, MAUI_AUDIT_TEST_RESULT: JSON.stringify(mockResult) },
   });
   assert.ifError(result.error);
   return result;
@@ -95,8 +101,7 @@ for (const [name, stdout] of [
 ]) {
   test(`native grading rejects exit-zero with ${name}`, t => {
     const root = fixture(t, 'class Scene {}');
-    const prelude = `require('node:child_process').spawnSync=()=>(${JSON.stringify({ status: 0, stdout, stderr: '' })});`;
-    const result = run(root, prelude);
+    const result = run(root, { status: 0, stdout, stderr: '' });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /(?:^|\r?\n)Error: Acceptance instrument did not produce/);
   });

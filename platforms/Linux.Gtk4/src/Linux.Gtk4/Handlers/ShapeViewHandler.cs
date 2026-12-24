@@ -1,7 +1,9 @@
 using Microsoft.Maui;
+using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Handlers;
 using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Graphics;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
@@ -61,26 +63,46 @@ public class ShapeViewHandler : GtkViewHandler<IShapeView, Gtk.DrawingArea>
 		// Build the shape path
 		BuildShapePath(cr, width, height, halfStroke);
 
-		// Fill
-		if (VirtualView.Fill is SolidPaint fillPaint && fillPaint.Color != null)
-		{
-			var c = fillPaint.Color;
-			cr.SetSourceRgba(c.Red, c.Green, c.Blue, c.Alpha);
+		var bounds = new RectF(0, 0, width, height);
+		if (TrySetSource(cr, VirtualView.Fill, bounds))
 			cr.FillPreserve();
+
+		var stroke = VirtualView.Stroke;
+		if (strokeThickness > 0)
+		{
+			cr.LineWidth = strokeThickness;
+			if (stroke is GradientPaint)
+			{
+				cr.PathExtents(out var pathX1, out var pathY1, out var pathX2, out var pathY2);
+				cr.StrokeExtents(out var strokeX1, out var strokeY1, out var strokeX2, out var strokeY2);
+				var x1 = pathX1 == pathX2 ? strokeX1 : pathX1;
+				var y1 = pathY1 == pathY2 ? strokeY1 : pathY1;
+				var x2 = pathX1 == pathX2 ? strokeX2 : pathX2;
+				var y2 = pathY1 == pathY2 ? strokeY2 : pathY2;
+				bounds = new RectF((float)x1, (float)y1, (float)(x2 - x1), (float)(y2 - y1));
+			}
 		}
 
-		// Stroke
-		if (VirtualView.Stroke is SolidPaint strokePaint && strokePaint.Color != null)
+		if (strokeThickness > 0 && TrySetSource(cr, stroke, bounds))
 		{
-			var c = strokePaint.Color;
-			cr.SetSourceRgba(c.Red, c.Green, c.Blue, c.Alpha);
-			cr.LineWidth = strokeThickness;
 			cr.Stroke();
 		}
 		else
 		{
 			cr.NewPath();
 		}
+	}
+
+	static bool TrySetSource(Cairo.Context cr, Paint? paint, RectF bounds)
+	{
+		if (paint is SolidPaint { Color: { } color })
+		{
+			cr.SetSourceRgba(color.Red, color.Green, color.Blue, color.Alpha);
+			return true;
+		}
+
+		return paint is GradientPaint gradient &&
+			CairoGradientHelper.TrySetSource(cr, gradient, bounds);
 	}
 
 	void ApplyStrokeSettings(Cairo.Context cr)

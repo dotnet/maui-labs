@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup Condition="'$(RuntimeTestScenario)' == 'web-view-app-package'">
+    <BundleResource Include="$(MSBuildThisFileDirectory)Resources\index.html" LogicalName="webapp/index.html" />
+    <BundleResource Include="$(MSBuildThisFileDirectory)Resources\next.html" LogicalName="webapp/next.html" />
+    <BundleResource Include="$(MSBuildThisFileDirectory)Resources\style.css" LogicalName="webapp/style.css" />
+  </ItemGroup>
+</Project>

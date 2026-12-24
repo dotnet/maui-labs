@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows.Threading;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Internals;
 using Microsoft.Maui.Controls.Hosting.WPF;
 using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Handlers.WPF;
@@ -49,6 +50,113 @@ public class ShellSectionSwitchingTests
 			AssertDisplayed(handler, second);
 			Assert.Equal(1, created());
 		});
+	}
+
+	[Theory]
+	[InlineData("goto", 1, NavigationRequestType.Pop)]
+	[InlineData("pop", 1, NavigationRequestType.Pop)]
+	[InlineData("pop-animated", 1, NavigationRequestType.Pop)]
+	[InlineData("poptoroot", 2, NavigationRequestType.PopToRoot)]
+	[InlineData("remove", 1, NavigationRequestType.Remove)]
+	[InlineData("other-tab", 1, NavigationRequestType.Pop)]
+	public void ReturnToLazySectionFirstEnteredAtSubPage_ShowsSectionRoot(string way, int depth, NavigationRequestType expected)
+	{
+		const string route = "issue966detail";
+		Routing.RegisterRoute(route, typeof(ContentPage));
+		try
+		{
+			RunTest((shell, handler, first, second, created) =>
+			{
+				CompleteNavigation(shell.GoToAsync("//two/" + route, false));
+				for (var i = 1; i < depth; i++)
+					CompleteNavigation(shell.GoToAsync(route, false));
+				DrainDispatcher();
+				Assert.Equal(0, created());
+				Assert.Equal(depth + 1, shell.Navigation.NavigationStack.Count);
+				AssertDisplayed(handler, shell.CurrentPage);
+
+				var requests = new List<NavigationRequestType>();
+				((IShellSectionController)shell.CurrentItem.CurrentItem).NavigationRequested +=
+					(_, e) => requests.Add(e.RequestType);
+				var navigated = 0;
+				shell.Navigated += (_, _) => navigated++;
+
+				switch (way)
+				{
+					case "goto":
+						CompleteNavigation(shell.GoToAsync("//two", false));
+						break;
+					case "pop":
+						CompleteNavigation(shell.Navigation.PopAsync(false));
+						break;
+					case "pop-animated":
+						CompleteNavigation(shell.Navigation.PopAsync(true));
+						break;
+					case "poptoroot":
+						CompleteNavigation(shell.Navigation.PopToRootAsync(false));
+						break;
+					case "remove":
+						shell.Navigation.RemovePage(shell.Navigation.NavigationStack[1]);
+						break;
+					case "other-tab":
+						CompleteNavigation(shell.GoToAsync("//one", false));
+						DrainDispatcher();
+						AssertDisplayed(handler, first);
+						navigated = 0;
+						CompleteNavigation(shell.GoToAsync("//two", false));
+						break;
+				}
+				DrainDispatcher();
+
+				Assert.Contains(expected, requests);
+				Assert.True(created() == 1, $"#966 lazy section root not created after '{way}' (created {created()})");
+				Assert.Single(shell.Navigation.NavigationStack);
+				Assert.Same(second, shell.CurrentPage);
+				AssertDisplayed(handler, second);
+				Assert.True(navigated > 0);
+			});
+		}
+		finally
+		{
+			Routing.UnRegisterRoute(route);
+		}
+	}
+
+	[Fact]
+	public void LazySectionStackChangesThatKeepSubPage_DoNotCreateRoot()
+	{
+		const string route = "issue966keep";
+		Routing.RegisterRoute(route, typeof(ContentPage));
+		try
+		{
+			RunTest((shell, handler, first, second, created) =>
+			{
+				CompleteNavigation(shell.GoToAsync("//two/" + route, false));
+				CompleteNavigation(shell.GoToAsync(route, false));
+				DrainDispatcher();
+
+				shell.Navigation.RemovePage(shell.Navigation.NavigationStack[1]);
+				DrainDispatcher();
+				Assert.Equal(0, created());
+				Assert.Equal(2, shell.Navigation.NavigationStack.Count);
+				AssertDisplayed(handler, shell.CurrentPage);
+
+				var hiddenSection = shell.CurrentItem.CurrentItem;
+				CompleteNavigation(shell.GoToAsync("//one", false));
+				DrainDispatcher();
+				AssertDisplayed(handler, first);
+
+				CompleteNavigation(hiddenSection.Navigation.PopAsync(false));
+				DrainDispatcher();
+				Assert.Equal(0, created());
+				Assert.Same(first, shell.CurrentPage);
+				AssertDisplayed(handler, first);
+			});
+		}
+		finally
+		{
+			Routing.UnRegisterRoute(route);
+		}
 	}
 
 	[Fact]

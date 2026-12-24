@@ -110,6 +110,13 @@ interface CancellationTokenNative
 [Internal]
 interface ChatClientNative
 {
+	[Static, Export("getModelAvailability")]
+	string GetModelAvailability();
+
+	[Static, Export("getModelCapabilities")]
+	[return: NullAllowed]
+	NSNumber GetModelCapabilities();
+
 	// - (CancellationTokenNative * _Nullable)streamResponseWithMessages:(NSArray<ChatMessageNative *> * _Nonnull)messages options:(ChatOptionsNative * _Nullable)options onUpdate:(void (^ _Nonnull)(ResponseUpdateNative * _Nonnull))onUpdate onComplete:(void (^ _Nonnull)(ChatResponseNative * _Nullable, NSError * _Nullable))onComplete SWIFT_WARN_UNUSED_RESULT;
 	[Export("streamResponseWithMessages:options:onUpdate:onComplete:")]
 	[return: NullAllowed]
@@ -148,9 +155,19 @@ interface ChatMessageNative
 [Internal]
 interface ChatOptionsNative
 {
+	[Export("toolCallingMode", ArgumentSemantic.Assign)]
+	ToolCallingModeNative ToolCallingMode { get; set; }
+
+	// @property (nonatomic) BOOL approvalMode;
+	[Export("approvalMode")]
+	bool ApprovalMode { get; set; }
+
 	// @property (nonatomic, strong) NSNumber * _Nullable topK;
 	[NullAllowed, Export("topK", ArgumentSemantic.Strong)]
 	NSNumber TopK { get; set; }
+
+	[NullAllowed, Export("topP", ArgumentSemantic.Strong)]
+	NSNumber TopP { get; set; }
 
 	// @property (nonatomic, strong) NSNumber * _Nullable seed;
 	[NullAllowed, Export("seed", ArgumentSemantic.Strong)]
@@ -190,6 +207,10 @@ interface ChatResponseNative
 	// @property (nonatomic, readonly, strong) UsageDetailsNative * _Nullable usage;
 	[NullAllowed, Export("usage", ArgumentSemantic.Strong)]
 	UsageDetailsNative Usage { get; }
+
+	// @property (nonatomic) BOOL hasPendingToolCalls;
+	[Export("hasPendingToolCalls")]
+	bool HasPendingToolCalls { get; set; }
 
 	// - (nonnull instancetype)initWithMessages:(NSArray<ChatMessageNative *> * _Nonnull)messages OBJC_DESIGNATED_INITIALIZER;
 	[Export("initWithMessages:")]

@@ -46,6 +46,35 @@ public class DevFlowAgentServiceLifecycleTests
     }
 
     [Fact]
+    public async Task StartServerOnly_PortInUse_ListensOnAnotherPortAndReportsIt()
+    {
+        var port = GetFreePort();
+        using var other = new TcpListener(IPAddress.Loopback, port);
+        other.Start();
+        var options = new AgentOptions { Port = port };
+        using var service = new MauiDevFlowAgentService(options);
+
+        service.StartServerOnly(new ImmediateDispatcher());
+
+        Assert.True(service.IsRunning);
+        Assert.NotEqual(port, service.Port);
+        Assert.Equal(service.Port, options.Port);
+        using var client = new AgentClient("localhost", service.Port);
+        Assert.NotNull(await WaitForStatusAsync(client));
+    }
+
+    [Fact]
+    public void PortInUseMessage_SaysWhereTheAgentListensAndHowToFixIt()
+    {
+        var moved = DevFlowAgentService.PortInUseMessage(9223, 50123);
+        Assert.Contains("Port 9223 is already in use", moved);
+        Assert.Contains("listening on port 50123 instead", moved);
+        Assert.Contains("MauiDevFlowPort", moved);
+
+        Assert.Contains("not reachable", DevFlowAgentService.PortInUseMessage(9223, fallbackPort: null));
+    }
+
+    [Fact]
     public async Task RecordingStatus_IsReadableByNonOwner_ButStopIsLeaseProtected()
     {
         var port = GetFreePort();
@@ -89,6 +118,12 @@ public class DevFlowAgentServiceLifecycleTests
         var capabilityMap = capabilities.GetProperty("capabilities");
         Assert.Contains("property-descriptors", capabilityMap.GetProperty("ui.actions").GetProperty("features").EnumerateArray().Select(feature => feature.GetString()));
         Assert.Contains("subscribe", capabilityMap.GetProperty("ui.events").GetProperty("features").EnumerateArray().Select(feature => feature.GetString()));
+        Assert.Contains("action-lifecycle", capabilityMap.GetProperty("ui.events").GetProperty("features").EnumerateArray().Select(feature => feature.GetString()));
+        var screenshotCapabilities = capabilityMap.GetProperty("ui.screenshot");
+        Assert.Equal(3, screenshotCapabilities.GetProperty("version").GetInt32());
+        Assert.Contains(
+            "resolution-hints",
+            screenshotCapabilities.GetProperty("features").EnumerateArray().Select(feature => feature.GetString()));
         var jobsCapabilities = capabilityMap.GetProperty("device.jobs");
         Assert.False(jobsCapabilities.GetProperty("supported").GetBoolean());
         Assert.Empty(jobsCapabilities.GetProperty("features").EnumerateArray());
@@ -486,6 +521,152 @@ public class DevFlowAgentServiceLifecycleTests
             freshCapture.RegistryGeneration);
         Assert.True(freshResult.Success, $"Tap failed: {freshResult.Error}; reason={freshResult.Reason}");
         Assert.Equal(2, invocationCount);
+    }
+
+    [Fact]
+    public async Task PointerStart_PreCommitRejectionPreservesCaptureForFallback()
+    {
+        var port = GetFreePort();
+        using var service = new RejectingPointerAgentService(new AgentOptions { Port = port });
+        using var client = new AgentClient("localhost", port);
+        var invocationCount = 0;
+        var button = new Button
+        {
+            AutomationId = "PointerFallbackCaptureButton",
+            Text = "Invoke"
+        };
+        button.Clicked += (_, _) => invocationCount++;
+        var app = new Application();
+        var window = new Window(new ContentPage { Content = button });
+        typeof(Application)
+            .GetMethod("AddWindow", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(app, [window]);
+
+        service.StartServerOnly(new ImmediateDispatcher());
+        service.BindApp(app);
+        Assert.NotNull(await WaitForStatusAsync(client));
+
+        var capture = Assert.Single(
+            Flatten(await client.GetTreeAsync()),
+            element => element.AutomationId == "PointerFallbackCaptureButton");
+        var start = await client.StartPointerSessionAsync(new PointerSessionStartRequest
+        {
+            SessionId = "precommit-rejection",
+            PointerId = 1,
+            PointerType = "touch",
+            CoordinateSpace = "windowLogical",
+            X = 1,
+            Y = 1,
+            ElapsedMs = 0,
+            CaptureEpoch = capture.CaptureEpoch,
+            RegistryGeneration = capture.RegistryGeneration
+        });
+
+        Assert.False(start.Success);
+        Assert.Equal("pointer-target-unsupported", start.Reason);
+
+        var fallback = await client.TapResultAsync(
+            capture.Id,
+            capture.CaptureEpoch,
+            capture.RegistryGeneration);
+        Assert.True(fallback.Success, $"Fallback tap failed: {fallback.Error}; reason={fallback.Reason}");
+        Assert.Equal(1, invocationCount);
+    }
+
+    [Fact]
+    public async Task PointerCancel_InvalidatesCaptureTakenDuringActiveSession()
+    {
+        var port = GetFreePort();
+        using var service = new CapturePointerAgentService(new AgentOptions { Port = port });
+        using var client = new AgentClient("localhost", port);
+        var button = new Button
+        {
+            AutomationId = "PointerCancelCaptureButton",
+            Text = "Invoke"
+        };
+        var app = new Application();
+        var window = new Window(new ContentPage { Content = button });
+        typeof(Application)
+            .GetMethod("AddWindow", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(app, [window]);
+
+        service.StartServerOnly(new ImmediateDispatcher());
+        service.BindApp(app);
+        Assert.NotNull(await WaitForStatusAsync(client));
+        Assert.True((await client.StartPointerSessionAsync(new PointerSessionStartRequest
+        {
+            SessionId = "capture-during-pointer",
+            PointerId = 1,
+            PointerType = "touch",
+            CoordinateSpace = "windowLogical",
+            X = 1,
+            Y = 1,
+            ElapsedMs = 0
+        })).Success);
+
+        var capture = Assert.Single(
+            Flatten(await client.GetTreeAsync()),
+            element => element.AutomationId == "PointerCancelCaptureButton");
+        Assert.True((await client.CancelPointerSessionAsync(
+            "capture-during-pointer",
+            "pointercancel")).Success);
+
+        var stale = await client.TapResultAsync(
+            capture.Id,
+            capture.CaptureEpoch,
+            capture.RegistryGeneration);
+        Assert.False(stale.Success);
+        Assert.Equal("stale-capture-epoch", stale.Reason);
+    }
+
+    [Fact]
+    public async Task PointerStart_DefaultsWindowIdFromCapture()
+    {
+        var port = GetFreePort();
+        using var service = new CapturePointerAgentService(new AgentOptions { Port = port });
+        using var client = new AgentClient("localhost", port);
+        var app = new Application();
+        var addWindow = typeof(Application)
+            .GetMethod("AddWindow", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        addWindow.Invoke(app,
+        [
+            new Window(new ContentPage
+            {
+                Content = new Label { AutomationId = "FirstPointerWindow" }
+            })
+        ]);
+        addWindow.Invoke(app,
+        [
+            new Window(new ContentPage
+            {
+                Content = new Label { AutomationId = "SecondPointerWindow" }
+            })
+        ]);
+
+        service.StartServerOnly(new ImmediateDispatcher());
+        service.BindApp(app);
+        Assert.NotNull(await WaitForStatusAsync(client));
+        var capture = Assert.Single(
+            Flatten(await client.GetTreeAsync(window: 1)),
+            element => element.AutomationId == "SecondPointerWindow");
+        Assert.Equal(1, capture.WindowId);
+
+        var start = await client.StartPointerSessionAsync(new PointerSessionStartRequest
+        {
+            SessionId = "captured-window",
+            PointerId = 1,
+            PointerType = "touch",
+            CoordinateSpace = "windowLogical",
+            X = 1,
+            Y = 1,
+            ElapsedMs = 0,
+            CaptureEpoch = capture.CaptureEpoch,
+            RegistryGeneration = capture.RegistryGeneration
+        });
+
+        Assert.True(start.Success);
+        Assert.Equal(1, service.StartedWindowId);
+        await client.CancelPointerSessionAsync("captured-window", "test-complete");
     }
 
     [Theory]
@@ -1731,6 +1912,53 @@ public class DevFlowAgentServiceLifecycleTests
     private sealed class SyntheticTouchAgentService(AgentOptions options) : MauiDevFlowAgentService(options)
     {
         protected override bool IsSyntheticTouchSupported => true;
+    }
+
+    private sealed class RejectingPointerAgentService(AgentOptions options)
+        : MauiDevFlowAgentService(options)
+    {
+        protected override PointerStreamSupport GetPointerStreamSupport()
+            => new(
+                Supported: true,
+                Fidelity: "test",
+                RequiresOptIn: false,
+                Reason: null);
+
+        protected override Task<PointerSessionBackendStartResult> StartPointerSessionBackendAsync(
+            PointerSessionStartRequest request,
+            CancellationToken cancellationToken)
+            => Task.FromResult(PointerSessionBackendStartResult.Failed(
+                "The target cannot safely accept a persistent pointer.",
+                422,
+                "pointer-target-unsupported"));
+    }
+
+    private sealed class CapturePointerAgentService(AgentOptions options)
+        : MauiDevFlowAgentService(options)
+    {
+        public int? StartedWindowId { get; private set; }
+
+        protected override PointerStreamSupport GetPointerStreamSupport()
+            => new(
+                Supported: true,
+                Fidelity: "test",
+                RequiresOptIn: false,
+                Reason: null);
+
+        protected override Task<PointerSessionBackendStartResult> StartPointerSessionBackendAsync(
+            PointerSessionStartRequest request,
+            CancellationToken cancellationToken)
+        {
+            StartedWindowId = request.WindowId;
+            return Task.FromResult(PointerSessionBackendStartResult.Started(
+                new object(),
+                "test start"));
+        }
+
+        protected override Task<PointerSessionBackendResult> CancelPointerSessionBackendAsync(
+            object state,
+            string reason)
+            => Task.FromResult(PointerSessionBackendResult.Applied());
     }
 
     private static DriverElementInfo ReadCapturedElement(HttpResponse response, string id)
