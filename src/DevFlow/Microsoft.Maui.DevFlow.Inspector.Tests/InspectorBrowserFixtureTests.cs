@@ -1122,18 +1122,38 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
 
         var button = Page.Locator(".devflow-element[data-id='fixture-button']");
         var status = Page.Locator("#df-status");
+        // State requests started after the visibility cancel completed; only their frames are current.
+        var currentStateRequests = new ConcurrentQueue<IRequest>();
+        void TrackCurrentStateRequest(object? sender, IRequest request)
+        {
+            if (IsStateUrl(request.Url))
+                currentStateRequests.Enqueue(request);
+        }
         try
         {
             await button.ClickAsync();
             Assert.True(await endReplyHeld.Task.WaitAsync(TimeSpan.FromSeconds(10)));
 
-            await Page.EvaluateAsync("""
-                () => {
-                  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
-                  document.dispatchEvent(new Event('visibilitychange'));
-                  delete document.visibilityState;
-                }
-                """);
+            // Hiding the page sends a keepalive /api/pointer/cancel. The server invalidates its frame
+            // cache when that cancel completes, which WaitForPointerIdleAsync cannot observe.
+            var visibilityCancel = await Page.RunAndWaitForRequestFinishedAsync(
+                () => Page.EvaluateAsync("""
+                    () => {
+                      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+                      document.dispatchEvent(new Event('visibilitychange'));
+                      delete document.visibilityState;
+                    }
+                    """),
+                new()
+                {
+                    Predicate = request => new Uri(request.Url).AbsolutePath.EndsWith("/api/pointer/cancel", StringComparison.Ordinal),
+                    Timeout = 10_000,
+                });
+            Assert.Contains("visibility-hidden", visibilityCancel.PostData);
+            Assert.True((await visibilityCancel.ResponseAsync())?.Ok);
+            // Playwright delivers page events in browser order, so any state request seen from here on
+            // was sent after the cancel response arrived, i.e. after the server's invalidation.
+            Page.Request += TrackCurrentStateRequest;
             await WaitForPointerIdleAsync();
 
             await Page.RouteAsync("**/api/pointer/start", route => route.FulfillAsync(new()
@@ -1147,10 +1167,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
             const string rejection = "Pointer interaction did not start — frame-superseded.";
             await Expect(status).ToHaveTextAsync(rejection);
 
-            // The held end invalidated the Inspector frame cache when it reached the server, so the
-            // committed frame may already be superseded. Releasing that success must not clear the
-            // rejection, and the final tap must wait for the replacement frame or it gets a real 409.
-            var supersededFrameId = await CurrentPreviewFrameIdAsync();
+            // Releasing the held success must not clear the rejection.
             var freshState = await Page.RunAndWaitForResponseAsync(
                 () => Task.FromResult(releaseEndReply.TrySetResult()),
                 response => response.Url.Contains("/api/state?", StringComparison.Ordinal)
@@ -1158,25 +1175,13 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
                 new() { Timeout = 10_000 });
             await Expect(status).ToHaveTextAsync(rejection);
             Assert.True(freshState.Ok);
-            var freshFrameId = (await freshState.JsonAsync())!.Value.GetProperty("frameId").GetString();
-            Assert.False(string.IsNullOrEmpty(freshFrameId));
-            Assert.NotEqual(supersededFrameId, freshFrameId);
-            // #screenshot changes only after a replacement image decodes and its frame is committed.
-            // Every frame created since the held end is current; normally that is freshFrameId, but a
-            // later poll may legitimately commit a newer one, so wait for any non-superseded frame.
-            await Page.WaitForFunctionAsync(
-                """
-                superseded => {
-                  const image = document.querySelector('#screenshot');
-                  const frame = image?.src ? new URL(image.src).searchParams.get('frame') : null;
-                  return frame !== null && frame !== superseded && image.complete && image.naturalWidth > 0;
-                }
-                """,
-                supersededFrameId,
-                new() { Timeout = 10_000 });
+            Assert.Contains(freshState.Request, currentStateRequests);
+            // Frames created before the cancel completed are superseded; tapping one gets a real 409.
+            await WaitForFrameFromStateRequestsAsync(currentStateRequests);
         }
         finally
         {
+            Page.Request -= TrackCurrentStateRequest;
             releaseEndReply.TrySetResult();
         }
 
@@ -4095,6 +4100,53 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
             await Task.Delay(25);
         }
         throw new TimeoutException($"Pointer event '{prefix}' was not observed. Events: {string.Join(", ", _pointerEvents)}");
+    }
+
+    // Waits until #screenshot shows a decoded frame that one of the given /api/state requests served.
+    private async Task WaitForFrameFromStateRequestsAsync(ConcurrentQueue<IRequest> stateRequests)
+    {
+        var frameIds = new HashSet<string>(StringComparer.Ordinal);
+        var resolved = new HashSet<IRequest>();
+        string? shownFrameId = null;
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            foreach (var request in stateRequests)
+            {
+                if (!resolved.Add(request))
+                    continue;
+                var response = await request.ResponseAsync();
+                if (response is not { Ok: true })
+                    continue;
+                try
+                {
+                    if ((await response.JsonAsync())?.TryGetProperty("frameId", out var frameId) == true
+                        && frameId.GetString() is { Length: > 0 } id)
+                    {
+                        frameIds.Add(id);
+                    }
+                }
+                catch (PlaywrightException)
+                {
+                    // A superseded refresh may abort before its body is readable; it carries no frame.
+                }
+            }
+
+            shownFrameId = await Page.EvaluateAsync<string?>("""
+                () => {
+                  const image = document.querySelector('#screenshot');
+                  return image?.src && image.complete && image.naturalWidth > 0
+                    ? new URL(image.src).searchParams.get('frame')
+                    : null;
+                }
+                """);
+            if (shownFrameId is not null && frameIds.Contains(shownFrameId))
+                return;
+            await Task.Delay(25);
+        }
+
+        throw new TimeoutException(
+            $"No current frame was committed. Shown: {shownFrameId ?? "none"}; current: {string.Join(", ", frameIds)}.");
     }
 
     private void SettleRequest(IRequest request)
