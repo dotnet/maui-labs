@@ -93,6 +93,7 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 
 	sealed class UnrenderableItemTemplate(string target, bool noView) : DataTemplateSelector
 	{
+		public string Target { get; set; } = target;
 		readonly DataTemplate _visible = new(() =>
 		{
 			var label = new Label { WidthRequest = 120, HeightRequest = 44 };
@@ -104,7 +105,7 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 			: new Label { Text = target, WidthRequest = 120, HeightRequest = 44, IsVisible = false });
 
 		protected override DataTemplate OnSelectTemplate(object item, BindableObject container) =>
-			Equals(item, target) ? _unrenderable : _visible;
+			Equals(item, Target) ? _unrenderable : _visible;
 	}
 
 	[GtkRuntimeFact]
@@ -236,6 +237,41 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 			var after = fixture.FirstVisible(before.Item);
 			Assert.Equal(before.Item, after.Item);
 			Assert.InRange(Math.Abs(after.Offset - before.Offset), 0, 1);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChange_RemovedAnchorWithHiddenFallback_SettlesAndAllowsScrollAndThreshold()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			var template = new UnrenderableItemTemplate(string.Empty, false);
+			fixture.Collection.ItemTemplate = template;
+			fixture.Pump();
+			fixture.ScrollMiddle();
+			var anchor = fixture.FirstVisible().Item;
+			int index = fixture.Source.IndexOf(anchor);
+			template.Target = fixture.Source[index + 1];
+			var fallbackViews = ((IVisualTreeElement)fixture.Collection).GetVisualChildren().OfType<Label>()
+				.Where(label => Equals(label.BindingContext, template.Target)).ToArray();
+			Assert.NotEmpty(fallbackViews);
+			foreach (var fallback in fallbackViews)
+				fallback.IsVisible = false;
+			var events = 0;
+			fixture.Collection.RemainingItemsThreshold = 5;
+			fixture.Collection.RemainingItemsThresholdReached += (_, _) => events++;
+			fixture.Source.RemoveAt(index);
+			for (var i = 0; i < 3; i++)
+				fixture.Pump();
+
+			// A user scroll after eighteen frames must not be undone by stale restoration.
+			var userOffset = fixture.Adjustment.GetValue() / 2;
+			fixture.Adjustment.SetValue(userOffset);
+			fixture.Pump();
+			Assert.InRange(Math.Abs(fixture.Adjustment.GetValue() - userOffset), 0, 1);
+			Assert.Equal(0, events);
+			fixture.Adjustment.SetValue(fixture.Adjustment.GetUpper() - fixture.Adjustment.GetPageSize());
+			WaitUntil(() => events == 1);
 		});
 	}
 

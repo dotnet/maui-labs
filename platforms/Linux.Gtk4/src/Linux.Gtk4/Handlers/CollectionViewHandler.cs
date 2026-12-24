@@ -17,7 +17,7 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 /// </summary>
 public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 {
-	const int MaximumScrollRequestAttempts = 8;
+	const int MaximumScrollAttempts = 8;
 	static Gtk.CssProvider? _surfaceCssProvider;
 	Gtk.ListView? _listView;
 	Gtk.GridView? _gridView;
@@ -65,6 +65,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	ScrollUpdate? _scrollUpdate;
 	bool _modelResetPending;
 	uint _scrollUpdateSource;
+	int _scrollUpdateAttempts;
 	double _scrollUpdateUpper = double.NaN;
 	ScrollRequest? _pendingScrollTo;
 
@@ -845,6 +846,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		// A reset can report the retired model's adjustment until its first layout.
 		if (_scrollUpdate != null || _pendingScrollTo != null)
 			return;
+		_scrollUpdateAttempts = 0;
 		if (_modelResetPending && collection.ItemsUpdatingScrollMode != ItemsUpdatingScrollMode.KeepLastItemInView)
 		{
 			_scrollUpdate = new ScrollUpdate(ItemsUpdatingScrollMode.KeepScrollOffset, 0, null, -1, 0);
@@ -859,11 +861,14 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		foreach (var item in _boundItems.Values)
 		{
 			int index = (int)item.GetPosition();
+			// GTK 4.14 can invalidate a selected child's allocation before the next layout.
+			// Its native item row still has the committed viewport geometry.
 			if (index >= 0 && index < _items.Count && item.GetChild() is { } child &&
-				child.GetMapped() && child.ComputePoint(PlatformView, point, out var origin))
+				child.GetVisible() && child.GetMapped() && (child.GetParent() ?? child) is { } row &&
+				row.ComputePoint(PlatformView, point, out var origin))
 			{
 				double offset = IsHorizontal ? origin.X : origin.Y;
-				int extent = IsHorizontal ? child.GetAllocatedWidth() : child.GetAllocatedHeight();
+				int extent = IsHorizontal ? row.GetAllocatedWidth() : row.GetAllocatedHeight();
 				if (offset + extent > 0 && offset < (adjustment?.GetPageSize() ?? 0) &&
 					(offset < firstOffset || offset == firstOffset && index < first))
 				{
@@ -921,6 +926,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	bool RestoreScrollUpdate(ScrollUpdate update)
 	{
+		if (++_scrollUpdateAttempts > MaximumScrollAttempts)
+			return true;
 		var adjustment = IsHorizontal ? PlatformView.GetHadjustment() : PlatformView.GetVadjustment();
 		double upper = adjustment.GetUpper();
 		double target = update.Offset;
@@ -931,10 +938,16 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			int index = Enumerable.Range(0, _items.Count).Where(index => SameItem(_items[index], update.Item))
 				.OrderBy(index => Math.Abs(index - update.Index))
 				.DefaultIfEmpty(Math.Min(update.Index, _items.Count - 1)).First();
+			var bound = _boundItems.Values.Where(item => item.GetPosition() == (uint)index).ToArray();
+			if (bound.Length > 0 && bound.All(item => item.GetChild() is not { } widget || !widget.GetVisible()))
+				return true;
 			var child = BoundChild(index);
+			if (child != null && (child.GetAllocatedWidth() <= 0 || child.GetAllocatedHeight() <= 0))
+				return true;
+			var row = child?.GetParent() ?? child;
 			using var point = Graphene.Point.Alloc();
 			point.Init(0, 0);
-			if (child == null || !child.GetMapped() || !child.ComputePoint(PlatformView, point, out var origin))
+			if (row == null || !row.GetMapped() || !row.ComputePoint(PlatformView, point, out var origin))
 			{
 				_listView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
 				_gridView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
@@ -981,7 +994,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	bool RestoreScrollRequest(ScrollRequest request)
 	{
-		if (++request.Attempts > MaximumScrollRequestAttempts)
+		if (++request.Attempts > MaximumScrollAttempts)
 			return true;
 		var adjustment = IsHorizontal ? PlatformView.GetHadjustment() : PlatformView.GetVadjustment();
 		int index = ResolveScrollRequest(request);

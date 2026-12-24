@@ -165,6 +165,10 @@ the update scroll mode, including changes posted from a background thread.
 Replacing the native model or items widget reissues that pending request.
 Hidden or non-view template targets are retired, and allocation retries are
 bounded, so an unrenderable target cannot block later updates or threshold events.
+The same bounded restoration applies when a collection change removes the
+visible anchor and its fallback row is hidden or has no usable allocation.
+Anchors use native row geometry, which remains usable when GTK temporarily
+invalidates a selected template child's allocation.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.
 Horizontal linear CollectionView templates are measured without a width bound
