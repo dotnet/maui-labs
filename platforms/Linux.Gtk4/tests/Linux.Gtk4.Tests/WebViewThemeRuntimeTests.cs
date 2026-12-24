@@ -13,7 +13,7 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 [Collection("GTK runtime")]
 public sealed class WebViewThemeRuntimeTests
 {
-	[GtkRuntimeFact]
+	[GtkRuntimeFact(requiresGtk420: true)]
 	public void AppTheme_SwitchesPrefersColorScheme_InWebViewAndBlazorWebView()
 	{
 		Gtk.Module.Initialize();
@@ -66,9 +66,72 @@ public sealed class WebViewThemeRuntimeTests
 		finally
 		{
 			application.UserAppTheme = AppTheme.Unspecified;
+			GtkThemeManager.RevertToSystemTheme();
 			window.SetChild(null);
 			box.Remove(native);
 			box.Remove(nativeBlazor);
+			web.Handler?.DisconnectHandler();
+			application.Handler?.DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact(requiresGtk420: true)]
+	public void UnspecifiedTheme_FollowsLaterDesktopSchemeChanges()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var application = (Application)app.Services.GetRequiredService<IApplication>();
+		var handler = new ApplicationHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		handler.SetVirtualView(application);
+		GtkThemeManager.StartMonitoring();
+		GtkThemeManager.RevertToSystemTheme();
+		var originalScheme = Gtk.Settings.GetDefault()!.GtkInterfaceColorScheme;
+		var web = new Microsoft.Maui.Controls.WebView
+		{
+			Source = new HtmlWebViewSource { Html = "<html><body>System theme</body></html>" },
+		};
+		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetChild(native);
+		window.Present();
+		try
+		{
+			WaitUntil(() => !native.IsLoading && native.GetUri() != null);
+			GtkThemeManager.ApplyDesktopColorScheme(Gtk.InterfaceColorScheme.Dark);
+			Assert.Equal(AppTheme.Dark, GtkThemeManager.GetCurrentTheme());
+			Assert.True(EvaluateDark(native));
+			GtkThemeManager.ApplyDesktopColorScheme(Gtk.InterfaceColorScheme.Light);
+			Assert.False(EvaluateDark(native));
+
+			application.UserAppTheme = AppTheme.Dark;
+			application.UserAppTheme = AppTheme.Light;
+			Assert.False(EvaluateDark(native));
+			Assert.Equal(Gtk.InterfaceColorScheme.Light, Gtk.Settings.GetDefault()!.GtkInterfaceColorScheme);
+
+			GtkThemeManager.ApplyDesktopColorScheme(Gtk.InterfaceColorScheme.Dark);
+			Assert.Equal(AppTheme.Dark, GtkThemeManager.GetCurrentTheme());
+			Assert.False(EvaluateDark(native));
+
+			application.UserAppTheme = AppTheme.Unspecified;
+			handler.UpdateValue(nameof(IApplication.UserAppTheme));
+			GtkThemeManager.ApplyDesktopColorScheme(Gtk.InterfaceColorScheme.Dark);
+			Assert.Equal(AppTheme.Dark, GtkThemeManager.GetCurrentTheme());
+			Assert.Equal(Gtk.InterfaceColorScheme.Dark, Gtk.Settings.GetDefault()!.GtkInterfaceColorScheme);
+			Assert.True(EvaluateDark(native));
+
+			GtkThemeManager.ApplyDesktopColorScheme(Gtk.InterfaceColorScheme.Light);
+			Assert.Equal(AppTheme.Light, GtkThemeManager.GetCurrentTheme());
+			Assert.False(EvaluateDark(native));
+		}
+		finally
+		{
+			application.UserAppTheme = AppTheme.Unspecified;
+			GtkThemeManager.RevertToSystemTheme();
+			GtkThemeManager.ApplyDesktopColorScheme(originalScheme);
+			window.SetChild(null);
 			web.Handler?.DisconnectHandler();
 			application.Handler?.DisconnectHandler();
 			window.Destroy();

@@ -14,6 +14,7 @@ public static class GtkThemeManager
 	static Gtk.InterfaceColorScheme _systemColorScheme;
 	static AppTheme _systemTheme = AppTheme.Unspecified;
 	static bool _suppressNotify;
+	static bool _hasAppThemeOverride;
 
 	static bool SupportsInterfaceColorScheme =>
 		Gtk.Functions.GetMajorVersion() > 4 ||
@@ -29,18 +30,12 @@ public static class GtkThemeManager
 		var settings = Gtk.Settings.GetDefault();
 		if (settings == null) return;
 
-		// Save original system theme on first call
-		if (_systemThemeName == null)
-		{
-			_systemThemeName = settings.GtkThemeName;
-			if (SupportsInterfaceColorScheme)
-				_systemColorScheme = settings.GtkInterfaceColorScheme;
-			_systemTheme = DetectTheme(settings);
-		}
+		CaptureSystemTheme(settings);
 
 		_suppressNotify = true;
 		try
 		{
+			_hasAppThemeOverride = true;
 			settings.GtkApplicationPreferDarkTheme = theme == AppTheme.Dark;
 			// WebKitGTK built against GTK 4.20+ observes this instead of the legacy prefer-dark-theme flag.
 			if (SupportsInterfaceColorScheme)
@@ -62,7 +57,7 @@ public static class GtkThemeManager
 	/// </summary>
 	public static void RevertToSystemTheme()
 	{
-		if (_systemThemeName == null) return;
+		if (!_hasAppThemeOverride) return;
 
 		var settings = Gtk.Settings.GetDefault();
 		if (settings == null) return;
@@ -70,10 +65,23 @@ public static class GtkThemeManager
 		_suppressNotify = true;
 		try
 		{
-			settings.GtkThemeName = _systemThemeName;
-			settings.GtkApplicationPreferDarkTheme = _systemThemeName.Contains("-dark", StringComparison.OrdinalIgnoreCase);
+			_hasAppThemeOverride = false;
+			settings.ResetProperty("gtk-theme-name");
+			settings.ResetProperty("gtk-application-prefer-dark-theme");
 			if (SupportsInterfaceColorScheme)
-				settings.GtkInterfaceColorScheme = _systemColorScheme;
+			{
+				settings.ResetProperty("gtk-interface-color-scheme");
+				if (TryGetDesktopColorScheme(out var scheme))
+				{
+					_systemColorScheme = scheme;
+					MirrorDesktopColorScheme(settings, scheme);
+				}
+				else
+					_systemColorScheme = settings.GtkInterfaceColorScheme;
+			}
+
+			_systemThemeName = settings.GtkThemeName;
+			_systemTheme = DetectTheme(_systemThemeName, _systemColorScheme);
 		}
 		finally
 		{
@@ -99,23 +107,84 @@ public static class GtkThemeManager
 		if (settings == null)
 			return AppTheme.Unspecified;
 
-		_systemThemeName ??= settings.GtkThemeName;
-		if (SupportsInterfaceColorScheme)
-			_systemColorScheme = settings.GtkInterfaceColorScheme;
-		_systemTheme = DetectTheme(settings);
+		CaptureSystemTheme(settings);
 		return _systemTheme;
 	}
 
-	static AppTheme DetectTheme(Gtk.Settings settings)
+	static void CaptureSystemTheme(Gtk.Settings settings)
+	{
+		if (_systemThemeName != null)
+			return;
+
+		_systemThemeName = settings.GtkThemeName;
+		if (SupportsInterfaceColorScheme)
+			_systemColorScheme = TryGetDesktopColorScheme(out var scheme)
+				? scheme : settings.GtkInterfaceColorScheme;
+		_systemTheme = DetectTheme(_systemThemeName, _systemColorScheme);
+	}
+
+	static AppTheme DetectTheme(string? themeName, Gtk.InterfaceColorScheme scheme)
 	{
 		if (SupportsInterfaceColorScheme)
 		{
-			if (settings.GtkInterfaceColorScheme == Gtk.InterfaceColorScheme.Dark)
+			if (scheme == Gtk.InterfaceColorScheme.Dark)
 				return AppTheme.Dark;
-			if (settings.GtkInterfaceColorScheme == Gtk.InterfaceColorScheme.Light)
+			if (scheme == Gtk.InterfaceColorScheme.Light)
 				return AppTheme.Light;
 		}
-		return DetectThemeFromName(settings.GtkThemeName);
+		return DetectThemeFromName(themeName);
+	}
+
+	static bool TryGetDesktopColorScheme(out Gtk.InterfaceColorScheme scheme)
+	{
+		scheme = Gtk.InterfaceColorScheme.Unsupported;
+		var display = Gdk.Display.GetDefault();
+		if (display == null)
+			return false;
+
+		using var value = new GObject.Value(Gtk.InterfaceColorScheme.Unsupported);
+		if (!display.GetSetting("gtk-interface-color-scheme", value))
+			return false;
+
+		scheme = value.GetEnum<Gtk.InterfaceColorScheme>();
+		return true;
+	}
+
+	static void MirrorDesktopColorScheme(Gtk.Settings settings, Gtk.InterfaceColorScheme scheme)
+	{
+		if (scheme == Gtk.InterfaceColorScheme.Unsupported)
+			settings.ResetProperty("gtk-interface-color-scheme");
+		else
+			settings.GtkInterfaceColorScheme = scheme;
+	}
+
+	internal static void ApplyDesktopColorScheme(Gtk.InterfaceColorScheme scheme)
+	{
+		var settings = Gtk.Settings.GetDefault();
+		if (settings == null)
+			return;
+
+		_systemColorScheme = scheme;
+		_systemTheme = DetectTheme(_systemThemeName, scheme);
+		if (!_hasAppThemeOverride)
+		{
+			_suppressNotify = true;
+			try
+			{
+				MirrorDesktopColorScheme(settings, scheme);
+			}
+			finally
+			{
+				_suppressNotify = false;
+			}
+		}
+		NotifyThemeChanged();
+	}
+
+	static void NotifyThemeChanged()
+	{
+		var app = IPlatformApplication.Current as GtkMauiApplication;
+		(app?.Application as IApplication)?.ThemeChanged();
 	}
 
 	static AppTheme DetectThemeFromName(string? themeName)
@@ -140,20 +209,30 @@ public static class GtkThemeManager
 		var settings = Gtk.Settings.GetDefault();
 		if (settings == null) return;
 
+		if (SupportsInterfaceColorScheme && Gdk.Display.GetDefault() is { } display)
+		{
+			display.OnSettingChanged += (_, args) =>
+			{
+				if (args.Setting == "gtk-interface-color-scheme")
+					ApplyDesktopColorScheme(TryGetDesktopColorScheme(out var scheme)
+						? scheme : Gtk.InterfaceColorScheme.Unsupported);
+			};
+		}
+
 		settings.OnNotify += (sender, args) =>
 		{
-			if (_suppressNotify) return;
+			if (_suppressNotify || _hasAppThemeOverride) return;
 
 			if (args.Pspec.GetName() is "gtk-application-prefer-dark-theme" or "gtk-theme-name" or "gtk-interface-color-scheme")
 			{
 				// System theme actually changed (not our override) — update cached value
 				_systemThemeName = settings.GtkThemeName;
 				if (SupportsInterfaceColorScheme)
-					_systemColorScheme = settings.GtkInterfaceColorScheme;
-				_systemTheme = DetectTheme(settings);
+					_systemColorScheme = TryGetDesktopColorScheme(out var scheme)
+						? scheme : settings.GtkInterfaceColorScheme;
+				_systemTheme = DetectTheme(_systemThemeName, _systemColorScheme);
 
-				var app = IPlatformApplication.Current as GtkMauiApplication;
-				(app?.Application as IApplication)?.ThemeChanged();
+				NotifyThemeChanged();
 			}
 		};
 	}
