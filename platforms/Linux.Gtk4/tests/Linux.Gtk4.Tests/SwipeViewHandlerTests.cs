@@ -13,6 +13,231 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class SwipeViewHandlerTests
 {
 	[GtkRuntimeFact]
+	public void ExecuteDrag_StartingOnOpenSide_DoesNotInvokeAgain() =>
+		VerifyExecuteDragStartingOnOpenSide(false);
+
+	[GtkRuntimeFact]
+	public void ExecuteDrag_StartingOnProgrammaticallyOpenSide_DoesNotInvoke() =>
+		VerifyExecuteDragStartingOnOpenSide(true);
+
+	static void VerifyExecuteDragStartingOnOpenSide(bool programmatic)
+	{
+		foreach (var right in new[] { false, true })
+			foreach (var delta in new[] { -20, 20 })
+			{
+				var invoked = 0;
+				var item = new SwipeItem { Command = new Command(() => invoked++) };
+				var items = new SwipeItems([item])
+				{
+					Mode = SwipeMode.Execute,
+					SwipeBehaviorOnInvoked = SwipeBehaviorOnInvoked.RemainOpen,
+				};
+				var swipe = new SwipeView { Content = new Label() };
+				if (right)
+					swipe.RightItems = items;
+				else
+					swipe.LeftItems = items;
+				WithSwipeView(swipe, widget =>
+				{
+					var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+					var sign = right ? -1 : 1;
+					if (programmatic)
+						swipe.Open(right ? OpenSwipeItem.RightItems : OpenSwipeItem.LeftItems);
+					else
+					{
+						Drag(drag, "drag-begin", 0, 0);
+						Drag(drag, "drag-update", sign * 100, 0);
+						Drag(drag, "drag-end", sign * 100, 0);
+						PumpEvents();
+					}
+					var expected = programmatic ? 0 : 1;
+					Assert.Equal(expected, invoked);
+					Assert.True(((ISwipeView)swipe).IsOpen);
+					Drag(drag, "drag-begin", 0, 0);
+					Drag(drag, "drag-update", sign * delta, 0);
+					Drag(drag, "drag-end", sign * delta, 0);
+					PumpEvents();
+					Assert.Equal(expected, invoked);
+					Assert.True(((ISwipeView)swipe).IsOpen);
+
+					swipe.Close();
+					Drag(drag, "drag-begin", 0, 0);
+					Drag(drag, "drag-update", sign * 100, 0);
+					Drag(drag, "drag-end", sign * 100, 0);
+					PumpEvents();
+					Assert.Equal(expected + 1, invoked);
+				});
+			}
+	}
+
+	[GtkRuntimeFact]
+	public void ExecuteDrag_StartingOnOppositeSide_InvokesNewSide()
+	{
+		var left = 0;
+		var right = 0;
+		var swipe = new SwipeView
+		{
+			Content = new Label(),
+			LeftItems = new SwipeItems([new SwipeItem { Command = new Command(() => left++) }]) { Mode = SwipeMode.Execute },
+			RightItems = new SwipeItems([new SwipeItem { Command = new Command(() => right++) }]) { Mode = SwipeMode.Execute },
+		};
+		WithSwipeView(swipe, widget =>
+		{
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			swipe.Open(OpenSwipeItem.LeftItems);
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", -200, 0);
+			Drag(drag, "drag-end", -200, 0);
+			PumpEvents();
+			Assert.Equal(0, left);
+			Assert.Equal(1, right);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ExecuteDrag_InvokesFirstVisibleItemOnce_AndHonorsBehavior()
+	{
+		foreach (var right in new[] { false, true })
+			foreach (var behavior in new[] { SwipeBehaviorOnInvoked.Auto, SwipeBehaviorOnInvoked.Close, SwipeBehaviorOnInvoked.RemainOpen })
+			{
+				var commands = 0;
+				var invoked = 0;
+				var otherInvoked = 0;
+				var parameter = new object();
+				var first = new SwipeItem
+				{
+					CommandParameter = parameter,
+					Command = new Command<object>(value => { Assert.Same(parameter, value); commands++; }),
+				};
+				first.Invoked += (_, _) => invoked++;
+				var hidden = new SwipeItem { IsVisible = false };
+				hidden.Invoked += (_, _) => otherInvoked++;
+				var second = new SwipeItem();
+				second.Invoked += (_, _) => otherInvoked++;
+				var items = new SwipeItems([hidden, first, second]) { Mode = SwipeMode.Execute, SwipeBehaviorOnInvoked = behavior };
+				var swipe = new SwipeView { Content = new Label(), Threshold = 50 };
+				if (right)
+					swipe.RightItems = items;
+				else
+					swipe.LeftItems = items;
+				bool? endedOpen = null;
+				swipe.SwipeEnded += (_, e) => endedOpen = e.IsOpen;
+				WithSwipeView(swipe, widget =>
+				{
+					var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+					var sign = right ? -1 : 1;
+#if NET10_0
+					const int below = 29;
+#else
+					const int below = 49;
+#endif
+					Drag(drag, "drag-begin", 0, 0);
+					Drag(drag, "drag-update", sign * below, 0);
+					Drag(drag, "drag-end", sign * below, 0);
+					Assert.Equal(0, invoked);
+					Assert.False(((ISwipeView)swipe).IsOpen);
+					Drag(drag, "drag-begin", 0, 0);
+					Drag(drag, "drag-update", sign * 160, 0);
+					Assert.Equal(0, invoked);
+					Drag(drag, "drag-end", sign * 160, 0);
+					PumpEvents();
+					Assert.Equal(1, commands);
+					Assert.Equal(1, invoked);
+					Assert.Equal(0, otherInvoked);
+					Assert.Equal(behavior == SwipeBehaviorOnInvoked.RemainOpen, ((ISwipeView)swipe).IsOpen);
+					Assert.Equal(((ISwipeView)swipe).IsOpen, endedOpen);
+					Drag(drag, "drag-end", sign * 160, 0);
+					PumpEvents();
+					Assert.Equal(1, invoked);
+				});
+			}
+	}
+
+	[GtkRuntimeFact]
+	public void ExecuteDrag_DisabledFirstItemDoesNotInvokeAnotherItem()
+	{
+		var invoked = 0;
+		var disabled = new SwipeItem { Command = new Command(() => invoked++, () => false) };
+		disabled.Invoked += (_, _) => invoked++;
+		var second = new SwipeItem();
+		second.Invoked += (_, _) => invoked++;
+		var swipe = new SwipeView
+		{
+			Content = new Label(),
+			LeftItems = new SwipeItems([disabled, second]) { Mode = SwipeMode.Execute },
+		};
+		WithSwipeView(swipe, widget =>
+		{
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", 180, 0);
+			Drag(drag, "drag-end", 180, 0);
+			PumpEvents();
+			Assert.Equal(0, invoked);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ExecuteDrag_SwipeItemViewCanRemoveItselfDuringInvocation()
+	{
+		var invoked = 0;
+		var item = new SwipeItemView { Content = new Label { WidthRequest = 80 } };
+		var swipe = new SwipeView
+		{
+			Content = new Label(),
+			LeftItems = new SwipeItems([item]) { Mode = SwipeMode.Execute },
+		};
+		item.Invoked += (_, _) =>
+		{
+			invoked++;
+			swipe.LeftItems.Clear();
+		};
+		WithSwipeView(swipe, widget =>
+		{
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", 80, 0);
+			Drag(drag, "drag-end", 80, 0);
+			PumpEvents();
+			Assert.Equal(1, invoked);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkX11PointerFact]
+	public void RealPointer_ExecuteDragInvokesAndCloses()
+	{
+		foreach (var disconnect in new[] { false, true })
+		{
+			var commands = 0;
+			var invoked = 0;
+			var item = new SwipeItem { Text = "Archive" };
+			item.Invoked += (_, _) => invoked++;
+			var swipe = new SwipeView
+			{
+				Content = new BoxView { HeightRequest = 60 },
+				LeftItems = new SwipeItems([item]) { Mode = SwipeMode.Execute },
+			};
+			item.Command = new Command(() =>
+			{
+				commands++;
+				if (disconnect)
+					swipe.DisconnectHandlers();
+			});
+			WithWindow(swipe, () =>
+			{
+				DragWindow(120, 30, 150);
+				PumpEvents();
+				Assert.Equal(1, commands);
+				Assert.Equal(1, invoked);
+				Assert.False(((ISwipeView)swipe).IsOpen);
+			});
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void Content_MeasuresAndArrangesAtDesiredSize_WithPadding_AndIsVisible()
 	{
 		Gtk.Module.Initialize();
