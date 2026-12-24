@@ -227,6 +227,115 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 	}
 
 	[GtkRuntimeFact]
+	public void RemainingItemsThreshold_ScrollingAcrossTheLayout_DoesNotFire()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		foreach (var orientation in new[] { ItemsLayoutOrientation.Vertical, ItemsLayoutOrientation.Horizontal })
+		{
+			var events = 0;
+			// A list that ends in view, within the threshold: only scrolling toward its end may report it.
+			var collection = new CollectionView
+			{
+				ItemsSource = new[] { "A", "B", "C" },
+				ItemsLayout = new LinearItemsLayout(orientation),
+				RemainingItemsThreshold = 5,
+			};
+			collection.RemainingItemsThresholdReached += (_, _) => events++;
+			var handler = new CollectionViewHandler();
+			handler.SetMauiContext(new GtkMauiContext(app.Services));
+			using var window = Gtk.Window.New();
+			try
+			{
+				handler.SetVirtualView(collection);
+				window.SetDefaultSize(400, 240);
+				window.SetChild(handler.PlatformView);
+				window.Present();
+				PumpLayout();
+				Assert.Equal(0, events);
+				var cross = orientation == ItemsLayoutOrientation.Horizontal
+					? handler.PlatformView.GetVadjustment() : handler.PlatformView.GetHadjustment();
+				// Content that overflows across the layout's orientation, as a scrollable cross axis would report it.
+				cross.Configure(50, 0, cross.GetPageSize() + 500, 10, 100, cross.GetPageSize());
+				Assert.Equal(50, cross.GetValue());
+				PumpLayout();
+				Assert.Equal(0, events);
+			}
+			finally
+			{
+				window.SetChild(null);
+				((IElementHandler)handler).DisconnectHandler();
+				window.Destroy();
+			}
+
+			void PumpLayout()
+			{
+				var frames = 0;
+				handler.PlatformView.AddTickCallback((_, _) => ++frames < 6);
+				WaitUntil(() => frames >= 6);
+				PumpThroughSentinel();
+			}
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RemainingItemsThreshold_ResizingAtTheEnd_DoesNotRepeat()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var events = 0;
+		var collection = new CollectionView
+		{
+			ItemsSource = Enumerable.Range(0, 100).Select(i => $"Item {i}").ToArray(),
+			RemainingItemsThreshold = 3,
+			ItemTemplate = new DataTemplate(() =>
+			{
+				var label = new Label { HeightRequest = 50 };
+				label.SetBinding(Label.TextProperty, ".");
+				return label;
+			}),
+		};
+		collection.RemainingItemsThresholdReached += (_, _) => events++;
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(400, 240);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			var adjustment = handler.PlatformView.GetVadjustment();
+			WaitUntil(() => adjustment.GetPageSize() > 0 && adjustment.GetUpper() > adjustment.GetPageSize() * 2);
+			PumpLayout();
+			// At the end the event has fired once; resizing clamps the offset but must not repeat it.
+			adjustment.SetValue(adjustment.GetUpper() - adjustment.GetPageSize());
+			WaitUntil(() => events == 1);
+			window.SetDefaultSize(400, 640);
+			PumpLayout();
+			window.SetDefaultSize(400, 240);
+			PumpLayout();
+			Assert.Equal(1, events);
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		void PumpLayout()
+		{
+			var frames = 0;
+			handler.PlatformView.AddTickCallback((_, _) => ++frames < 6);
+			WaitUntil(() => frames >= 6);
+			PumpThroughSentinel();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void RemainingItemsThreshold_CommandCanAppendSynchronously_WithoutReenteringGtkFactory()
 	{
 		Gtk.Module.Initialize();
