@@ -417,6 +417,19 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		}
 		int forWidth = double.IsPositiveInfinity(measureWidth) ? -1 : (int)Math.Clamp(measureWidth, 0, int.MaxValue);
 		using var textLayout = (platformView as Gtk.Label)?.GetLayout().Copy();
+		var horizontalCssInsets = 0;
+		var verticalCssInsets = 0;
+		var nativeMinimumHeight = 0;
+		if (platformView is Gtk.Label styledLabel)
+		{
+			var style = styledLabel.GetStyleContext();
+			style.GetPadding(out var padding);
+			style.GetBorder(out var border);
+			horizontalCssInsets = padding.Left + padding.Right + border.Left + border.Right;
+			verticalCssInsets = padding.Top + padding.Bottom + border.Top + border.Bottom;
+			platformView.MeasureNative(Gtk.Orientation.Vertical, int.MaxValue,
+				out nativeMinimumHeight, out _, out _, out _);
+		}
 		var natHeight = MeasureHeight(forWidth);
 
 		if (platformView is Gtk.Label && width < measureWidth)
@@ -480,12 +493,15 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 			{
 				// GTK can cache the old height request after MAUI has arranged the
 				// widget. A layout copy measures the text without that request.
-				var horizontalMargin = nativeLabel.GetMarginStart() + nativeLabel.GetMarginEnd();
+				var horizontalInsets = nativeLabel.GetMarginStart() + nativeLabel.GetMarginEnd() +
+					horizontalCssInsets;
 				int pangoWidth = availableWidth < 0 || (!nativeLabel.GetWrap() && nativeLabel.GetEllipsize() == Pango.EllipsizeMode.None)
-					? -1 : (int)Math.Clamp(((long)availableWidth - horizontalMargin) * 1024, 0, int.MaxValue);
+					? -1 : (int)Math.Clamp(((long)availableWidth - horizontalInsets) * 1024, 0, int.MaxValue);
 				textLayout.SetWidth(pangoWidth);
 				textLayout.GetPixelSize(out _, out var textHeight);
-				return textHeight + nativeLabel.GetMarginTop() + nativeLabel.GetMarginBottom();
+				var verticalInsets = nativeLabel.GetMarginTop() + nativeLabel.GetMarginBottom() +
+					verticalCssInsets;
+				return Math.Max(nativeMinimumHeight, textHeight + verticalInsets);
 			}
 
 			platformView.MeasureNative(Gtk.Orientation.Vertical, availableWidth, out _, out var height, out _, out _);

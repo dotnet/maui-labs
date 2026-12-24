@@ -263,6 +263,8 @@ without exceeding the constraint. Height is measured again at that same width,
 so Auto columns and non-Fill alignment cannot clip an unexpected extra line.
 One Pango layout copy per measure avoids GTK's cached arranged height request
 without changing the live rendering layout.
+The copied text layout retains GTK CSS padding, borders, and minimum height;
+wrapping uses the remaining content-box width.
 Native `LabelMeasureTests` cover
 the sidebar-style Grid header, narrow/wide remeasurement, formatted text,
 padding, rendered Auto/Start-aligned arrangement, and native line-breaking/line-limit
