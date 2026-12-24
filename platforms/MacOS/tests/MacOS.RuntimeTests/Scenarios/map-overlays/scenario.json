@@ -2,6 +2,7 @@
   "name": "map-overlays",
   "expectedCases": 8,
   "expectedAssertions": 31,
+  "timeoutSeconds": 240,
   "evidence": [
     "assertions.txt"
   ],
