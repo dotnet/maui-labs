@@ -254,6 +254,10 @@ jobs:
           - test-class: HybridWebViewRuntimeTests
             maui: '10.0.41'
             test-framework: net10.0
+          - test-class: LabelMeasureTests
+          - test-class: LabelMeasureTests
+            test-framework: net10.0
+            maui: '10.0.110'
           - test-class: AlertManagerRuntimeTests
             maui: '10.0.110'
           - test-class: SwipeViewHandlerTests
