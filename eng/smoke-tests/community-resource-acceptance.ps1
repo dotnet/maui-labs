@@ -515,6 +515,12 @@ function Invoke-BackendSwitchAcceptance {
 }
 
 try {
+    if ($Backend -in @('all', 'gtk', 'switch')) {
+        $gtkEssentialsProject = Join-Path $repo 'platforms\Linux.Gtk4\src\Linux.Gtk4.Essentials\Linux.Gtk4.Essentials.csproj'
+        Invoke-DotNet @('pack', $gtkEssentialsProject, '-c', 'Release', '-o', $packages.FullName,
+            "-p:PackageVersion=$version", '-v:minimal')
+    }
+
     if ($Backend -in @('all', 'gtk')) {
         Invoke-BackendAcceptance `
             -Name 'gtk' `
