@@ -8,16 +8,16 @@ internal sealed class LinuxPermissions : IPermissions
 	static readonly HashSet<Type> Ungated =
 	[
 		typeof(Permissions.Battery), typeof(Permissions.Flashlight), typeof(Permissions.LaunchApp),
-		typeof(Permissions.Vibrate)
+		typeof(Permissions.Vibrate), typeof(Permissions.NetworkState), typeof(Permissions.Maps)
 	];
 
 	static readonly HashSet<Type> Mediated =
 	[
 		typeof(Permissions.Bluetooth), typeof(Permissions.CalendarRead), typeof(Permissions.CalendarWrite),
 		typeof(Permissions.Camera), typeof(Permissions.ContactsRead), typeof(Permissions.ContactsWrite),
-		typeof(Permissions.LocationWhenInUse), typeof(Permissions.LocationAlways), typeof(Permissions.Maps),
+		typeof(Permissions.LocationWhenInUse), typeof(Permissions.LocationAlways),
 		typeof(Permissions.Media), typeof(Permissions.Microphone), typeof(Permissions.NearbyWifiDevices),
-		typeof(Permissions.NetworkState), typeof(Permissions.Phone), typeof(Permissions.Photos),
+		typeof(Permissions.Phone), typeof(Permissions.Photos),
 		typeof(Permissions.PhotosAddOnly), typeof(Permissions.PostNotifications), typeof(Permissions.Reminders),
 		typeof(Permissions.Sensors), typeof(Permissions.Sms), typeof(Permissions.Speech),
 		typeof(Permissions.StorageRead), typeof(Permissions.StorageWrite)
