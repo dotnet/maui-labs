@@ -29,8 +29,6 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
             [nameof(IView.FlowDirection)] = MapFlowDirection,
         };
 
-    static readonly HashSet<string> InitialMappingKeys = new(Mapper.GetKeys(), StringComparer.Ordinal);
-
     bool _updating;
     bool _rightToLeft;
 
@@ -86,10 +84,12 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
             || handler.VirtualView is not IEntry entry)
             return;
 
-        // Bulk mapping already applies these to the final field on connect. Only the single
-        // IsPassword update needs to reapply customizations after replacing the native field.
-        foreach (var key in Mapper.GetKeys().Where(key => !InitialMappingKeys.Contains(key) && ViewMapper.GetProperty(key) is null).Distinct().ToArray())
-            base.UpdateValue(key);
+        // Bulk mapping already applies these to the final field on connect. Only the single IsPassword
+        // update needs to reapply the Entry mappings, with their customizations, to the replacement field.
+        // IsPassword itself, app callbacks included, has just run; keys only the shared ViewMapper maps are not replayed.
+        foreach (var key in Mapper.GetKeys().Where(key => key != nameof(IEntry.IsPassword) &&
+            Mapper.GetProperty(key) != ViewMapper.GetProperty(key)).Distinct().ToArray())
+            Mapper.UpdateProperty(this, entry, key);
         MauiMapperBridge<IEntry>.ReplayForwardedProperties(Mapper, this, entry);
     }
 
