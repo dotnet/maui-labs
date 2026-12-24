@@ -3290,24 +3290,18 @@ public partial class DevFlowCommands
     {
         try
         {
-            if (secondary)
+            var button = secondary ? "secondary" : "primary";
+            var result = await SendNativeUiCommandAsync(host, port, operations => operations.TapAsync(element, button));
+            if (result.Success)
+                Output.WriteActionResult(true, "Tapped", element.Id, json,
+                    secondary ? $"Secondary tap: {element.Id}" : $"Tapped: {element.Id}");
+            else
             {
-                var result = await SendNativeUiCommandAsync(host, port, operations => operations.TapAsync(element, "secondary"));
-                if (result.Success)
-                    Output.WriteActionResult(true, "Tapped", element.Id, json, $"Secondary tap: {element.Id}");
-                else
-                {
-                    Output.WriteError($"Failed to secondary tap {element.Id}: {result.Error ?? result.Reason ?? "unknown error"}",
-                        json, retryable: result.Retryable);
-                    _errorOccurred = true;
-                }
-                return;
+                var action = secondary ? "secondary tap" : "tap";
+                Output.WriteError($"Failed to {action} {element.Id}: {result.Error ?? result.Reason ?? "unknown error"}",
+                    json, retryable: result.Retryable);
+                _errorOccurred = true;
             }
-
-            var success = await SendNativeUiCommandAsync(host, port, operations => operations.TapAsync(element));
-            Output.WriteActionResult(success, "Tapped", element.Id, json,
-                success ? $"Tapped: {element.Id}" : $"Failed to tap: {element.Id}");
-            if (!success) _errorOccurred = true;
         }
         catch (Exception ex) { Output.WriteError(ex.Message, json, suggestions: new[] { "Run 'ui tree' to refresh element IDs" }); _errorOccurred = true; }
     }

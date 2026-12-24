@@ -459,6 +459,9 @@ maui devflow broker start
 Element taps use the primary button by default. `--button secondary` (or `button: "secondary"` on
 `maui_tap`) requires an updated MAUI agent and a matching `TapGestureRecognizer` on the target. It
 doesn't inject a native right-click, accept `--x`/`--y`, or record a step in a DevFlow flow.
+MAUI reports the recognizer's configured mask in `TappedEventArgs.Buttons`, not the button
+requested by DevFlow. Use separate primary and secondary recognizers if the handlers need
+to distinguish the two.
 
 ### Session identity
 

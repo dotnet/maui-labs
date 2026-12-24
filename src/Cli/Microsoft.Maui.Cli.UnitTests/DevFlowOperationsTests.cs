@@ -82,7 +82,7 @@ public sealed class NativeUiOperationsTests
 
         var success = action switch
         {
-            "tap" => await operations.TapAsync(element),
+            "tap" => (await operations.TapAsync(element, "primary")).Success,
             "fill" => await operations.FillAsync(element, "quoted ' & text"),
             "clear" => await operations.ClearAsync(element),
             _ => await operations.FocusAsync(element)
