@@ -271,7 +271,8 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		var offset = open ? Math.CopySign(extent, _offset) : 0;
 		var items = _offset > 0 ? swipe.LeftItems : swipe.RightItems;
 		_dragDirection = null;
-		if (open && items?.Mode == SwipeMode.Execute)
+		var startedOnThisSide = _dragStart != 0 && Math.Sign(_dragStart) == Math.Sign(_offset);
+		if (open && items?.Mode == SwipeMode.Execute && !startedOnThisSide)
 		{
 			// Commands may synchronously remove the row. Retiring a gesture controller
 			// inside GTK's drag-end emission can crash GTK, so invoke after it returns.

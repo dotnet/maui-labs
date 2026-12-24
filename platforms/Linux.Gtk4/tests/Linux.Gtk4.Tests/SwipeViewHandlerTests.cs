@@ -13,6 +13,89 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class SwipeViewHandlerTests
 {
 	[GtkRuntimeFact]
+	public void ExecuteDrag_StartingOnOpenSide_DoesNotInvokeAgain() =>
+		VerifyExecuteDragStartingOnOpenSide(false);
+
+	[GtkRuntimeFact]
+	public void ExecuteDrag_StartingOnProgrammaticallyOpenSide_DoesNotInvoke() =>
+		VerifyExecuteDragStartingOnOpenSide(true);
+
+	static void VerifyExecuteDragStartingOnOpenSide(bool programmatic)
+	{
+		foreach (var right in new[] { false, true })
+			foreach (var delta in new[] { -20, 20 })
+			{
+				var invoked = 0;
+				var item = new SwipeItem { Command = new Command(() => invoked++) };
+				var items = new SwipeItems([item])
+				{
+					Mode = SwipeMode.Execute,
+					SwipeBehaviorOnInvoked = SwipeBehaviorOnInvoked.RemainOpen,
+				};
+				var swipe = new SwipeView { Content = new Label() };
+				if (right)
+					swipe.RightItems = items;
+				else
+					swipe.LeftItems = items;
+				WithSwipeView(swipe, widget =>
+				{
+					var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+					var sign = right ? -1 : 1;
+					if (programmatic)
+						swipe.Open(right ? OpenSwipeItem.RightItems : OpenSwipeItem.LeftItems);
+					else
+					{
+						Drag(drag, "drag-begin", 0, 0);
+						Drag(drag, "drag-update", sign * 100, 0);
+						Drag(drag, "drag-end", sign * 100, 0);
+						PumpEvents();
+					}
+					var expected = programmatic ? 0 : 1;
+					Assert.Equal(expected, invoked);
+					Assert.True(((ISwipeView)swipe).IsOpen);
+					Drag(drag, "drag-begin", 0, 0);
+					Drag(drag, "drag-update", sign * delta, 0);
+					Drag(drag, "drag-end", sign * delta, 0);
+					PumpEvents();
+					Assert.Equal(expected, invoked);
+					Assert.True(((ISwipeView)swipe).IsOpen);
+
+					swipe.Close();
+					Drag(drag, "drag-begin", 0, 0);
+					Drag(drag, "drag-update", sign * 100, 0);
+					Drag(drag, "drag-end", sign * 100, 0);
+					PumpEvents();
+					Assert.Equal(expected + 1, invoked);
+				});
+			}
+	}
+
+	[GtkRuntimeFact]
+	public void ExecuteDrag_StartingOnOppositeSide_InvokesNewSide()
+	{
+		var left = 0;
+		var right = 0;
+		var swipe = new SwipeView
+		{
+			Content = new Label(),
+			LeftItems = new SwipeItems([new SwipeItem { Command = new Command(() => left++) }]) { Mode = SwipeMode.Execute },
+			RightItems = new SwipeItems([new SwipeItem { Command = new Command(() => right++) }]) { Mode = SwipeMode.Execute },
+		};
+		WithSwipeView(swipe, widget =>
+		{
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			swipe.Open(OpenSwipeItem.LeftItems);
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", -200, 0);
+			Drag(drag, "drag-end", -200, 0);
+			PumpEvents();
+			Assert.Equal(0, left);
+			Assert.Equal(1, right);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
 	public void ExecuteDrag_InvokesFirstVisibleItemOnce_AndHonorsBehavior()
 	{
 		foreach (var right in new[] { false, true })
