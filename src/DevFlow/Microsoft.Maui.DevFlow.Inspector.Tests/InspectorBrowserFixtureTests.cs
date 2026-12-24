@@ -1100,6 +1100,30 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
     [InspectorBrowserFixtureFact]
     public async Task PointerTap_OnlyCurrentSuccessReplacesFrameRejection()
     {
+        // Record each /api/pointer/end reply once the page has parsed it. devflow.js captures this
+        // wrapper as its underlying fetch, and handles the parsed reply in the microtasks that follow,
+        // so any later Playwright evaluation observes the page after that handler has run.
+        await Page.AddInitScriptAsync("""
+            window.fixturePointerEndReplies = [];
+            const fixtureFetch = window.fetch.bind(window);
+            window.fetch = async (...args) => {
+              const response = await fixtureFetch(...args);
+              if (new URL(response.url, location.href).pathname.endsWith('/api/pointer/end')) {
+                const json = response.json.bind(response);
+                response.json = async () => {
+                  let ok = false;
+                  try {
+                    const result = await json();
+                    ok = result?.ok === true;
+                    return result;
+                  } finally {
+                    window.fixturePointerEndReplies.push(ok);
+                  }
+                };
+              }
+              return response;
+            };
+            """);
         await ReloadWithPointerStreamAsync();
         var endReplyHeld = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseEndReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1123,11 +1147,17 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         var button = Page.Locator(".devflow-element[data-id='fixture-button']");
         var status = Page.Locator("#df-status");
         // State requests started after the visibility cancel completed; only their frames are current.
-        var currentStateRequests = new ConcurrentQueue<IRequest>();
+        var currentStateRequests = new ConcurrentDictionary<IRequest, byte>();
+        var finishedCurrentStateRequests = new ConcurrentQueue<IRequest>();
         void TrackCurrentStateRequest(object? sender, IRequest request)
         {
             if (IsStateUrl(request.Url))
-                currentStateRequests.Enqueue(request);
+                currentStateRequests.TryAdd(request, 0);
+        }
+        void TrackFinishedStateRequest(object? sender, IRequest request)
+        {
+            if (currentStateRequests.ContainsKey(request))
+                finishedCurrentStateRequests.Enqueue(request);
         }
         try
         {
@@ -1154,6 +1184,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
             // Playwright delivers page events in browser order, so any state request seen from here on
             // was sent after the cancel response arrived, i.e. after the server's invalidation.
             Page.Request += TrackCurrentStateRequest;
+            Page.RequestFinished += TrackFinishedStateRequest;
             await WaitForPointerIdleAsync();
 
             await Page.RouteAsync("**/api/pointer/start", route => route.FulfillAsync(new()
@@ -1167,27 +1198,38 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
             const string rejection = "Pointer interaction did not start — frame-superseded.";
             await Expect(status).ToHaveTextAsync(rejection);
 
-            // Releasing the held success must not clear the rejection.
-            var freshState = await Page.RunAndWaitForResponseAsync(
-                () => Task.FromResult(releaseEndReply.TrySetResult()),
-                response => response.Url.Contains("/api/state?", StringComparison.Ordinal)
-                    && response.Url.Contains("fresh=1", StringComparison.Ordinal),
+            // Releasing the held success must not clear the rejection. Wait until the page has handled
+            // that stale reply, then read the status once: a retrying assertion could pass early.
+            releaseEndReply.TrySetResult();
+            await Page.WaitForFunctionAsync(
+                "() => window.fixturePointerEndReplies.length === 1",
+                null,
                 new() { Timeout = 10_000 });
-            await Expect(status).ToHaveTextAsync(rejection);
-            Assert.True(freshState.Ok);
-            Assert.Contains(freshState.Request, currentStateRequests);
+            Assert.True(await Page.EvaluateAsync<bool>("() => window.fixturePointerEndReplies[0]"));
+            Assert.Equal(rejection, await status.TextContentAsync());
             // Frames created before the cancel completed are superseded; tapping one gets a real 409.
-            await WaitForFrameFromStateRequestsAsync(currentStateRequests);
+            await WaitForFrameFromStateRequestsAsync(finishedCurrentStateRequests);
         }
         finally
         {
             Page.Request -= TrackCurrentStateRequest;
+            Page.RequestFinished -= TrackFinishedStateRequest;
             releaseEndReply.TrySetResult();
         }
 
-        await button.ClickAsync();
+        var finalEnd = await Page.RunAndWaitForResponseAsync(
+            () => button.ClickAsync(),
+            response => new Uri(response.Url).AbsolutePath.EndsWith("/api/pointer/end", StringComparison.Ordinal),
+            new() { Timeout = 10_000 });
+        Assert.True(finalEnd.Ok);
+        Assert.True((await finalEnd.JsonAsync())?.GetProperty("ok").GetBoolean());
         await WaitForPointerIdleAsync();
-        await Expect(status).ToHaveTextAsync("Pointer interaction sent to the app.");
+        await Page.WaitForFunctionAsync(
+            "() => window.fixturePointerEndReplies.length === 2",
+            null,
+            new() { Timeout = 10_000 });
+        Assert.True(await Page.EvaluateAsync<bool>("() => window.fixturePointerEndReplies[1]"));
+        Assert.Equal("Pointer interaction sent to the app.", await status.TextContentAsync());
     }
 
     [InspectorBrowserFixtureFact]
@@ -4102,51 +4144,57 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         throw new TimeoutException($"Pointer event '{prefix}' was not observed. Events: {string.Join(", ", _pointerEvents)}");
     }
 
-    // Waits until #screenshot shows a decoded frame that one of the given /api/state requests served.
-    private async Task WaitForFrameFromStateRequestsAsync(ConcurrentQueue<IRequest> stateRequests)
+    // Waits until #screenshot shows a decoded frame served by one of the given finished /api/state
+    // requests. Only finished requests are read, and every await is bounded by the overall deadline.
+    private async Task WaitForFrameFromStateRequestsAsync(ConcurrentQueue<IRequest> finishedStateRequests)
     {
         var frameIds = new HashSet<string>(StringComparer.Ordinal);
         var resolved = new HashSet<IRequest>();
         string? shownFrameId = null;
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (DateTime.UtcNow < deadline)
+        TimeSpan Remaining()
         {
-            foreach (var request in stateRequests)
+            var remaining = deadline - DateTime.UtcNow;
+            return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+        }
+        try
+        {
+            while (Remaining() > TimeSpan.Zero)
             {
-                if (!resolved.Add(request))
-                    continue;
-                var response = await request.ResponseAsync();
-                if (response is not { Ok: true })
-                    continue;
-                try
+                foreach (var request in finishedStateRequests)
                 {
-                    if ((await response.JsonAsync())?.TryGetProperty("frameId", out var frameId) == true
+                    if (!resolved.Add(request))
+                        continue;
+                    var response = await request.ResponseAsync().WaitAsync(Remaining());
+                    if (response is not { Ok: true })
+                        continue;
+                    var state = await response.JsonAsync().WaitAsync(Remaining());
+                    if (state?.TryGetProperty("frameId", out var frameId) == true
                         && frameId.GetString() is { Length: > 0 } id)
                     {
                         frameIds.Add(id);
                     }
                 }
-                catch (PlaywrightException)
-                {
-                    // A superseded refresh may abort before its body is readable; it carries no frame.
-                }
-            }
 
-            shownFrameId = await Page.EvaluateAsync<string?>("""
-                () => {
-                  const image = document.querySelector('#screenshot');
-                  return image?.src && image.complete && image.naturalWidth > 0
-                    ? new URL(image.src).searchParams.get('frame')
-                    : null;
-                }
-                """);
-            if (shownFrameId is not null && frameIds.Contains(shownFrameId))
-                return;
-            await Task.Delay(25);
+                shownFrameId = await Page.EvaluateAsync<string?>("""
+                    () => {
+                      const image = document.querySelector('#screenshot');
+                      return image?.src && image.complete && image.naturalWidth > 0
+                        ? new URL(image.src).searchParams.get('frame')
+                        : null;
+                    }
+                    """).WaitAsync(Remaining());
+                if (shownFrameId is not null && frameIds.Contains(shownFrameId))
+                    return;
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(25, Remaining().TotalMilliseconds)));
+            }
+        }
+        catch (TimeoutException)
+        {
         }
 
         throw new TimeoutException(
-            $"No current frame was committed. Shown: {shownFrameId ?? "none"}; current: {string.Join(", ", frameIds)}.");
+            $"No current frame was committed within 10 s. Shown: {shownFrameId ?? "none"}; current: {string.Join(", ", frameIds)}.");
     }
 
     private void SettleRequest(IRequest request)
