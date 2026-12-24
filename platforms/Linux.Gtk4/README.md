@@ -122,6 +122,19 @@ the current content page excludes navigation chrome. Their `SizeChanged` and
 Vertical `CollectionView` templates reflow at their allocated row width.
 CollectionView has a transparent native list surface: an unset background shows
 the parent, and `BackgroundColor` / `Background` brushes paint behind the items.
+`RemainingItemsThresholdReached` and its command support incremental loading in
+linear and grid layouts, vertically and horizontally. `-1` disables loading;
+`0` triggers when the last data item is visible. A positive threshold triggers
+when that many data items remain after the last visible item. The event fires
+once per approach to the end and is re-armed when the items change or the user
+scrolls away. Headers, footers, group headers and EmptyView do not count as data.
+Notifications run after GTK layout so commands can safely append items.
+Only scrolling (a change to a native scroll adjustment value) evaluates the
+threshold; initial layout, threshold changes and item changes alone do not load
+another page. Item changes still re-arm the next scroll notification.
+If replacing a scrolled source clamps its nonzero offset back into range, that
+clamp counts as scrolling and can request another page even when the new items
+fit the viewport. A fresh short source at the origin still does not auto-load.
 Item templates retain their own backgrounds and GTK retains its selection styling.
 Observable CollectionView sources update the existing native model for Add,
 Remove, Replace and Move notifications, retaining the native selection model and

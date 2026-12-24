@@ -336,6 +336,309 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 	}
 
 	[GtkRuntimeFact]
+	public void CollectionChange_AppendRearmsThresholdWithoutClamping()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			var events = 0;
+			var commands = 0;
+			fixture.Collection.RemainingItemsThreshold = 5;
+			fixture.Collection.RemainingItemsThresholdReached += (_, _) => events++;
+			fixture.Collection.RemainingItemsThresholdReachedCommand = new Command(() => commands++);
+			fixture.Collection.ScrollTo(fixture.Source.Count - 1, position: ScrollToPosition.End, animate: false);
+			WaitUntil(() => events == 1);
+			fixture.Pump();
+			var before = fixture.Adjustment.GetValue();
+			for (var i = 0; i < 20; i++)
+				fixture.Source.Add($"Next page {i}");
+			fixture.Pump();
+			Assert.InRange(Math.Abs(fixture.Adjustment.GetValue() - before), 0, 1);
+			Assert.Equal(1, events);
+			Assert.Equal(1, commands);
+			fixture.Collection.ScrollTo(fixture.Source.Count - 1, position: ScrollToPosition.End, animate: false);
+			WaitUntil(() => events == 2);
+			Assert.Equal(2, commands);
+			fixture.Collection.ItemsSource = new[] { "Filtered item" };
+			fixture.Pump();
+			Assert.Equal(0, fixture.Adjustment.GetValue());
+			Assert.Equal(3, events);
+			Assert.Equal(3, commands);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void RemainingItemsThreshold_VerticalList_FiresOnceAndRearms() =>
+		VerifyRemainingItemsThreshold(false, ItemsLayoutOrientation.Vertical);
+
+	[GtkRuntimeFact]
+	public void RemainingItemsThreshold_HorizontalList_FiresOnceAndRearms() =>
+		VerifyRemainingItemsThreshold(false, ItemsLayoutOrientation.Horizontal);
+
+	[GtkRuntimeFact]
+	public void RemainingItemsThreshold_VerticalGrid_FiresOnceAndRearms() =>
+		VerifyRemainingItemsThreshold(true, ItemsLayoutOrientation.Vertical);
+
+	[GtkRuntimeFact]
+	public void RemainingItemsThreshold_HorizontalGrid_FiresOnceAndRearms() =>
+		VerifyRemainingItemsThreshold(true, ItemsLayoutOrientation.Horizontal);
+
+	void VerifyRemainingItemsThreshold(bool grid, ItemsLayoutOrientation orientation)
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		foreach (var templated in new[] { false, true })
+		{
+			var source = new System.Collections.ObjectModel.ObservableCollection<string>(
+				Enumerable.Range(0, 100).Select(i => $"Item {i}"));
+			var parameter = new object();
+			var events = 0;
+			var commands = 0;
+			var collection = new CollectionView
+			{
+				ItemsSource = source,
+				ItemsLayout = grid ? new GridItemsLayout(2, orientation) : new LinearItemsLayout(orientation),
+				Header = templated ? "Header" : null,
+				Footer = templated ? "Footer" : null,
+				EmptyView = templated ? "Empty" : null,
+				RemainingItemsThreshold = -1,
+				RemainingItemsThresholdReachedCommandParameter = parameter,
+				RemainingItemsThresholdReachedCommand = new Command<object>(value =>
+				{
+					Assert.Same(parameter, value);
+					commands++;
+				}),
+				ItemTemplate = templated ? new DataTemplate(() =>
+				{
+					var label = new Label { WidthRequest = 120, HeightRequest = 50 };
+					label.SetBinding(Label.TextProperty, ".");
+					return label;
+				}) : null,
+			};
+			collection.RemainingItemsThresholdReached += (_, _) => events++;
+			var handler = new CollectionViewHandler();
+			handler.SetMauiContext(new GtkMauiContext(app.Services));
+			using var window = Gtk.Window.New();
+			try
+			{
+				handler.SetVirtualView(collection);
+				window.SetDefaultSize(400, 240);
+				window.SetChild(handler.PlatformView);
+				window.Present();
+				var adjustment = orientation == ItemsLayoutOrientation.Horizontal
+					? handler.PlatformView.GetHadjustment() : handler.PlatformView.GetVadjustment();
+				WaitUntil(() => adjustment.GetPageSize() > 0 && adjustment.GetUpper() > adjustment.GetPageSize() * 2);
+				ScrollToEnd();
+				Assert.Equal(0, events);
+				collection.RemainingItemsThreshold = 0;
+				PumpFrames();
+				Assert.Equal(0, events);
+				adjustment.SetValue(adjustment.GetValue() - 1);
+				WaitUntil(() => events == 1, () => $"Expected threshold event for {orientation}, grid={grid}, templated={templated}.");
+				Assert.Equal(1, commands);
+				adjustment.SetValue(adjustment.GetValue() - 1);
+				PumpFrames();
+				Assert.Equal(1, events);
+
+				adjustment.SetValue(0);
+				PumpFrames();
+				ScrollToEnd();
+				Assert.Equal(2, events);
+				Assert.Equal(2, commands);
+
+				adjustment.SetValue(0);
+				PumpFrames();
+				source.Add("New last item");
+				ScrollToEnd();
+				Assert.Equal(3, events);
+				Assert.Equal(3, commands);
+
+				collection.RemainingItemsThreshold = -1;
+				collection.ItemsSource = Array.Empty<string>();
+				collection.RemainingItemsThreshold = 100;
+				PumpFrames();
+				Assert.Equal(3, events);
+				collection.RemainingItemsThreshold = 2;
+				collection.ItemsSource = source;
+				adjustment.SetValue(0);
+				PumpFrames();
+				Assert.Equal(3, events);
+				collection.RemainingItemsThreshold = 0;
+				collection.ScrollTo(source.Count - 4, position: ScrollToPosition.End, animate: false);
+				PumpFrames();
+				Assert.Equal(3, events);
+				collection.RemainingItemsThreshold = 5;
+				PumpFrames();
+				Assert.Equal(3, events);
+				adjustment.SetValue(adjustment.GetValue() + 1);
+				WaitUntil(() => events == 4);
+				Assert.Equal(4, commands);
+				adjustment.SetValue(0);
+				PumpFrames();
+				ScrollToEnd();
+				Assert.Equal(5, events);
+				Assert.Equal(5, commands);
+				output.WriteLine($"Threshold passed: {orientation}, grid={grid}, templated={templated}; event/command counts={events}/{commands}.");
+			}
+			finally
+			{
+				window.SetChild(null);
+				((IElementHandler)handler).DisconnectHandler();
+				window.Destroy();
+			}
+
+			void ScrollToEnd()
+			{
+				PumpFrames();
+				var adjustment = orientation == ItemsLayoutOrientation.Horizontal
+					? handler.PlatformView.GetHadjustment() : handler.PlatformView.GetVadjustment();
+				adjustment.SetValue(adjustment.GetUpper() - adjustment.GetPageSize());
+				PumpFrames();
+			}
+
+			void PumpFrames()
+			{
+				var frames = 0;
+				handler.PlatformView.AddTickCallback((_, _) => ++frames < 6);
+				WaitUntil(() => frames >= 6);
+				PumpThroughSentinel();
+			}
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RemainingItemsThreshold_ShortList_DoesNotFireOnLayoutOrItemsChange()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		foreach (var grid in new[] { false, true })
+			foreach (var orientation in new[] { ItemsLayoutOrientation.Vertical, ItemsLayoutOrientation.Horizontal })
+				VerifyShortListSourceChanges(app.Services, grid, orientation);
+	}
+
+	static void VerifyShortListSourceChanges(IServiceProvider services, bool grid, ItemsLayoutOrientation orientation)
+	{
+		var source = new System.Collections.ObjectModel.ObservableCollection<string> { "First" };
+		var events = 0;
+		var collection = new CollectionView
+		{
+			ItemsSource = source,
+			RemainingItemsThreshold = 5,
+			ItemsLayout = grid ? new GridItemsLayout(2, orientation) : new LinearItemsLayout(orientation),
+		};
+		collection.RemainingItemsThresholdReached += (_, _) => events++;
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(400, 240);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			PumpLayout();
+			Assert.Equal(0, events);
+			source.Add("Second");
+			PumpLayout();
+			Assert.Equal(0, events);
+			collection.RemainingItemsThreshold = 0;
+			window.SetDefaultSize(420, 260);
+			PumpLayout();
+			Assert.Equal(0, events);
+			collection.RemainingItemsThreshold = 5;
+			collection.ItemsSource = Enumerable.Range(0, 60).Select(i => $"Long list {i}").ToArray();
+			PumpLayout();
+			Assert.Equal(0, events);
+			var adjustment = orientation == ItemsLayoutOrientation.Horizontal
+				? handler.PlatformView.GetHadjustment() : handler.PlatformView.GetVadjustment();
+			adjustment.SetValue(adjustment.GetUpper() - adjustment.GetPageSize());
+			WaitUntil(() => events == 1);
+			collection.ItemsSource = Enumerable.Range(0, 4).Select(i => $"Filtered {i}").ToArray();
+			PumpLayout();
+			Assert.Equal(0, adjustment.GetValue());
+			Assert.Equal(2, events);
+			collection.ItemsSource = source;
+			PumpLayout();
+			Assert.Equal(2, events);
+		}
+		finally
+		{
+			window.SetChild(null);
+			((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+
+		void PumpLayout()
+		{
+			var frames = 0;
+			handler.PlatformView.AddTickCallback((_, _) => ++frames < 6);
+			WaitUntil(() => frames >= 6);
+			PumpThroughSentinel();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RemainingItemsThreshold_CommandCanAppendSynchronously_WithoutReenteringGtkFactory()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var source = new System.Collections.ObjectModel.ObservableCollection<string>(
+			Enumerable.Range(0, 20).Select(i => $"Initial {i}"));
+		var commands = 0;
+		var events = 0;
+		var collection = new CollectionView
+		{
+			ItemsSource = source,
+			RemainingItemsThreshold = 0,
+			ItemTemplate = new DataTemplate(() => new Label { HeightRequest = 60 }),
+			RemainingItemsThresholdReachedCommand = new Command(() =>
+			{
+				commands++;
+				if (commands == 1)
+					for (var i = 0; i < 30; i++)
+						source.Add($"Added {i}");
+			}),
+		};
+		collection.RemainingItemsThresholdReached += (_, _) => events++;
+		var handler = new CollectionViewHandler();
+		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			handler.SetVirtualView(collection);
+			window.SetDefaultSize(400, 240);
+			window.SetChild(handler.PlatformView);
+			window.Present();
+			WaitUntil(() => handler.PlatformView.GetVadjustment().GetUpper() > 1000);
+			PumpThroughSentinel();
+			Assert.Equal(0, commands);
+			var adjustment = handler.PlatformView.GetVadjustment();
+			collection.ScrollTo(source.Count - 1, position: ScrollToPosition.End, animate: false);
+			WaitUntil(() => commands == 1);
+			PumpThroughSentinel();
+			Assert.Equal(1, events);
+			Assert.Equal(50, source.Count);
+			collection.ScrollTo(source.Count - 1, position: ScrollToPosition.End, animate: false);
+			WaitUntil(() => commands == 2);
+			Assert.Equal(2, events);
+			((IElementHandler)handler).DisconnectHandler();
+			source.Add("After disconnect");
+			adjustment.SetValue(0);
+			PumpThroughSentinel();
+			Assert.Equal(2, events);
+		}
+		finally
+		{
+			window.SetChild(null);
+			if (collection.Handler != null)
+				((IElementHandler)handler).DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void HorizontalGridEmptyView_FitsCrossAxis_AfterSpanAndViewportChanges()
 	{
 		VerifyGridEmptyViewCrossAxis(ItemsLayoutOrientation.Horizontal);
