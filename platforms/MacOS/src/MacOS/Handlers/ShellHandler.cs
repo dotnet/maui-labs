@@ -928,7 +928,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 		Paint? background = !Brush.IsNullOrEmpty(shell.FlyoutBackground)
 			? shell.FlyoutBackground
-			: shell.FlyoutBackgroundColor is { } color ? new SolidPaint(color) : null;
+			: shell.FlyoutBackgroundColor is { } color && !IsDefaultFlyoutBackgroundColor(color) ? new SolidPaint(color) : null;
 		if (background == null)
 		{
 			if (_sidebarBackground != null)
@@ -948,6 +948,11 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		_sidebarBackground.Hidden = false;
 		MacOSViewHandler<IView, NSView>.UpdateBackground(_sidebarBackground, background);
 	}
+
+	// A Shell binds FlyoutBackgroundColor to white, or black in the dark theme, when it is created, as the default
+	// other platforms paint. That default keeps the AppKit sidebar material; a FlyoutBackground brush paints any color.
+	static bool IsDefaultFlyoutBackgroundColor(Color color) =>
+		color.Equals(Application.Current?.RequestedTheme == ApplicationModel.AppTheme.Dark ? Colors.Black : Colors.White);
 
 	// Shell doesn't raise FlyoutBackground when the assigned brush itself changes (a SolidColorBrush's Color, or a
 	// gradient's stops or points), unlike VisualElement.Background, so the handler follows the brush it shows.
@@ -1219,10 +1224,13 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		return true;
 	}
 
-	// Flipped like MAUI's own views, so gradient start and end points follow MAUI's top-left origin.
+	// Flipped like MAUI's own views, so gradient start and end points follow MAUI's top-left origin. It only paints:
+	// clicks and title-bar drags reach the sidebar beneath it, as without a background.
 	sealed class SidebarBackgroundView : NSView
 	{
 		public override bool IsFlipped => true;
+
+		public override NSView? HitTest(CGPoint point) => null;
 	}
 
 	sealed class ShellSplitViewController(ShellHandler handler) : NSSplitViewController
