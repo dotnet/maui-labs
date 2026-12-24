@@ -235,6 +235,8 @@ pattern-match `PlatformView` to the native type. Use `UpdateValue(key)` to rerun
 custom mapping.
 `CheckBox.Color` callbacks also run during connection; its built-in redirect does
 not initialize the native `Foreground` mapping a second time.
+The platform keys retain MAUI's bulk mapping pass, including MAUI 11's redirect
+deduplication for `Background` and `Semantics`.
 
 The same controls also support new standard command keys, except for `CheckBox`
 (whose stock command mapper casts to MAUI's concrete `CheckBoxHandler`) and

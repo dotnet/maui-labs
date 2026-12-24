@@ -16,6 +16,39 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 [Collection("GTK runtime")]
 public class MauiMapperTests
 {
+#if NET11_0_OR_GREATER
+	[GtkRuntimeFact]
+	public void CheckBoxConnect_BulkRedirectsMapBackgroundAndSemanticsOnce()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		var checkBox = new CheckBox { BackgroundColor = Colors.Red };
+		SemanticProperties.SetDescription(checkBox, "Checkbox bulk mapping");
+		var backgroundCalls = 0;
+		var semanticsCalls = 0;
+		GtkCheckBoxHandler.Mapper.AppendToMapping(nameof(IView.Background), (_, view) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+				backgroundCalls++;
+		});
+		GtkCheckBoxHandler.Mapper.AppendToMapping(nameof(IView.Semantics), (_, view) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+				semanticsCalls++;
+		});
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		_ = checkBox.ToPlatform(new GtkMauiContext(app.Services));
+		try
+		{
+			Assert.Equal((1, 1), (backgroundCalls, semanticsCalls));
+		}
+		finally
+		{
+			checkBox.Handler?.DisconnectHandler();
+		}
+	}
+#endif
+
 	[GtkRuntimeFact]
 	public void InitialColorCallback_CanExplicitlyUpdateForeground()
 	{

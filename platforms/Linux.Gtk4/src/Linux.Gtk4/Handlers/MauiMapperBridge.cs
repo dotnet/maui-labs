@@ -53,6 +53,12 @@ internal static class MauiMapperBridge<TView> where TView : IView
 	sealed record Sources(Func<IPropertyMapper> Properties, Func<CommandMapper>? Commands,
 		Func<IElementHandler, bool> Accepts, string? StandardNoOp, string? RedirectKey);
 
+	sealed class ForegroundFilteredMapper(IPropertyMapper platform) : PropertyMapper(platform)
+	{
+		public override IEnumerable<string> GetKeys() =>
+			base.GetKeys().Where(key => key != nameof(ICheckBox.Foreground));
+	}
+
 	sealed class PropertyBridge(IPropertyMapper platform, Sources stock) : IPropertyMapper
 	{
 		IElementHandler? _bulkColorHandler;
@@ -83,8 +89,8 @@ internal static class MauiMapperBridge<TView> where TView : IView
 			{
 				// Let Controls' Color redirect initialize Foreground instead of applying
 				// it twice. App callbacks, including explicit UpdateValue calls, still run.
-				foreach (var key in platform.GetKeys().Where(key => key != nameof(ICheckBox.Foreground)).Distinct().ToArray())
-					platform.UpdateProperty(handler, view, key);
+				// A real bulk pass also deduplicates Controls' Background and Semantics redirects.
+				new ForegroundFilteredMapper(platform).UpdateProperties(handler, view);
 				var previous = _bulkColorHandler;
 				var wasInitialized = _foregroundInitialized;
 				try
