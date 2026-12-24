@@ -10,6 +10,42 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class RadioButtonTemplateTests
 {
 	[GtkRuntimeFact]
+	public void ViewContentFallback_AllowsLaterStyleTemplateAndLocalOverride()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var radio = new RadioButton { Content = new Label { Text = "View content" } };
+		var native = (Gtk.CheckButton)radio.ToPlatform(new GtkMauiContext(app.Services));
+		try
+		{
+			var styledRoot = new Border { WidthRequest = 80, HeightRequest = 40 };
+			var styledTemplate = new ControlTemplate(() => styledRoot);
+			radio.Style = new Style(typeof(RadioButton))
+			{
+				Setters = { new Setter { Property = TemplatedView.ControlTemplateProperty, Value = styledTemplate } }
+			};
+			Assert.Same(styledTemplate, radio.ResolveControlTemplate());
+			Assert.Same(styledRoot.Handler!.PlatformView, native.GetChild());
+			var localRoot = new Border();
+			radio.ControlTemplate = new ControlTemplate(() => localRoot);
+			Assert.Same(localRoot.Handler!.PlatformView, native.GetChild());
+			radio.ClearValue(TemplatedView.ControlTemplateProperty);
+			Assert.Same(styledTemplate, radio.ResolveControlTemplate());
+			Assert.Same(styledRoot.Handler!.PlatformView, native.GetChild());
+			radio.Style = null;
+			Assert.NotNull(native.GetChild());
+			radio.Content = "String again";
+			Assert.Null(native.GetChild());
+			Assert.Equal("String again", native.GetLabel());
+		}
+		finally
+		{
+			radio.Handler?.DisconnectHandler();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void CustomTemplate_AndViewContent_RenderAndUpdate()
 	{
 		Gtk.Module.Initialize();
