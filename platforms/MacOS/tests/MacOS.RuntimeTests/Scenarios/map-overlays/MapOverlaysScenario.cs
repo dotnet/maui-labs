@@ -21,7 +21,7 @@ static class Registration
     [ModuleInitializer]
     public static void Register() =>
         ScenarioRegistry.Register(new("map-overlays", 8, context => new MapOverlaysScenario().CreateDelegate(context),
-            ExpectedAssertions: 30, TimeoutSeconds: 240));
+            ExpectedAssertions: 31, TimeoutSeconds: 240));
 }
 
 /// <summary>
@@ -241,6 +241,17 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
         _map.MapElements.Remove(polar);
         _map.Pins.Add(_pin);
         await MoveAsync(mapView, Center, 0, 0);
+
+        // The polyline's 44-point hit width is in screen points whatever the map's heading: 20 points beside the route
+        // hits north-up and rotated a quarter turn in this 520x400 map.
+        var northUp = await ClickBesideRouteAsync(mapView, heading: 0);
+        var rotated = await ClickBesideRouteAsync(mapView, heading: 90);
+        evidence.AppendJson("clicks.jsonl", new { target = "rotated-route", northUp, rotated });
+        evidence.Assert(northUp.SequenceEqual(["map", "polyline"]) && rotated.SequenceEqual(["map", "polyline"]),
+            $"A click 20 points beside the route hits it north-up ({string.Join(", ", northUp)}) and at a 90° heading " +
+            $"({string.Join(", ", rotated)}).",
+            "map-overlays.rotated-polyline");
+        await SetHeadingAsync(mapView, 0);
 #else
         evidence.Assert(true, "Element Clicked events are MAUI 11 API.", "map-overlays.date-line");
         evidence.Assert(true, "Element Clicked events are MAUI 11 API.", "map-overlays.polar-circle");
@@ -256,6 +267,32 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
             ? new MapSpan(center, latitudeDegrees, longitudeDegrees)
             : MapSpan.FromCenterAndRadius(center, Distance.FromKilometers(2.2)), animated: false);
         await WaitForAsync(() => IsNear(mapView.Region.Center, center, 0.5));
+    }
+
+    async Task<string[]> ClickBesideRouteAsync(MKMapView mapView, double heading)
+    {
+        await SetHeadingAsync(mapView, heading);
+        var route = (MKPolyline)_route.MapElementId!;
+        var a = mapView.ConvertCoordinate(MKMapPoint.ToCoordinate(route.Points[0]), mapView);
+        var b = mapView.ConvertCoordinate(MKMapPoint.ToCoordinate(route.Points[1]), mapView);
+        var length = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+        var middle = new CGPoint((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+        var normal = new CGPoint(20 * (b.Y - a.Y) / length, -20 * (b.X - a.X) / length);
+        var left = new CGPoint(middle.X + normal.X, middle.Y + normal.Y);
+        var right = new CGPoint(middle.X - normal.X, middle.Y - normal.Y);
+        // The west side, away from the circle.
+        var west = mapView.ConvertPoint(left, mapView).Longitude < mapView.ConvertPoint(right, mapView).Longitude ? left : right;
+        _events.Clear();
+        await ClickAsync(mapView, west);
+        return [.. _events];
+    }
+
+    static async Task SetHeadingAsync(MKMapView mapView, double heading)
+    {
+        using var camera = (MKMapCamera)mapView.Camera.Copy();
+        camera.Heading = heading;
+        mapView.SetCamera(camera, false);
+        await WaitForAsync(() => Math.Abs(mapView.Camera.Heading - heading) < 0.5);
     }
 
     async Task<string[]> ClickEventsAsync(MKMapView mapView, Location location)

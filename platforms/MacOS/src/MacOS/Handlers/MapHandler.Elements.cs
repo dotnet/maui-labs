@@ -122,15 +122,17 @@ public partial class MapHandler
         return null;
     }
 
-    // Hit-tests the shape MapKit draws: the renderer's path, in map points, where a polyline across the antimeridian
-    // runs past the world's edge and a circle is round in the Mercator projection. The click is tried in the world
-    // copies on either side too, and screen-point widths are converted at the current zoom.
+    // Hit-tests the shape MapKit draws, in map points, where a polyline across the antimeridian runs past the world's
+    // edge and a circle is round in the Mercator projection. The click is tried in the world copies on either side too.
     bool Contains(IMapElement element, CLLocationCoordinate2D coordinate)
     {
+        var clicked = MKMapPoint.FromCoordinate(coordinate);
+        if (element.MapElementId is MKPolyline polyline)
+            return PolylineContains(polyline, element.StrokeThickness, clicked);
+
         using var renderer = element.MapElementId switch
         {
             MKPolygon polygon => (MKOverlayPathRenderer)new MKPolygonRenderer(polygon),
-            MKPolyline polyline => new MKPolylineRenderer(polyline),
             MKCircle circle => new MKCircleRenderer(circle),
             _ => null,
         };
@@ -138,27 +140,62 @@ public partial class MapHandler
             return false;
 
         renderer.CreatePath();
-        if (renderer.Path is not { } path || PlatformView.VisibleMapRect.Width <= 0)
+        if (renderer.Path is not { } path)
             return false;
 
-        var mapPointsPerPoint = PlatformView.VisibleMapRect.Width / PlatformView.Bounds.Width;
-        using var stroke = renderer is MKPolylineRenderer
-            ? path.CopyByStrokingPath(
-                (nfloat)(Math.Max(element.StrokeThickness, PolylineHitWidth) * mapPointsPerPoint),
-                CGLineCap.Round, CGLineJoin.Round, 1)
-            : null;
-
-        var clicked = MKMapPoint.FromCoordinate(coordinate);
-        var world = MKMapSize.World.Width;
-        foreach (var offset in (ReadOnlySpan<double>)[0, world, -world])
+        foreach (var offset in WorldOffsets)
         {
-            var point = renderer.PointForMapPoint(new MKMapPoint(clicked.X + offset, clicked.Y));
-            if (stroke?.ContainsPoint(point, false) ?? path.ContainsPoint(point, true))
+            if (path.ContainsPoint(renderer.PointForMapPoint(new MKMapPoint(clicked.X + offset, clicked.Y)), true))
                 return true;
         }
 
         return false;
     }
+
+    static double[] WorldOffsets => [0, MKMapSize.World.Width, -MKMapSize.World.Width];
+
+    // The hit width is in screen points, so the line's map points are taken to the view, rotation included.
+    bool PolylineContains(MKPolyline polyline, double strokeThickness, MKMapPoint clicked)
+    {
+        var points = polyline.Points;
+        if (points.Length == 0 || MapToView(clicked) is not { } toView)
+            return false;
+
+        using var path = new CGPath();
+        path.AddLines([.. points.Select(point => toView.TransformPoint(new CGPoint(point.X, point.Y)))]);
+        using var stroke = path.CopyByStrokingPath(
+            (nfloat)Math.Max(strokeThickness, PolylineHitWidth), CGLineCap.Round, CGLineJoin.Round, 1);
+        foreach (var offset in WorldOffsets)
+        {
+            if (stroke.ContainsPoint(toView.TransformPoint(new CGPoint(clicked.X + offset, clicked.Y)), false))
+                return true;
+        }
+
+        return false;
+    }
+
+    // Without pitch, MKMapView draws map points with one scale and rotation, so three points around the click fix the
+    // transform from map points to the view's points, also for map points past the world's edge.
+    CGAffineTransform? MapToView(MKMapPoint origin)
+    {
+        var step = PlatformView.VisibleMapRect.Width / 10;
+        if (step <= 0)
+            return null;
+
+        var dx = origin.X + step <= MKMapSize.World.Width ? step : -step;
+        var dy = origin.Y + step <= MKMapSize.World.Height ? step : -step;
+        var o = ToView(origin);
+        var x = ToView(new MKMapPoint(origin.X + dx, origin.Y));
+        var y = ToView(new MKMapPoint(origin.X, origin.Y + dy));
+        var xx = (x.X - o.X) / dx;
+        var yx = (x.Y - o.Y) / dx;
+        var xy = (y.X - o.X) / dy;
+        var yy = (y.Y - o.Y) / dy;
+        return new CGAffineTransform((nfloat)xx, (nfloat)yx, (nfloat)xy, (nfloat)yy,
+            (nfloat)(o.X - xx * origin.X - xy * origin.Y), (nfloat)(o.Y - yx * origin.X - yy * origin.Y));
+    }
+
+    CGPoint ToView(MKMapPoint point) => PlatformView.ConvertCoordinate(MKMapPoint.ToCoordinate(point), PlatformView);
 
 #if NET11_0_OR_GREATER
     static bool IsVisible(IMapElement element) => element.IsVisible;

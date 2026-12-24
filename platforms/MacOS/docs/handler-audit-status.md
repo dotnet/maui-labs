@@ -511,7 +511,7 @@ iOS handlers.
 | [x] **Region** | ✅ | `MoveToRegion` (animated or not, also before the map is laid out) → `SetRegion`; `VisibleRegion` from `regionDidChangeAnimated` |
 | [x] **Pins** | ✅ | `MapPinHandler` → `MKPointAnnotation` (Label, Address, Location, live); pins added and removed individually |
 | [x] **Map elements** | ✅ | `MapElementHandler` → `MKPolylineRenderer`/`MKPolygonRenderer`/`MKCircleRenderer` (StrokeColor, StrokeWidth, FillColor, IsVisible); geometry changes replace the overlay in place |
-| [x] **Clicks** | ✅ | `NSClickGestureRecognizer` → `MapClicked` (clicked coordinate) and the topmost element's `Clicked`, hit-tested against the renderer's projected path (world-wrapped, 44-point polyline tolerance); pin selection → `MarkerClicked` (`HideInfoWindow` deselects) |
+| [x] **Clicks** | ✅ | `NSClickGestureRecognizer` → `MapClicked` (clicked coordinate) and the topmost element's `Clicked`, hit-tested against the projected shapes MapKit draws (world-wrapped; polylines within 44 screen points at any heading); pin selection → `MarkerClicked` (`HideInfoWindow` deselects) |
 | [x] **Callouts** | ✅ | `NSPopover` with the pin's Label and Address (`MKMarkerAnnotationView` has no callout on macOS) → `InfoWindowClicked`; `ShowInfoWindow`/`HideInfoWindow` select and deselect |
 | [ ] **Clustering, pin ImageSource, MapLongClicked, MapStyle** | ❌ | Not mapped (MapStyle is unsupported on iOS too) |
 
