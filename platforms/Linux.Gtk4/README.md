@@ -67,6 +67,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **VisualStateManager** — Normal, PointerOver, Pressed, Disabled, Focused states via GTK4 event controllers.
 - **ControlTemplate** — Full ContentPresenter and TemplatedView support via `IContentView` handler mapping.
 - **IndicatorTemplate** — IndicatorView hosts MAUI's templated indicator layout, including item binding contexts, selected visual states, collection changes, and a return to native dots when the template is cleared.
+- **RadioButton templates** — Explicit ControlTemplates and View content render through MAUI's PresentedContent; View content without a template uses the MAUI default template.
 - **Font icons** — Embedded fonts are registered process-locally with fontconfig/Pango (no persistent user-font copy), with FontImageSource rendering via Cairo.
 - **FormattedText** — Rich text via Pango markup: Span colors, fonts, sizes, bold/italic, underline/strikethrough, character spacing.
 - **Label TextTransform** — Plain and formatted text support live uppercase/lowercase updates. Spans inherit the label's transform unless explicitly overridden, using MAUI's invariant text transformations without changing source text.
