@@ -34,6 +34,15 @@ Native scrolling and swipe offsets remain in physical coordinates in RTL layouts
 | `Microsoft.Maui.Platforms.MacOS.Essentials` | MAUI Essentials implementations (clipboard, preferences, sensors, …); included by the core package |
 | `Microsoft.Maui.Platforms.MacOS.BlazorWebView` | Blazor Hybrid (`BlazorWebView`) support |
 
+### Upgrade note
+
+Older projects and templates may reference AppKit and AppKit Essentials separately.
+Upgrade both references together, or remove the explicit
+`Microsoft.Maui.Platforms.MacOS.Essentials` reference (and its central version pin
+if unused) so the core package selects its Essentials dependency. If upgrading
+the core package alone produces `NU1605`, align the versions rather than suppressing
+the downgrade warning. Existing `AddMacOSEssentials()` calls remain safe.
+
 ## Text controls
 
 Labels measure wrapped text within requested/maximum widths, vertically align padded text,
