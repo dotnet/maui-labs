@@ -19,7 +19,7 @@ static class Registration
     [ModuleInitializer]
     public static void Register() =>
         ScenarioRegistry.Register(new("maps", 4, context => new MapsScenario().CreateDelegate(context),
-            ExpectedAssertions: 19));
+            ExpectedAssertions: 20));
 }
 
 /// <summary>
@@ -83,6 +83,23 @@ sealed class MapsScenario : MauiRuntimeScenario
             otherOrder.GetHandlerType(typeof(Pin)) == typeof(MapPinHandler),
             $"UseMauiMaps before UseMauiAppMacOS also resolves the backend's handlers; got {otherOrder.GetHandlerType(typeof(Map))}.",
             "maps.other-order");
+
+        // An app's own handlers, registered after UseMauiAppMacOS and UseMauiMaps, stay.
+        var overriding = MauiApp.CreateBuilder();
+        overriding.UseMauiAppMacOS<RuntimeMauiApplication>();
+        overriding.UseMauiMaps();
+        overriding.ConfigureMauiHandlers(handlers =>
+        {
+            handlers.AddHandler<Map, AppMapHandler>();
+            handlers.AddHandler<Pin, AppPinHandler>();
+        });
+        await using var overridden = overriding.Build();
+        var appHandlers = overridden.Services.GetRequiredService<IMauiHandlersFactory>();
+        evidence.Assert(appHandlers.GetHandlerType(typeof(Map)) == typeof(AppMapHandler) &&
+            appHandlers.GetHandlerType(typeof(Pin)) == typeof(AppPinHandler),
+            $"The app's own Map and Pin handlers win over the backend's; got {appHandlers.GetHandlerType(typeof(Map))?.Name}, " +
+            $"{appHandlers.GetHandlerType(typeof(Pin))?.Name}.",
+            "maps.app-handlers");
         evidence.Pass("registration");
     }
 
@@ -208,6 +225,10 @@ sealed class MapsScenario : MauiRuntimeScenario
         });
         evidence.Pass("pins");
     }
+
+    sealed class AppMapHandler : MapHandler;
+
+    sealed class AppPinHandler : MapPinHandler;
 
     static MKPointAnnotation[] PinAnnotations(MKMapView mapView) =>
         mapView.Annotations?.OfType<MKPointAnnotation>().ToArray() ?? [];

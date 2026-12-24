@@ -502,7 +502,8 @@ Full Blazor Hybrid support via the `Microsoft.Maui.Platforms.MacOS.BlazorWebView
 ## 25. Map (Microsoft.Maui.Controls.Maps) and MapView
 
 .NET MAUI's `Map` and `Pin` get the backend's handlers whether or not the app calls `UseMauiMaps()`, and
-in either order with `UseMauiAppMacOS`. They follow MAUI's iOS handlers.
+in either order with `UseMauiAppMacOS`; handlers the app registers for these controls itself are kept. They follow MAUI's
+iOS handlers.
 
 | Feature | Status | Notes |
 |---------|--------|-------|
