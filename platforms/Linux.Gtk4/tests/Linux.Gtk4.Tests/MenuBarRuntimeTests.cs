@@ -284,6 +284,296 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 	}
 
 	[GtkRuntimeFact]
+	public async Task Shell_PageMenusJoinTheShellMenuAndFollowNavigation()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		var shell = new Shell();
+		shell.MenuBarItems.Add(NamedMenu("File", "Shell file item"));
+		shell.MenuBarItems.Add(NamedMenu("Help", "Shell help item", priority: 1));
+		var first = MenuPage("Page A", "Page A item");
+		var second = MenuPage("Page B", "Page B item");
+		var plain = new ContentPage { Title = "Plain" };
+		var tabs = new TabBar
+		{
+			Items =
+			{
+				new Tab { Title = "A", Items = { new ShellContent { Title = "A", Content = first } } },
+				new Tab { Title = "B", Items = { new ShellContent { Title = "B", Content = second } } },
+				new Tab { Title = "Plain", Items = { new ShellContent { Title = "Plain", Content = plain } } },
+			}
+		};
+		shell.Items.Add(tabs);
+		var previousContext = SynchronizationContext.Current;
+		// Navigation continues on the context it was started from, which has to be the GTK main loop.
+		SynchronizationContext.SetSynchronizationContext(new GtkTestSynchronizationContext());
+		var handler = new Window(shell).ToHandler(context);
+		var window = Assert.IsType<Gtk.Window>(handler.PlatformView, exactMatch: false);
+		window.SetDefaultSize(400, 300);
+		window.Present();
+		try
+		{
+			PumpUntil(window.GetMapped, "The window was not mapped.");
+			Drain();
+			Assert.Equal(["File", "Page A", "Help"], Headings(window));
+			Assert.Contains("Page A item", MenuLabels(window));
+			Assert.Contains("Shell file item", MenuLabels(window));
+
+			tabs.CurrentItem = tabs.Items[1];
+			Drain();
+			Assert.Equal(["File", "Page B", "Help"], Headings(window));
+			Assert.DoesNotContain("Page A item", MenuLabels(window));
+
+			await shell.Navigation.PushAsync(MenuPage("Pushed", "Pushed item"), false);
+			Drain();
+			Assert.Equal(["File", "Pushed", "Help"], Headings(window));
+			await shell.Navigation.PushAsync(MenuPage("Deeper", "Deeper item"), false);
+			Drain();
+			Assert.Equal(["File", "Deeper", "Help"], Headings(window));
+			await shell.Navigation.PopAsync(false);
+			Drain();
+			Assert.Equal(["File", "Pushed", "Help"], Headings(window));
+			Await(tabs.Items[1].Navigation.PopToRootAsync(false));
+			Drain();
+			Assert.Equal(["File", "Page B", "Help"], Headings(window));
+
+			tabs.CurrentItem = tabs.Items[2];
+			Drain();
+			Assert.Equal(["File", "Help"], Headings(window));
+
+			plain.MenuBarItems.Add(NamedMenu("Later", "Later item"));
+			Drain();
+			Assert.Equal(["File", "Later", "Help"], Headings(window));
+			Assert.True(gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item1", IntPtr.Zero));
+			output.WriteLine("Passed Shell menu merge: " + string.Join(" | ", Headings(window)));
+		}
+		finally
+		{
+			SynchronizationContext.SetSynchronizationContext(previousContext);
+			handler.DisconnectHandler();
+			window.Destroy();
+		}
+
+		static MenuBarItem NamedMenu(string heading, string item, int priority = 0)
+		{
+			var menu = new MenuBarItem { Text = heading, Priority = priority };
+			menu.Add(new MenuFlyoutItem { Text = item });
+			return menu;
+		}
+
+		static ContentPage MenuPage(string heading, string item)
+		{
+			var page = new ContentPage { Title = heading };
+			page.MenuBarItems.Add(NamedMenu(heading, item));
+			return page;
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void KeyboardAccelerator_RunsTheItemOnceAndShowsItsLabel()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		int commands = 0, clicks = 0;
+		var item = new MenuFlyoutItem { Text = "Duplicate", Command = new Command(() => commands++) };
+		item.Clicked += (_, _) => clicks++;
+		var accelerator = new KeyboardAccelerator { Key = "D", Modifiers = KeyboardAcceleratorModifiers.Ctrl | KeyboardAcceleratorModifiers.Shift };
+		item.KeyboardAccelerators.Add(accelerator);
+		var macOnly = new MenuFlyoutItem { Text = "Mac only", Command = new Command(() => commands += 100) };
+		macOnly.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "M", Modifiers = KeyboardAcceleratorModifiers.Cmd });
+		var other = new MenuFlyoutItem { Text = "Delete", Command = new Command(() => commands += 10) };
+		other.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "Delete" });
+		var menu = new MenuBarItem { Text = "Edit" };
+		menu.Add(item);
+		menu.Add(macOnly);
+		menu.Add(other);
+		var page = new ContentPage { Content = new Label { Text = "Accelerators" } };
+		page.MenuBarItems.Add(menu);
+		var handler = new Window(page).ToHandler(context);
+		var window = Assert.IsType<Gtk.Window>(handler.PlatformView, exactMatch: false);
+		window.SetDefaultSize(400, 200);
+		window.Present();
+		try
+		{
+			PumpUntil(window.GetMapped, "The window was not mapped.");
+			Drain();
+			var labels = Labels(window).ToArray();
+			output.WriteLine($"menu labels: {string.Join(" | ", labels)}");
+			Assert.Contains("Shift+Ctrl+D", labels); // GTK spells the label with Shift first
+			Assert.DoesNotContain(labels, label => label.Contains("Cmd") || label.Contains("Super") || label == "M");
+
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, GtkFakeKeyboard.Shift, 'd');
+			PumpUntil(() => commands == 1, "Ctrl+Shift+D did not run the item.");
+			Pump(TimeSpan.FromMilliseconds(300));
+			output.WriteLine($"after accelerator: commands={commands}, clicks={clicks}");
+			Assert.Equal(1, commands);
+			Assert.Equal(1, clicks);
+
+			// Cmd is a Mac modifier: it must not turn into a bare key; Ctrl+D without Shift is a different shortcut.
+			GtkFakeKeyboard.Press(window, 'm');
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, 'd');
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(1, commands);
+
+			// A named key works, and a disabled item does not run.
+			GtkFakeKeyboard.Press(window, 0xffff /* Delete */);
+			PumpUntil(() => commands == 11, "Delete did not run its item.");
+			commands = 1;
+			item.IsEnabled = false;
+			Drain();
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, GtkFakeKeyboard.Shift, 'd');
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(1, commands);
+			item.IsEnabled = true;
+			Drain();
+
+			// The accelerator follows live edits.
+			accelerator.Key = "K";
+			accelerator.Modifiers = KeyboardAcceleratorModifiers.Ctrl | KeyboardAcceleratorModifiers.Alt;
+			Drain();
+			Assert.Contains("Ctrl+Alt+K", Labels(window));
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, GtkFakeKeyboard.Shift, 'd');
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(1, commands);
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, GtkFakeKeyboard.Alt, 'k');
+			PumpUntil(() => commands == 2, "The edited accelerator did not run the item.");
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(2, commands);
+			Assert.Equal(2, clicks);
+
+			item.KeyboardAccelerators.Clear();
+			Drain();
+			Assert.DoesNotContain("Ctrl+Alt+K", Labels(window));
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, GtkFakeKeyboard.Alt, 'k');
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(2, commands);
+		}
+		finally
+		{
+			handler.DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void KeyboardAccelerators_WorkWhileTheMenuIsOpenAndRunTheItemOnce()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		int commands = 0, clicks = 0;
+		var item = new MenuFlyoutItem { Text = "Refresh", Command = new Command(() => commands++) };
+		item.Clicked += (_, _) => clicks++;
+		item.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "F5" });
+		item.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "R", Modifiers = KeyboardAcceleratorModifiers.Ctrl });
+		var menu = new MenuBarItem { Text = "View" };
+		menu.Add(item);
+		var page = new ContentPage { Content = new Label { Text = "Open menu" } };
+		page.MenuBarItems.Add(menu);
+		var handler = new Window(page).ToHandler(context);
+		var window = Assert.IsType<Gtk.Window>(handler.PlatformView, exactMatch: false);
+		window.SetDefaultSize(400, 200);
+		window.Present();
+		try
+		{
+			PumpUntil(window.GetMapped, "The window was not mapped.");
+			Drain();
+
+			// Closed menu: both accelerators run the item once.
+			GtkFakeKeyboard.Press(window, 0xffc2 /* F5 */);
+			PumpUntil(() => commands == 1, "F5 did not run the item.");
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, 'r');
+			PumpUntil(() => commands == 2, "Ctrl+R did not run the item.");
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(2, commands);
+
+			var openPopover = Descendants(window).OfType<Gtk.PopoverMenu>().First();
+			foreach (var (name, keys) in new (string, uint[])[] { ("F5", [0xffc2]), ("Ctrl+R", [GtkFakeKeyboard.Control, 'r']) })
+			{
+				commands = clicks = 0;
+				openPopover.Popup();
+				PumpUntil(() => openPopover.GetMapped(), "The menu did not open.");
+				GtkFakeKeyboard.Press(window, keys);
+				PumpUntil(() => commands > 0, $"{name} did not run the item while its menu was open.");
+				Pump(TimeSpan.FromMilliseconds(300));
+				output.WriteLine($"{name} with the menu open: commands={commands}, clicks={clicks}");
+				Assert.Equal(1, commands);
+				Assert.Equal(1, clicks);
+				PumpUntil(() => !openPopover.GetMapped(), $"{name} left the menu open.");
+			}
+		}
+		finally
+		{
+			handler.DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void KeyboardAccelerator_OnShellPageFollowsTheVisiblePage()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		int first = 0, second = 0;
+		var shell = new Shell();
+		var tabs = new TabBar
+		{
+			Items =
+			{
+				new Tab { Title = "A", Items = { new ShellContent { Title = "A", Content = AcceleratorPage("First", "a", () => first++) } } },
+				new Tab { Title = "B", Items = { new ShellContent { Title = "B", Content = AcceleratorPage("Second", "b", () => second++) } } },
+			}
+		};
+		shell.Items.Add(tabs);
+		var handler = new Window(shell).ToHandler(context);
+		var window = Assert.IsType<Gtk.Window>(handler.PlatformView, exactMatch: false);
+		window.SetDefaultSize(400, 300);
+		window.Present();
+		try
+		{
+			PumpUntil(window.GetMapped, "The window was not mapped.");
+			Drain();
+			Assert.Contains("Ctrl+A", Labels(window));
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, 'a');
+			PumpUntil(() => first == 1, "The visible Shell page's accelerator did not run.");
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, 'b');
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(0, second);
+
+			tabs.CurrentItem = tabs.Items[1];
+			Drain();
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, 'b');
+			PumpUntil(() => second == 1, "The new Shell page's accelerator did not run.");
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, 'a');
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal([1, 1], [first, second]);
+		}
+		finally
+		{
+			handler.DisconnectHandler();
+			window.Destroy();
+		}
+
+		static ContentPage AcceleratorPage(string heading, string key, Action action)
+		{
+			var item = new MenuFlyoutItem { Text = heading + " item", Command = new Command(action) };
+			item.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = key, Modifiers = KeyboardAcceleratorModifiers.Ctrl });
+			var menu = new MenuBarItem { Text = heading };
+			menu.Add(item);
+			var page = new ContentPage { Title = heading };
+			page.MenuBarItems.Add(menu);
+			return page;
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void MenuActivation_UpdatesLabelsAndExecutesCommandOnce()
 	{
 		Gtk.Module.Initialize();
@@ -465,6 +755,48 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 
 	static IEnumerable<string> MenuLabels(Gtk.Widget widget) =>
 		Descendants(widget).OfType<Gtk.PopoverMenuBar>().SelectMany(Labels);
+
+	static void Await(Task task)
+	{
+		PumpUntil(() => task.IsCompleted, "The navigation did not complete.");
+		task.GetAwaiter().GetResult();
+	}
+
+	sealed class GtkTestSynchronizationContext : SynchronizationContext
+	{
+		public override void Post(SendOrPostCallback callback, object? state) =>
+			GLib.Functions.IdleAdd(0, () => { callback(state); return false; });
+	}
+
+	static string[] Headings(Gtk.Widget widget)
+	{
+		var bar = Descendants(widget).OfType<Gtk.PopoverMenuBar>().FirstOrDefault();
+		var headings = new List<string>();
+		for (var heading = bar?.GetFirstChild(); heading != null; heading = heading.GetNextSibling())
+		{
+			var label = Descendants(heading).OfType<Gtk.Label>().FirstOrDefault();
+			if (label != null)
+				headings.Add(label.GetText());
+		}
+		return headings.ToArray();
+	}
+
+	static void PumpUntil(Func<bool> condition, string message)
+	{
+		var timer = Stopwatch.StartNew();
+		while (!condition())
+		{
+			Assert.True(timer.Elapsed < TimeSpan.FromSeconds(5), message);
+			g_main_context_iteration(IntPtr.Zero, false);
+		}
+	}
+
+	static void Pump(TimeSpan duration)
+	{
+		var timer = Stopwatch.StartNew();
+		while (timer.Elapsed < duration)
+			g_main_context_iteration(IntPtr.Zero, false);
+	}
 
 	static IEnumerable<string> Labels(Gtk.Widget widget) =>
 		Descendants(widget).OfType<Gtk.Label>().Select(label => label.GetText());
