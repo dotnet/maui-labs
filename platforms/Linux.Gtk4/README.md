@@ -46,7 +46,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 | **Layouts** | StackLayout, Grid, FlexLayout, AbsoluteLayout, ScrollView, ContentView, Border, Frame |
 | **Pages & Navigation** | ContentPage, NavigationPage, TabbedPage, FlyoutPage, Shell (flyout, tabs, route navigation) |
 | **Shapes** | Rectangle, Ellipse, Line, Path, Polygon, Polyline — Cairo-rendered with solid or gradient fills and strokes, and dash patterns |
-| **Other** | GraphicsView (Cairo), WebView (WebKitGTK) |
+| **Other** | GraphicsView (Cairo), WebView and HybridWebView (WebKitGTK) |
 
 > **Layout architecture:** StackLayout, Grid, FlexLayout, and AbsoluteLayout all share a single `LayoutHandler` — the MAUI `Layout` base class is mapped once, and all concrete layout types resolve through it.
 
@@ -602,7 +602,7 @@ The `net11.0` asset opts into MAUI 11's Resizetizer with
 (for both .NET 10 and 11). `FileSystem.OpenAppPackageFileAsync` and
 `AppPackageFileExistsAsync` check `maui-assets/` first, then fall back to the
 executable's output root for `MauiImage`, `MauiFont`, and ordinary `Content`/`None`
-files. Only WebView's package scheme is confined to `maui-assets/`; managed code
+files. WebView's and HybridWebView's package schemes are confined to `maui-assets/`; managed code
 is not restricted. Callers constructing absolute paths to raw assets from
 `AppContext.BaseDirectory` must now include `maui-assets/`. `MauiIcon`
 continues to emit the Linux `hicolor` icon-theme layout, and runtime sets the GTK
@@ -618,6 +618,17 @@ does not publish these external-backend processed-item contracts.
 
 GTK uses portable SDK projects and MAUI NuGet build assets, not `UseMaui=true`
 or a platform workload. The `maui` workload is not supported on Linux.
+
+`UseMauiAppLinuxGtk4` registers the standard `HybridWebView`. Set `HybridRoot` and
+`DefaultFile` to load packaged `MauiAsset` content, and reference
+`_framework/hybridwebview.js` for raw messaging and typed invocation. Pages load from
+`app://0.0.0.1/`, the same app-local origin as MAUI on iOS and Mac Catalyst, in a
+private WebKit context. Both JavaScript-to-.NET channels (raw messages and
+`InvokeDotNet`) are `fetch` POSTs to that origin; the handler accepts them only
+from requests with that origin (or its Referer when WebKit omits Origin). Do not
+suppress the Referer on the hybrid page: same-origin WebKitGTK fetches can omit
+Origin. The desktop MAUI assemblies do not expose usable `WebResourceRequested` or
+native initialization event data.
 
 The package-only consumer fixture exercises .NET 10 and .NET 11 images, fonts,
 raw assets, icons, splash assets, referenced-library logical names (including
@@ -758,6 +769,12 @@ and visual-state controller replacement.
 
 `GtkBlazorWebViewLifetimeTests` requires WebKitGTK 6.0 and covers script-message
 handler cleanup on disposal.
+
+`HybridWebViewRuntimeTests` loads a packaged page through the standard MAUI
+`HybridWebView` and covers asset serving (including 404s and path escapes), raw
+messages both ways, concurrent JavaScript and .NET invocation, top-level `const`
+methods, exceptions and null results, rejected foreign-origin calls, and pending
+calls being cancelled on disconnect. CI runs it on MAUI 11 and MAUI 10.
 
 `GtkSignalLifetimeTests` repeatedly connects real MAUI button and layout handlers,
 forces collection, emits native clicks, and verifies that click and visual-state

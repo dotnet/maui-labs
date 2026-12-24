@@ -59,6 +59,7 @@ public static partial class AppHostBuilderExtensions
 #pragma warning restore CS0618
 		handlersCollection.AddHandler<ImageButton, ImageButtonHandler>();
 		handlersCollection.AddHandler<WebView, WebViewHandler>();
+		handlersCollection.AddHandler<HybridWebView, HybridWebViewHandler>();
 		handlersCollection.AddHandler<NavigationPage, NavigationPageHandler>();
 		handlersCollection.AddHandler<TabbedPage, TabbedPageHandler>();
 		handlersCollection.AddHandler<FlyoutPage, FlyoutPageHandler>();
