@@ -36,6 +36,8 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 	bool _dragRejected;
 	bool _dragMoved;
 	uint _executeSource;
+	int _openChanges;
+	readonly Queue<(ISwipeView Swipe, ISwipeItem? Item, SwipeDirection Direction, double Offset)> _pendingExecutes = new();
 
 	public static IPropertyMapper<IView, SwipeViewHandler> Mapper =
 		new PropertyMapper<IView, SwipeViewHandler>(ViewMapper)
@@ -140,6 +142,7 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		if (_executeSource != 0)
 			GLib.Functions.SourceRemove(_executeSource);
 		_executeSource = 0;
+		_pendingExecutes.Clear();
 		_allocationObserver?.Dispose();
 		_allocationObserver = null;
 		if (_contentClick != null)
@@ -276,39 +279,48 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		{
 			// Commands may synchronously remove the row. Retiring a gesture controller
 			// inside GTK's drag-end emission can crash GTK, so invoke after it returns.
+			// Each gesture runs its own action, in order, even if two end before GTK goes idle.
+			// The action is the one shown when the gesture qualifies, whatever runs before the callback does.
+			var item = items.FirstOrDefault(item => item is SwipeItem { IsVisible: true } or SwipeItemView { IsVisible: true });
+			_pendingExecutes.Enqueue((swipe, item, direction, offset));
 			if (_executeSource == 0)
-				_executeSource = GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
-				{
-					_executeSource = 0;
-					if (ReferenceEquals(((IElementHandler)this).VirtualView, swipe))
-						ExecuteSwipe(swipe, items, direction, offset);
-					return false;
-				});
+				_executeSource = GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, RunPendingExecutes);
 			return;
 		}
 		SetOpenOffset(swipe, offset);
 		swipe.SwipeEnded(new SwipeViewSwipeEnded(direction, offset != 0));
 	}
 
-	void ExecuteSwipe(ISwipeView swipe, ISwipeItems items, SwipeDirection direction, double offset)
+	bool RunPendingExecutes()
 	{
-		// A swipe executes one visible action, even if invoking it mutates the items.
-		var item = items.FirstOrDefault(item => item is SwipeItem { IsVisible: true } or SwipeItemView { IsVisible: true });
-		bool enabled = item switch
+		_executeSource = 0;
+		while (_pendingExecutes.TryDequeue(out var pending))
 		{
-			ISwipeItemMenuItem menuItem => menuItem.IsEnabled,
-			ISwipeItemView itemView => itemView.IsEnabled,
-			_ => false,
-		};
+			if (ReferenceEquals(((IElementHandler)this).VirtualView, pending.Swipe))
+				ExecuteSwipe(pending.Swipe, pending.Item, pending.Direction, pending.Offset);
+		}
+		return false;
+	}
+
+	void ExecuteSwipe(ISwipeView swipe, ISwipeItem? item, SwipeDirection direction, double offset)
+	{
+		// A swipe executes the one action it qualified on, if the side still has that instance, shown and enabled: never
+		// another, even one that compares equal to it.
+		// The side's items are read again, as the view hands out a snapshot of them.
+		var items = offset > 0 ? swipe.LeftItems : swipe.RightItems;
+		bool enabled = item != null && items.Any(candidate => ReferenceEquals(candidate, item)) && item is SwipeItem { IsVisible: true, IsEnabled: true } or SwipeItemView { IsVisible: true, IsEnabled: true };
+		var openChanges = _openChanges;
 		if (enabled)
 			item!.OnInvoked();
 
 		if (ReferenceEquals(((IElementHandler)this).VirtualView, swipe))
 		{
-			offset = items.SwipeBehaviorOnInvoked == SwipeBehaviorOnInvoked.RemainOpen
-				? Math.CopySign(GetOpenWidth(swipe, offset > 0 ? _leftWidth : _rightWidth), offset) : 0;
-			SetOpenOffset(swipe, offset);
-			swipe.SwipeEnded(new SwipeViewSwipeEnded(direction, offset != 0));
+			if (items.SwipeBehaviorOnInvoked != SwipeBehaviorOnInvoked.RemainOpen)
+				SetOpenOffset(swipe, 0);
+			// RemainOpen keeps whatever the command did: closing the swipe or opening the other side wins.
+			else if (_openChanges == openChanges)
+				SetOpenOffset(swipe, Math.CopySign(GetOpenWidth(swipe, offset > 0 ? _leftWidth : _rightWidth), offset));
+			swipe.SwipeEnded(new SwipeViewSwipeEnded(direction, _offset != 0));
 		}
 	}
 
@@ -338,6 +350,7 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void SetOpenOffset(ISwipeView swipe, double offset)
 	{
+		_openChanges++;
 		MoveContent(offset);
 		swipe.IsOpen = offset != 0;
 	}
