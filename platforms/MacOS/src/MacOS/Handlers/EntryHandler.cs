@@ -86,8 +86,9 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
 
         // Bulk mapping already applies these to the final field on connect. Only the single IsPassword
         // update needs to reapply the Entry mappings, with their customizations, to the replacement field.
-        // Keys that only the shared ViewMapper maps are not replayed; MapIsPassword is a no-op by now.
-        foreach (var key in Mapper.GetKeys().Where(key => Mapper.GetProperty(key) != ViewMapper.GetProperty(key)).Distinct().ToArray())
+        // IsPassword itself, app callbacks included, has just run; keys only the shared ViewMapper maps are not replayed.
+        foreach (var key in Mapper.GetKeys().Where(key => key != nameof(IEntry.IsPassword) &&
+            Mapper.GetProperty(key) != ViewMapper.GetProperty(key)).Distinct().ToArray())
             Mapper.UpdateProperty(this, entry, key);
         MauiMapperBridge<IEntry>.ReplayForwardedProperties(Mapper, this, entry);
     }

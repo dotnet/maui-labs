@@ -16,7 +16,7 @@ static class Registration
 {
     [ModuleInitializer]
     internal static void Register() => ScenarioRegistry.Register(new("maui-mappers", 1,
-        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 28));
+        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 30));
 }
 
 sealed class MauiMapperScenario : MauiRuntimeScenario
@@ -41,6 +41,7 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
     int _overlappingCalls;
     int _foregroundCalls;
     int _colorCalls;
+    int _isPasswordCalls;
     double _observedValue;
 
     protected override void Prepare(RuntimeTestContext context)
@@ -66,6 +67,11 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
                 _backendDecorationCalls++;
                 handler.PlatformView.ToolTip = "Backend decoration";
             }
+        });
+        AppKitEntryHandler.Mapper.AppendToMapping(nameof(IEntry.IsPassword), (_, view) =>
+        {
+            if (ReferenceEquals(view, _entry))
+                _isPasswordCalls++;
         });
         AppKitEntryHandler.Mapper.AppendToMapping(nameof(IEntry.Placeholder), (handler, view) =>
         {
@@ -178,9 +184,12 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
         var decorationCount = _decorationCalls;
         var backendDecorationCount = _backendDecorationCalls;
         var textCount = _observedText.Count;
+        var isPasswordCount = _isPasswordCalls;
         foreach (var isPassword in new[] { false, true })
         {
             _entry.IsPassword = isPassword;
+            context.Assert(_isPasswordCalls == ++isPasswordCount,
+                $"Swapping IsPassword to {isPassword} runs an appended IsPassword callback once ({_isPasswordCalls - isPasswordCount + 1} runs).");
             var replacement = (NSTextField)_entry.Handler.PlatformView!;
             decorationCount++;
             backendDecorationCount++;
