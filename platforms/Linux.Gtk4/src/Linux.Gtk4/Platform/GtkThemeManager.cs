@@ -103,6 +103,8 @@ public static class GtkThemeManager
 	/// </summary>
 	public static AppTheme GetCurrentTheme() => GtkSystemTheme.GetCurrentTheme();
 
+	internal static GObject.Value CreateDesktopColorSchemeValue() => GtkSystemTheme.CreateDesktopColorSchemeValue();
+
 	internal static void ApplyDesktopThemeName(string themeName)
 	{
 		var settings = Gtk.Settings.GetDefault();
