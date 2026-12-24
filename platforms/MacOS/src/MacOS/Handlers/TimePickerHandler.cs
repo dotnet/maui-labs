@@ -7,7 +7,7 @@ using Microsoft.Maui.Platforms.MacOS.Platform;
 
 namespace Microsoft.Maui.Platforms.MacOS.Handlers;
 
-public class TimePickerHandler : MacOSViewHandler<ITimePicker, NSDatePicker>
+public partial class TimePickerHandler : MacOSViewHandler<ITimePicker, NSDatePicker>
 {
     public static readonly IPropertyMapper<ITimePicker, TimePickerHandler> Mapper =
         new PropertyMapper<ITimePicker, TimePickerHandler>(ViewMapper)

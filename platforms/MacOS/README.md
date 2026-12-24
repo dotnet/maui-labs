@@ -195,6 +195,34 @@ semantics), which MAUI only applies in its platform builds and the backend appli
 A custom shape that throws while a border resizes is logged instead of terminating the app. The
 `border-rendering` native scenario covers these.
 
+## Handler mapper customization
+
+Register new keys with `AppendToMapping` on the standard `Microsoft.Maui.Handlers`
+mapper for `ActivityIndicator`, `CheckBox`, `DatePicker`, `Editor`, `Entry`, `Label`,
+`RadioButton`, `Slider`, `Switch`, and `TimePicker`. These registrations can run
+before or after `UseMauiAppMacOS`. The callback receives the actual AppKit handler;
+pattern-match `PlatformView` to the native type. Use `UpdateValue(key)` to rerun a
+custom mapping.
+
+The same controls also support new standard command keys, except for `CheckBox`
+(whose stock command mapper casts to MAUI's concrete `CheckBoxHandler`) and
+`DatePicker` (whose stock command mapper expects an `IPicker` view). Use the
+backend command mappers for native commands.
+
+AppKit still owns its existing keys. `Entry.Text` and `Slider.Value` also run the
+standard mapper after the AppKit update because MAUI's default implementations
+are no-ops here. Register `Entry.Text` customizations after `UseMauiAppMacOS`
+because MAUI Controls replaces its stock Text mapping during hosting.
+`ModifyMapping` on either key adds behavior but cannot suppress or replace the
+AppKit update. Toggling `Entry.IsPassword` reapplies the forwarded keys and
+AppKit Entry mapper's appended keys to the replacement text field.
+
+`Picker`, `ProgressBar`, and `Stepper` use stock property mappers that cast to
+concrete MAUI handlers despite their interface-typed public mapper fields.
+`Button`, `Image`, and `ImageButton` depend on stock image-loading services or
+handler contracts. For these controls, and to replace an existing AppKit mapping,
+use the backend's own mapper.
+
 ## Prerequisites
 
 - .NET SDK `11.0.100`

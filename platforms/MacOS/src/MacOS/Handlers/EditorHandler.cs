@@ -76,7 +76,7 @@ public class PlaceholderNSTextView : NSTextView
     }
 }
 
-public class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
+public partial class EditorHandler : MacOSViewHandler<IEditor, EditorNSView>
 {
     public static readonly IPropertyMapper<IEditor, EditorHandler> Mapper =
         new PropertyMapper<IEditor, EditorHandler>(ViewMapper)
