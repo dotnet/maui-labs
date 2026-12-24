@@ -65,10 +65,15 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	bool _modelResetPending;
 	uint _scrollUpdateSource;
 	double _scrollUpdateUpper = double.NaN;
+	ScrollRequest? _pendingScrollTo;
 
 	readonly record struct Row(object? Item, bool IsGroupHeader, string Text);
 	readonly record struct ScrollUpdate(ItemsUpdatingScrollMode Mode, double Offset,
 		object? Item, int Index, double ItemOffset);
+	sealed record ScrollRequest(object? Item, int Index, ScrollToPosition Position, bool KeepStart, int IssuedIndex)
+	{
+		public double LastUpper { get; set; } = double.NaN;
+	}
 	bool _remainingItemsThresholdReached;
 	bool _remainingItemsScrollPending;
 	bool _remainingItemsSourceChanged;
@@ -187,8 +192,11 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void SetItemsModel(Gtk.SelectionModel? model)
 	{
+		var previousItems = _boundItems.Values.ToArray();
+		_boundItems.Clear();
 		_listView?.SetModel(model);
 		_gridView?.SetModel(model);
+		GC.KeepAlive(previousItems);
 	}
 
 	void ConfigureGrid(GridItemsLayout layout)
@@ -383,7 +391,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_remainingItemsCheckSource = GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
 		{
 			_remainingItemsCheckSource = 0;
-			if (_scrollUpdate != null || _modelResetPending)
+			if (_scrollUpdate != null || _modelResetPending || _pendingScrollTo != null)
 			{
 				_viewportObserver?.Invalidate();
 				return false;
@@ -830,7 +838,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	void CaptureScrollUpdate(CollectionView collection)
 	{
 		// A reset can report the retired model's adjustment until its first layout.
-		if (_scrollUpdate != null)
+		if (_scrollUpdate != null || _pendingScrollTo != null)
 			return;
 		if (_modelResetPending && collection.ItemsUpdatingScrollMode != ItemsUpdatingScrollMode.KeepLastItemInView)
 		{
@@ -870,11 +878,13 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			GLib.Functions.SourceRemove(_scrollUpdateSource);
 		_scrollUpdateSource = 0;
 		_scrollUpdate = null;
+		if (_pendingScrollTo != null)
+			_viewportObserver?.Invalidate();
 	}
 
 	void QueueScrollUpdate()
 	{
-		if ((_scrollUpdate == null && !_modelResetPending) || _scrollUpdateSource != 0)
+		if ((_scrollUpdate == null && !_modelResetPending && _pendingScrollTo == null) || _scrollUpdateSource != 0)
 			return;
 		_scrollUpdateSource = GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
 		{
@@ -883,6 +893,13 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 				return false;
 			bool reset = _modelResetPending;
 			_modelResetPending = false;
+			if (_pendingScrollTo is { } request)
+			{
+				if (RestoreScrollRequest(request) && ReferenceEquals(_pendingScrollTo, request))
+					_pendingScrollTo = null;
+				_viewportObserver?.Invalidate();
+				return false;
+			}
 			if (_scrollUpdate is not { } update)
 			{
 				if (reset)
@@ -909,7 +926,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			int index = Enumerable.Range(0, _items.Count).Where(index => SameItem(_items[index], update.Item))
 				.OrderBy(index => Math.Abs(index - update.Index))
 				.DefaultIfEmpty(Math.Min(update.Index, _items.Count - 1)).First();
-			var child = _boundItems.Values.FirstOrDefault(item => item.GetPosition() == (uint)index)?.GetChild();
+			var child = BoundChild(index);
 			using var point = Graphene.Point.Alloc();
 			point.Init(0, 0);
 			if (child == null || !child.GetMapped() || !child.ComputePoint(PlatformView, point, out var origin))
@@ -924,6 +941,80 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		adjustment.SetValue(target);
 		bool settled = upper == _scrollUpdateUpper && Math.Abs(adjustment.GetValue() - target) <= 1;
 		_scrollUpdateUpper = upper;
+		return settled;
+	}
+
+	int ResolveScrollRequest(ScrollRequest request)
+	{
+		if (_items.Count == 0)
+			return -1;
+		var matches = Enumerable.Range(0, _items.Count).Where(index => request.KeepStart
+			? _items[index] is not SpecialRow && !_groupHeaderIndices.Contains(index)
+			: SameItem(_items[index], request.Item));
+		return request.KeepStart
+			? matches.DefaultIfEmpty(0).First()
+			: matches.OrderBy(index => Math.Abs(index - request.Index))
+				.DefaultIfEmpty(Math.Min(request.Index, _items.Count - 1)).First();
+	}
+
+	Gtk.Widget? BoundChild(int index) => _boundItems.Values
+		.Where(item => item.GetPosition() == (uint)index).Select(item => item.GetChild())
+		.FirstOrDefault(child => child?.GetMapped() == true);
+
+	void IssueScrollRequest()
+	{
+		if (_pendingScrollTo is not { } request)
+			return;
+		int index = ResolveScrollRequest(request);
+		if (index < 0)
+			return;
+		_pendingScrollTo = request with { IssuedIndex = index, LastUpper = double.NaN };
+		_listView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
+		_gridView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
+		_viewportObserver?.Invalidate();
+	}
+
+	bool RestoreScrollRequest(ScrollRequest request)
+	{
+		var adjustment = IsHorizontal ? PlatformView.GetHadjustment() : PlatformView.GetVadjustment();
+		int index = ResolveScrollRequest(request);
+		if (index < 0)
+		{
+			adjustment.SetValue(adjustment.GetLower());
+			return true;
+		}
+		if (index != request.IssuedIndex)
+		{
+			IssueScrollRequest();
+			return false;
+		}
+		var child = BoundChild(index);
+		var row = child?.GetParent() ?? child;
+		using var point = Graphene.Point.Alloc();
+		point.Init(0, 0);
+		if (row == null || !row.GetMapped() || row.GetAllocatedWidth() <= 0 || row.GetAllocatedHeight() <= 0 ||
+			!row.ComputePoint(PlatformView, point, out var origin))
+			return false;
+		double offset = IsHorizontal ? origin.X : origin.Y;
+		double extent = IsHorizontal ? row.GetAllocatedWidth() : row.GetAllocatedHeight();
+		double page = adjustment.GetPageSize();
+		double target = adjustment.GetValue();
+		if (request.KeepStart && target + offset + extent <= page)
+			target = adjustment.GetLower();
+		else
+			target += request.Position switch
+			{
+				ScrollToPosition.Start => offset,
+				ScrollToPosition.Center => offset - (page - extent) / 2,
+				ScrollToPosition.End => offset + extent - page,
+				_ when extent > page => offset > 0 ? offset : Math.Min(offset + extent - page, 0),
+				_ => offset < 0 ? offset : Math.Max(offset + extent - page, 0),
+			};
+		target = Math.Clamp(target, adjustment.GetLower(),
+			Math.Max(adjustment.GetLower(), adjustment.GetUpper() - page));
+		adjustment.SetValue(target);
+		bool settled = adjustment.GetUpper() == request.LastUpper && Math.Abs(adjustment.GetValue() - target) <= 1;
+		request.LastUpper = adjustment.GetUpper();
 		return settled;
 	}
 
@@ -1192,6 +1283,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_collectionEpoch++;
 		_collectionChanges.Clear();
 		CancelScrollUpdate();
+		_pendingScrollTo = null;
 		_modelResetPending = false;
 		if (VirtualView is CollectionView cv)
 			cv.ScrollToRequested -= OnScrollToRequested;
@@ -1287,8 +1379,10 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 		CancelScrollUpdate();
 		_modelResetPending = false;
-		_listView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
-		_gridView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
+		bool keepStart = e.Mode == ScrollToMode.Position && e.Index == 0 && e.GroupIndex <= 0 &&
+			e.ScrollToPosition == ScrollToPosition.MakeVisible;
+		_pendingScrollTo = new ScrollRequest(_items[index], index, e.ScrollToPosition, keepStart, -1);
+		IssueScrollRequest();
 	}
 
 	public override Size GetDesiredSize(double widthConstraint, double heightConstraint)
@@ -1403,6 +1497,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			handler._hasMappedSource = true;
 			handler._mappedSource = collectionView.ItemsSource;
 			handler._collectionChange = null;
+			handler._pendingScrollTo = null;
 		}
 		handler._remainingItemsThresholdReached = false;
 		if (!handler._remainingItemsSourceChanged)
@@ -1532,6 +1627,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			HookSelectionChanged();
 		}
 
+		IssueScrollRequest();
 		MapSelectedItem(this, collectionView);
 	}
 

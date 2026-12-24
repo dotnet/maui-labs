@@ -148,6 +148,10 @@ position within the viewport, including when items before it are removed.
 follows the end after an update. These modes work with lists and grids on either
 scrolling axis. Deferred adjustments wait for committed GTK layout and are
 cancelled when a caller explicitly requests a scroll or disconnects the handler.
+An explicit `ScrollTo` remains pending until its target has been allocated.
+Collection changes in the same frame re-resolve that target rather than
+capturing the old viewport, so the app's requested position takes priority over
+the update scroll mode, including changes posted from a background thread.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.
 Horizontal linear CollectionView templates are measured without a width bound

@@ -16,6 +16,110 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class CollectionViewHandlerTests(ITestOutputHelper output)
 {
 	[GtkRuntimeFact]
+	public void ScrollTo_FirstItemThenInsertInSameFrame_WinsOverUpdateAnchor()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			fixture.ScrollMiddle();
+			fixture.Collection.ScrollTo(0, animate: false);
+			fixture.Source.Insert(0, "Fresh first item");
+			fixture.Pump();
+			Assert.InRange(fixture.Adjustment.GetValue(), 0, 1);
+			fixture.FirstVisible("Fresh first item");
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ScrollTo_TargetThenRemoveAboveInSameFrame_FollowsTargetIdentity()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			fixture.ScrollMiddle();
+			var target = fixture.Source[12];
+			fixture.Collection.ScrollTo(12, position: ScrollToPosition.Start, animate: false);
+			fixture.Source.RemoveAt(0);
+			fixture.Pump();
+			Assert.InRange(Math.Abs(fixture.FirstVisible(target).Offset), 0, 4);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ScrollTo_TargetThenBackgroundRemoveBeforeAllocation_FollowsTargetIdentity()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			fixture.ScrollMiddle();
+			var target = fixture.Source[12];
+			fixture.Collection.ScrollTo(target, position: ScrollToPosition.Start, animate: false);
+			Task.Run(() => fixture.Source.RemoveAt(0)).GetAwaiter().GetResult();
+			fixture.Pump();
+			Assert.InRange(Math.Abs(fixture.FirstVisible(target).Offset), 0, 4);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ScrollTo_RequestWinsOverKeepLastItemUpdate()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			fixture.Collection.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepLastItemInView;
+			fixture.ScrollMiddle();
+			fixture.Collection.ScrollTo(0, animate: false);
+			fixture.Source.Add("New last item");
+			fixture.Pump();
+			Assert.InRange(fixture.Adjustment.GetValue(), 0, 1);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ScrollTo_ItemThenReplaceAndMoveInSameFrame_PreservesAlignment()
+	{
+		foreach (var position in new[] { ScrollToPosition.Center, ScrollToPosition.End })
+			WithUpdatingCollections(fixture =>
+			{
+				fixture.ScrollMiddle();
+				var target = fixture.Source[12];
+				fixture.Collection.ScrollTo(target, position: position, animate: false);
+				fixture.Source[0] = "Replacement before target";
+				fixture.Source.Move(12, 65);
+				fixture.Pump();
+				var visible = fixture.FirstVisible(target, nativeRow: true);
+				var expected = fixture.Adjustment.GetPageSize() - visible.Extent;
+				if (position == ScrollToPosition.Center)
+					expected /= 2;
+				Assert.InRange(Math.Abs(visible.Offset - expected), 0, 4);
+			});
+	}
+
+	[GtkRuntimeFact]
+	public void ScrollTo_OversizedItemSettles_AndLaterUpdatesCanFollowEnd()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			bool horizontal = fixture.Collection.ItemsLayout is LinearItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal }
+				or GridItemsLayout { Orientation: ItemsLayoutOrientation.Horizontal };
+			fixture.Collection.ItemTemplate = new DataTemplate(() =>
+			{
+				var label = new Label { WidthRequest = horizontal ? 600 : 120, HeightRequest = horizontal ? 44 : 500 };
+				label.SetBinding(Label.TextProperty, ".");
+				return label;
+			});
+			fixture.Pump();
+			fixture.ScrollMiddle();
+			var target = fixture.Source[12];
+			fixture.Collection.ScrollTo(target, animate: false);
+			fixture.Source.Insert(0, "Before oversized target");
+			fixture.Pump();
+			fixture.FirstVisible(target);
+			fixture.Collection.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepLastItemInView;
+			fixture.Source.Add("New final item");
+			fixture.Pump();
+			Assert.InRange(fixture.Adjustment.GetUpper() - fixture.Adjustment.GetPageSize()
+				- fixture.Adjustment.GetValue(), 0, 1);
+		});
+	}
+
+	[GtkRuntimeFact]
 	public void CollectionChange_AppendingKeepsScrollOffset()
 	{
 		WithUpdatingCollections(fixture =>
@@ -298,20 +402,23 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 			Assert.True(Adjustment.GetValue() > Adjustment.GetPageSize());
 		}
 
-		public (string Item, double Offset) FirstVisible(string? requiredItem = null)
+		public (string Item, double Offset, double Extent) FirstVisible(string? requiredItem = null, bool nativeRow = false)
 		{
 			using var point = Graphene.Point.Alloc();
 			point.Init(0, 0);
-			var visible = new List<(string Item, double Offset)>();
+			var visible = new List<(string Item, double Offset, double Extent)>();
 			foreach (var label in ((IVisualTreeElement)Collection).GetVisualChildren().OfType<Label>())
-				if (label.BindingContext is string item && label.Handler?.PlatformView is Gtk.Widget widget &&
-					widget.GetMapped() && widget.ComputePoint(Handler.PlatformView, point, out var position))
+				if (label.BindingContext is string item && label.Handler?.PlatformView is Gtk.Widget child)
 				{
-					var offset = _horizontal ? position.X : position.Y;
-					var extent = _horizontal ? widget.GetAllocatedWidth() : widget.GetAllocatedHeight();
-					if (offset < Adjustment.GetPageSize() && offset + extent > 0 &&
-						(requiredItem == null || item == requiredItem))
-						visible.Add((item, offset));
+					var widget = nativeRow ? child.GetParent() ?? child : child;
+					if (widget.GetMapped() && widget.ComputePoint(Handler.PlatformView, point, out var position))
+					{
+						var offset = _horizontal ? position.X : position.Y;
+						var extent = _horizontal ? widget.GetAllocatedWidth() : widget.GetAllocatedHeight();
+						if (offset < Adjustment.GetPageSize() && offset + extent > 0 &&
+							(requiredItem == null || item == requiredItem))
+							visible.Add((item, offset, extent));
+					}
 				}
 			Assert.NotEmpty(visible);
 			return visible.OrderBy(item => item.Offset).ThenBy(item => item.Item).First();
