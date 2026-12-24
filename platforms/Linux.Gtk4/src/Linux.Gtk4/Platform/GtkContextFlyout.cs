@@ -13,6 +13,7 @@ internal sealed class GtkContextFlyout : IDisposable
 	readonly Gtk.GestureClick _gesture;
 	readonly IGtkFontManager? _fontManager;
 	readonly List<Action> _releaseActions = [];
+	readonly List<(string Action, IReadOnlyList<GtkKeyboardAccelerators.Accelerator> Accelerators)> _accelerators = [];
 	readonly List<Gio.Menu> _ownedMenus = [];
 	readonly List<Gtk.PopoverMenu> _popovers = [];
 	readonly Dictionary<MenuFlyoutItem, RowSlot> _slots = [];
@@ -49,6 +50,7 @@ internal sealed class GtkContextFlyout : IDisposable
 		public required string DetailedAction;
 		public required int RootOrdinal;
 		public required Gio.Menu MenuScope;
+		public required IReadOnlyList<GtkKeyboardAccelerators.Accelerator> Accelerators;
 		public Gtk.Button? Button;
 		public Gtk.Image? Image;
 		public CancellationTokenSource? LoadCts;
@@ -60,6 +62,7 @@ internal sealed class GtkContextFlyout : IDisposable
 			return;
 
 		RemovePopover();
+		_accelerators.Clear();
 		// Claim the sequence immediately: an outer view's own ContextFlyout (or any other
 		// gesture competing for the same click) must not win arbitration while this builds.
 		sender.SetState(Gtk.EventSequenceState.Claimed);
@@ -106,6 +109,8 @@ internal sealed class GtkContextFlyout : IDisposable
 
 		popover.SetHasArrow(false);
 		popover.InsertActionGroup(ActionGroup, group);
+		// The shortcuts a menu shows work while it is open.
+		AddShortcuts(popover);
 		popover.OnUnmap += OnPopoverUnmap;
 		popover.SetParent(_widget);
 		using var rect = new Gdk.Rectangle { X = (int)args.X, Y = (int)args.Y, Width = 1, Height = 1 };
@@ -151,6 +156,23 @@ internal sealed class GtkContextFlyout : IDisposable
 				_ = LoadIconAsync(popover, item);
 			return false;
 		});
+	}
+
+	// Each submenu is a separate native that only gets its own controller's shortcuts, so the menu and
+	// every submenu popover carry the full set. A key goes to the innermost open menu, so an item runs once.
+	// This walks the same widget tree CollectPopovers does, so a nested submenu popover discovered at popup
+	// time (including one whose own custom icon children haven't been attached yet) still gets its controller.
+	void AddShortcuts(Gtk.Widget widget)
+	{
+		if (widget is Gtk.Popover)
+		{
+			var shortcuts = Gtk.ShortcutController.New();
+			foreach (var (action, accelerators) in _accelerators)
+				GtkKeyboardAccelerators.AddShortcuts(shortcuts, action, accelerators);
+			widget.AddController(shortcuts);
+		}
+		for (var child = widget.GetFirstChild(); child != null; child = child.GetNextSibling())
+			AddShortcuts(child);
 	}
 
 	void AddSections(Gio.Menu menu, IEnumerable<IMenuElement> items, Gio.SimpleActionGroup group,
@@ -202,6 +224,12 @@ internal sealed class GtkContextFlyout : IDisposable
 		List<(string Id, Gtk.Widget Widget, MenuFlyoutItem Item)> pendingCustomChildren, int ordinal)
 	{
 		var detailedAction = AddAction(group, item, activate: true);
+		// A shortcut fires the action directly (by this detailed name, through the controllers
+		// AddShortcuts attaches to the popover and every nested submenu popover), so it keeps
+		// working across a later promotion/demotion: that only ever replaces the row's own
+		// widget, never this action, and _accelerators is built once per OnPressed session.
+		var accelerators = GtkKeyboardAccelerators.Resolve(item);
+		_accelerators.Add((detailedAction, accelerators));
 		var slot = new RowSlot
 		{
 			Owner = section,
@@ -209,12 +237,13 @@ internal sealed class GtkContextFlyout : IDisposable
 			DetailedAction = detailedAction,
 			RootOrdinal = ordinal,
 			MenuScope = scope,
+			Accelerators = accelerators,
 		};
 		_slots[item] = slot;
 
 		if (item.IconImageSource is { IsEmpty: false })
 		{
-			var (id, button, image) = CreateCustomRow(item, detailedAction);
+			var (id, button, image) = CreateCustomRow(item, detailedAction, accelerators);
 			slot.Button = button;
 			slot.Image = image;
 			using var entry = Gio.MenuItem.New(null, null);
@@ -227,6 +256,7 @@ internal sealed class GtkContextFlyout : IDisposable
 		{
 			using var entry = Gio.MenuItem.New(item.Text ?? "", null);
 			entry.SetDetailedAction(detailedAction);
+			GtkKeyboardAccelerators.SetLabel(entry, accelerators);
 			section.AppendItem(entry);
 		}
 
@@ -241,7 +271,8 @@ internal sealed class GtkContextFlyout : IDisposable
 		_releaseActions.Add(() => item.PropertyChanged -= OnIconChanged);
 	}
 
-	(string Id, Gtk.Button Button, Gtk.Image Image) CreateCustomRow(MenuFlyoutItem item, string detailedAction)
+	(string Id, Gtk.Button Button, Gtk.Image Image) CreateCustomRow(MenuFlyoutItem item, string detailedAction,
+		IReadOnlyList<GtkKeyboardAccelerators.Accelerator> accelerators)
 	{
 		var id = $"maui-context-icon-{_customChildCounter++}";
 		var image = Gtk.Image.New();
@@ -251,7 +282,35 @@ internal sealed class GtkContextFlyout : IDisposable
 		box.Append(image);
 		var label = Gtk.Label.New(item.Text ?? string.Empty);
 		label.SetXalign(0);
+		label.SetHexpand(true);
+		label.SetHalign(Gtk.Align.Start);
 		box.Append(label);
+
+		// A native row's own accelerator shows as a dim, end-aligned Label with its own
+		// "accelerator" CSS node name after the main text (confirmed on GTK 4.20.4: its resolved
+		// foreground color has alpha 0.55, same RGB as the main label - GTK's own
+		// "accelerator { color: alpha(currentColor, 0.55); }" rule, keyed to that element name).
+		// GirCore has no public way to rename a plain Label's own CSS node to match that
+		// selector, and the "custom" model attribute GtkKeyboardAccelerators.SetLabel uses for a
+		// plain row doesn't apply to a "custom" row at all (GTK renders this row's own widget
+		// verbatim) - so this reproduces the same look through widget Opacity instead, which
+		// dims this Label's whole rendering by the same factor regardless of which CSS mechanism
+		// produces it. AddCssClass is kept too, in case a theme also defines a ".accelerator"
+		// class rule.
+		if (accelerators.Count > 0)
+		{
+			// Accelerator.Name is the raw, parseable form ("<Control>r") the "accel" model
+			// attribute and the shortcut itself use - GTK humanizes that into a display label
+			// ("Ctrl+R") for a plain row internally when it renders the attribute; this needs
+			// the same humanized form directly, since nothing does that conversion for it.
+			var accelerator = accelerators[0];
+			var accel = Gtk.Label.New(Gtk.Functions.AcceleratorGetLabel(accelerator.Keyval, accelerator.Modifiers));
+			accel.AddCssClass("accelerator");
+			accel.SetOpacity(0.55);
+			accel.SetHexpand(true);
+			accel.SetHalign(Gtk.Align.End);
+			box.Append(accel);
+		}
 
 		// GTK's PopoverMenu theme hides a plain row's icon attribute entirely (its internal
 		// GtkImage stays un-realized, following the GNOME HIG convention against icons in app
@@ -433,6 +492,7 @@ internal sealed class GtkContextFlyout : IDisposable
 		slot.Owner.Remove(slot.Index);
 		using var entry = Gio.MenuItem.New(item.Text ?? "", null);
 		entry.SetDetailedAction(slot.DetailedAction);
+		GtkKeyboardAccelerators.SetLabel(entry, slot.Accelerators);
 		slot.Owner.InsertItem(slot.Index, entry);
 
 		if (_popover is not { } popover)
@@ -459,7 +519,7 @@ internal sealed class GtkContextFlyout : IDisposable
 			// model has to be updated first, and only then can the widget be attached. If
 			// attaching still fails, put the plain row back rather than leaving an empty slot.
 			var hadFocus = RowHadFocus(slot);
-			var (id, button, image) = CreateCustomRow(item, slot.DetailedAction);
+			var (id, button, image) = CreateCustomRow(item, slot.DetailedAction, slot.Accelerators);
 			slot.Owner.Remove(slot.Index);
 			using (var entry = Gio.MenuItem.New(null, null))
 			{
@@ -582,6 +642,8 @@ internal sealed class GtkContextFlyout : IDisposable
 			{
 				if (item.IsEnabled)
 					((IMenuItemController)item).Activate();
+				// A shortcut leaves the menu open, unlike a click on a row.
+				_popover?.Popdown();
 			};
 			action.OnActivate += activated;
 		}

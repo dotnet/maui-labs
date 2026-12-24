@@ -178,6 +178,74 @@ public class ContextFlyoutIconRuntimeTests
 	}
 
 	[GtkRuntimeFact]
+	public void RightClick_IconItemWithKeyboardAccelerator_ShowsLabelAndRunsOnceAtRootAndNested()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var renames = 0;
+		var rename = new MenuFlyoutItem
+		{
+			Text = "Rename",
+			IconImageSource = new FontImageSource { Glyph = "+", Size = 24 },
+			Command = new Command(() => renames++),
+		};
+		rename.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "R", Modifiers = KeyboardAcceleratorModifiers.Ctrl });
+		var archives = 0;
+		var archive = new MenuFlyoutItem
+		{
+			Text = "Archive",
+			IconImageSource = new FontImageSource { Glyph = "-", Size = 24 },
+			Command = new Command(() => archives++),
+		};
+		archive.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "F5" });
+		var moveTo = new MenuFlyoutSubItem { Text = "Move To" };
+		moveTo.Add(archive);
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { rename, moveTo });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var renameButton = Descendants(popover).OfType<Gtk.Button>()
+				.Single(b => Descendants(b).OfType<Gtk.Label>().Any(l => l.GetText() == "Rename"));
+			var renameAccel = Descendants(renameButton).OfType<Gtk.Label>().Single(l => l.GetText() == "Ctrl+R");
+			// Matches the native row's own accelerator label (confirmed on GTK 4.20.4: alpha 0.55).
+			Assert.Equal(0.55, renameAccel.GetOpacity(), 0.01);
+
+			GtkFakeKeyboard.Press(window, GtkFakeKeyboard.Control, 'r');
+			PumpUntil(() => renames == 1, "Ctrl+R did not run the root icon item.");
+			PumpUntil(() => !HasPopover(widget), "Running the root icon item's shortcut did not close the menu.");
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(1, renames);
+
+			var popover2 = RightClick(widget, 20, 20);
+			var nested = Descendants(popover2).OfType<Gtk.PopoverMenu>().Single();
+			nested.Popup();
+			var archiveButton = Assert.Single(Descendants(nested).OfType<Gtk.Button>());
+			var archiveAccel = Descendants(archiveButton).OfType<Gtk.Label>().Single(l => l.GetText() == "F5");
+			Assert.Equal(0.55, archiveAccel.GetOpacity(), 0.01);
+
+			GtkFakeKeyboard.Press(window, 0xffc2 /* F5 */);
+			PumpUntil(() => archives == 1, "F5 did not run the nested icon item.");
+			PumpUntil(() => !HasPopover(widget), "Running the nested icon item's shortcut did not close the menu.");
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(1, archives);
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void RightClick_IconInNestedSubmenu_ShowsIconAndStaysClickable()
 	{
 		Gtk.Module.Initialize();
