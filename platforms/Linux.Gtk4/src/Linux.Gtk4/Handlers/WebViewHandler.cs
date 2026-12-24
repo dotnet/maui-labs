@@ -10,6 +10,8 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 	WebNavigationEvent _currentNavigationEvent = WebNavigationEvent.NewPage;
 	string _lastUrl = "about:blank";
 	bool _loadFailed;
+	string? _errorPageUri;
+	bool _loadingErrorPage;
 	string? _htmlTransportUrl;
 	string? _htmlRequestedUrl;
 	int _navigationGeneration;
@@ -185,10 +187,24 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		UpdateNavigationState();
 
 		if (args.LoadEvent == WebKit.LoadEvent.Started)
-			_loadFailed = false;
+		{
+			// WebKit shows its error page as one more load of the failing URL, which is not a navigation of its own.
+			_loadingErrorPage = _loadFailed && _errorPageUri != null && sender.GetUri() == _errorPageUri;
+			if (!_loadingErrorPage)
+			{
+				_loadFailed = false;
+				_errorPageUri = null;
+			}
+		}
 
 		if (args.LoadEvent == WebKit.LoadEvent.Finished)
 		{
+			if (_loadingErrorPage)
+			{
+				_loadingErrorPage = false;
+				_errorPageUri = null;
+			}
+
 			if (!_loadFailed)
 			{
 				if (_htmlTransportUrl is { } transport && sender.GetUri() == transport)
@@ -212,6 +228,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		using var signalArgs = args;
 		UpdateNavigationState();
 		_loadFailed = true;
+		_errorPageUri = string.IsNullOrWhiteSpace(args.FailingUri) ? null : args.FailingUri;
 		var failedUrl = _htmlTransportUrl == args.FailingUri ? _htmlRequestedUrl! :
 			string.IsNullOrWhiteSpace(args.FailingUri) ? _lastUrl : args.FailingUri;
 		_htmlTransportUrl = null;

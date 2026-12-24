@@ -104,6 +104,9 @@ public sealed class WebViewPackageTests
 			var missing = native.EvaluateJavaScriptToStringAsync("location.href = 'missing.html'");
 			WaitUntil(() => missing.IsCompleted);
 			WaitUntil(() => navigated.Count > 2);
+			// WebKit then loads its error page for the failed URL, which must not report a second, successful navigation.
+			PumpFor(TimeSpan.FromSeconds(1));
+			Assert.Equal(3, navigated.Count);
 			Assert.Equal(WebNavigationResult.Failure, navigated[^1].Result);
 			Assert.EndsWith("/web/missing.html", navigated[^1].Url);
 		}
