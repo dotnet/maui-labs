@@ -1,5 +1,7 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
 
+  <Import Project="Microsoft.Maui.Platforms.Linux.Gtk4.PackageVersions.targets" />
+
   <!-- NuGet .props imports run before the consumer's TargetFramework property is
        evaluated. Keep TFM-dependent backend identity and resource configuration
        in .targets so package consumers see the final project properties. -->

@@ -503,6 +503,20 @@ The core GTK package depends on the Linux Essentials package.
 `UseMauiAppLinuxGtk4()` registers the platform implementations before returning.
 Existing `AddLinuxGtk4Essentials()` calls are safe to keep but are no longer required.
 
+#### Breaking/upgrade note
+
+Older templates generated explicit references to both GTK4 and GTK4 Essentials.
+When both packages are present, they must resolve to the same version. If you keep
+both references, configure your dependency updater to upgrade them together.
+Otherwise, remove the explicit `Microsoft.Maui.Platforms.Linux.Gtk4.Essentials`
+reference (and its central version pin if unused); the core package brings in the
+matching Essentials version. No change to your explicit registration call is required.
+
+Upgrading only GTK4 can produce NuGet error `NU1605`. Do not suppress it: the two
+packages share internal contracts, and mixing versions can break package file access or
+stop AppInfo from following desktop theme changes. The newer packages also report
+`MAUIGTK001` for mismatched versions that get past restore.
+
 When `Build()` returns, all registered static Essentials facades use the same
 instances as dependency injection, including application overrides registered
 before or after `UseMauiAppLinuxGtk4()`. Call statics after `Build()`, not while

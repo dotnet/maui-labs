@@ -105,6 +105,10 @@ try {
                     throw "$id does not match the template package version"
                 }
             }
+            & (Join-Path $PSScriptRoot 'gtk-package-versions-smoke-test.ps1') `
+                -CorePackage (Join-Path $packages "$packagePrefix.$version.nupkg") `
+                -EssentialsPackage (Join-Path $packages "$packagePrefix.Essentials.$version.nupkg") `
+                -ArtifactsDirectory (Join-Path $modeRoot 'version-probe') -DotNetSdkPath $DotNetSdkPath
             [xml]$config = Get-Content (Join-Path $repoRoot 'NuGet.config') -Raw
             $source = $config.CreateElement('add')
             $source.SetAttribute('key', 'gtk-template-smoke')
