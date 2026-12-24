@@ -14,6 +14,38 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class LabelMeasureTests(ITestOutputHelper output)
 {
 	[GtkRuntimeFact]
+	public void GetDesiredSize_PreservesNativeCssBoxAndMinimumHeight()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var label = new Label { Text = "Styled label", FontSize = 14 };
+		using var native = (Gtk.Label)label.ToPlatform(new GtkMauiContext(app.Services));
+		using var provider = Gtk.CssProvider.New();
+		native.GetStyleContext().AddProvider(provider, 800);
+		try
+		{
+			provider.LoadFromString("label { padding: 5px 13px 7px 17px; border: 3px solid red; }");
+			native.Measure(Gtk.Orientation.Vertical, 240, out _, out var expected, out _, out _);
+			Assert.Equal(expected, label.Handler!.GetDesiredSize(240, double.PositiveInfinity).Height);
+
+			label.Text = "Many words wrapping through the label's CSS content box";
+			native.Measure(Gtk.Orientation.Vertical, 140, out _, out expected, out _, out _);
+			Assert.Equal(expected, label.Handler.GetDesiredSize(140, double.PositiveInfinity).Height);
+
+			provider.LoadFromString("label { padding: 5px 13px 7px 17px; border: 3px solid red; min-height: 80px; }");
+			label.Text = "Short";
+			native.Measure(Gtk.Orientation.Vertical, 240, out _, out expected, out _, out _);
+			Assert.True(expected >= 98);
+			Assert.Equal(expected, label.Handler.GetDesiredSize(240, double.PositiveInfinity).Height);
+		}
+		finally
+		{
+			label.Handler?.DisconnectHandler();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void GetDesiredSize_WrappingLabels_UsesAvailableWidthForHeight()
 	{
 		Gtk.Module.Initialize();
