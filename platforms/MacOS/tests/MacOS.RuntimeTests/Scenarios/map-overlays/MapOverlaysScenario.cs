@@ -255,6 +255,7 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
 #else
         evidence.Assert(true, "Element Clicked events are MAUI 11 API.", "map-overlays.date-line");
         evidence.Assert(true, "Element Clicked events are MAUI 11 API.", "map-overlays.polar-circle");
+        evidence.Assert(true, "Element Clicked events are MAUI 11 API.", "map-overlays.rotated-polyline");
 #endif
         evidence.Pass("projected-hits");
     }
