@@ -41,7 +41,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
     private readonly ConcurrentQueue<(string? CoordinateSpace, string? CorrelationCoordinateSpace)> _pointerStarts = new();
     private readonly ConcurrentQueue<int> _pointerMoveBytes = new();
     private readonly ConcurrentQueue<string> _pageErrors = new();
-    private readonly ConcurrentDictionary<IRequest, byte> _pendingRequests = new();
+    private readonly ConcurrentDictionary<IRequest, DateTime> _pendingRequests = new();
     private readonly ConcurrentDictionary<WebSocket, byte> _eventSockets = new();
     private readonly SemaphoreSlim _eventSendGate = new(1, 1);
     private string _text = "Original text";
@@ -322,7 +322,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
                 }
             }
             _page.PageError += (_, error) => _pageErrors.Enqueue(error);
-            _page.Request += (_, request) => _pendingRequests.TryAdd(request, 0);
+            _page.Request += (_, request) => _pendingRequests.TryAdd(request, DateTime.UtcNow);
             _page.RequestFinished += (sender, request) => _pendingRequests.TryRemove(request, out _);
             _page.RequestFailed += (sender, request) => _pendingRequests.TryRemove(request, out _);
             // Observe socket readiness before app startup; track timers and pagehide for teardown.
@@ -1093,11 +1093,19 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
     public async Task PointerTap_OnlyCurrentSuccessReplacesFrameRejection()
     {
         await ReloadWithPointerStreamAsync();
-        const string pointerEndRoute = "**/api/pointer/end";
         var endReplyHeld = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseEndReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await Page.RouteAsync(pointerEndRoute, async route =>
+        var endRequests = 0;
+        // Hold only the first end reply and keep this route for the page's lifetime. Unrouting the
+        // last route disables Chromium request interception; the release below immediately starts a
+        // state -> screenshot refresh, and a request paused at that moment is never continued.
+        await Page.RouteAsync("**/api/pointer/end", async route =>
         {
+            if (Interlocked.Increment(ref endRequests) > 1)
+            {
+                await route.ContinueAsync();
+                return;
+            }
             var response = await route.FetchAsync();
             endReplyHeld.TrySetResult(response.Ok);
             await releaseEndReply.Task;
@@ -1141,7 +1149,6 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         finally
         {
             releaseEndReply.TrySetResult();
-            await Page.UnrouteAsync(pointerEndRoute);
         }
 
         await button.ClickAsync();
@@ -1630,9 +1637,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
               document.dispatchEvent(new Event('visibilitychange'));
             }
             """);
-        for (var attempt = 0; attempt < 100 && !_pendingRequests.IsEmpty; attempt++)
-            await Task.Delay(50);
-        Assert.Empty(_pendingRequests);
+        await WaitForRequestsToDrainAsync();
     }
 
     [InspectorBrowserFixtureFact]
@@ -4059,6 +4064,31 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         throw new TimeoutException($"Pointer event '{prefix}' was not observed. Events: {string.Join(", ", _pointerEvents)}");
     }
 
+    // Bounded request drain with the same 500 ms quiet window as Playwright's network idle, so a
+    // refresh chain still starting its next request (state, then screenshot) is waited for. Unlike
+    // network idle, it names any request that never settles instead of timing out after 30 s.
+    // The UI event WebSocket is not an HTTP request, so it never holds the drain open.
+    private async Task WaitForRequestsToDrainAsync()
+    {
+        var quietWindow = TimeSpan.FromMilliseconds(500);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        DateTime? quietSince = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (!_pendingRequests.IsEmpty)
+                quietSince = null;
+            else if ((quietSince ??= DateTime.UtcNow) + quietWindow <= DateTime.UtcNow)
+                return;
+            await Task.Delay(25);
+        }
+
+        var now = DateTime.UtcNow;
+        throw new TimeoutException(
+            "Inspector HTTP requests did not drain before teardown: " +
+            string.Join(", ", _pendingRequests.Select(pending =>
+                $"{pending.Key.Method} {pending.Key.Url} in flight {(now - pending.Value).TotalMilliseconds:F0} ms")));
+    }
+
     private Task WaitForPointerIdleAsync()
         => Page.WaitForFunctionAsync(
             "() => !document.getElementById('app-viewport')?.dataset.pointerSession",
@@ -4139,11 +4169,8 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
                     }
                     """);
                 // Do not dispose Inspector semaphores while its untracked HTTP handlers run.
-                // With polling stopped, network-idle drains real requests before browser closure.
-                await _page.WaitForLoadStateAsync(LoadState.NetworkIdle);
-                for (var attempt = 0; attempt < 20 && !_pendingRequests.IsEmpty; attempt++)
-                    await Task.Delay(50);
-                Assert.Empty(_pendingRequests);
+                // With polling stopped, drain real requests before browser closure.
+                await WaitForRequestsToDrainAsync();
             }
         }
         finally
