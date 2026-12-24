@@ -87,8 +87,13 @@ view, with hit testing in §10) that can be parented in two ways:
   for the main case: a window with a TitleBar and no competing toolbar content, which includes the
   Gallery sample.
 * **Stacked.** The host is the view of an `NSTitlebarAccessoryViewController` with `layoutAttribute =
-  .bottom`, `automaticallyAdjustsSize = false`, `view.frame.height = measured`, and
-  `fullScreenMinHeight = height`. Native chrome is untouched.
+  .bottom` and `automaticallyAdjustsSize = false`. Native chrome is untouched.
+  * **Set the height *after* `addTitlebarAccessoryViewController`** (`view.frame.height = measured`), and
+    again on every re-measure. A height set before insertion is overridden: 44 pt was laid out at 36 pt
+    even with `automaticallyAdjustsSize = false` (A14).
+  * **Keep `fullScreenMinHeight` equal to the applied height**, updating both together. When they
+    differed (44 vs 36), full screen clipped 8 pt off the row (A14). This matches the header's guidance
+    for a fixed-height accessory.
 
   This mode is a **row below** the traffic lights and toolbar. That is AppKit policy, and it is the same
   ordering as Windows and Catalyst, where the navigation row sits below the TitleBar, only reversed.
@@ -300,15 +305,18 @@ attached values.
 
 ## 14. Full screen
 
-According to the documentation and header (unverified, because the test Mac's console was locked and
-`toggleFullScreen` had no effect, A9):
+Verified with real `toggleFullScreen:` enter and exit on an unlocked Mac, in light and dark (A14):
 
-* **Stacked:** `fullScreenMinHeight = H` keeps the row visible while the menu bar is hidden ([doc][a-fsmh]).
-* **Inline:** the content-hosted TitleBar stays in place, and the auto-revealing titlebar/toolbar slides
-  over it. The traffic lights leave the content window, so the inset becomes 0 (Catalyst does the same,
-  dotnet/maui#30378). The host observes `willEnter`/`didExitFullScreen`.
+* **Stacked:** the toolbar and the TitleBar row move into AppKit's full-screen toolbar window and stay
+  visible, and the traffic lights are hidden. With `fullScreenMinHeight` equal to the applied height `H`,
+  the row is fully visible; with 0 it is hidden in full screen ([doc][a-fsmh]).
+* **Inline:** the content-hosted TitleBar stays at the top of the full-screen window, below the notch
+  area. The traffic lights move into the hidden full-screen titlebar window, so the inset becomes 0
+  (Catalyst does the same, dotnet/maui#30378). The host observes `willEnter`/`didExitFullScreen`.
 
-Both behaviours are release criteria (§16).
+**Still unverified:** revealing the auto-hidden titlebar and menu bar by moving the pointer to the top
+edge. A programmatic cursor warp doesn't trigger it, and synthetic input needs Accessibility, which the
+test session doesn't have. This remains a release criterion (§16).
 
 ## 15. RTL, accessibility, active state
 
@@ -335,8 +343,9 @@ view.
 
 1. Inline plain root: geometry, `ContentRect`, chrome flags, page-title item absent, light and dark
    pixels.
-2. Stacked: the accessory height equals the measured height, no overlap with any toolbar item, and the
-   root safe area includes it.
+2. Stacked: the accessory height equals the measured height, both initially and after a re-measure, and
+   `fullScreenMinHeight` equals it. There is no overlap with any toolbar item, and the root safe area
+   includes the accessory.
 3. **Collision matrix at 900, 600 and 420 pt widths, LTR and RTL:** Back, search, a text item, an icon
    item, More, the native toggle (sidebar open and collapsed) and `TrailingContent` all together. Assert:
    * the mode;
@@ -364,13 +373,14 @@ view.
 
 **Portable `MacOS.Tests`.** The adapter's shape check, mapping and reversal on both pins.
 
-**Release criteria on an unlocked Mac, with a manual pass and a recorded video.** The spike is
-hit-testing evidence only. It does not prove any of these, all of which must pass before shipping:
+**Release criteria on an unlocked Mac, with a manual pass and a recorded video.** Apart from real full
+screen enter and exit (A14), the spike is hit-testing evidence only. It does not prove any of these, all
+of which must pass before shipping:
 * real mouse drags (window moves, Spaces, Stage Manager);
 * real double-click with each system setting;
 * keyboard focus through passthrough controls;
 * VoiceOver navigation;
-* full screen in both modes.
+* revealing the auto-hidden titlebar in full screen, and full screen in the real backend in both modes.
 
 ## 17. API, size, risks
 
@@ -385,7 +395,8 @@ hit-testing evidence only. It does not prove any of these, all of which must pas
   * A visible inline → stacked jump on navigation (D2).
   * The adapter depends on upstream's template shape (mitigated by the shape check, reversal and tests).
   * The split → plain teardown touches existing code.
-  * Full screen, VoiceOver and real dragging are unverified.
+  * Real dragging, the real double-click gesture, the full-screen titlebar reveal and VoiceOver are
+    unverified. Full screen itself is verified in the spike only (A14).
   * Handler resolution of `TitleBar` (`TemplatedView`) → `ContentViewHandler` isn't confirmed
     (`MacOS/Hosting/AppHostBuilderExtensions.cs:36-37`).
 
@@ -412,11 +423,12 @@ hit-testing evidence only. It does not prove any of these, all of which must pas
 | A6 | `additionalSafeAreaInsets` vs frame push | 32 | — | 48 vs 0 on descendants (frame push chosen, §8) |
 | A7 | RTL, content band | 32 / 52 | 831–891 / 821–881 | mirrored; hits unchanged |
 | A8 | Synthetic double-click on content band | 32 | — | reaches the view; no zoom. A direct `performZoom` zooms |
-| A9 | `toggleFullScreen` | — | — | no effect: console locked |
+| A9 | `toggleFullScreen` (locked console) | — | — | no effect; superseded by A14 |
 | A10 | `.top`, no toolbar (32 / RTL) | 32 | 9–69 / 831–891 | accessory x 78–891 / 0–813; passthrough and drag work |
 | A11 | `.top` + Unified items / + split toggle | 52 | 19–79 | accessory x 88–891 **covers the toolbar**: item centre → band |
 | A12 | `.top` sized 60 (at creation / after insert) | 32 | 9–69 | laid out at 32 / y −28, unhittable |
 | A13 | `.bottom`, fixed 32/60; split (LTR/RTL) | 32 + 32/60; 52 + 32 | 19–79 | exact height; split: x 220 w 680 / x 0; items and toggle keep hits |
+| A14 | Unlocked: real `toggleFullScreen:`, inline and stacked, light and dark | 32 / 52 + 44 | hidden in full screen | enter and exit work. Inline band stays at the top. Stacked row visible when `fullScreenMinHeight` = height, hidden at 0. A 44 pt height set before insertion lays out at 36, and the 44/36 mismatch clips 8 pt in full screen; set after insertion it is exact. Pointer-reveal, real drag and real double-click are untested (no Accessibility permission) |
 
 ## Appendix B: template probe (`net11.0` console against the real NuGet assets)
 
