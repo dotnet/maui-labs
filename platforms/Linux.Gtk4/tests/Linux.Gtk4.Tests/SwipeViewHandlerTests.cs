@@ -185,6 +185,65 @@ public class SwipeViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
+	public void ExecuteDrag_QueuedSwipe_NeverRunsAnActionThatReplacedTheOneShown()
+	{
+		foreach (var change in new[] { "replace", "remove", "disable", "hide" })
+		{
+			var runs = new List<string>();
+			var ended = 0;
+			SwipeView? swipe = null;
+			var shownOnTheRight = new SwipeItem { Command = new Command(() => runs.Add("right")) };
+			var left = new SwipeItem
+			{
+				Command = new Command(() =>
+				{
+					runs.Add("left");
+					switch (change)
+					{
+						case "replace":
+							swipe!.RightItems[0] = new SwipeItem { Command = new Command(() => runs.Add("replacement")) };
+							break;
+						case "remove":
+							swipe!.RightItems.Clear();
+							swipe.RightItems.Add(new SwipeItem { Command = new Command(() => runs.Add("replacement")) });
+							break;
+						case "disable":
+							shownOnTheRight.IsEnabled = false;
+							break;
+						default:
+							shownOnTheRight.IsVisible = false;
+							swipe!.RightItems.Add(new SwipeItem { Command = new Command(() => runs.Add("replacement")) });
+							break;
+					}
+				}),
+			};
+			swipe = new SwipeView
+			{
+				Content = new Label(),
+				LeftItems = new SwipeItems([left]) { Mode = SwipeMode.Execute },
+				RightItems = new SwipeItems([shownOnTheRight]) { Mode = SwipeMode.Execute },
+			};
+			swipe.SwipeEnded += (_, _) => ended++;
+			var view = swipe;
+			WithSwipeView(view, widget =>
+			{
+				var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+				Drag(drag, "drag-begin", 0, 0);
+				Drag(drag, "drag-update", 200, 0);
+				Drag(drag, "drag-end", 200, 0);
+				// Both gestures end before the first one's idle callback runs.
+				Drag(drag, "drag-begin", 0, 0);
+				Drag(drag, "drag-update", -500, 0);
+				Drag(drag, "drag-end", -500, 0);
+				PumpEvents();
+				Assert.True(new[] { "left" }.SequenceEqual(runs), $"{change}: ran {string.Join(", ", runs)}");
+				Assert.Equal(2, ended);
+				Assert.False(((ISwipeView)view).IsOpen);
+			});
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void ExecuteDrag_RemainOpen_KeepsWhatTheCommandDid()
 	{
 		foreach (var command in new[] { "close", "open-other-side", "nothing" })

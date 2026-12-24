@@ -37,7 +37,7 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 	bool _dragMoved;
 	uint _executeSource;
 	int _openChanges;
-	readonly Queue<(ISwipeView Swipe, ISwipeItems Items, SwipeDirection Direction, double Offset)> _pendingExecutes = new();
+	readonly Queue<(ISwipeView Swipe, ISwipeItem? Item, SwipeDirection Direction, double Offset)> _pendingExecutes = new();
 
 	public static IPropertyMapper<IView, SwipeViewHandler> Mapper =
 		new PropertyMapper<IView, SwipeViewHandler>(ViewMapper)
@@ -280,7 +280,9 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 			// Commands may synchronously remove the row. Retiring a gesture controller
 			// inside GTK's drag-end emission can crash GTK, so invoke after it returns.
 			// Each gesture runs its own action, in order, even if two end before GTK goes idle.
-			_pendingExecutes.Enqueue((swipe, items, direction, offset));
+			// The action is the one shown when the gesture qualifies, whatever runs before the callback does.
+			var item = items.FirstOrDefault(item => item is SwipeItem { IsVisible: true } or SwipeItemView { IsVisible: true });
+			_pendingExecutes.Enqueue((swipe, item, direction, offset));
 			if (_executeSource == 0)
 				_executeSource = GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, RunPendingExecutes);
 			return;
@@ -295,21 +297,17 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 		while (_pendingExecutes.TryDequeue(out var pending))
 		{
 			if (ReferenceEquals(((IElementHandler)this).VirtualView, pending.Swipe))
-				ExecuteSwipe(pending.Swipe, pending.Items, pending.Direction, pending.Offset);
+				ExecuteSwipe(pending.Swipe, pending.Item, pending.Direction, pending.Offset);
 		}
 		return false;
 	}
 
-	void ExecuteSwipe(ISwipeView swipe, ISwipeItems items, SwipeDirection direction, double offset)
+	void ExecuteSwipe(ISwipeView swipe, ISwipeItem? item, SwipeDirection direction, double offset)
 	{
-		// A swipe executes one visible action, even if invoking it mutates the items.
-		var item = items.FirstOrDefault(item => item is SwipeItem { IsVisible: true } or SwipeItemView { IsVisible: true });
-		bool enabled = item switch
-		{
-			ISwipeItemMenuItem menuItem => menuItem.IsEnabled,
-			ISwipeItemView itemView => itemView.IsEnabled,
-			_ => false,
-		};
+		// A swipe executes the one action it qualified on, if the side still has it, shown and enabled: never another.
+		// The side's items are read again, as the view hands out a snapshot of them.
+		var items = offset > 0 ? swipe.LeftItems : swipe.RightItems;
+		bool enabled = item != null && items.Contains(item) && item is SwipeItem { IsVisible: true, IsEnabled: true } or SwipeItemView { IsVisible: true, IsEnabled: true };
 		var openChanges = _openChanges;
 		if (enabled)
 			item!.OnInvoked();
