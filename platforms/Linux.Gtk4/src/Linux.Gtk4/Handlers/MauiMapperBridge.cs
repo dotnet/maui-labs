@@ -61,8 +61,6 @@ internal static class MauiMapperBridge<TView> where TView : IView
 
 	sealed class PropertyBridge(IPropertyMapper platform, Sources stock) : IPropertyMapper
 	{
-		IElementHandler? _bulkColorHandler;
-		bool _foregroundInitialized;
 		// These audited standard mappings are no-ops on AppKit and GTK. The platform
 		// mapping must still run once, even when an app omits the MAUI previous delegate.
 		bool CanForward(string key) => key == stock.StandardNoOp || platform.GetProperty(key) is null;
@@ -85,28 +83,14 @@ internal static class MauiMapperBridge<TView> where TView : IView
 		public void UpdateProperties(IElementHandler handler, IElement view)
 		{
 			var source = stock.Properties();
-			if (stock.RedirectKey is { } redirectKey)
+			if (stock.RedirectKey is { } redirectKey && CanForward(redirectKey) &&
+				source.GetProperty(redirectKey) is not null && stock.Accepts(handler) && view is TView)
 			{
 				// Let Controls' Color redirect initialize Foreground instead of applying
-				// it twice. App callbacks, including explicit UpdateValue calls, still run.
+				// it twice. A replacement Color callback may deliberately omit that redirect.
 				// A real bulk pass also deduplicates Controls' Background and Semantics redirects.
 				new ForegroundFilteredMapper(platform).UpdateProperties(handler, view);
-				var previous = _bulkColorHandler;
-				var wasInitialized = _foregroundInitialized;
-				try
-				{
-					_bulkColorHandler = handler;
-					_foregroundInitialized = false;
-					Forward(source, handler, view, redirectKey);
-					// A replacement Color callback need not invoke MAUI's previous delegate.
-					if (!_foregroundInitialized)
-						platform.UpdateProperty(handler, view, nameof(ICheckBox.Foreground));
-				}
-				finally
-				{
-					_bulkColorHandler = previous;
-					_foregroundInitialized = wasInitialized;
-				}
+				Forward(source, handler, view, redirectKey);
 			}
 			else
 				platform.UpdateProperties(handler, view);
@@ -117,8 +101,6 @@ internal static class MauiMapperBridge<TView> where TView : IView
 
 		public void UpdateProperty(IElementHandler handler, IElement view, string key)
 		{
-			if (ReferenceEquals(_bulkColorHandler, handler) && key == nameof(ICheckBox.Foreground))
-				_foregroundInitialized = true;
 			if (platform.GetProperty(key) is not null)
 				platform.UpdateProperty(handler, view, key);
 			if (CanForward(key))

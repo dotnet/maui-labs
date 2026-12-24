@@ -237,6 +237,9 @@ custom mapping.
 not initialize the native `Foreground` mapping a second time.
 The platform keys retain MAUI's bulk mapping pass, including MAUI 11's redirect
 deduplication for `Background` and `Semantics`.
+An explicit GTK `Color` mapping takes precedence over the stock mapper. A stock
+`Color` replacement that omits the previous delegate is respected during connection
+as well as later updates.
 
 The same controls also support new standard command keys, except for `CheckBox`
 (whose stock command mapper casts to MAUI's concrete `CheckBoxHandler`) and

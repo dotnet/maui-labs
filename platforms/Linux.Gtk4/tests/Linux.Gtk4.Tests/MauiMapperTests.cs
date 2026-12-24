@@ -16,6 +16,80 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 [Collection("GTK runtime")]
 public class MauiMapperTests
 {
+	[GtkRuntimeFact]
+	public void PlatformColorMapping_TakesPrecedenceOnConnectAndUpdates()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		var checkBox = new CheckBox { Color = Colors.Red };
+		var calls = new List<string>();
+		var originalMapper = GtkCheckBoxHandler.Mapper;
+		GtkCheckBoxHandler.Mapper = new PropertyMapper<ICheckBox, GtkCheckBoxHandler>(originalMapper);
+		GtkCheckBoxHandler.Mapper.AppendToMapping(nameof(ICheckBox.Foreground), (_, view) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+				calls.Add("foreground");
+		});
+		GtkCheckBoxHandler.Mapper.AppendToMapping(nameof(CheckBox.Color), (_, view) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+				calls.Add("platform-color");
+		});
+		CheckBoxHandler.Mapper.AppendToMapping(nameof(CheckBox.Color), (_, view) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+				calls.Add("stock-color");
+		});
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		_ = checkBox.ToPlatform(new GtkMauiContext(app.Services));
+		try
+		{
+			Assert.Equal(["foreground", "platform-color"], calls);
+			calls.Clear();
+			checkBox.Color = Colors.Blue;
+			Assert.Equal(["platform-color"], calls);
+		}
+		finally
+		{
+			checkBox.Handler?.DisconnectHandler();
+			GtkCheckBoxHandler.Mapper = originalMapper;
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void StockColorReplacement_OmittingPrevious_IsPreservedOnConnectAndUpdates()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		var checkBox = new CheckBox { Color = Colors.Red };
+		var calls = new List<string>();
+		GtkCheckBoxHandler.Mapper.AppendToMapping(nameof(ICheckBox.Foreground), (_, view) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+				calls.Add("foreground");
+		});
+		CheckBoxHandler.Mapper.ModifyMapping(nameof(CheckBox.Color), (handler, view, previous) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+				calls.Add("replacement");
+			else
+				previous?.Invoke(handler, view);
+		});
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		_ = checkBox.ToPlatform(new GtkMauiContext(app.Services));
+		try
+		{
+			Assert.Equal(["replacement"], calls);
+			calls.Clear();
+			checkBox.Color = Colors.Blue;
+			Assert.Equal(["replacement"], calls);
+		}
+		finally
+		{
+			checkBox.Handler?.DisconnectHandler();
+		}
+	}
+
 #if NET11_0_OR_GREATER
 	[GtkRuntimeFact]
 	public void CheckBoxConnect_BulkRedirectsMapBackgroundAndSemanticsOnce()
