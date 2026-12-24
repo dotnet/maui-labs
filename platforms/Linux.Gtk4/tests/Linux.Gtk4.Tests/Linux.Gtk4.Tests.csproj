@@ -19,12 +19,17 @@
                       BaseSize="128,128" />
   </ItemGroup>
   <ItemGroup>
+    <MauiAsset Include="Resources\Raw\hybrid-test\**" LogicalName="hybrid-test/%(RecursiveDir)%(Filename)%(Extension)" />
+    <MauiAsset Include="Resources\Raw\web\**" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="../../../Shared/Blazor/RootComponentReconcilerTests.cs" Link="RootComponentReconcilerTests.cs" />
     <None Include="../../src/Linux.Gtk4/buildTransitive/Microsoft.Maui.Platforms.Linux.Gtk4.props;../../src/Linux.Gtk4/buildTransitive/Microsoft.Maui.Platforms.Linux.Gtk4.targets"
           Link="BuildContracts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="xunit" />
     <ProjectReference Include="..\..\src\Linux.Gtk4.BlazorWebView\Linux.Gtk4.BlazorWebView.csproj" />
+    <ProjectReference Include="..\..\src\Linux.Gtk4.Essentials\Linux.Gtk4.Essentials.csproj" />
     <ProjectReference Include="..\..\src\Linux.Gtk4\Linux.Gtk4.csproj" />
     <ProjectReference Include="..\..\..\..\src\DevFlow\Microsoft.Maui.DevFlow.Agent.Core\Microsoft.Maui.DevFlow.Agent.Core.csproj" />
     <Using Include="Xunit" />

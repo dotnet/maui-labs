@@ -133,6 +133,9 @@ public partial class GtkLayoutPanel
 		for (var child = panel.GetFirstChild(); child != null; child = child.GetNextSibling())
 		{
 			if (!child.GetVisible()) continue;
+			// Popovers (e.g. a ContextFlyout menu) size themselves to their own surface;
+			// like GTK's layout managers, never allocate them as regular children.
+			if (!child.ShouldLayout()) continue;
 
 			if (panel._childBounds.TryGetValue(child, out var bounds))
 			{
@@ -257,6 +260,9 @@ public partial class GtkLayoutPanel
 		// re-measure and discover the full content extent for scrolling.
 		QueueResize();
 	}
+
+	/// <summary>The bounds last stored for a child, before GTK has allocated them.</summary>
+	internal Rect? GetChildBounds(Gtk.Widget child) => _childBounds.TryGetValue(child, out var bounds) ? bounds : null;
 
 	/// <summary>
 	/// Sets a custom visual transform (rotation, scale, translation) on a child.

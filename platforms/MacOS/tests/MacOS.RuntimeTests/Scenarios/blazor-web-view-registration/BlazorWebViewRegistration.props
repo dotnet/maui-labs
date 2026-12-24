@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup Condition="'$(RuntimeTestScenario)' == 'blazor-web-view-registration' and '$(RuntimeTestsUseProjectReferences)' == 'true'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\..\..\src\MacOS.BlazorWebView\MacOS.BlazorWebView.csproj" />
+  </ItemGroup>
+</Project>

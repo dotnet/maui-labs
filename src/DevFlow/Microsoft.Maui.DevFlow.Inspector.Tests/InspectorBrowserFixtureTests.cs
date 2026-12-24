@@ -1090,6 +1090,66 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
     }
 
     [InspectorBrowserFixtureFact]
+    public async Task PointerTap_OnlyCurrentSuccessReplacesFrameRejection()
+    {
+        await ReloadWithPointerStreamAsync();
+        const string pointerEndRoute = "**/api/pointer/end";
+        var endReplyHeld = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseEndReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Page.RouteAsync(pointerEndRoute, async route =>
+        {
+            var response = await route.FetchAsync();
+            endReplyHeld.TrySetResult(response.Ok);
+            await releaseEndReply.Task;
+            await route.FulfillAsync(new() { Response = response });
+        });
+
+        var button = Page.Locator(".devflow-element[data-id='fixture-button']");
+        var status = Page.Locator("#df-status");
+        try
+        {
+            await button.ClickAsync();
+            Assert.True(await endReplyHeld.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+
+            await Page.EvaluateAsync("""
+                () => {
+                  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+                  document.dispatchEvent(new Event('visibilitychange'));
+                  delete document.visibilityState;
+                }
+                """);
+            await WaitForPointerIdleAsync();
+
+            await Page.RouteAsync("**/api/pointer/start", route => route.FulfillAsync(new()
+            {
+                Status = 409,
+                ContentType = "application/json",
+                Body = """{"ok":false,"error":"frame-superseded","retryable":true}"""
+            }), new() { Times = 1 });
+            await button.ClickAsync();
+            await WaitForPointerIdleAsync();
+            const string rejection = "Pointer interaction did not start — frame-superseded.";
+            await Expect(status).ToHaveTextAsync(rejection);
+
+            await Page.RunAndWaitForRequestAsync(
+                () => Task.FromResult(releaseEndReply.TrySetResult()),
+                request => request.Url.Contains("/api/state?", StringComparison.Ordinal)
+                    && request.Url.Contains("fresh=1", StringComparison.Ordinal),
+                new() { Timeout = 10_000 });
+            await Expect(status).ToHaveTextAsync(rejection);
+        }
+        finally
+        {
+            releaseEndReply.TrySetResult();
+            await Page.UnrouteAsync(pointerEndRoute);
+        }
+
+        await button.ClickAsync();
+        await WaitForPointerIdleAsync();
+        await Expect(status).ToHaveTextAsync("Pointer interaction sent to the app.");
+    }
+
+    [InspectorBrowserFixtureFact]
     public async Task PointerStream_CoalescesMovesSingleFlight_AndDrainsBeforeEnd()
     {
         await ReloadWithPointerStreamAsync();

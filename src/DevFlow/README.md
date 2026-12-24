@@ -41,6 +41,11 @@ GTK and WPF backends also have their own minimums.
 
 ### WebView failures
 
+Blazor and GTK CDP commands receive only their matching reply, with the caller's
+request id preserved. Unsolicited CDP events and late replies from expired
+commands are not returned as command results. The bridge owns chobitsu's raw
+message callback; it is not an event subscription API.
+
 WebView HTTP and CDP failures are reported as errors, not successful evaluation
 results. JavaScript exceptions include their description; when a bridge returns
 only a stack, the agent reads the original error object's `message` property
@@ -55,6 +60,14 @@ or a missing/non-true success flag instead of returning `false`. HTTP failures
 throw `HttpRequestException` with the response body; protocol/JavaScript failures
 throw `InvalidOperationException`, and invalid JSON throws `JsonException`.
 `GetCdpSourceAsync` includes the response body in HTTP exceptions.
+
+On Windows and iOS/Mac Catalyst, full-document navigation clears the bridge's
+`isReady` state and automatically reinitializes it after loading. No app-side
+reinjection hook is needed. Readiness remains false during script initialization;
+same-document Blazor routing does not invalidate the bridge.
+If startup needs the embedded Chobitsu fallback, subsequent documents reuse that
+loader instead of repeating script-loading timeouts. Injection still waits for
+Blazor to render before evaluating the embedded script.
 
 ### NativeAOT and trimming
 

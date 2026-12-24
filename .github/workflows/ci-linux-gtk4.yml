@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/ci-linux-gtk4.yml'
       - '.github/workflows/_build.yml'
+      - '.gitattributes'
       - 'src/DevFlow/**'
       - 'platforms/Linux.Gtk4/**'
       - 'platforms/Shared/Essentials*/**'
@@ -23,6 +24,7 @@ on:
     paths:
       - '.github/workflows/ci-linux-gtk4.yml'
       - '.github/workflows/_build.yml'
+      - '.gitattributes'
       - 'src/DevFlow/**'
       - 'platforms/Linux.Gtk4/**'
       - 'platforms/Shared/Essentials*/**'
@@ -36,6 +38,19 @@ on:
       - 'NuGet.config'
 
 jobs:
+  packaging-line-endings:
+    name: GTK4 packaging line endings
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Generate AppImage, Deb and Flatpak files from LF and CRLF targets
+        run: python3 eng/smoke-tests/gtk4-packaging-line-endings-smoke-test.py
+
   shell-navigation:
     name: Shell navigation runtime regression
     runs-on: ubuntu-24.04
@@ -229,9 +244,25 @@ jobs:
       fail-fast: false
       matrix:
         # Each class gets its own process: GTK initialization is thread-affine.
-        test-class: [CollectionViewHandlerTests, GtkBlazorWebViewLifetimeTests, EntryTextTests, PickerSelectionTests, GtkSignalLifetimeTests, GtkSynchronizationContextTests, ContentViewTransformTests, ContentViewClippingTests, ContentViewRootLayoutTests, GtkRootLayoutDriverTests, WindowSizingTests, GtkTransformTests, StartupLayoutTests, ResourceImageRuntimeTests, ResourceFontRuntimeTests, ModalNavigationRuntimeTests, GtkViewRenderingTests]
+        test-class: [CarouselViewHandlerTests, CarouselViewPeekTests, CollectionViewHandlerTests, GtkBlazorWebViewLifetimeTests, GtkBlazorWebViewSchemeTests, HybridWebViewRuntimeTests, BlazorLinkNavigationTests, EntryTextTests, PickerSelectionTests, GtkSignalLifetimeTests, GtkSynchronizationContextTests, ContextFlyoutRuntimeTests, ContentViewTransformTests, ContentViewClippingTests, ContentViewRootLayoutTests, GtkRootLayoutDriverTests, WindowSizingTests, GtkTransformTests, StartupLayoutTests, ResourceImageRuntimeTests, ResourceFontRuntimeTests, ModalNavigationRuntimeTests, GtkViewRenderingTests, WebViewPackageTests, WebViewPackageNavigationTests, WebViewPackageHtmlBaseTests, WebViewPackagePathTests, WebViewPackageExplicitFileTests, WebViewPackageAssemblyIsolationTests, WebViewPackageOpaqueHtmlTests, WebViewPackageRemoteOriginTests, WebViewPackageStylesheetIsolationTests, WebViewPackageLifetimeTests, WebViewPackageContextTests, ShapeGradientTests, ShellTabBarVisibilityRuntimeTests, MenuBarRuntimeTests, AlertManagerRuntimeTests, SwipeViewHandlerTests, ShellFlyoutRuntimeTests, RadioButtonUngroupedTests, RadioButtonTemplateTests, IndicatorViewTemplateTests, MauiMapperTests]
         maui: ['']
         include:
+          - test-class: LabelTextTransformTests
+          - test-class: LabelTextTransformTests
+            test-framework: net10.0
+            maui: '10.0.110'
+          - test-class: HybridWebViewRuntimeTests
+            maui: '10.0.41'
+            test-framework: net10.0
+          - test-class: LabelMeasureTests
+          - test-class: LabelMeasureTests
+            test-framework: net10.0
+            maui: '10.0.110'
+          - test-class: AlertManagerRuntimeTests
+            maui: '10.0.110'
+          - test-class: SwipeViewHandlerTests
+            maui: '10.0.70'
+            test-framework: net10.0
           - test-class: GtkSignalLifetimeTests
             maui: '10.0.70'
           - test-class: GtkWebViewSnapshotRuntimeTests
@@ -252,13 +283,15 @@ jobs:
             maui: '10.0.70'
           - test-class: ModernizationRegistrationTests
             maui: '11.0.10'
+          - test-class: MenuBarRuntimeTests
+            maui: '10.0.70'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
       - name: Install GTK and isolated display
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-1 libwebkitgtk-6.0-4 xvfb dbus-x11
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-1 libwebkitgtk-6.0-4 libxtst6 xvfb dbus-x11 xdotool
       - name: Run native regression tests
         shell: pwsh
         env:

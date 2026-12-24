@@ -37,11 +37,14 @@ public class BlazorWebViewDebugService : BlazorWebViewDebugServiceBase
 
                 var visualElement = handler.VirtualView as VisualElement;
                 EventHandler<HandlerChangingEventArgs>? handlerChanging = null;
+                IDisposable? loadingObserver = null;
                 var idx = -1;
                 void CleanupBridge()
                 {
                     PostToMainThread(() =>
                     {
+                        loadingObserver?.Dispose();
+                        loadingObserver = null;
                         if (visualElement is not null && handlerChanging is not null)
                             visualElement.HandlerChanging -= handlerChanging;
                         lock (_webViewGate)
@@ -77,6 +80,26 @@ public class BlazorWebViewDebugService : BlazorWebViewDebugServiceBase
                     _webViewIndexes.Add(wkWebView, idx);
                 }
                 Log($"[BlazorDevFlow] WKWebView captured as bridge {idx} (automationId={automationId})");
+
+                loadingObserver = wkWebView.AddObserver("loading", Foundation.NSKeyValueObservingOptions.New, async _ =>
+                {
+                    if (wkWebView.IsLoading)
+                    {
+                        BeginBridgeNavigation(idx);
+                        return;
+                    }
+
+                    try
+                    {
+                        await CompleteBridgeNavigationAsync(idx);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogError($"[BlazorDevFlow] Failed to reinitialize WKWebView bridge {idx}", ex);
+                    }
+                });
+                if (wkWebView.IsLoading)
+                    BeginBridgeNavigation(idx);
 
                 if (visualElement is not null)
                 {

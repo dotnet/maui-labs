@@ -17,6 +17,11 @@ macOS toolbars have two distinct areas when a sidebar is present:
 
 An `NSTrackingSeparatorToolbarItem` divides the two areas, aligning with the sidebar split divider.
 
+When a Shell's `FlyoutBehavior` is `Flyout`, the toolbar leads with AppKit's toggle-sidebar button
+(`NSToolbarToggleSidebarItemIdentifier`), which collapses and reopens the sidebar and updates
+`Shell.FlyoutIsPresented`. `Locked` and `Disabled` Shells have no toggle. See
+[Collapsing the sidebar](sidebar.md#collapsing-the-sidebar).
+
 ## Adding Toolbar Items
 
 Standard MAUI `ToolbarItem` objects go to the content area by default:
@@ -132,7 +137,7 @@ MacOSToolbar.SetSidebarLayout(page, new List<MacOSToolbarLayoutItem>
 
 | System Item | Description |
 |-------------|-------------|
-| `ToggleSidebar` | Toggle sidebar visibility |
+| `ToggleSidebar` | Toggle sidebar visibility (replaces the toggle a `Flyout` Shell adds automatically) |
 | `ToggleInspector` | Toggle inspector panel |
 | `Print` | Print dialog |
 | `ShowColors` | Color picker panel |

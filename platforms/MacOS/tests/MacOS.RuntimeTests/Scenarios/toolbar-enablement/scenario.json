@@ -1,0 +1,17 @@
+{
+  "name": "toolbar-enablement",
+  "expectedCases": 1,
+  "expectedAssertions": 9,
+  "evidence": ["toolbar-states.json", "disabled.png", "enabled.png", "disabled-again.png"],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/ToolbarHandler.cs",
+    "replace": {
+      "old": "        var nsItem = new MauiToolbarItem(identifier)\n",
+      "new": "        var nsItem = new NSToolbarItem(identifier)\n"
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "toolbar-enablement.icon-not-dimmed",
+    "message": "BASELINE_TOOLBAR: the disabled toolbar icon is drawn like the enabled icon."
+  }
+}

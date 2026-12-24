@@ -1,4 +1,5 @@
 using Microsoft.Maui.Storage;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.Storage;
 
@@ -34,8 +35,7 @@ public class LinuxFileSystem : IFileSystem
 
 	public Task<Stream> OpenAppPackageFileAsync(string filename)
 	{
-		var basePath = AppContext.BaseDirectory;
-		var filePath = Path.Combine(basePath, filename);
+		var filePath = ResolvePackagePath(filename);
 		if (!File.Exists(filePath))
 			throw new FileNotFoundException($"App package file not found: {filename}", filePath);
 		return Task.FromResult<Stream>(File.OpenRead(filePath));
@@ -43,7 +43,12 @@ public class LinuxFileSystem : IFileSystem
 
 	public Task<bool> AppPackageFileExistsAsync(string filename)
 	{
-		var basePath = AppContext.BaseDirectory;
-		return Task.FromResult(File.Exists(Path.Combine(basePath, filename)));
+		return Task.FromResult(File.Exists(ResolvePackagePath(filename)));
+	}
+
+	static string ResolvePackagePath(string filename)
+	{
+		var assetPath = Path.Combine(AppPackageFiles.AssetRootPath, filename);
+		return File.Exists(assetPath) ? assetPath : Path.Combine(AppContext.BaseDirectory, filename);
 	}
 }

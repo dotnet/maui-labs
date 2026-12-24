@@ -145,7 +145,8 @@ public class ShellNavigationRuntimeTests
 				if (page.Handler?.PlatformView is Gtk.Widget widget && widget.GetMapped() && widget.GetWidth() > 0 && widget.GetHeight() > 0)
 				{
 					var root = (Gtk.Box)shell.Handler!.PlatformView!;
-					var paned = Assert.IsType<Gtk.Paned>(root.GetFirstChild());
+					var overlay = Assert.IsType<Gtk.Overlay>(root.GetFirstChild());
+					var paned = Assert.IsType<Gtk.Paned>(overlay.GetChild());
 					var content = Assert.IsType<Gtk.Box>(paned.GetEndChild());
 					var notebook = Assert.IsType<Gtk.Notebook>(content.GetLastChild());
 					var selected = notebook.GetNthPage(notebook.GetCurrentPage());

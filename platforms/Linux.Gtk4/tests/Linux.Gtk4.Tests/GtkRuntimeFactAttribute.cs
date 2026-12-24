@@ -9,6 +9,25 @@ internal sealed class GtkRuntimeFactAttribute : FactAttribute
 	}
 }
 
+internal sealed class GtkX11PointerFactAttribute : FactAttribute
+{
+	public GtkX11PointerFactAttribute()
+	{
+		if (!OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("RUN_GTK_RUNTIME_TESTS") != "1")
+			Skip = "Requires Linux and RUN_GTK_RUNTIME_TESTS=1.";
+		else if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) ||
+			(Environment.GetEnvironmentVariable("GDK_BACKEND") is { Length: > 0 } backend && backend != "x11") ||
+			(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GDK_BACKEND")) &&
+			 !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"))))
+			Skip = "Requires an X11 display.";
+		else if (!(Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+			.Any(dir => File.Exists(Path.Combine(string.IsNullOrEmpty(dir) ? "." : dir, "xdotool")) &&
+				(File.GetUnixFileMode(Path.Combine(string.IsNullOrEmpty(dir) ? "." : dir, "xdotool")) &
+					(UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0))
+			Skip = "Requires xdotool on PATH.";
+	}
+}
+
 [CollectionDefinition("GTK runtime", DisableParallelization = true)]
 public sealed class GtkRuntimeCollection;
 

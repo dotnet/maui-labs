@@ -75,8 +75,9 @@ public class ButtonHandler : GtkViewHandler<IButton, Gtk.Button>
 
 	public static void MapPadding(ButtonHandler handler, IButton button)
 	{
+		// An unset Padding (NaN) keeps the theme's default button padding, as on the other platforms.
 		var p = button.Padding;
-		handler.UpdateCss(handler.PlatformView,
+		handler.UpdateCss(handler.PlatformView, p.IsNaN ? null :
 			$"padding: {(int)p.Top}px {(int)p.Right}px {(int)p.Bottom}px {(int)p.Left}px;");
 	}
 

@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.Text;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.AspNetCore.Components.WebView;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -57,6 +58,28 @@ public sealed class GtkBlazorWebView : IDisposable
 	private bool _disposed;
 	private string? _hostPage;
 	private static int _moduleInitialized;
+	// MAUI 10 and 11 expose UrlLoading but keep its event-args factory internal.
+	// Resolved lazily so a missing factory only affects link handling, not construction.
+	private static readonly Lazy<(Func<Uri, Uri, UrlLoadingEventArgs>? Factory, Exception? Error)> UrlLoadingArgsFactory =
+		new(ResolveUrlLoadingArgsFactory);
+	private static int _urlLoadingFactoryErrorLogged;
+
+	private static (Func<Uri, Uri, UrlLoadingEventArgs>?, Exception?) ResolveUrlLoadingArgsFactory()
+	{
+		try
+		{
+			var method = typeof(UrlLoadingEventArgs).GetMethod(
+				"CreateWithDefaultLoadingStrategy",
+				BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+				null, [typeof(Uri), typeof(Uri)], null)
+				?? throw new MissingMethodException(typeof(UrlLoadingEventArgs).FullName, "CreateWithDefaultLoadingStrategy");
+			return (method.CreateDelegate<Func<Uri, Uri, UrlLoadingEventArgs>>(), null);
+		}
+		catch (Exception ex)
+		{
+			return (null, ex);
+		}
+	}
 
 	/// <summary>
 	/// Ensures WebKitGTK native libraries are properly resolved and the sandbox
@@ -82,11 +105,15 @@ public sealed class GtkBlazorWebView : IDisposable
 		InitializeWebKit();
 		_serviceProvider = serviceProvider;
 		WebKitWebView = CreateWebView();
+		BlazorUriScheme.Register(Scheme, WebKitWebView, this);
 		RootComponents = new RootComponentsCollection();
 		RootComponents.CollectionChanged += OnRootComponentsCollectionChanged;
 	}
 
 	internal WebView WebKitWebView { get; }
+	internal Action<UrlLoadingEventArgs>? UrlLoading { get; set; }
+	internal Func<Uri, bool> OpenExternalUri { get; set; } =
+		uri => Gio.AppInfoHelper.LaunchDefaultForUri(uri.AbsoluteUri, null);
 
 	/// <summary>
 	/// Gets the GTK widget for embedding in the UI tree.
@@ -113,6 +140,9 @@ public sealed class GtkBlazorWebView : IDisposable
 			return;
 		_disposed = true;
 		RootComponents.CollectionChanged -= OnRootComponentsCollectionChanged;
+		GtkWebViewSignals.DecidePolicy.Disconnect(WebKitWebView, HandleDecidePolicy);
+		BlazorUriScheme.Unregister(WebKitWebView);
+		UrlLoading = null;
 
 		if (_userContentManager != null)
 		{
@@ -168,10 +198,97 @@ public sealed class GtkBlazorWebView : IDisposable
 				allowList: null,
 				blockList: null));
 
-		// Register app:// scheme for Blazor static content
-		webView.WebContext?.RegisterUriScheme(Scheme, HandleUriScheme);
+		GtkWebViewSignals.DecidePolicy.Connect(webView, HandleDecidePolicy, after: false);
 
 		return webView;
+	}
+
+	private bool HandleDecidePolicy(WebView sender, GtkWebViewSignals.DecidePolicyArgs args)
+	{
+		using var signalArgs = args;
+		if (args.DecisionType is not (PolicyDecisionType.NavigationAction or PolicyDecisionType.NewWindowAction))
+			return false;
+
+		using var decision = args.Decision;
+		try
+		{
+			if (_disposed)
+			{
+				decision.Ignore();
+				return true;
+			}
+
+			if (decision is not NavigationPolicyDecision navigation)
+			{
+				decision.Ignore();
+				return true;
+			}
+
+			using var action = navigation.GetNavigationAction();
+			// Only intercept link clicks. NavigationAction also covers automatic iframe
+			// loads, reloads and scripted navigations; NewWindowAction also covers
+			// window.open and targeted form submissions, which must not launch apps.
+			if (action.GetNavigationType() != WebKit.NavigationType.LinkClicked)
+				return false;
+
+			using var request = action.GetRequest();
+			if (!Uri.TryCreate(request.GetUri(), UriKind.Absolute, out var uri))
+				throw new InvalidOperationException("WebKit supplied an invalid navigation URI.");
+
+			var webOnlyScheme = uri.Scheme is "blob" or "data";
+			if (args.DecisionType == PolicyDecisionType.NewWindowAction && webOnlyScheme)
+				return false;
+
+			// MAUI opens new-window links externally without raising UrlLoading.
+			var strategy = UrlLoadingStrategy.OpenExternally;
+			if (args.DecisionType == PolicyDecisionType.NavigationAction)
+				strategy = GetUrlLoadingStrategy(uri, webOnlyScheme);
+
+			if (strategy == UrlLoadingStrategy.OpenInWebView)
+			{
+				decision.Use();
+			}
+			else
+			{
+				// Cancel before launching, including when no desktop URI handler exists.
+				decision.Ignore();
+				if (strategy == UrlLoadingStrategy.OpenExternally && !OpenExternalUri(uri))
+					LogNavigationError(new InvalidOperationException($"No application could open '{uri}'."), uri.ToString());
+			}
+		}
+		catch (Exception ex)
+		{
+			decision.Ignore();
+			LogNavigationError(ex, "WebKit navigation");
+		}
+		return true;
+	}
+
+	private UrlLoadingStrategy GetUrlLoadingStrategy(Uri uri, bool webOnlyScheme)
+	{
+		var (factory, error) = UrlLoadingArgsFactory.Value;
+		if (factory is null)
+		{
+			// Without MAUI's factory UrlLoading cannot be raised; apply MAUI's default policy.
+			if (Interlocked.Exchange(ref _urlLoadingFactoryErrorLogged, 1) == 0)
+				LogNavigationError(error!, "UrlLoading callback unavailable");
+			return webOnlyScheme || AppOriginUri.IsBaseOf(uri)
+				? UrlLoadingStrategy.OpenInWebView
+				: UrlLoadingStrategy.OpenExternally;
+		}
+
+		var callbackArgs = factory(uri, AppOriginUri);
+		if (webOnlyScheme)
+			callbackArgs.UrlLoadingStrategy = UrlLoadingStrategy.OpenInWebView;
+		UrlLoading?.Invoke(callbackArgs);
+		return callbackArgs.UrlLoadingStrategy;
+	}
+
+	private void LogNavigationError(Exception exception, string uri)
+	{
+		_serviceProvider.GetService<ILogger<GtkBlazorWebView>>()?
+			.LogError(exception, "GTK Blazor navigation failed for {Uri}.", uri);
+		System.Diagnostics.Trace.TraceError($"GTK Blazor navigation failed for {uri}: {exception}");
 	}
 
 	private void HandleScriptMessage(
@@ -186,7 +303,7 @@ public sealed class GtkBlazorWebView : IDisposable
 		_webViewManager?.MessageReceivedInternal(AppOriginUri, result.ToString());
 	}
 
-	private void HandleUriScheme(URISchemeRequest request)
+	internal void HandleUriScheme(URISchemeRequest request)
 	{
 		if (request.GetScheme() != Scheme)
 		{
@@ -299,7 +416,7 @@ public sealed class GtkBlazorWebView : IDisposable
 
 	internal static IFileProvider CreateFileProvider(string contentRootDir)
 	{
-		string contentRoot = System.IO.Path.GetDirectoryName(Assembly.GetEntryAssembly()!.Location)!;
+		string contentRoot = AppContext.BaseDirectory;
 		string bundleRootDir = System.IO.Path.Combine(contentRoot, contentRootDir);
 
 		if (Directory.Exists(bundleRootDir))
@@ -316,7 +433,7 @@ public sealed class GtkBlazorWebView : IDisposable
 	}
 #endif
 
-	private static void FinishUriSchemeRequest(URISchemeRequest request, uint statusCode, string statusText, string message)
+	internal static void FinishUriSchemeRequest(URISchemeRequest request, uint statusCode, string statusText, string message)
 	{
 		var body = Encoding.UTF8.GetBytes($"<html><body><h1>{statusCode} {statusText}</h1><p>{message}</p></body></html>");
 		using var bytes = GLib.Bytes.New(body);

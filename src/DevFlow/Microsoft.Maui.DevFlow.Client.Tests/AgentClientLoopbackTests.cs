@@ -73,6 +73,19 @@ public class AgentClientLoopbackTests
     }
 
     [Fact]
+    public async Task GetStatusAsync_DoesNotFollowRedirects()
+    {
+        // A bridged agent runs on a device the Mac doesn't control; a redirect must not move the request elsewhere.
+        using var elsewhere = FakeAgent.Start(IPAddress.Loopback, _ => FakeAgent.Response.Json(StatusBody));
+        using var agent = FakeAgent.Start(IPAddress.Loopback,
+            _ => FakeAgent.Response.Redirect($"http://127.0.0.1:{elsewhere.Port}/api/v1/agent/status"));
+        using var client = new AgentClient("localhost", agent.Port);
+
+        Assert.Null(await client.GetStatusAsync());
+        Assert.Empty(elsewhere.Requests);
+    }
+
+    [Fact]
     public async Task GetStatusAsync_NoAgentListeningReturnsNull()
     {
         int port;
