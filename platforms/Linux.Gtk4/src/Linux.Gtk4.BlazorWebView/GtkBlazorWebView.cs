@@ -105,6 +105,7 @@ public sealed class GtkBlazorWebView : IDisposable
 		InitializeWebKit();
 		_serviceProvider = serviceProvider;
 		WebKitWebView = CreateWebView();
+		BlazorUriScheme.Register(Scheme, WebKitWebView, this);
 		RootComponents = new RootComponentsCollection();
 		RootComponents.CollectionChanged += OnRootComponentsCollectionChanged;
 	}
@@ -140,6 +141,7 @@ public sealed class GtkBlazorWebView : IDisposable
 		_disposed = true;
 		RootComponents.CollectionChanged -= OnRootComponentsCollectionChanged;
 		GtkWebViewSignals.DecidePolicy.Disconnect(WebKitWebView, HandleDecidePolicy);
+		BlazorUriScheme.Unregister(WebKitWebView);
 		UrlLoading = null;
 
 		if (_userContentManager != null)
@@ -196,8 +198,6 @@ public sealed class GtkBlazorWebView : IDisposable
 				allowList: null,
 				blockList: null));
 
-		// Register app:// scheme for Blazor static content
-		webView.WebContext?.RegisterUriScheme(Scheme, HandleUriScheme);
 		GtkWebViewSignals.DecidePolicy.Connect(webView, HandleDecidePolicy, after: false);
 
 		return webView;
@@ -303,7 +303,7 @@ public sealed class GtkBlazorWebView : IDisposable
 		_webViewManager?.MessageReceivedInternal(AppOriginUri, result.ToString());
 	}
 
-	private void HandleUriScheme(URISchemeRequest request)
+	internal void HandleUriScheme(URISchemeRequest request)
 	{
 		if (request.GetScheme() != Scheme)
 		{
@@ -433,7 +433,7 @@ public sealed class GtkBlazorWebView : IDisposable
 	}
 #endif
 
-	private static void FinishUriSchemeRequest(URISchemeRequest request, uint statusCode, string statusText, string message)
+	internal static void FinishUriSchemeRequest(URISchemeRequest request, uint statusCode, string statusText, string message)
 	{
 		var body = Encoding.UTF8.GetBytes($"<html><body><h1>{statusCode} {statusText}</h1><p>{message}</p></body></html>");
 		using var bytes = GLib.Bytes.New(body);
