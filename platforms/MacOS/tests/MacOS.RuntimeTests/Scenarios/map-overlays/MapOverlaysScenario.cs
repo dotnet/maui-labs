@@ -315,11 +315,22 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
             $"A pin is an unselected MapKit marker; {marker?.GetType().Name}.",
             "map-overlays.marker");
 
+        // MapKit lays markers out asynchronously after the map moves: wait until the marker covers its coordinate.
+        var pinPoint = Point(mapView, _pin.Location);
+        var laidOut = await WaitForAsync(() => mapView.ViewForAnnotation(annotation) is { } view &&
+            new CGRect(view.Frame.X - 4, view.Frame.Y - 4, view.Frame.Width + 8, view.Frame.Height + 8).Contains(pinPoint));
+        marker = mapView.ViewForAnnotation(annotation);
         _events.Clear();
         await ClickAsync(mapView, MarkerPoint(mapView, marker!));
         var selectedByClick = await WaitForAsync(() => mapView.SelectedAnnotations?.Length == 1);
-        var key = mapView.Window!.IsKeyWindow && NSApplication.SharedApplication.Active;
-        evidence.AppendJson("clicks.jsonl", new { target = "pin", events = _events.ToArray(), selectedByClick, key });
+        var keyWindow = mapView.Window!.IsKeyWindow;
+        var active = NSApplication.SharedApplication.Active;
+        var key = keyWindow && active;
+        evidence.AppendJson("clicks.jsonl", new
+        {
+            target = "pin", events = _events.ToArray(), selectedByClick, key, keyWindow, active, laidOut,
+            marker = marker!.Frame.ToString(), pin = pinPoint.ToString()
+        });
         evidence.Assert(!_events.Contains("map"),
             $"A click on the pin doesn't reach the map; {string.Join(", ", _events)}.",
             "map-overlays.marker-not-map");
