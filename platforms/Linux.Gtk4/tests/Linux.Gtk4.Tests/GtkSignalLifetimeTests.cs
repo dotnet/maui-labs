@@ -13,21 +13,34 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 [Collection("GTK runtime")]
 public class GtkSignalLifetimeTests
 {
+	const long NoGcBudgetBytes = 16 * 1024 * 1024;
+	int _gtkPhase;
+	bool _noGcRegionActive;
+
 	[GtkRuntimeFact]
 	public void Signals_SurviveCollection_AndDisconnectBeforeNativeTeardown()
 	{
-		Gtk.Module.Initialize();
-		Gtk.Functions.Init();
-		var mainContext = GLib.MainContext.Default();
-		Assert.True(mainContext.Acquire(), "The GTK test thread must own the default main context.");
+		CollectAndWaitForFinalizers();
+		StartGtkPhase();
 		try
 		{
-			VerifyDeferredDispatch(mainContext);
-			VerifySignalLifetimes();
+			Gtk.Module.Initialize();
+			Gtk.Functions.Init();
+			var mainContext = GLib.MainContext.Default();
+			Assert.True(mainContext.Acquire(), "The GTK test thread must own the default main context.");
+			try
+			{
+				VerifyDeferredDispatch(mainContext);
+				VerifySignalLifetimes();
+			}
+			finally
+			{
+				mainContext.Release();
+			}
 		}
 		finally
 		{
-			mainContext.Release();
+			EndGtkPhase();
 		}
 	}
 
@@ -62,7 +75,7 @@ public class GtkSignalLifetimeTests
 		GC.KeepAlive(callback);
 	}
 
-	static void VerifySignalLifetimes()
+	void VerifySignalLifetimes()
 	{
 		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<TestApplication>().Build();
 		var context = new GtkMauiContext(app.Services);
@@ -86,7 +99,7 @@ public class GtkSignalLifetimeTests
 	}
 
 	[MethodImpl(MethodImplOptions.NoInlining)]
-	static void ConnectAndRetireViews(GtkMauiContext context, Gtk.Box box)
+	void ConnectAndRetireViews(GtkMauiContext context, Gtk.Box box)
 	{
 		for (var i = 0; i < 20; i++)
 		{
@@ -146,7 +159,45 @@ public class GtkSignalLifetimeTests
 		}
 	}
 
-	static void CollectAndDrain()
+	void CollectAndDrain()
+	{
+		try
+		{
+			EndGtkPhase();
+		}
+		finally
+		{
+			// Restore the guard before either draining callbacks or unwinding into GTK cleanup.
+			CollectAndWaitForFinalizers();
+			StartGtkPhase();
+		}
+		DrainGtk();
+	}
+
+	void StartGtkPhase()
+	{
+		_gtkPhase++;
+		_noGcRegionActive = GC.TryStartNoGCRegion(NoGcBudgetBytes, disallowFullBlockingGC: true);
+		Assert.True(_noGcRegionActive, $"Could not start NoGCRegion for GTK phase {_gtkPhase} with a {NoGcBudgetBytes}-byte budget.");
+	}
+
+	void EndGtkPhase()
+	{
+		if (!_noGcRegionActive)
+			return;
+
+		_noGcRegionActive = false;
+		try
+		{
+			GC.EndNoGCRegion();
+		}
+		catch (InvalidOperationException ex)
+		{
+			Assert.Fail($"NoGCRegion was interrupted during GTK phase {_gtkPhase} (budget: {NoGcBudgetBytes} bytes): {ex.Message}");
+		}
+	}
+
+	static void CollectAndWaitForFinalizers()
 	{
 		// GirCore can free boxed GValues and invoke toggle notifications on the
 		// finalizer thread. Wait before doing more GTK work; the owned context
@@ -158,8 +209,6 @@ public class GtkSignalLifetimeTests
 		});
 		if (!collect.Wait(TimeSpan.FromSeconds(10)))
 			Environment.FailFast("Signal-owner finalizers did not complete; GTK teardown cannot safely proceed.");
-		collect.GetAwaiter().GetResult();
-		DrainGtk();
 	}
 
 	static void DrainGtk()

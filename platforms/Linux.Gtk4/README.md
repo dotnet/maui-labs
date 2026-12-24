@@ -828,14 +828,18 @@ calls being cancelled on disconnect. CI runs it on MAUI 11 and MAUI 10.
 forces collection, emits native clicks, and verifies that click and visual-state
 controller signals are disconnected before retiring their owners across 400
 button and 400 layout lifecycles. The test owns the default GLib main context,
-checks that worker dispatch is deferred to the GTK thread, and waits for forced
-finalizers to finish before pumping GTK or accessing more native objects.
-GirCore can free boxed GValues and invoke toggle notifications on the finalizer
-thread. Pumping GTK or creating and retiring objects during forced finalization
-can crash the test host in `GObject.Internal.InstanceCache.ToggleNotify`. The
-test still forces finalization and checks native signal cleanup; sequencing
-those phases does not fix GirCore's underlying lifetime or cache behavior in
-applications.
+checks that worker dispatch is deferred to the GTK thread, and drains queued
+native toggle-ref removals there after forced finalizers finish. GTK phases,
+including callback draining and teardown, run inside bounded `NoGCRegion`s. If
+the runtime refuses a region or detects a collection or budget overrun at phase
+exit, the test reports the phase and budget in an assertion. This check cannot
+intercept a native fault that occurs before the phase exits.
+
+GirCore can still remove managed instance-cache entries and free boxed GValues
+on the finalizer thread. The test sequences its own forced collections without
+changing those release paths or repairing GirCore's cache synchronization or
+`ToggleNotify` diagnostics. Real applications do not have this test's GC
+boundaries and can still hit the upstream race during automatic collection.
 
 `ContentViewRootLayoutTests` covers child-size changes without window resizing,
 measure invalidation and idle layout convergence.
