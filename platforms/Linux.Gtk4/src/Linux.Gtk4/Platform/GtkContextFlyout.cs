@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
@@ -15,6 +16,7 @@ internal sealed class GtkContextFlyout : IDisposable
 	readonly List<Gio.Menu> _ownedMenus = [];
 	readonly List<Gtk.PopoverMenu> _popovers = [];
 	readonly Dictionary<MenuFlyoutItem, RowSlot> _slots = [];
+	readonly HashSet<IntPtr> _instrumentedNativeRows = [];
 	int _customChildCounter;
 	Gtk.PopoverMenu? _popover;
 
@@ -34,11 +36,14 @@ internal sealed class GtkContextFlyout : IDisposable
 	// GMenuItem's attributes are a snapshot taken when it's appended, so changing one means
 	// removing and re-inserting the whole entry at the same spot in its own (section or
 	// submenu) menu. Button/Image are non-null only while the row is currently a custom child.
+	// RootOrdinal is this row's 0-based position among every row (plain or custom, counting a
+	// submenu's own header but not its children) at the root menu level - see FindRowByOrdinal.
 	sealed class RowSlot
 	{
 		public required Gio.Menu Owner;
 		public required int Index;
 		public required string DetailedAction;
+		public required int RootOrdinal;
 		public Gtk.Button? Button;
 		public Gtk.Image? Image;
 		public CancellationTokenSource? LoadCts;
@@ -57,7 +62,8 @@ internal sealed class GtkContextFlyout : IDisposable
 		var group = Gio.SimpleActionGroup.New();
 		using var menu = Gio.Menu.New();
 		var pendingCustomChildren = new List<(string Id, Gtk.Widget Widget, MenuFlyoutItem Item)>();
-		AddSections(menu, _flyout, group, pendingCustomChildren);
+		var ordinal = 0;
+		AddSections(menu, _flyout, group, pendingCustomChildren, ref ordinal);
 		if (menu.GetNItems() == 0)
 		{
 			group.Dispose();
@@ -99,6 +105,13 @@ internal sealed class GtkContextFlyout : IDisposable
 		popover.SetPointingTo(rect);
 		popover.Popup();
 
+		// GTK builds a GtkModelButton per plain row from the model as soon as it's attached
+		// (confirmed: present and focusable immediately, before this popover is even shown),
+		// so every native row that exists right now can be instrumented up front; one created
+		// later by a demotion is instrumented where that happens instead (see
+		// DowngradeToPlainRow).
+		InstrumentNativeRows(popover);
+
 		// Popup() doesn't itself yield, and the loader can decode a file-based icon
 		// synchronously; starting a load inline here would run that decode before the main
 		// loop gets a turn to show the popover's own first frame. Deferring to an idle lets
@@ -134,7 +147,7 @@ internal sealed class GtkContextFlyout : IDisposable
 	}
 
 	void AddSections(Gio.Menu menu, IEnumerable<IMenuElement> items, Gio.SimpleActionGroup group,
-		List<(string Id, Gtk.Widget Widget, MenuFlyoutItem Item)> pendingCustomChildren)
+		List<(string Id, Gtk.Widget Widget, MenuFlyoutItem Item)> pendingCustomChildren, ref int ordinal)
 	{
 		var section = Gio.Menu.New();
 		_ownedMenus.Add(section);
@@ -153,18 +166,22 @@ internal sealed class GtkContextFlyout : IDisposable
 				{
 					// The submenu's own header row doesn't get the custom icon treatment below
 					// (out of scope: GTK's "custom" attribute and a "submenu" link on the same
-					// entry are untested together), but its children do.
+					// entry are untested together), but its children do. Its own row order is a
+					// separate, independent scope - a child's ordinal there isn't comparable to
+					// (and never looked up against) the root's.
 					var submenu = Gio.Menu.New();
 					_ownedMenus.Add(submenu);
-					AddSections(submenu, subItem, group, pendingCustomChildren);
+					var nestedOrdinal = 0;
+					AddSections(submenu, subItem, group, pendingCustomChildren, ref nestedOrdinal);
 					var detailedAction = AddAction(group, subItem, activate: false);
 					using var entry = Gio.MenuItem.NewSubmenu(subItem.Text ?? "", submenu);
 					entry.SetDetailedAction(detailedAction);
 					section.AppendItem(entry);
+					ordinal++; // the header itself still occupies one row position at this level
 					break;
 				}
 				case MenuFlyoutItem item:
-					AppendEntry(section, item, group, pendingCustomChildren);
+					AppendEntry(section, item, group, pendingCustomChildren, ordinal++);
 					break;
 			}
 		}
@@ -173,10 +190,10 @@ internal sealed class GtkContextFlyout : IDisposable
 	}
 
 	void AppendEntry(Gio.Menu section, MenuFlyoutItem item, Gio.SimpleActionGroup group,
-		List<(string Id, Gtk.Widget Widget, MenuFlyoutItem Item)> pendingCustomChildren)
+		List<(string Id, Gtk.Widget Widget, MenuFlyoutItem Item)> pendingCustomChildren, int ordinal)
 	{
 		var detailedAction = AddAction(group, item, activate: true);
-		var slot = new RowSlot { Owner = section, Index = section.GetNItems(), DetailedAction = detailedAction };
+		var slot = new RowSlot { Owner = section, Index = section.GetNItems(), DetailedAction = detailedAction, RootOrdinal = ordinal };
 		_slots[item] = slot;
 
 		if (item.IconImageSource is { IsEmpty: false })
@@ -247,22 +264,32 @@ internal sealed class GtkContextFlyout : IDisposable
 		hover.OnEnter += (_, _) => button.GrabFocus();
 		button.AddController(hover);
 
-		// Grabbing focus above moves real keyboard focus off whatever row had it, but a native
-		// GtkModelButton's highlight is driven by its own GTK_STATE_FLAG_SELECTED, which GTK's
-		// internal popover keynav only clears when it moves selection between rows *it* manages
-		// - it has no reason to touch that flag for a foreign widget gaining focus, so the old
-		// row's SELECTED can otherwise survive invisibly alongside this one's real focus. This
-		// button's own highlight stays exactly the native :focus/:hover CSS pair a flat button
-		// already gets for free, so nothing extra is needed for it to lose that look in turn
-		// once focus moves elsewhere.
+		// See OnRowFocused: keeps this row's own visual selection in sync with real focus the
+		// same way every native row's own controller (added in InstrumentNativeRows) does.
 		var focus = Gtk.EventControllerFocus.New();
-		focus.OnEnter += (_, _) =>
-		{
-			if (_popover is { } popover)
-				ClearSelectionStateFlags(popover);
-		};
+		focus.OnEnter += (_, _) => OnRowFocused(button);
 		button.AddController(focus);
 		return (id, button, image);
+	}
+
+	// A row gaining real keyboard focus - whether a custom button grabbing it on hover above, a
+	// native row regaining it after this class calls GrabFocus() directly (promotion/demotion
+	// restoring focus, below), or GTK's own keynav moving it there - should be the only row shown
+	// highlighted. GTK_STATE_FLAG_SELECTED is what actually drives a native GtkModelButton's
+	// highlight, and GTK's internal popover keynav only ever sets or clears it itself when *it*
+	// moves selection between rows it manages: a focus change this class drives directly (a
+	// custom row's own hover-driven grab, or GrabFocus() called programmatically on a
+	// newly-restored native row) doesn't go through that code path, so without this, a row could
+	// regain real focus while still showing as unselected, or a previously-selected row could be
+	// left selected after focus moves elsewhere. Clearing everyone and then (re)selecting just
+	// this row keeps both directions - and custom-to-native and native-to-custom transitions -
+	// consistent regardless of why focus moved.
+	void OnRowFocused(Gtk.Widget row)
+	{
+		if (_popover is not { } popover)
+			return;
+		ClearSelectionStateFlags(popover);
+		row.SetStateFlags(Gtk.StateFlags.Selected, false);
 	}
 
 	static void ClearSelectionStateFlags(Gtk.Widget widget)
@@ -272,43 +299,94 @@ internal sealed class GtkContextFlyout : IDisposable
 			ClearSelectionStateFlags(child);
 	}
 
+	// Attaches OnRowFocused to every native row (and this class's own custom rows, harmlessly -
+	// they already have their own identical controller) not already instrumented this session,
+	// so a native row regaining focus - including one this class just recreated and is about to
+	// GrabFocus() itself, in DowngradeToPlainRow - re-selects correctly rather than just sitting
+	// there focused-but-unselected. _instrumentedNativeRows is keyed by native handle rather than
+	// re-walking to check for an existing controller, and is cleared with the rest of the
+	// popover's state in RemovePopover so a later session's widgets (new allocations can reuse a
+	// freed handle) are never mistaken for already-instrumented ones.
+	void InstrumentNativeRows(Gtk.Widget root)
+	{
+		for (var child = root.GetFirstChild(); child != null; child = child.GetNextSibling())
+		{
+			// Capture this iteration's widget by value: `child` itself is the for-loop's one
+			// shared variable, so a closure capturing it directly would see whatever it last
+			// advanced to (null, once the loop ends) instead of this particular row.
+			var row = child;
+			if (IsRow(row) && _instrumentedNativeRows.Add(row.Handle.DangerousGetHandle()))
+			{
+				var focus = Gtk.EventControllerFocus.New();
+				focus.OnEnter += (_, _) => OnRowFocused(row);
+				row.AddController(focus);
+			}
+			InstrumentNativeRows(row);
+		}
+	}
+
 	// Promoting or demoting a row replaces its widget outright (the model attribute change
 	// means removing and re-inserting the whole entry), so if that row happened to hold
 	// keyboard focus, focus would otherwise just drop. A custom row's widget is always
 	// `slot.Button` - known directly - but a plain row is a native GtkModelButton this class
-	// never keeps a reference to, so finding or re-finding one goes by matching its Label text
-	// instead (assuming distinct row text, true of the gallery's own samples): walk down to a
-	// Label with that text, then up to the nearest focusable ancestor, which is the row itself.
-	static Gtk.Widget? FindFocusableAncestor(Gtk.Widget widget)
+	// never keeps a reference to, so finding or re-finding one has to go by something other than
+	// identity. Its Label text won't do - two rows can share it, matching the wrong one - and
+	// neither does its action: a native row built straight from the Gio.MenuModel doesn't expose
+	// one through the public GtkActionable action-name property at all (confirmed empirically:
+	// GTK_IS_ACTIONABLE is true for it, but gtk_actionable_get_action_name still returns an empty
+	// string - it's wired to its action some other, private way). What's left, and what's
+	// actually stable, is `slot.RootOrdinal`: this row's 0-based position among every root-level
+	// row, which FindRowByOrdinal re-locates the same way regardless of what any row is labelled
+	// or currently showing as. Scoped to the root popover only - a row inside a submenu isn't
+	// locatable this way, a narrower limitation than before but an explicit, intentional one
+	// (nothing currently needs it, and nothing silently matches the wrong row either).
+	static Gtk.Widget? FindRowByOrdinal(Gtk.Widget root, int ordinal)
 	{
-		for (Gtk.Widget? w = widget; w != null; w = w.GetParent())
-			if (w.GetFocusable())
-				return w;
-		return null;
+		var index = 0;
+		return FindRowByOrdinal(root, ordinal, ref index);
 	}
 
-	static Gtk.Widget? FindRowByLabelText(Gtk.Widget root, string text)
+	static Gtk.Widget? FindRowByOrdinal(Gtk.Widget root, int ordinal, ref int index)
 	{
 		for (var child = root.GetFirstChild(); child != null; child = child.GetNextSibling())
 		{
-			if (child is Gtk.Label label && label.GetLabel() == text)
-				return FindFocusableAncestor(child);
-			var found = FindRowByLabelText(child, text);
+			// A nested submenu's own rows have their own, separate root-ordinal scope (see
+			// AddSections) - they're never part of this walk.
+			if (child is Gtk.PopoverMenu)
+				continue;
+			if (IsRow(child))
+			{
+				if (index == ordinal)
+					return child;
+				index++;
+			}
+			var found = FindRowByOrdinal(child, ordinal, ref index);
 			if (found != null)
 				return found;
 		}
 		return null;
 	}
 
-	bool RowHadFocus(RowSlot slot, MenuFlyoutItem item) =>
+	// A row is either this class's own custom child (a Gtk.Button GirCore recognizes directly)
+	// or a native GtkModelButton, which has no GirCore-typed wrapper to pattern-match - its
+	// native GType name is the only way to recognize one.
+	static bool IsRow(Gtk.Widget widget) => widget is Gtk.Button || TypeName(widget) == "GtkModelButton";
+
+	static string TypeName(Gtk.Widget widget) =>
+		Marshal.PtrToStringUTF8(g_type_name_from_instance(widget.Handle.DangerousGetHandle())) ?? "";
+
+	[DllImport("libgobject-2.0.so.0")]
+	static extern IntPtr g_type_name_from_instance(IntPtr instance);
+
+	bool RowHadFocus(RowSlot slot) =>
 		slot.Button?.GetHasFocus()
-			?? (_popover is { } popover && FindRowByLabelText(popover, item.Text ?? "") is { } row && row.GetHasFocus());
+			?? (_popover is { } popover && FindRowByOrdinal(popover, slot.RootOrdinal) is { } row && row.GetHasFocus());
 
 	void DowngradeToPlainRow(MenuFlyoutItem item, bool hadFocus = false)
 	{
 		if (!_slots.TryGetValue(item, out var slot))
 			return;
-		hadFocus |= RowHadFocus(slot, item);
+		hadFocus |= RowHadFocus(slot);
 		slot.Image = null;
 		slot.Button = null;
 		slot.Owner.Remove(slot.Index);
@@ -316,8 +394,13 @@ internal sealed class GtkContextFlyout : IDisposable
 		entry.SetDetailedAction(slot.DetailedAction);
 		slot.Owner.InsertItem(slot.Index, entry);
 
-		if (hadFocus && _popover is { } popover)
-			FindRowByLabelText(popover, item.Text ?? "")?.GrabFocus();
+		if (_popover is not { } popover)
+			return;
+		// The newly (re)created native row needs its own OnRowFocused controller before
+		// GrabFocus() below can rely on it to mark the row selected again.
+		InstrumentNativeRows(popover);
+		if (hadFocus)
+			FindRowByOrdinal(popover, slot.RootOrdinal)?.GrabFocus();
 	}
 
 	void OnIconImageSourceChanged(MenuFlyoutItem item)
@@ -334,7 +417,7 @@ internal sealed class GtkContextFlyout : IDisposable
 			// that entry is inserted and true once it is (confirmed on GTK 4.20.4) - so the
 			// model has to be updated first, and only then can the widget be attached. If
 			// attaching still fails, put the plain row back rather than leaving an empty slot.
-			var hadFocus = RowHadFocus(slot, item);
+			var hadFocus = RowHadFocus(slot);
 			var (id, button, image) = CreateCustomRow(item, slot.DetailedAction);
 			slot.Owner.Remove(slot.Index);
 			using (var entry = Gio.MenuItem.New(null, null))
@@ -365,15 +448,17 @@ internal sealed class GtkContextFlyout : IDisposable
 		_ = LoadIconAsync(popover, item);
 	}
 
-	// Keeps GtkImageSourceLoader itself untouched: a file or stream source still decodes
-	// synchronously inside it, so that work is moved off the GTK thread here instead, via
-	// Task.Run, rather than changing the shared loader. Gdk.Texture is immutable and safe to
-	// construct off the main thread - verified in the container (no GLib/X11 cross-thread
-	// warnings or crashes across every test and gallery run below) - so this is a real
-	// off-thread decode, not just a deferral: even if the idle in OnPressed/ScheduleIconLoads
-	// ran before the popover's first frame, the actual blocking work no longer runs on the
-	// same thread as that frame's own painting. A font glyph renders via Cairo/Pango and stays
-	// on this thread; a URI source already awaits real network I/O before its own decode.
+	// Keeps GtkImageSourceLoader itself untouched: a file or stream source (or a UriImageSource
+	// pointing at a file: URI, which the loader resolves the exact same way as a file source
+	// once it recognizes the scheme) still decodes synchronously inside it, so that work is
+	// moved off the GTK thread here instead, via Task.Run, rather than changing the shared
+	// loader. Gdk.Texture is immutable and safe to construct off the main thread - verified in
+	// the container (no GLib/X11 cross-thread warnings or crashes across every test and gallery
+	// run below) - so this is a real off-thread decode, not just a deferral: even if the idle in
+	// OnPressed/ScheduleIconLoads ran before the popover's first frame, the actual blocking work
+	// no longer runs on the same thread as that frame's own painting. A font glyph renders via
+	// Cairo/Pango and stays on this thread; a non-file URI already awaits real network I/O
+	// before its own (comparatively small, already-in-memory) decode.
 	async Task LoadIconAsync(Gtk.PopoverMenu popover, MenuFlyoutItem item)
 	{
 		if (!_slots.TryGetValue(item, out var slot) || slot.Image is not { } image)
@@ -388,7 +473,7 @@ internal sealed class GtkContextFlyout : IDisposable
 		Gdk.Texture? texture;
 		try
 		{
-			texture = source is IFileImageSource or IStreamImageSource
+			texture = DecodesSynchronously(source)
 				? await Task.Run(() => GtkImageSourceLoader.LoadTextureAsync(source, cts.Token, _fontManager), cts.Token)
 				: await GtkImageSourceLoader.LoadTextureAsync(source, cts.Token, _fontManager);
 		}
@@ -417,6 +502,21 @@ internal sealed class GtkContextFlyout : IDisposable
 			return false;
 		});
 	}
+
+	// A UriImageSource whose Uri is a file: URI goes down GtkImageSourceLoader's own file-path
+	// branch (Gdk.Texture.NewFromFilename, no network I/O) - the same synchronous decode as an
+	// IFileImageSource, not the awaited HttpClient download a non-file URI gets. The concrete
+	// Controls UriImageSource also happens to implement IStreamImageSource unconditionally (for
+	// an unrelated reason), so IUriImageSource has to be checked - and its own Uri.IsFile
+	// decided - before falling through to the generic File/Stream check, the same priority
+	// order GtkImageSourceLoader's own type switch uses; otherwise every UriImageSource,
+	// including a plain http(s) one that already awaits real network I/O, would match here too.
+	static bool DecodesSynchronously(IImageSource? source) => source switch
+	{
+		IUriImageSource uriSource => uriSource.Uri is { IsFile: true },
+		IFileImageSource or IStreamImageSource => true,
+		_ => false,
+	};
 
 	static void CollectPopovers(Gtk.Widget widget, List<Gtk.PopoverMenu> popovers)
 	{
@@ -491,6 +591,10 @@ internal sealed class GtkContextFlyout : IDisposable
 		}
 		_slots.Clear();
 		_popovers.Clear();
+		// Native widget handles can be reused by a later allocation; without clearing this, a
+		// brand-new row in the next popover session could be mistaken for one already
+		// instrumented and skip getting its own OnRowFocused controller.
+		_instrumentedNativeRows.Clear();
 
 		if (_popover is { } popover)
 		{

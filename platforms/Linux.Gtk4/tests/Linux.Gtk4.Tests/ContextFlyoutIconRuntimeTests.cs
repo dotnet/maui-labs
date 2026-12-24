@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.Maui.Controls;
@@ -601,6 +602,172 @@ public class ContextFlyoutIconRuntimeTests
 			window.SetChild(null);
 			window.Destroy();
 		}
+	}
+
+	[GtkRuntimeFact]
+	public void RightClick_DemotingASecondRowWithADuplicateLabel_RestoresFocusAndActivatesItsOwnCommand()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var clicked = new List<string>();
+		// Both rows say "Open": identifying a row by its Label text (rather than its own stable
+		// action) would match the wrong one of the two.
+		var open1 = new MenuFlyoutItem { Text = "Open", Command = new Command(() => clicked.Add("first")) };
+		var open2 = new MenuFlyoutItem
+		{
+			Text = "Open",
+			IconImageSource = new FontImageSource { Glyph = "+", Size = 24 },
+			Command = new Command(() => clicked.Add("second")),
+		};
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open1, open2 });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var button = Assert.Single(Descendants(popover).OfType<Gtk.Button>());
+			button.GrabFocus();
+			PumpUntil(button.GetHasFocus, "The second row's icon row never took keyboard focus.");
+
+			open2.IconImageSource = null;
+
+			PumpUntil(() => !Descendants(popover).OfType<Gtk.Button>().Any(), "The row was not demoted to a plain row.");
+			var rows = Descendants(popover).Where(w => TypeName(w) == "GtkModelButton").ToArray();
+			Assert.Equal(2, rows.Length);
+			Gtk.Widget? focusedRow = null;
+			PumpUntil(() => (focusedRow = rows.SingleOrDefault(r => r.GetHasFocus())) != null,
+				"Demoting the second \"Open\" row never moved focus onto either of its own rows.");
+
+			Click(focusedRow!);
+			PumpUntil(() => !HasPopover(widget), "The focused row did not activate.");
+			Assert.Equal(["second"], clicked);
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RightClick_PromotingASecondRowWithADuplicateLabel_RestoresFocusToItsOwnNewIconRow()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var open1 = new MenuFlyoutItem { Text = "Open", Command = new Command(() => { }) };
+		var open2 = new MenuFlyoutItem { Text = "Open", Command = new Command(() => { }) };
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open1, open2 });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var rows = Descendants(popover).Where(w => TypeName(w) == "GtkModelButton").ToArray();
+			Assert.Equal(2, rows.Length);
+			// Rows render in append order (the same assumption GtkContextFlyout's own
+			// FindRowByOrdinal relies on), so rows[1] is open2's row regardless of both rows
+			// sharing identical Label text.
+			var secondRow = rows[1];
+			secondRow.GrabFocus();
+			PumpUntil(secondRow.GetHasFocus, "The second \"Open\" row never took keyboard focus.");
+
+			open2.IconImageSource = new FontImageSource { Glyph = "+", Size = 24 };
+
+			Gtk.Button? button = null;
+			PumpUntil(() => (button = Descendants(popover).OfType<Gtk.Button>().SingleOrDefault()) != null,
+				"The row was not promoted to a custom icon row.");
+			PumpUntil(button!.GetHasFocus,
+				"Promoting the focused second \"Open\" row never moved focus onto its own new icon row.");
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RightClick_ANativeRowWithStaleSelection_RestoresItOnItsOwnFocusControllerFiring()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var open = new MenuFlyoutItem { Text = "Open", Command = new Command(() => { }) };
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var plainRow = Descendants(popover).First(w => TypeName(w) == "GtkModelButton");
+			plainRow.GrabFocus();
+			PumpUntil(plainRow.GetHasFocus, "The plain row never took keyboard focus.");
+
+			// A native row's own GTK_STATE_FLAG_SELECTED can go stale relative to its real focus
+			// for reasons outside this row's own control (e.g. this class's ClearSelectionStateFlags,
+			// which an *other* row's own OnRowFocused calls, touches every row in the popover -
+			// simulate that directly rather than relying on a specific sequence of other actions
+			// to reproduce it incidentally.
+			plainRow.UnsetStateFlags(Gtk.StateFlags.Selected);
+			Assert.False((plainRow.GetStateFlags() & Gtk.StateFlags.Selected) != 0);
+
+			// InstrumentNativeRows wires every native row's own EventControllerFocus the same
+			// way a custom icon row's is wired; GTK itself won't re-fire "enter" for a widget
+			// that already has focus, so emit the signal directly - exactly what that controller
+			// would see on a real re-focus - to exercise its handler in isolation. GtkModelButton
+			// already has its own native focus controller (PropagationLimit SameNative); this
+			// class's own one (added by InstrumentNativeRows, default PropagationLimit None) is
+			// a distinct, second instance.
+			using var controllers = plainRow.ObserveControllers();
+			var focus = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
+				.Select(index => controllers.GetObject((uint)index))
+				.OfType<Gtk.EventControllerFocus>(),
+				f => f.GetPropagationLimit() == Gtk.PropagationLimit.None);
+			g_signal_emit_by_name(focus.Handle.DangerousGetHandle(), "enter");
+
+			PumpUntil(() => (plainRow.GetStateFlags() & Gtk.StateFlags.Selected) != 0,
+				"A native row's own focus controller did not restore its SELECTED state.");
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void DecodesSynchronously_TreatsAFileUriTheSameAsAFileImageSource()
+	{
+		var method = typeof(GtkContextFlyout).GetMethod("DecodesSynchronously", BindingFlags.NonPublic | BindingFlags.Static);
+		Assert.NotNull(method);
+
+		var fileUri = new UriImageSource { Uri = new Uri("file:///does/not/need/to/exist.png") };
+		var httpUri = new UriImageSource { Uri = new Uri("https://example.invalid/whatever.png") };
+		var fileSource = new FileImageSource { File = "whatever.png" };
+
+		Assert.True((bool)method!.Invoke(null, [fileUri])!);
+		Assert.True((bool)method.Invoke(null, [fileSource])!);
+		Assert.False((bool)method.Invoke(null, [httpUri])!);
 	}
 
 	// 1x1 red and 4x4 blue PNGs, so a stale vs. live load is distinguishable by pixel size.
