@@ -2,7 +2,7 @@
 
 > **Status: design proposal, revision 2. Nothing here is implemented.** Revision 2 adds spike
 > results for `NSTitlebarAccessoryViewController` `.top` and a fixed-height `.bottom`. It also defines
-> the toolbar collision policy, a single content rectangle for pages and modals, and the
+> the toolbar collision policy, the page and modal rectangles (§8), and the
 > template adapter against the MAUI versions the backend actually pins. Three decisions (§4) are needed
 > from @Redth and @aritchie before implementation starts. Backend paths are relative to
 > `platforms/MacOS/src/` at `16875a70`. Upstream links point to dotnet/maui `main` at `ad1c87ea` ([`U`][u]).
@@ -114,16 +114,23 @@ with its own `NSTextField` (`:1123-1146`), so hiding `NSWindow.title` does not h
   * **Plain root.** The toolbar is empty: no Back, search, `ToolbarItems`, More, explicit layout,
     `MacOSToolbar` items or explicit title. The backend already detaches an empty toolbar
     (`ToolbarHandler.cs:468-481`).
-  * **Split root.** No content-area items **and** the sidebar is open. While it is collapsed, the system
-    toggle lands in the detail column, and its frame is not public.
+  * **Split root.** No content-area items **and** the sidebar is open. **A split root whose sidebar is
+    collapsed is always stacked.** The only toggle the backend inserts is AppKit's system item,
+    `NSToolbarToggleSidebarItemIdentifier` (`:494-495, 506-507`). Its frame is not public, and while the
+    sidebar is collapsed it sits in the detail column. The backend's view-based `SidebarToggleId` item
+    (`:1054-1073`) is only listed as allowed (`:1300`) and is never inserted, so there is nothing to
+    measure. This design does **not** swap the system toggle, so the toggle stays unchanged for every split
+    window.
 
   Otherwise the window is **stacked**. Nothing is ever placed over an item whose bounds can't be measured,
   and this rule needs no measurement at all.
 * **Consequence.** Pushing a page with a Back button, or collapsing the sidebar, moves the TitleBar from
-  inline to stacked. We propose an animated switch for phase 1, and a later **measured-inline** mode:
-  reserve the union of measurable views, such as Back (`:1082-1118`), search (`:1401-1405`), text items
-  (`:1263-1278`) and the backend's view-based sidebar toggle (`:1054-1073`). That mode would stay stacked
-  whenever an image item (`:1255-1260`), More (`:1035-1040`) or a system item is in the span. → D2/Q1.
+  inline to stacked. We propose an animated switch for phase 1, and a later **measured-inline** mode for
+  plain roots: reserve the union of measurable views, such as Back (`:1082-1118`), search (`:1401-1405`)
+  and text items (`:1263-1278`). That mode would stay stacked whenever an image item (`:1255-1260`), More
+  (`:1035-1040`) or a system item is in the span. Measured-inline for a collapsed split root is a separate,
+  later option. It would require replacing the system toggle with the custom view-based one, which changes
+  behaviour for every split window, so it is not part of this proposal. → D2/Q1.
 * Toolbar items, Back, search and the system toggle always keep their native position and hit priority.
   The policy never hides them.
 
@@ -151,38 +158,64 @@ with its own `NSTextField` (`:1123-1146`), so hiding `NSWindow.title` does not h
   mode.
 * Both directions are tested with and without an open modal (§16).
 
-## 8. One content rectangle for pages and modals
+## 8. Page and modal rectangles
 
-The window handler owns a single `ContentRect`. It is in window-root coordinates, and every consumer
-converts it.
+**Today, with no TitleBar.** `FlippedNSView.RelayoutContent` arranges the page at the **full root
+bounds** (`WindowHandler.cs:41-60`). The page's `MacOSContainerView` then applies the native
+`SafeAreaInsets` itself, only when its view is an `ISafeAreaView` with `!IgnoreSafeArea`
+(`Platform/MacOSContainerView.cs:99-111, 165-207`). With the default full-size-content window, an
+`IgnoreSafeArea` page therefore extends under the titlebar, and other pages start below it. Overlay
+modals use the root's `SafeAreaRect` (`Platform/MacOSModalManager.cs:382, 427`).
 
-* **No TitleBar visible:** exactly today's behaviour, the root's `SafeAreaRect`.
-* **Inline:** the root bounds, with `top = host.bottom`. That is `H` (§12) for the plain root, and the
-  detail column's titlebar bottom for the split root. Horizontal extent: plain → the full root; split →
-  the detail column (with the sidebar open). Nothing is placed over the sidebar in either mode.
-* **Stacked:** the root's `SafeAreaRect`, which already includes the accessory (A4, A13).
+The window handler owns one value, `TitleBarReservation`: the top band, in root coordinates, that the
+TitleBar occupies.
+
+| | Reservation | Page rectangle | Overlay-modal rectangle | Sheet attach |
+|---|---|---|---|---|
+| **No TitleBar visible** | none | **unchanged:** full root bounds | **unchanged:** root `SafeAreaRect` | **unchanged:** AppKit default |
+| **Inline** | `0…H` (§12), across the TitleBar's span | full bounds minus the reservation | the page rectangle | the page rectangle's top |
+| **Stacked** | `0…` the accessory's bottom edge, which includes the native titlebar and toolbar above it | full bounds minus the reservation | the page rectangle (equal to `SafeAreaRect` here) | the page rectangle's top |
+
+**How `IgnoreSafeArea` interacts with the TitleBar:**
+
+* **No TitleBar visible:** the page rectangle is the full root, and `IgnoreSafeArea` behaves exactly as
+  today. This is Goal 3.
+* **TitleBar visible:** **the TitleBar is never under page content.** The page rectangle starts below the
+  reservation, so `IgnoreSafeArea` cannot extend a page under the TitleBar, in either mode. This matches
+  Catalyst, whose content wrapper starts below the TitleBar (`WindowViewController.cs:179-184`).
+* **Native insets inside the page rectangle:** the page's top edge is at or below the native titlebar
+  bottom (inline: `H ≥ nativeBand`; stacked: the accessory's bottom edge). So the native top safe-area
+  inset seen by the page is 0. The frame-push probe (A6) measured descendants' safe top at 0. As a
+  result, `IgnoreSafeArea` makes **no difference at the top edge** while a TitleBar is visible.
+* **Other edges:** `MacOSContainerView` keeps applying its own insets for the left, right and bottom edges
+  as today. AppKit gives none here.
+* **What changes:** an `IgnoreSafeArea` page loses only the region now occupied by the TitleBar, which
+  includes the native titlebar strip above a stacked accessory. Nothing changes while the TitleBar is
+  hidden or removed.
 
 Consumers:
 
-* **Pages, including ones that ignore safe areas.**
-  * In the plain root the page frame is `ContentRect`, set in `FlippedNSView.RelayoutContent`
-    (`WindowHandler.cs:41-60`). A page that ignores safe areas still never sits under the TitleBar
-    (Catalyst parity).
-  * In the split root, the detail containers offset their content by the TitleBar's top reservation
-    through a small internal interface:
+* **Pages.**
+  * In the plain root, `FlippedNSView.RelayoutContent` arranges at the page rectangle instead of
+    `Bounds`, but only when a reservation exists.
+  * In the split root, the detail containers offset their content by the reservation, through a small
+    internal interface, again only when a reservation exists:
     * `ShellContentContainer` (`_content` frame, `Platform/ShellContentContainer.cs:52-74`);
     * `FlyoutPageHandler._detailContainer` (`:20, 74`);
     * `NativeSidebarFlyoutPageHandler` (`:349`).
 
-  `additionalSafeAreaInsets` is **not** used: it would not move pages that ignore safe areas.
+  The horizontal extent is unchanged: the full root for the plain root, the detail column for the split
+  root. Nothing is placed over the sidebar. `additionalSafeAreaInsets` is **not** used, because it would not
+  move `IgnoreSafeArea` pages.
 * **Overlay modals.** `MacOSModalManager` gets a `Func<CGRect>` instead of reading
-  `_contentContainer.SafeAreaRect` (`Platform/MacOSModalManager.cs:382, 427`). Today that container is
-  the window root (`WindowHandler.cs:297, 366-371`), so an inset on a detail child would not move them.
-  The backdrop still covers the root. Overlays are re-laid out when `ContentRect` changes, for example
-  when the TitleBar's height changes while a modal is open.
+  `_contentContainer.SafeAreaRect`. With no TitleBar, the function returns that same `SafeAreaRect`, so
+  behaviour doesn't change. With a TitleBar, it returns the page rectangle converted to root coordinates.
+  The container is the window root (`WindowHandler.cs:297, 366-371`), so a detail-child inset alone would
+  not move modals. The backdrop still covers the root. Overlays are re-laid out when the reservation
+  changes, for example when the TitleBar's height changes while a modal is open.
 * **Sheets** (`BeginSheet`, `MacOSModalManager.cs:187`): `MacOSWindowDelegate` implements
-  `window(_:willPositionSheet:using:)` ([doc][a-sheet]) and returns `ContentRect.top`. AppKit calls it
-  again on resize.
+  `window(_:willPositionSheet:using:)` ([doc][a-sheet]). It returns AppKit's proposed rectangle unchanged
+  when there is no reservation, and the page rectangle's top otherwise. AppKit calls it again on resize.
 
 ## 9. Traffic lights and insets (inline only)
 
@@ -341,8 +374,8 @@ test session doesn't have. This remains a release criterion (§16).
 captures (which work on a locked console). The baseline is `main`, where the TitleBar has no platform
 view.
 
-1. Inline plain root: geometry, `ContentRect`, chrome flags, page-title item absent, light and dark
-   pixels.
+1. Inline plain root: geometry, page rectangle = full bounds minus `H`, chrome flags, page-title item
+   absent, light and dark pixels.
 2. Stacked: the accessory height equals the measured height, both initially and after a re-measure, and
    `fullScreenMinHeight` equals it. There is no overlap with any toolbar item, and the root safe area
    includes the accessory.
@@ -351,7 +384,8 @@ view.
    * the mode;
    * no TitleBar passthrough frame intersects any toolbar item view, or the lights;
    * every item centre hits its item;
-   * the TitleBar title is the only visible title.
+   * the TitleBar title is the only visible title;
+   * a split root with a collapsed sidebar is stacked, and the system toggle item is unchanged.
 4. Mode switching: push and pop with Back, collapse and expand the sidebar, add and remove `ToolbarItems`.
 5. Hit testing: a passthrough `LeadingContent` button, the title label and empty area (drag), the lights.
 6. Template adapter: no 150 pt space, insets per mode, MAUI RTL × system RTL; custom templates untouched;
@@ -364,8 +398,13 @@ view.
 8. Roots: **split → plain and plain → split, each with and without an open overlay modal and an open
    sheet**. Assert `contentView`, the toolbar tracking separator and toggle, the modal container and host
    placement.
-9. Modals: overlay frame equals `ContentRect`; the sheet attaches at `ContentRect.top`; the **TitleBar
-   height changes while a modal is open**.
+9. Page and modal rectangles (§8):
+   * **no TitleBar:** an `IgnoreSafeArea` page and a safe-area page keep today's frames and insets;
+     overlays use `SafeAreaRect`; sheets attach at AppKit's default position;
+   * **inline and stacked:** both page kinds start at the reservation's bottom with a native top inset of
+     0; the overlay frame equals the page rectangle; the sheet attaches at its top;
+   * the **TitleBar height changes while a modal is open**;
+   * after the TitleBar is hidden or removed, the no-TitleBar frames come back.
 10. Blazor: installing a TitleBar removes an existing overlay; hiding or removing it restores the
     overlay; passthrough stays clickable.
 11. `MacOSWindow` restore; `IsVisible`; `HeightRequest`; double-click with `Minimize`, `None` and the
@@ -386,7 +425,7 @@ of which must pass before shipping:
 
 * **Public API: none.** Everything is internal.
 * **Size.** About 1.8–2.0k lines, including about 900 of tests, in separate PRs:
-  1. Plain root, both modes, collision rule, `ContentRect`, modals and sheets, Blazor overlay, lifecycle,
+  1. Plain root, both modes, collision rule, page and modal rectangles, sheets, Blazor overlay, lifecycle,
      double-click: about 1,100.
   2. Split roots and transitions: about 500.
   3. Optional: the measured-inline mode, and retiring the adapter once upstream ships.
@@ -403,7 +442,8 @@ of which must pass before shipping:
 ## 18. Open questions
 
 * **Q1:** Animate the inline ↔ stacked switch, or keep a window stacked once it has needed it ("sticky")?
-  Should split roots always be stacked (simplest, fully native)?
+  Should split roots always be stacked (simplest, fully native)? Either way, a split root with a
+  collapsed sidebar is stacked, and the system toggle isn't replaced (§6).
 * **Q2:** Is omitting the default-layout page-title item while a TitleBar is visible acceptable, given
   that Windows and Catalyst show both titles in separate rows?
 * **Q3:** Insets for custom templates: none, as on the other platforms (recommended), `TitleBar.Padding`,
