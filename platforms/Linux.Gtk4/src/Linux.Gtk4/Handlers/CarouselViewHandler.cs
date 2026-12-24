@@ -905,8 +905,11 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		int shown = ShownIndex();
 		if (holder == null)
 		{
-			if (_focusStranded)
+			// Focus the carousel took from a hidden page is only given back while nobody else has asked for it.
+			if (_focusStranded && FocusIsUnclaimed())
 				GiveFocusToShownPage(shown);
+			else
+				_focusStranded = false;
 			return;
 		}
 
@@ -924,6 +927,14 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		{
 			GiveFocusToShownPage(shown);
 		}
+	}
+
+	/// <summary>True when no control has focus, or focus is on the carousel itself rather than in one of its pages.</summary>
+	bool FocusIsUnclaimed()
+	{
+		var focus = (_strip?.GetRoot() as Gtk.Window)?.GetFocus();
+		return focus == null || PlatformView is { } outer
+			&& (focus.IsAncestor(outer) || focus.Handle.DangerousGetHandle() == outer.Handle.DangerousGetHandle());
 	}
 
 	void GiveFocusToShownPage(int shown)
@@ -1347,6 +1358,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		_pages.Clear();
 		_pagesVersion++;
 		_focusRequestedPage = null;
+		_focusStranded = false;
 		_hasLaidOut = false;
 		foreach (var page in pages)
 		{

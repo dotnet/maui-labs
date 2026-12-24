@@ -572,6 +572,76 @@ public class CarouselViewPeekTests
 			: default;
 	}
 
+	[GtkRuntimeFact]
+	public void FocusMovedOutsideTheCarousel_WhileItsFocusIsPending_IsNotStolenBack()
+	{
+		var external = new Entry();
+		WithCarousel(4, carousel =>
+		{
+			carousel.Loop = false;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+		}, carousel =>
+		{
+			var handler = StrandFocusInAHiddenPage(carousel);
+
+			// Someone clicks an Entry outside the carousel while its own focus is waiting for the slide to end.
+			((Gtk.Widget)external.Handler!.PlatformView!).GrabFocus();
+			WaitUntilIdle(handler);
+			Settle();
+			Assert.Equal(3, carousel.Position);
+			Assert.True(FocusIsIn(carousel, (Gtk.Widget)external.Handler!.PlatformView!), "The carousel took focus back from the control that asked for it.");
+		}, external);
+	}
+
+	[GtkRuntimeFact]
+	public void PendingFocus_DoesNotSurviveAResetOfThePages()
+	{
+		WithCarousel(4, carousel =>
+		{
+			carousel.Loop = false;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+		}, carousel =>
+		{
+			var handler = StrandFocusInAHiddenPage(carousel);
+
+			carousel.ItemsSource = new[] { "W", "X", "Y", "Z" };
+			WaitUntilIdle(handler);
+			Settle();
+			Assert.False(FocusIsInShownPage(carousel), "Focus the old pages were waiting to give back went to the new pages.");
+		});
+	}
+
+	// Focus is in page 0 and a slide to page 3 has hidden it, so the carousel holds the focus back until the slide ends.
+	static Handlers.CarouselViewHandler StrandFocusInAHiddenPage(CarouselView carousel)
+	{
+		AwaitPages(carousel, "second item peeking", pages => pages.Length == 4 && pages[1].Shown && Near(pages[1].X, 290));
+		Settle();
+		var handler = (Handlers.CarouselViewHandler)carousel.Handler!;
+		((Gtk.Widget)((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>().First().Handler!.PlatformView!).GrabFocus();
+		Settle();
+		Assert.True(FocusIsInShownPage(carousel));
+
+		carousel.Position = 3;
+		var timeout = Stopwatch.StartNew();
+		while (timeout.Elapsed < TimeSpan.FromSeconds(5) && handler.IsSliding && handler.ScrollPosition < 1.6)
+		{
+			while (GLib.MainContext.Default().Pending())
+				GLib.MainContext.Default().Iteration(false);
+			Thread.Sleep(2);
+		}
+		Assert.True(handler.IsSliding, "The slide ended before it could be interrupted.");
+		Assert.False(FocusIsInShownPage(carousel), "Page 0 should have lost focus by being hidden.");
+		return handler;
+	}
+
+	static bool FocusIsIn(CarouselView carousel, Gtk.Widget widget)
+	{
+		var focus = ((Gtk.Window?)((Gtk.Widget)carousel.Handler!.PlatformView!).GetRoot())?.GetFocus();
+		return focus != null && (focus.IsAncestor(widget) || ReferenceEquals(focus, widget));
+	}
+
 	static void WaitUntilIdle(Handlers.CarouselViewHandler handler)
 	{
 		var timeout = Stopwatch.StartNew();
@@ -659,7 +729,7 @@ public class CarouselViewPeekTests
 		Assert.Fail($"Expected {expectation}; pages were {string.Join(", ", pages.Select(p => p.Shown ? $"[x={p.X:0.#} y={p.Y:0.#} {p.Width}x{p.Height}]" : "[hidden]"))}.");
 	}
 
-	static void WithCarousel(int count, Action<CarouselView> configure, Action<CarouselView> test)
+	static void WithCarousel(int count, Action<CarouselView> configure, Action<CarouselView> test, View? beside = null)
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -679,6 +749,8 @@ public class CarouselViewPeekTests
 		};
 		configure(carousel);
 		var root = new VerticalStackLayout { Children = { carousel } };
+		if (beside != null)
+			root.Children.Add(beside);
 		var rootWidget = (Gtk.Widget)root.ToPlatform(new GtkMauiContext(app.Services));
 		using var window = Gtk.Window.New();
 		try
