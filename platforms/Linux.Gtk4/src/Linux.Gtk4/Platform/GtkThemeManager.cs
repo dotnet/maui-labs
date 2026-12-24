@@ -16,6 +16,8 @@ public static class GtkThemeManager
 	static bool _suppressNotify;
 	static bool _hasAppThemeOverride;
 
+	internal static Func<string?>? DesktopThemeNameProviderOverride { get; set; }
+
 	static bool SupportsInterfaceColorScheme =>
 		Gtk.Functions.GetMajorVersion() > 4 ||
 		(Gtk.Functions.GetMajorVersion() == 4 && Gtk.Functions.GetMinorVersion() >= 20);
@@ -159,6 +161,12 @@ public static class GtkThemeManager
 	static bool TryGetDesktopThemeName(out string? themeName)
 	{
 		themeName = null;
+		if (DesktopThemeNameProviderOverride is { } provider)
+		{
+			themeName = provider();
+			return !string.IsNullOrEmpty(themeName);
+		}
+
 		var display = Gdk.Display.GetDefault();
 		if (display == null)
 			return false;

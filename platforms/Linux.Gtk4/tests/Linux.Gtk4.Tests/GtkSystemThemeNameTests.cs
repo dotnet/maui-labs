@@ -13,6 +13,9 @@ public sealed class GtkSystemThemeNameTests
 		Gtk.Functions.Init();
 		var settings = Gtk.Settings.GetDefault()!;
 		var originalName = settings.GtkThemeName;
+		var originalProvider = GtkThemeManager.DesktopThemeNameProviderOverride;
+		string? desktopName = null;
+		GtkThemeManager.DesktopThemeNameProviderOverride = () => desktopName;
 		try
 		{
 			settings.GtkThemeName = "Yaru";
@@ -24,7 +27,8 @@ public sealed class GtkSystemThemeNameTests
 
 			GtkThemeManager.SetTheme(AppTheme.Dark);
 			Assert.Equal("Yaru-dark", settings.GtkThemeName);
-			GtkThemeManager.ApplyDesktopThemeName("Yaru-dark");
+			desktopName = "Yaru-dark";
+			GtkThemeManager.ApplyDesktopThemeName(desktopName);
 			GtkThemeManager.SetTheme(AppTheme.Light);
 			Assert.Equal("Yaru", settings.GtkThemeName);
 			GtkThemeManager.RevertToSystemTheme();
@@ -33,6 +37,7 @@ public sealed class GtkSystemThemeNameTests
 		}
 		finally
 		{
+			GtkThemeManager.DesktopThemeNameProviderOverride = originalProvider;
 			GtkThemeManager.RevertToSystemTheme();
 			settings.GtkThemeName = originalName;
 		}
