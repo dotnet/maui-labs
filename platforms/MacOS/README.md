@@ -291,8 +291,11 @@ Blazor root-component replacements and clears are serialized through the same
 managed reconciler used by GTK. The shared regression tests hold asynchronous
 adds/removals open and verify selector reuse, no duplicate operations, and recovery
 after a renderer failure. They do not prove native WebKit behavior.
-`builder.AddMacOSBlazorWebView()` registers the required Blazor services on both
-frameworks; native JavaScript messages are dispatched on the AppKit main thread.
+On .NET 11, referencing the BlazorWebView package and calling the standard `AddMauiBlazorWebView()` is enough:
+`UseMauiAppMacOS` finds the package and selects its handler for `BlazorWebView`, whichever call comes first. On .NET 10,
+`builder.AddMacOSBlazorWebView()` registers the required Blazor services and the `MacOSBlazorWebView` handler; on .NET 11
+it remains for existing apps. Native JavaScript messages are dispatched on the AppKit main thread.
+The `blazor-web-view-registration` native scenario covers the registration.
 
 The AppKit workflow accepts pull requests targeting `main` or the GTK stack branch,
 `redth-maui-net11-gtk`. Portable contracts run independently of native build jobs;
