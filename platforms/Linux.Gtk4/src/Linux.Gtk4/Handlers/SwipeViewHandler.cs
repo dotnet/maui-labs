@@ -304,10 +304,11 @@ public class SwipeViewHandler : GtkViewHandler<IView, Gtk.Box>
 
 	void ExecuteSwipe(ISwipeView swipe, ISwipeItem? item, SwipeDirection direction, double offset)
 	{
-		// A swipe executes the one action it qualified on, if the side still has it, shown and enabled: never another.
+		// A swipe executes the one action it qualified on, if the side still has that instance, shown and enabled: never
+		// another, even one that compares equal to it.
 		// The side's items are read again, as the view hands out a snapshot of them.
 		var items = offset > 0 ? swipe.LeftItems : swipe.RightItems;
-		bool enabled = item != null && items.Contains(item) && item is SwipeItem { IsVisible: true, IsEnabled: true } or SwipeItemView { IsVisible: true, IsEnabled: true };
+		bool enabled = item != null && items.Any(candidate => ReferenceEquals(candidate, item)) && item is SwipeItem { IsVisible: true, IsEnabled: true } or SwipeItemView { IsVisible: true, IsEnabled: true };
 		var openChanges = _openChanges;
 		if (enabled)
 			item!.OnInvoked();

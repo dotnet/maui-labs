@@ -184,15 +184,24 @@ public class SwipeViewHandlerTests
 		});
 	}
 
+	sealed class EqualById(string id) : SwipeItem
+	{
+		public string ActionId { get; } = id;
+
+		public override bool Equals(object? other) => other is EqualById item && item.ActionId == ActionId;
+
+		public override int GetHashCode() => ActionId.GetHashCode();
+	}
+
 	[GtkRuntimeFact]
 	public void ExecuteDrag_QueuedSwipe_NeverRunsAnActionThatReplacedTheOneShown()
 	{
-		foreach (var change in new[] { "replace", "remove", "disable", "hide" })
+		foreach (var change in new[] { "replace", "replace-equal", "remove", "disable", "hide" })
 		{
 			var runs = new List<string>();
 			var ended = 0;
 			SwipeView? swipe = null;
-			var shownOnTheRight = new SwipeItem { Command = new Command(() => runs.Add("right")) };
+			var shownOnTheRight = new EqualById("action") { Command = new Command(() => runs.Add("right")) };
 			var left = new SwipeItem
 			{
 				Command = new Command(() =>
@@ -202,6 +211,10 @@ public class SwipeViewHandlerTests
 					{
 						case "replace":
 							swipe!.RightItems[0] = new SwipeItem { Command = new Command(() => runs.Add("replacement")) };
+							break;
+						case "replace-equal":
+							// Equal to the removed item by its own Equals, but another instance.
+							swipe!.RightItems[0] = new EqualById("action") { Command = new Command(() => runs.Add("replacement")) };
 							break;
 						case "remove":
 							swipe!.RightItems.Clear();
