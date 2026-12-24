@@ -65,7 +65,13 @@ public sealed class BlazorStaticAssetsBuildTests
 	[InlineData("<None Include=\"wwwroot/**\" CopyToOutputDirectory=\"Never\" />", true, false)]
 	// No script of its own: the package supplies it.
 	[InlineData("<Content Include=\"wwwroot/**\" CopyToOutputDirectory=\"PreserveNewest\" />", false, false)]
-	public async Task PlainSdkApp_PublishesTheScriptOnce(string appItems, bool appHasScript, bool appCopiesScript)
+	// An app that copies its script on publish only owns the publish copy, so the package adds none of its own there.
+	[InlineData("<Content Include=\"wwwroot/**\" CopyToPublishDirectory=\"PreserveNewest\" />", true, true)]
+	[InlineData("<None Include=\"wwwroot/**\" CopyToPublishDirectory=\"Always\" />", true, true)]
+	// Without the SDK's defaulting, an output copy is not a publish copy: the package supplies the published script.
+	[InlineData("<None Include=\"wwwroot/**\" CopyToOutputDirectory=\"PreserveNewest\" />", true, false, "<DefaultCopyToPublishDirectoryMetadata>false</DefaultCopyToPublishDirectoryMetadata>")]
+	[InlineData("<Content Include=\"wwwroot/**\" CopyToOutputDirectory=\"PreserveNewest\" />", true, false, "<DefaultCopyToPublishDirectoryMetadata>false</DefaultCopyToPublishDirectoryMetadata>")]
+	public async Task PlainSdkApp_PublishesTheScriptOnce(string appItems, bool appHasScript, bool appCopiesScript, string projectProperties = "")
 	{
 		// An app on the plain SDK may already copy the script itself; the targets must not add a second item for the
 		// same path (NETSDK1152), and must not leave the app without the script when its item copies nothing.
@@ -76,7 +82,7 @@ public sealed class BlazorStaticAssetsBuildTests
 			File.WriteAllText(Path.Combine(project.Work, "App", "wwwroot", "_framework", "blazor.webview.js"), AppOwnedScript);
 		File.WriteAllText(Path.Combine(project.Work, "App", "Program.cs"), "sealed class Program { static void Main() { } }");
 		File.WriteAllText(Path.Combine(project.Work, "App", "App.csproj"),
-			$"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>{project.Tfm}</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>" +
+			$"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>{project.Tfm}</TargetFramework><OutputType>Exe</OutputType>{projectProperties}</PropertyGroup>" +
 			$"<ItemGroup><PackageReference Include=\"Microsoft.AspNetCore.Components.WebView\" Version=\"{project.WebViewVersion}\" /></ItemGroup>" +
 			$"<ItemGroup>{appItems}</ItemGroup>" +
 			$"<Import Project=\"{project.Targets}\" /></Project>");
@@ -90,8 +96,10 @@ public sealed class BlazorStaticAssetsBuildTests
 			Assert.True(script.Length > 10_000, "The package's blazor.webview.js was not published.");
 	}
 
-	[Fact]
-	public async Task PlainSdkApp_KeepsItsOwnModulesManifest()
+	[Theory]
+	[InlineData("<None Include=\"wwwroot/**\" CopyToOutputDirectory=\"PreserveNewest\" />")]
+	[InlineData("<None Include=\"wwwroot/**\" CopyToPublishDirectory=\"PreserveNewest\" />")]
+	public async Task PlainSdkApp_KeepsItsOwnModulesManifest(string appItems)
 	{
 		// The modules manifest takes the same path as the script: an app copy of it is kept, a missing one is supplied.
 		using var project = new NestedProject();
@@ -102,7 +110,7 @@ public sealed class BlazorStaticAssetsBuildTests
 		File.WriteAllText(Path.Combine(project.Work, "App", "App.csproj"),
 			$"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>{project.Tfm}</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>" +
 			$"<ItemGroup><PackageReference Include=\"Microsoft.AspNetCore.Components.WebView\" Version=\"{project.WebViewVersion}\" /></ItemGroup>" +
-			"<ItemGroup><None Include=\"wwwroot/**\" CopyToOutputDirectory=\"PreserveNewest\" /></ItemGroup>" +
+			$"<ItemGroup>{appItems}</ItemGroup>" +
 			$"<Import Project=\"{project.Targets}\" /></Project>");
 
 		var output = await project.PublishAsync();

@@ -29,7 +29,9 @@
        workaround) is kept as it is: two items with one publish path fail the publish with NETSDK1152.
        The app's item can be a Content or a None item, and copies to the build output, the publish folder or both: the
        publish copy defaults to the output copy, as in the SDK. Only the copy the app doesn't make is added, and an item
-       that copies nowhere (no metadata, or Never) owns nothing. -->
+       that copies nowhere (no metadata, or Never) owns nothing. The publish copy defaults to the output copy only while
+       DefaultCopyToPublishDirectoryMetadata is not false. A destination the app owns is set to Never explicitly, as a blank
+       publish copy would be defaulted from the output copy and publish the package's file as well. -->
   <Target Name="_IncludeGtkBlazorFrameworkAssets"
           AfterTargets="AssignTargetPaths"
           DependsOnTargets="ResolveAssemblyReferences"
@@ -61,7 +63,7 @@
         <EffectiveOutput></EffectiveOutput>
         <EffectivePublish>%(Content.CopyToPublishDirectory)</EffectivePublish>
       </_GtkBlazorExisting>
-      <_GtkBlazorExisting Condition="'%(_GtkBlazorExisting.EffectivePublish)' == ''">
+      <_GtkBlazorExisting Condition="'%(_GtkBlazorExisting.EffectivePublish)' == '' and '$(DefaultCopyToPublishDirectoryMetadata)' != 'false'">
         <EffectivePublish>%(_GtkBlazorExisting.EffectiveOutput)</EffectivePublish>
       </_GtkBlazorExisting>
 
@@ -72,10 +74,14 @@
     </ItemGroup>
     <PropertyGroup>
       <_GtkBlazorScriptCopy Condition="'@(_GtkBlazorOwnsScriptOutput)' == '' or '@(_GtkBlazorOwnsScriptPublish)' == ''">true</_GtkBlazorScriptCopy>
+      <_GtkBlazorScriptOutput>Never</_GtkBlazorScriptOutput>
       <_GtkBlazorScriptOutput Condition="'@(_GtkBlazorOwnsScriptOutput)' == ''">PreserveNewest</_GtkBlazorScriptOutput>
+      <_GtkBlazorScriptPublish>Never</_GtkBlazorScriptPublish>
       <_GtkBlazorScriptPublish Condition="'@(_GtkBlazorOwnsScriptPublish)' == ''">PreserveNewest</_GtkBlazorScriptPublish>
       <_GtkBlazorModulesCopy Condition="'@(_GtkBlazorOwnsModulesOutput)' == '' or '@(_GtkBlazorOwnsModulesPublish)' == ''">true</_GtkBlazorModulesCopy>
+      <_GtkBlazorModulesOutput>Never</_GtkBlazorModulesOutput>
       <_GtkBlazorModulesOutput Condition="'@(_GtkBlazorOwnsModulesOutput)' == ''">PreserveNewest</_GtkBlazorModulesOutput>
+      <_GtkBlazorModulesPublish>Never</_GtkBlazorModulesPublish>
       <_GtkBlazorModulesPublish Condition="'@(_GtkBlazorOwnsModulesPublish)' == ''">PreserveNewest</_GtkBlazorModulesPublish>
     </PropertyGroup>
 
