@@ -53,7 +53,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 ### Platform Features
 
 - **Permissions (.NET 11)** — Static `Permissions` checks and requests report `Granted` for ungated
-  desktop capabilities and `Unknown` for permissions whose availability may be mediated by the
+  desktop capabilities (including `NetworkState` and `Maps`) and `Unknown` for permissions whose availability may be mediated by the
   desktop, device access, or a sandbox. Requests do not themselves show a portal prompt. Flatpak
   finish-args and portals can restrict access independently of these statuses. The status does not
   guarantee that hardware or an Essentials implementation exists. App-defined permissions retain
