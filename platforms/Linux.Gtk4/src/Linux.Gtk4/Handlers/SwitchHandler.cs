@@ -2,7 +2,7 @@ using Microsoft.Maui;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class SwitchHandler : GtkViewHandler<ISwitch, Gtk.Switch>
+public partial class SwitchHandler : GtkViewHandler<ISwitch, Gtk.Switch>
 {
 	public static IPropertyMapper<ISwitch, SwitchHandler> Mapper =
 		new PropertyMapper<ISwitch, SwitchHandler>(ViewMapper)

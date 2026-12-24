@@ -6,7 +6,7 @@ using System.Text;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class LabelHandler : GtkViewHandler<ILabel, Gtk.Label>
+public partial class LabelHandler : GtkViewHandler<ILabel, Gtk.Label>
 {
 	public static IPropertyMapper<ILabel, LabelHandler> Mapper =
 		new PropertyMapper<ILabel, LabelHandler>(ViewMapper)

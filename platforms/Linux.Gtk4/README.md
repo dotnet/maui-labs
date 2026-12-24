@@ -209,6 +209,33 @@ and a disconnected handler. It sends real key and button presses through XTest, 
 needs the X11 backend (`GDK_BACKEND=x11`) and `libXtst`. It runs with
 `RUN_GTK_RUNTIME_TESTS=1` and `--filter FullyQualifiedName~ShellFlyoutRuntimeTests`.
 
+### Handler mapper customization
+
+Register new keys with `AppendToMapping` on the standard `Microsoft.Maui.Handlers`
+mapper for `ActivityIndicator`, `CheckBox`, `DatePicker`, `Editor`, `Entry`, `Label`,
+`RadioButton`, `Slider`, `Switch`, and `TimePicker`. These registrations can run
+before or after `UseMauiAppLinuxGtk4`. The callback receives the actual GTK handler;
+pattern-match `PlatformView` to the native type. Use `UpdateValue(key)` to rerun a
+custom mapping.
+
+The same controls also support new standard command keys, except for `CheckBox`
+(whose stock command mapper casts to MAUI's concrete `CheckBoxHandler`) and
+`DatePicker` (whose stock command mapper expects an `IPicker` view). Use the
+backend command mappers for native commands.
+
+GTK still owns its existing keys. `Entry.Text` and `Slider.Value` also run the
+standard mapper after the GTK update because MAUI's default implementations
+are no-ops here. Register `Entry.Text` customizations after `UseMauiAppLinuxGtk4`
+because MAUI Controls replaces its stock Text mapping during hosting.
+`ModifyMapping` on either key adds behavior but cannot suppress or replace the
+GTK update.
+
+`Picker`, `ProgressBar`, and `Stepper` use stock property mappers that cast to
+concrete MAUI handlers despite their interface-typed public mapper fields.
+`Button`, `Image`, and `ImageButton` depend on stock image-loading services or
+handler contracts. For these controls, and to replace an existing GTK mapping,
+use the backend's own mapper.
+
 ### Handler styling
 
 `SwipeView` measures and arranges its content with MAUI's content layout, including
