@@ -2,7 +2,7 @@ using Microsoft.Maui;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class EntryHandler : GtkViewHandler<IEntry, Gtk.Entry>
+public partial class EntryHandler : GtkViewHandler<IEntry, Gtk.Entry>
 {
 	bool _updatingText;
 
