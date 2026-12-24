@@ -253,7 +253,7 @@ internal sealed class HybridWebViewHandler()
         public void DidReceiveScriptMessage(WKUserContentController controller, WKScriptMessage message)
         {
             if (_detached || !_owner.TryGetTarget(out var owner) || message.Body is not NSString body ||
-                !message.FrameInfo.MainFrame || !IsAppOrigin(message.FrameInfo.Request.Url?.AbsoluteString))
+                !IsAppOrigin(message.FrameInfo.Request.Url?.AbsoluteString))
                 return;
 
             var origin = message.FrameInfo.SecurityOrigin;

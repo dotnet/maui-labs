@@ -65,5 +65,11 @@
         <\/script>`;
         document.body.append(frame);
     });
+    window.loadSameOriginFrame = () => {
+        const frame = document.createElement('iframe');
+        frame.src = 'frame.html';
+        document.body.append(frame);
+        return 'loading';
+    };
     window.addEventListener('load', () => HybridWebView.SendRawMessage('ready:' + getComputedStyle(document.body).color));
 </script>
