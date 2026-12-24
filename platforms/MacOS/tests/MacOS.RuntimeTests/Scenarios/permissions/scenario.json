@@ -1,0 +1,14 @@
+{
+  "name": "permissions",
+  "expectedCases": 1,
+  "expectedAssertions": 15,
+  "evidence": ["assertions.txt"],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS.Essentials/EssentialsExtensions.cs",
+    "commit": "16875a7053a0075d377d5295f75cdbf56cdb7747",
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "permissions.unregistered",
+    "message": "BASELINE_PERMISSIONS: the static permission facade has no AppKit provider."
+  }
+}
