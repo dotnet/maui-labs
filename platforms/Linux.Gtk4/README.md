@@ -152,6 +152,9 @@ An explicit `ScrollTo` remains pending until its target has been allocated.
 Collection changes in the same frame re-resolve that target rather than
 capturing the old viewport, so the app's requested position takes priority over
 the update scroll mode, including changes posted from a background thread.
+Replacing the native model or items widget reissues that pending request.
+Hidden or non-view template targets are retired, and allocation retries are
+bounded, so an unrenderable target cannot block later updates or threshold events.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.
 Horizontal linear CollectionView templates are measured without a width bound

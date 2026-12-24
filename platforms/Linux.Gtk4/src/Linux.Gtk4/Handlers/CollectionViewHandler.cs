@@ -17,6 +17,7 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 /// </summary>
 public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 {
+	const int MaximumScrollRequestAttempts = 8;
 	static Gtk.CssProvider? _surfaceCssProvider;
 	Gtk.ListView? _listView;
 	Gtk.GridView? _gridView;
@@ -73,6 +74,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	sealed record ScrollRequest(object? Item, int Index, ScrollToPosition Position, bool KeepStart, int IssuedIndex)
 	{
 		public double LastUpper { get; set; } = double.NaN;
+		public int Attempts { get; set; }
 	}
 	bool _remainingItemsThresholdReached;
 	bool _remainingItemsScrollPending;
@@ -188,6 +190,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		// Replace in the ScrolledWindow directly
 		if (hadView)
 			PlatformView?.SetChild(ItemsWidget);
+		IssueScrollRequest();
 	}
 
 	void SetItemsModel(Gtk.SelectionModel? model)
@@ -197,6 +200,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_listView?.SetModel(model);
 		_gridView?.SetModel(model);
 		GC.KeepAlive(previousItems);
+		if (model != null)
+			IssueScrollRequest();
 	}
 
 	void ConfigureGrid(GridItemsLayout layout)
@@ -976,6 +981,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	bool RestoreScrollRequest(ScrollRequest request)
 	{
+		if (++request.Attempts > MaximumScrollRequestAttempts)
+			return true;
 		var adjustment = IsHorizontal ? PlatformView.GetHadjustment() : PlatformView.GetVadjustment();
 		int index = ResolveScrollRequest(request);
 		if (index < 0)
@@ -988,13 +995,21 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			IssueScrollRequest();
 			return false;
 		}
+		var bound = _boundItems.Values.Where(item => item.GetPosition() == (uint)index).ToArray();
+		if (bound.Length > 0 && bound.All(item => item.GetChild() is not { } widget || !widget.GetVisible()))
+			return true;
 		var child = BoundChild(index);
 		var row = child?.GetParent() ?? child;
+		if (child != null && (child.GetAllocatedWidth() <= 0 || child.GetAllocatedHeight() <= 0))
+			return true;
 		using var point = Graphene.Point.Alloc();
 		point.Init(0, 0);
 		if (row == null || !row.GetMapped() || row.GetAllocatedWidth() <= 0 || row.GetAllocatedHeight() <= 0 ||
 			!row.ComputePoint(PlatformView, point, out var origin))
+		{
+			IssueScrollRequest();
 			return false;
+		}
 		double offset = IsHorizontal ? origin.X : origin.Y;
 		double extent = IsHorizontal ? row.GetAllocatedWidth() : row.GetAllocatedHeight();
 		double page = adjustment.GetPageSize();

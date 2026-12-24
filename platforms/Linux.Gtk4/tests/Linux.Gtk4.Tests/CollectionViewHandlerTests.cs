@@ -16,6 +16,98 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class CollectionViewHandlerTests(ITestOutputHelper output)
 {
 	[GtkRuntimeFact]
+	public void ScrollTo_SelectionModeChangeInSameFrame_ReissuesTarget() =>
+		VerifyScrollToAfterRebuild(0);
+
+	[GtkRuntimeFact]
+	public void ScrollTo_ItemTemplateChangeInSameFrame_ReissuesTarget() =>
+		VerifyScrollToAfterRebuild(1);
+
+	[GtkRuntimeFact]
+	public void ScrollTo_ItemsLayoutChangeInSameFrame_ReissuesTarget() =>
+		VerifyScrollToAfterRebuild(2);
+
+	static void VerifyScrollToAfterRebuild(int change)
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			fixture.ScrollMiddle();
+			var target = fixture.Source[50];
+			fixture.Collection.ScrollTo(target, position: ScrollToPosition.Center, animate: false);
+			switch (change)
+			{
+				case 0:
+					fixture.Collection.SelectionMode = SelectionMode.Single;
+					break;
+				case 1:
+					fixture.Collection.ItemTemplate = new DataTemplate(() =>
+					{
+						var label = new Label { WidthRequest = 120, HeightRequest = 44 };
+						label.SetBinding(Label.TextProperty, ".");
+						return label;
+					});
+					break;
+				case 2:
+					var orientation = ((ItemsLayout)fixture.Collection.ItemsLayout).Orientation;
+					fixture.Collection.ItemsLayout = fixture.Collection.ItemsLayout is GridItemsLayout
+						? new LinearItemsLayout(orientation) : new GridItemsLayout(2, orientation);
+					break;
+			}
+			fixture.Pump();
+			var visible = fixture.FirstVisible(target, nativeRow: true);
+			Assert.InRange(Math.Abs(visible.Offset - (fixture.Adjustment.GetPageSize() - visible.Extent) / 2), 0, 1);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ScrollTo_HiddenTargetSettles_UpdateAndThresholdResume() =>
+		VerifyUnrenderableScrollTarget(false);
+
+	[GtkRuntimeFact]
+	public void ScrollTo_NoViewTargetSettles_UpdateAndThresholdResume() =>
+		VerifyUnrenderableScrollTarget(true);
+
+	static void VerifyUnrenderableScrollTarget(bool noView)
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			var target = fixture.Source[50];
+			fixture.Collection.ItemTemplate = new UnrenderableItemTemplate(target, noView);
+			fixture.Pump();
+			fixture.ScrollMiddle();
+			var events = 0;
+			fixture.Collection.RemainingItemsThreshold = 5;
+			fixture.Collection.RemainingItemsThresholdReached += (_, _) => events++;
+			fixture.Collection.ScrollTo(target, position: ScrollToPosition.Center, animate: false);
+			for (var i = 0; i < 3; i++)
+				fixture.Pump();
+			var before = fixture.Adjustment.GetValue();
+			fixture.Source.Add("Appended after unrenderable target");
+			fixture.Pump();
+			Assert.InRange(Math.Abs(fixture.Adjustment.GetValue() - before), 0, 1);
+			Assert.Equal(0, events);
+			fixture.Adjustment.SetValue(fixture.Adjustment.GetUpper() - fixture.Adjustment.GetPageSize());
+			WaitUntil(() => events == 1);
+		});
+	}
+
+	sealed class UnrenderableItemTemplate(string target, bool noView) : DataTemplateSelector
+	{
+		readonly DataTemplate _visible = new(() =>
+		{
+			var label = new Label { WidthRequest = 120, HeightRequest = 44 };
+			label.SetBinding(Label.TextProperty, ".");
+			return label;
+		});
+		readonly DataTemplate _unrenderable = new(() => noView
+			? new object()
+			: new Label { Text = target, WidthRequest = 120, HeightRequest = 44, IsVisible = false });
+
+		protected override DataTemplate OnSelectTemplate(object item, BindableObject container) =>
+			Equals(item, target) ? _unrenderable : _visible;
+	}
+
+	[GtkRuntimeFact]
 	public void ScrollTo_FirstItemThenInsertInSameFrame_WinsOverUpdateAnchor()
 	{
 		WithUpdatingCollections(fixture =>
