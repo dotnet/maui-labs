@@ -54,8 +54,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	bool _remainingItemsThresholdReached;
 	bool _remainingItemsScrollPending;
 	bool _remainingItemsSourceChanged;
-	double _remainingItemsSourceHorizontalOffset;
-	double _remainingItemsSourceVerticalOffset;
+	double _remainingItemsSourceOffset;
 	uint _remainingItemsCheckSource;
 
 	public static IPropertyMapper<IView, CollectionViewHandler> Mapper =
@@ -755,11 +754,17 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void OnScrollValueChanged(Gtk.Adjustment sender, EventArgs args)
 	{
+		// Scrolling across the layout's orientation does not move toward the end of the items.
+		if (!ReferenceEquals(sender, IsHorizontal ? _horizontalAdjustment : _verticalAdjustment))
+		{
+			_viewportObserver?.Invalidate();
+			return;
+		}
+
 		if (_remainingItemsSourceChanged)
 		{
 			// A source replacement can scroll back from a nonzero offset when it shrinks.
-			var previous = ReferenceEquals(sender, _horizontalAdjustment)
-				? _remainingItemsSourceHorizontalOffset : _remainingItemsSourceVerticalOffset;
+			var previous = _remainingItemsSourceOffset;
 			if (previous != 0 && sender.GetValue() != previous)
 				_remainingItemsScrollPending = true;
 		}
@@ -1264,8 +1269,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		handler._remainingItemsThresholdReached = false;
 		if (!handler._remainingItemsSourceChanged)
 		{
-			handler._remainingItemsSourceHorizontalOffset = handler._horizontalAdjustment?.GetValue() ?? 0;
-			handler._remainingItemsSourceVerticalOffset = handler._verticalAdjustment?.GetValue() ?? 0;
+			handler._remainingItemsSourceOffset =
+				(handler.IsHorizontal ? handler._horizontalAdjustment : handler._verticalAdjustment)?.GetValue() ?? 0;
 			handler._remainingItemsScrollPending = false;
 		}
 		handler._remainingItemsSourceChanged = true;
