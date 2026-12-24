@@ -28,7 +28,7 @@ public static MauiApp CreateMauiApp()
     builder
         .UseMauiAppMacOS<MacOSApp>();
 
-    builder.Services.AddMacOSBlazorWebView();
+    builder.Services.AddMauiBlazorWebView();
 
     return builder.Build();
 }
@@ -69,9 +69,12 @@ Content = blazorView;
 - **JavaScript interop**: Full Blazor JS interop support via the WebView bridge
 - **Threading**: MAUI 11's `MauiDispatcher` (or `MacOSBlazorDispatcher` on .NET 10)
   ensures UI updates run on the main AppKit thread
-- **Standard MAUI contract**: On .NET 11 the handler is selected through
-  `AddMauiBlazorWebView().UsePlatformHandler<BlazorWebViewHandler>()`; the
-  `MacOSBlazorWebView` subtype keeps the public AppKit-specific inset APIs.
+- **Standard MAUI contract**: On .NET 11 `UseMauiAppMacOS` selects the AppKit handler for the standard
+  `BlazorWebView` when this package is referenced, whichever of it and `AddMauiBlazorWebView()` runs first. Apps that
+  call `AddMacOSBlazorWebView()` (or `AddMauiBlazorWebView().UsePlatformHandler<BlazorWebViewHandler>()`) keep working.
+  The `MacOSBlazorWebView` subtype keeps the public AppKit-specific inset APIs. A handler the app registers itself, with
+  `AddMauiBlazorWebView().UsePlatformHandler<MyHandler>()`, a factory, or a `ConfigureMauiHandlers` mapping for
+  `BlazorWebView`, is kept: the AppKit handler is only added after all registrations, when the app chose none.
 
 ## Conditional Compilation
 

@@ -12,7 +12,8 @@ public static class BlazorWebViewExtensions
 {
 #if NET11_0_OR_GREATER
     /// <summary>
-    /// Adds the shared MAUI BlazorWebView services and selects the AppKit handler.
+    /// Adds the shared MAUI BlazorWebView services and selects the AppKit handler. Referencing this package already
+    /// selects the AppKit handler for <c>AddMauiBlazorWebView()</c>; this call stays for existing apps.
     /// </summary>
     public static IMauiBlazorWebViewBuilder AddMacOSBlazorWebView(this IServiceCollection services)
         => services
@@ -21,7 +22,8 @@ public static class BlazorWebViewExtensions
 #endif
 
     /// <summary>
-    /// Adds Blazor Hybrid support for macOS AppKit.
+    /// Adds Blazor Hybrid support for macOS AppKit. On .NET 11, referencing this package and calling
+    /// <c>AddMauiBlazorWebView()</c> is enough; this call stays for existing apps.
     /// </summary>
     public static MauiAppBuilder AddMacOSBlazorWebView(this MauiAppBuilder builder)
     {

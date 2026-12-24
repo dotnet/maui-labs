@@ -9,6 +9,7 @@ internal sealed class GtkContextFlyout : IDisposable
 	readonly MenuFlyout _flyout;
 	readonly Gtk.GestureClick _gesture;
 	readonly List<Action> _releaseActions = [];
+	readonly List<(string Action, IReadOnlyList<GtkKeyboardAccelerators.Accelerator> Accelerators)> _accelerators = [];
 	Gtk.PopoverMenu? _popover;
 
 	public GtkContextFlyout(Gtk.Widget widget, MenuFlyout flyout)
@@ -27,6 +28,7 @@ internal sealed class GtkContextFlyout : IDisposable
 			return;
 
 		RemovePopover();
+		_accelerators.Clear();
 		using var group = Gio.SimpleActionGroup.New();
 		using var menu = Gio.Menu.New();
 		AddSections(menu, _flyout, group);
@@ -39,6 +41,8 @@ internal sealed class GtkContextFlyout : IDisposable
 		_popover = popover;
 		popover.SetHasArrow(false);
 		popover.InsertActionGroup(ActionGroup, group);
+		// The shortcuts a menu shows work while it is open.
+		AddShortcuts(popover);
 		popover.OnUnmap += OnPopoverUnmap;
 		popover.SetParent(_widget);
 		using var rect = new Gdk.Rectangle { X = (int)args.X, Y = (int)args.Y, Width = 1, Height = 1 };
@@ -46,6 +50,21 @@ internal sealed class GtkContextFlyout : IDisposable
 		popover.Popup();
 		// The innermost view with a context flyout handles the click, as on Windows and macOS.
 		sender.SetState(Gtk.EventSequenceState.Claimed);
+	}
+
+	// Each submenu is a separate native that only gets its own controller's shortcuts, so the menu and
+	// every submenu popover carry the full set. A key goes to the innermost open menu, so an item runs once.
+	void AddShortcuts(Gtk.Widget widget)
+	{
+		if (widget is Gtk.Popover)
+		{
+			var shortcuts = Gtk.ShortcutController.New();
+			foreach (var (action, accelerators) in _accelerators)
+				GtkKeyboardAccelerators.AddShortcuts(shortcuts, action, accelerators);
+			widget.AddController(shortcuts);
+		}
+		for (var child = widget.GetFirstChild(); child != null; child = child.GetNextSibling())
+			AddShortcuts(child);
 	}
 
 	void AddSections(Gio.Menu menu, IEnumerable<IMenuElement> items, Gio.SimpleActionGroup group)
@@ -72,7 +91,14 @@ internal sealed class GtkContextFlyout : IDisposable
 					}
 					break;
 				case MenuFlyoutItem item:
-					section.Append(item.Text ?? "", AddAction(group, item, activate: true));
+					var accelerators = GtkKeyboardAccelerators.Resolve(item);
+					var action = AddAction(group, item, activate: true);
+					using (var entry = Gio.MenuItem.New(item.Text ?? "", action))
+					{
+						GtkKeyboardAccelerators.SetLabel(entry, accelerators);
+						section.AppendItem(entry);
+					}
+					_accelerators.Add((action, accelerators));
 					break;
 			}
 		}
@@ -93,6 +119,8 @@ internal sealed class GtkContextFlyout : IDisposable
 			{
 				if (item.IsEnabled)
 					((IMenuItemController)item).Activate();
+				// A shortcut leaves the menu open, unlike a click on a row.
+				_popover?.Popdown();
 			};
 			action.OnActivate += activated;
 		}

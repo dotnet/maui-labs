@@ -34,6 +34,33 @@ Native scrolling and swipe offsets remain in physical coordinates in RTL layouts
 | `Microsoft.Maui.Platforms.MacOS.Essentials` | MAUI Essentials implementations (clipboard, preferences, sensors, …) |
 | `Microsoft.Maui.Platforms.MacOS.BlazorWebView` | Blazor Hybrid (`BlazorWebView`) support |
 
+## Permissions
+
+On .NET 11, static `Permissions.CheckStatusAsync<T>()` and `RequestAsync<T>()` use the
+native macOS location, camera, microphone, Photos, Contacts, Calendar, Reminders, and
+notification authorization APIs. Other standard permissions return `Granted` when there is
+no desktop prompt or `Unknown` when the backend cannot determine access. Custom permission
+types keep their own implementations. Direct permission-instance methods and MAUI 10's static
+facade cannot be intercepted by the backend.
+
+An undetermined permission request checks its usage description before calling macOS and
+throws `PermissionException` when missing: `NSLocationUsageDescription`,
+`NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSPhotoLibraryUsageDescription`
+or `NSPhotoLibraryAddUsageDescription`, `NSContactsUsageDescription`,
+`NSCalendarsFullAccessUsageDescription`, `NSCalendarsWriteOnlyAccessUsageDescription`, and
+`NSRemindersFullAccessUsageDescription`, as applicable. Sandboxed apps must also declare the
+corresponding location, camera, audio-input, photos-library, addressbook, or calendars
+entitlement. A missing sandbox entitlement reports `Denied` on check and throws
+`PermissionException` on request instead of prompting. If entitlements cannot be inspected,
+the check returns `Unknown` and the request throws. Hardened-runtime camera and microphone
+entitlements may also be required by macOS. Location can return `Disabled` if system location
+services are off. An unanswered request waits for the authorization change; backend cancellation
+or app termination completes it with the current status. MAUI's static permission API does not expose
+a cancellation token. When Core Location reports when-in-use access,
+`LocationWhenInUse` is granted and `LocationAlways` is denied; an already determined result is
+returned without another prompt. Granting authorization does not guarantee hardware or data are
+available.
+
 ## Text controls
 
 Labels measure wrapped text within requested/maximum widths, vertically align padded text,
@@ -136,6 +163,14 @@ assertions as `appkit-runtime-shell-sections-default`. See the
   control grows when `Format` or the value changes the elements it shows.
 - `WebView` and `BlazorWebView` size by `WidthRequest`/`HeightRequest` and the minimum and maximum requests; without a
   request they take the space offered (400 points when unconstrained).
+- `HybridWebView` is registered by `UseMauiAppMacOS`. Its `HybridRoot` and `DefaultFile` load `MauiAsset` content
+  under an app-local `app://` origin. The standard MAUI bridge provides raw messages, script evaluation, and typed
+  invocation in both directions. The desktop MAUI assemblies don't expose a usable `WebResourceRequested` contract;
+  app-defined resource interception and platform-specific initialization event data are not supported on AppKit.
+  Invocation names are ASCII JavaScript identifiers or dotted identifier paths (including `$` and `_`); they resolve
+  global `const`/`let` bindings as well as `window` properties. Arbitrary JavaScript expressions are rejected.
+  The served MAUI script omits Android's redundant body-copy header so non-Latin-1 invocation arguments
+  work with WebKit's fetch; the AppKit bridge reads the UTF-8 POST body.
 - A relative `WebView.Source` (or a `file:` URL, with its query and fragment) loads from the app package (the bundle's
   `Resources`, where `MauiAsset` files go) with read access to it; paths are resolved with symbolic links followed and
   nothing else loads unless the app adds a directory of its own with
@@ -187,6 +222,34 @@ semantics), which MAUI only applies in its platform builds and the backend appli
 A custom shape that throws while a border resizes is logged instead of terminating the app. The
 `border-rendering` native scenario covers these.
 
+## Handler mapper customization
+
+Register new keys with `AppendToMapping` on the standard `Microsoft.Maui.Handlers`
+mapper for `ActivityIndicator`, `CheckBox`, `DatePicker`, `Editor`, `Entry`, `Label`,
+`RadioButton`, `Slider`, `Switch`, and `TimePicker`. These registrations can run
+before or after `UseMauiAppMacOS`. The callback receives the actual AppKit handler;
+pattern-match `PlatformView` to the native type. Use `UpdateValue(key)` to rerun a
+custom mapping.
+
+The same controls also support new standard command keys, except for `CheckBox`
+(whose stock command mapper casts to MAUI's concrete `CheckBoxHandler`) and
+`DatePicker` (whose stock command mapper expects an `IPicker` view). Use the
+backend command mappers for native commands.
+
+AppKit still owns its existing keys. `Entry.Text` and `Slider.Value` also run the
+standard mapper after the AppKit update because MAUI's default implementations
+are no-ops here. Register `Entry.Text` customizations after `UseMauiAppMacOS`
+because MAUI Controls replaces its stock Text mapping during hosting.
+`ModifyMapping` on either key adds behavior but cannot suppress or replace the
+AppKit update. Toggling `Entry.IsPassword` reapplies the forwarded keys and
+AppKit Entry mapper's appended keys to the replacement text field.
+
+`Picker`, `ProgressBar`, and `Stepper` use stock property mappers that cast to
+concrete MAUI handlers despite their interface-typed public mapper fields.
+`Button`, `Image`, and `ImageButton` depend on stock image-loading services or
+handler contracts. For these controls, and to replace an existing AppKit mapping,
+use the backend's own mapper.
+
 ## Prerequisites
 
 - .NET SDK `11.0.100`
@@ -228,8 +291,11 @@ Blazor root-component replacements and clears are serialized through the same
 managed reconciler used by GTK. The shared regression tests hold asynchronous
 adds/removals open and verify selector reuse, no duplicate operations, and recovery
 after a renderer failure. They do not prove native WebKit behavior.
-`builder.AddMacOSBlazorWebView()` registers the required Blazor services on both
-frameworks; native JavaScript messages are dispatched on the AppKit main thread.
+On .NET 11, referencing the BlazorWebView package and calling the standard `AddMauiBlazorWebView()` is enough:
+`UseMauiAppMacOS` finds the package and selects its handler for `BlazorWebView`, whichever call comes first. On .NET 10,
+`builder.AddMacOSBlazorWebView()` registers the required Blazor services and the `MacOSBlazorWebView` handler; on .NET 11
+it remains for existing apps. Native JavaScript messages are dispatched on the AppKit main thread.
+The `blazor-web-view-registration` native scenario covers the registration.
 
 The AppKit workflow accepts pull requests targeting `main` or the GTK stack branch,
 `redth-maui-net11-gtk`. Portable contracts run independently of native build jobs;
@@ -368,6 +434,41 @@ public class App : Application
         => new Window(new MainPage());
 }
 ```
+
+### Opened URLs
+
+Register each custom scheme in the app's `Info.plist`:
+
+```xml
+<key>CFBundleURLTypes</key>
+<array>
+  <dict>
+    <key>CFBundleURLSchemes</key>
+    <array><string>myapp</string></array>
+  </dict>
+</array>
+```
+
+Register a lifecycle handler and forward links to MAUI's app-link callback when
+needed, as on iOS:
+
+```csharp
+using Microsoft.Maui.LifecycleEvents;
+
+builder.ConfigureLifecycleEvents(events => events.AddMacOS(mac => mac.OpenUrls((_, urls) =>
+{
+    foreach (var url in urls)
+    {
+        if (Uri.TryCreate(url.AbsoluteString, UriKind.Absolute, out var uri))
+            Application.Current?.SendOnAppLinkRequestReceived(uri);
+    }
+})));
+```
+
+Non-file URLs received before startup completes are delivered after the MAUI
+window is created. File URLs are sent to the app delegate's `OpenFiles` or
+`OpenFile` override, not to the lifecycle event. Scheme ownership is managed
+by macOS, so use a scheme unique to your app.
 
 ## Building / running the sample
 

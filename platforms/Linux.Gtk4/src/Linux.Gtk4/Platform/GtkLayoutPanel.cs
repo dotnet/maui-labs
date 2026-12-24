@@ -261,6 +261,9 @@ public partial class GtkLayoutPanel
 		QueueResize();
 	}
 
+	/// <summary>The bounds last stored for a child, before GTK has allocated them.</summary>
+	internal Rect? GetChildBounds(Gtk.Widget child) => _childBounds.TryGetValue(child, out var bounds) ? bounds : null;
+
 	/// <summary>
 	/// Sets a custom visual transform (rotation, scale, translation) on a child.
 	/// When set, this replaces the automatic position-based translate transform.
