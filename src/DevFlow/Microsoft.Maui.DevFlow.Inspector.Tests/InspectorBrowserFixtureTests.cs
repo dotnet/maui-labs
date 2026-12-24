@@ -61,6 +61,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
     private volatile bool _emitActionEvents;
     private volatile bool _supportsUiEvents;
     private volatile bool _versionedTreeEnabled;
+    private volatile bool _viewportEntryEnabled;
     private readonly TaskCompletionSource _screenshotHeld = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile TaskCompletionSource? _screenshotGate;
     private int _disposed;
@@ -2866,21 +2867,12 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         await Expect(Page.Locator("#df-toggle-fit")).ToHaveAttributeAsync("aria-pressed", "true");
         await Expect(Page.Locator("#df-zoom-preset")).ToHaveValueAsync("fit");
 
-        await viewport.EvaluateAsync("""
-            element => {
-              const entry = document.createElement('div');
-              entry.className = 'devflow-element';
-              entry.dataset.id = 'viewport-entry';
-              entry.dataset.type = 'Entry';
-              entry.dataset.text = 'draft';
-              entry.dataset.isvisible = 'true';
-              entry.dataset.isenabled = 'true';
-              entry.dataset.capabilities = 'set-value';
-              entry.style.cssText = 'position:absolute;left:100px;top:140px;width:120px;height:32px;';
-              element.appendChild(entry);
-            }
-            """);
-        await Page.Locator("[data-id='viewport-entry']").ClickAsync();
+        // Serve the Entry from the fixture tree so periodic refreshes keep it. A DOM-injected div was
+        // removed whenever the 3 s poll committed between injection and the click.
+        _viewportEntryEnabled = true;
+        var viewportEntry = Page.Locator(".devflow-element[data-id='viewport-entry']");
+        await Expect(viewportEntry).ToHaveAttributeAsync("data-capabilities", "set-value", new() { Timeout = 10_000 });
+        await viewportEntry.ClickAsync();
         var inlineEditor = Page.Locator("#app-viewport > input, #app-viewport > textarea").First;
         await Expect(inlineEditor).ToBeVisibleAsync();
         await inlineEditor.FillAsync("unsaved viewport draft");
@@ -4076,7 +4068,20 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         captureEpoch = 11, registryGeneration = 3, windowId = 0,
         bounds = new { x = 20, y = 30, width = 250, height = 40 },
         sourceFile = "FixturePage.xaml", sourceLine = 2,
-        children = new[] { Button(), FlyoutRow() },
+        children = _viewportEntryEnabled
+            ? new[] { Button(), FlyoutRow(), ViewportEntry() }
+            : new[] { Button(), FlyoutRow() },
+    };
+
+    // A real tree element: every committed refresh re-renders the overlay from the server tree and
+    // removes DOM-only elements, so a test-injected div can vanish before it is clicked.
+    private static object ViewportEntry() => new
+    {
+        id = "viewport-entry", type = "Entry", text = "draft", isVisible = true, isEnabled = true,
+        captureEpoch = 11, registryGeneration = 3, windowId = 0,
+        bounds = new { x = 100, y = 140, width = 120, height = 32 },
+        capabilities = new[] { "set-value" },
+        children = Array.Empty<object>(),
     };
 
     private async Task WaitForPointerEventAsync(string prefix)
