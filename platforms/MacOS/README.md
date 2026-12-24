@@ -435,6 +435,41 @@ public class App : Application
 }
 ```
 
+### Opened URLs
+
+Register each custom scheme in the app's `Info.plist`:
+
+```xml
+<key>CFBundleURLTypes</key>
+<array>
+  <dict>
+    <key>CFBundleURLSchemes</key>
+    <array><string>myapp</string></array>
+  </dict>
+</array>
+```
+
+Register a lifecycle handler and forward links to MAUI's app-link callback when
+needed, as on iOS:
+
+```csharp
+using Microsoft.Maui.LifecycleEvents;
+
+builder.ConfigureLifecycleEvents(events => events.AddMacOS(mac => mac.OpenUrls((_, urls) =>
+{
+    foreach (var url in urls)
+    {
+        if (Uri.TryCreate(url.AbsoluteString, UriKind.Absolute, out var uri))
+            Application.Current?.SendOnAppLinkRequestReceived(uri);
+    }
+})));
+```
+
+Non-file URLs received before startup completes are delivered after the MAUI
+window is created. File URLs are sent to the app delegate's `OpenFiles` or
+`OpenFile` override, not to the lifecycle event. Scheme ownership is managed
+by macOS, so use a scheme unique to your app.
+
 ## Building / running the sample
 
 ```bash
