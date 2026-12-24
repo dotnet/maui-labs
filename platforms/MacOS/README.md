@@ -43,10 +43,10 @@ no desktop prompt or `Unknown` when the backend cannot determine access. Custom 
 types keep their own implementations. Direct permission-instance methods and MAUI 10's static
 facade cannot be intercepted by the backend.
 
-An undetermined permission request checks its usage description before calling macOS and
-throws `PermissionException` when missing: `NSLocationUsageDescription`,
-`NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSPhotoLibraryUsageDescription`
-or `NSPhotoLibraryAddUsageDescription`, `NSContactsUsageDescription`,
+As on iOS and Mac Catalyst, checking or requesting a permission first verifies its usage
+description and throws `PermissionException` when it is missing, even if access was determined
+earlier: `NSLocationUsageDescription`, `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`,
+`NSPhotoLibraryUsageDescription` or `NSPhotoLibraryAddUsageDescription`, `NSContactsUsageDescription`,
 `NSCalendarsFullAccessUsageDescription`, `NSCalendarsWriteOnlyAccessUsageDescription`, and
 `NSRemindersFullAccessUsageDescription`, as applicable. Sandboxed apps must also declare the
 corresponding location, camera, audio-input, photos-library, addressbook, or calendars
