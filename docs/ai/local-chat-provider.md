@@ -8,6 +8,7 @@ toolchain, packaging, and validation details in their companion guides:
 - [Apple Foundation Models guide (#720)](https://github.com/dotnet/maui-labs/pull/720), target path `docs/ai/apple-foundation-models.md`
 - [Windows AI language models guide (#178)](https://github.com/dotnet/maui-labs/pull/178), target path `docs/ai/windows-ai-language-models.md`
 - [Gemini Nano Android guide (#634)](https://github.com/dotnet/maui-labs/pull/634), target path `docs/ai/gemini-nano-android.md`
+- [LiteRT-LM Android guide](litert-lm-android.md), target path `docs/ai/litert-lm-android.md` (opt-in `Microsoft.Maui.Essentials.AI.LiteRtLm` package)
 
 The implementation rows below describe reviewed targets. They do not claim
 hardware validation beyond the evidence documented by each platform guide.
@@ -120,6 +121,13 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   model advertises it. `PrepareModelAsync` explicitly awaits
   ML Kit download/status `Flow` completion and is never called by generation.
   `DownloadModelAsync` remains available when callers need native progress.
+- **Android LiteRT-LM:** read the app-supplied `.litertlm` file's metadata on
+  every status call without loading weights. A missing file maps to `NotReady`
+  (the app downloads or copies it), a file that is not a LiteRT-LM language model
+  maps to `Unavailable`, and unsupported ABIs map to `NotSupported`. Advertise
+  Text, Streaming, TokenUsage, and StructuredOutput, plus ToolCalling, Reasoning,
+  and ImageInput when the model metadata declares them. The library never
+  downloads; `LoadModelAsync` optionally loads weights ahead of the first request.
 
 ### Model identity
 
@@ -150,6 +158,9 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
 - **Android:** report provider `google` and default model ID `gemini-nano` in
   metadata; use the native executed model name in responses and updates when
   ML Kit supplies it.
+- **Android LiteRT-LM:** report provider `litert-lm` and the configured model ID
+  (the model file name without extension by default) in metadata, responses, and
+  updates; each client runs one model file and ignores `ChatOptions.ModelId`.
 
 ### Conversation state and context
 
@@ -183,6 +194,9 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   receives the combined system prompt and flattened caller history directly.
 - **Android:** hold no client conversation state; convert caller-supplied
   history into the native request for every operation. Reject conversation IDs,
+  continuation tokens, and explicit background requests.
+- **Android LiteRT-LM:** hold no conversation state; build a fresh native
+  conversation from caller history for every request. Reject conversation IDs,
   continuation tokens, and explicit background requests.
 
 ## Message mapping
@@ -222,6 +236,11 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   order into ML Kit `SystemInstruction`, separated by blank lines, after the
   runtime system-prompt capability check. Require at least one User or Assistant
   turn.
+- **Android LiteRT-LM:** combine nonblank options first and System messages in
+  encounter order into the conversation's system instruction, separated by blank
+  lines. Require at least one User or Assistant turn, and reject a conversation
+  that ends with an Assistant message because LiteRT-LM replies to the trailing
+  User or Tool message.
 
 ### Blank instructions and messages
 
@@ -252,6 +271,8 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   blank User, Assistant, and Tool turns through the role-labelled prompt form.
 - **Android:** omit blank options/System instruction parts; preserve explicit
   blank User and Assistant turns in ordered request history.
+- **Android LiteRT-LM:** omit blank options/System instruction parts; preserve
+  explicit blank User and Assistant turns as empty native messages.
 
 ### Unsupported roles
 
@@ -276,6 +297,7 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   conversion.
 - **Android:** omit unknown/custom roles, including `developer`; never remap
   them to User.
+- **Android LiteRT-LM:** omit unknown/custom roles, including `developer`.
 
 ### Content and capability support
 
@@ -313,6 +335,10 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   unsupported standard content. Replay function calls/results as ordered JSON
   text history; omit unknown custom content and the model's own reasoning in
   Assistant history (ML Kit has no input part for prior thoughts).
+- **Android LiteRT-LM:** preserve ordered text parts; accept in-memory images in
+  User messages when the model declares vision input. Replay calls and results
+  as native tool calls and tool responses, resolving result names from matching
+  call IDs. Reject the same unsupported/misplaced content as Gemini Nano.
 
 ## Request features
 
@@ -347,6 +373,10 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   thinking output. Validate temperature from 0 through 1, positive TopK/token
   limits, and 32-bit seed conversion. Reject unsupported reasoning effort
   levels/summaries rather than approximating them.
+- **Android LiteRT-LM:** map temperature, TopK, TopP, seed, maximum output
+  tokens, and full thinking output. LiteRT-LM takes sampling values together, so
+  unset values use the model file's defaults. Validate nonnegative temperature,
+  TopP from 0 through 1, positive TopK/token limits, and 32-bit seeds.
 
 ### Tools
 
@@ -390,6 +420,10 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   call/result history using native parts/roles on tool-enabled requests. Without
   registration, retain the existing ordered textual JSON replay. See the
   Android guide for schema/value restrictions and buffered tool-enabled streams.
+- **Android LiteRT-LM:** None omits tools. Auto registers functions with their
+  JSON schemas as OpenAPI tool declarations, with automatic tool calling off,
+  and returns native calls (with bridge-assigned IDs) for MEAI middleware.
+  Required and named Required reject.
 
 ### Structured output
 
@@ -436,6 +470,11 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   schema. AICore emits no function calls under a schema, so with tools each turn
   first runs without the schema and only the final answer is regenerated under
   it.
+- **Android LiteRT-LM:** pass the explicit JSON schema unchanged to LiteRT-LM's
+  constrained decoding (`ResponseFormat.json`). Reject schema-free JSON. With
+  tools, the model first decides on calls without the schema and only the final
+  answer is generated under it. Constrained-decoding quality depends on the model
+  and its tokenizer; see the LiteRT-LM guide's model findings.
 
 ## Response behavior
 
@@ -463,6 +502,9 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   finish reasons, raw objects, and provider fields `null`.
 - **Android:** report the native model name and mapped finish reason when
   supplied; leave unavailable IDs, timestamps, and other metadata `null`.
+- **Android LiteRT-LM:** report the configured model ID and `ToolCalls` when the
+  response has calls; LiteRT-LM 0.20.0 reports no finish reason otherwise, so it
+  stays `null`.
 
 ### Streaming
 
@@ -497,6 +539,9 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   additional-text deltas with the same equal/suffix/divergence contract. Finish
   admitted callbacks before releasing the managed JNI callback. Structured
   requests stream JSON deltas.
+- **Android LiteRT-LM:** forward LiteRT-LM's append-only message chunks in order
+  from the request coroutine; thinking channels stream as reasoning. Tool calls
+  arrive typed and are emitted once in the terminal update.
 
 ### Token usage
 
@@ -529,6 +574,9 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   or total counts. For structured requests, count the request with its schema,
   plus the schema-free tool-decision request when tools are active. Emit
   streaming input usage once with the terminal update.
+- **Android LiteRT-LM:** map the turn's prefill and decode token counts from
+  LiteRT-LM's per-conversation benchmark to input, output, and total usage
+  (summed across the tool-decision and constrained turns).
 
 ### Telemetry and timing
 
@@ -563,6 +611,8 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   invent native timing or sensitive metadata fields.
 - **Android:** use shared MEAI timing/telemetry around JNI/native callbacks;
   preserve native model/finish/usage data without inventing timing fields.
+- **Android LiteRT-LM:** use shared MEAI timing/telemetry; tools run in MEAI
+  middleware on the caller's execution context.
 
 ## Lifecycle and reliability
 
@@ -594,6 +644,10 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
   per-request queue. Client disposal cancels and joins outstanding work.
   Preparation cancellation stops this caller's ML Kit `Flow` collection but
   does not promise to cancel an AICore download shared with other apps.
+- **Android LiteRT-LM:** cancel the request coroutine, call
+  `Conversation.cancelProcess`, and wait for the native terminal callback before
+  closing the conversation. Client disposal cancels outstanding work and
+  releases the engine.
 
 ### Errors
 
@@ -623,6 +677,10 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
 - **Android:** preserve ML Kit error code, message, and retry delay in the managed
   exception; map cancellation back to `OperationCanceledException`; reject null
   native success, malformed callbacks, and final/progress divergence.
+- **Android LiteRT-LM:** map cancellation to `OperationCanceledException`,
+  capability checks that need the loaded model (images, thinking) to
+  `NotSupportedException`, and other native failures to
+  `InvalidOperationException` with the native message.
 
 ### Ownership
 
@@ -652,6 +710,9 @@ Never silently switch to a cloud provider or claim that an unsupported feature w
 - **Android:** create and close the native model per request. Keep coroutine,
   queue, model, and JNI callback resources alive until terminal completion;
   closing the client cancels and joins outstanding native work.
+- **Android LiteRT-LM:** the client owns one engine for its model file, loaded
+  once and reused; each request creates and closes its own native conversation.
+  Disposal releases the engine.
 
 ## Conformance testing
 

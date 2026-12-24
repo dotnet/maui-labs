@@ -96,6 +96,7 @@
   </ItemGroup>
   <ItemGroup Label="EssentialsAI Android"
              Condition="$(MSBuildProjectName.StartsWith('Microsoft.Maui.Essentials.AI')) or '$(MSBuildProjectName)' == 'AIExtensions.Sample.ChatPlayground'">
+    <PackageVersion Include="GoogleGson" Version="2.14.0.1" />
     <PackageVersion Include="Xamarin.AndroidX.Collection.Ktx" Version="1.6.0.1" />
     <PackageVersion Include="Xamarin.AndroidX.Lifecycle.Common" Version="2.11.0.1" />
     <PackageVersion Include="Xamarin.AndroidX.Lifecycle.LiveData.Core" Version="2.11.0.1" />
@@ -113,7 +114,9 @@
     <PackageVersion Include="Xamarin.Google.MLKit.Common" Version="118.11.0.3" />
     <PackageVersion Include="Xamarin.GooglePlayServices.Basement" Version="118.9.0" />
     <PackageVersion Include="Xamarin.GooglePlayServices.Tasks" Version="118.3.0.1" />
+    <PackageVersion Include="Xamarin.Kotlin.Reflect" Version="2.4.0.1" />
     <PackageVersion Include="Xamarin.Kotlin.StdLib" Version="2.4.0.1" />
+    <PackageVersion Include="Xamarin.KotlinX.Coroutines.Android" Version="1.11.0.1" />
     <PackageVersion Include="Xamarin.KotlinX.Coroutines.Core" Version="1.11.0.1" />
     <PackageVersion Include="Xamarin.KotlinX.Coroutines.Guava" Version="1.11.0.1" />
     <PackageVersion Include="Xamarin.KotlinX.Coroutines.Reactive" Version="1.11.0.1" />

@@ -15,17 +15,21 @@ on-device chat and embeddings through `Microsoft.Extensions.AI`.
 | [Windows AI language models](../../docs/ai/windows-ai-language-models.md) | Windows packaging, dependencies, model setup, and validation |
 | [Gemini Nano Android](../../docs/ai/gemini-nano-android.md) | Android binding, AICore readiness, download, and validation |
 | [Gemini Nano structured output](../../docs/ai/gemini-nano-structured-output.md) | MEAI schemas, native constraints, streaming, tools, and thinking |
+| [LiteRT-LM Android](../../docs/ai/litert-lm-android.md) | LiteRT-LM binding, model files, GPU/CPU backends, embeddings, tested models, and validation |
 | [Chat Playground](../../samples/AIExtensions.Sample.ChatPlayground/README.md) | Interactive provider comparison and diagnostics |
 
 Apple chat is supported on iOS, Mac Catalyst, and macOS 26+ with Apple Intelligence
 enabled. NaturalLanguage embeddings require iOS 13+, Mac Catalyst 13.1+, or
 macOS 10.15+. Windows AI chat is supported on eligible Windows 11 24H2+
 Copilot+ systems. Gemini Nano chat requires API 26+ and supported AICore
-hardware.
+hardware. LiteRT-LM chat, in the opt-in `Microsoft.Maui.Essentials.AI.LiteRtLm`
+package, requires API 26+ on arm64 or x86_64 and an app-supplied `.litertlm`
+model file; the same package runs `.litertlm` embedding models.
 
 | Package | Purpose |
 |---------|---------|
 | `Microsoft.Maui.Essentials.AI` | Apple, Windows, and Android on-device chat, plus Apple text embeddings |
+| `Microsoft.Maui.Essentials.AI.LiteRtLm` | Opt-in Android chat and embeddings with open models through LiteRT-LM ([NuGet README](Microsoft.Maui.Essentials.AI.LiteRtLm/README.md)) |
 
 For installation and a quick start, see the [package README](Microsoft.Maui.Essentials.AI/README.md).
 
@@ -140,7 +144,9 @@ swift test --package-path src/AI/AppleNative
 Android source builds require Java 17+ and the Android SDK. The Gradle bridge
 tests run as part of the Android library build. See the
 [Gemini Nano Android guide](../../docs/ai/gemini-nano-android.md) for commands
-and binding details.
+and binding details. The LiteRT-LM bridge compiles against the Essentials.AI
+bridge AAR, so build that first when running Gradle directly; see the
+[LiteRT-LM guide](../../docs/ai/litert-lm-android.md#build-and-package).
 
 Run live Foundation Models tests on supported hardware:
 
@@ -196,7 +202,9 @@ dotnet test tests/AI/Microsoft.Maui.Essentials.AI.DeviceTests/Microsoft.Maui.Ess
 - `AppleNative/EssentialsAI/` — Swift Foundation Models bridge.
 - `AppleNative/ApiDefinitions.cs` and `AppleBindings.targets` — bindings and
   native artifact packaging.
-- `AndroidNative/EssentialsAI/` — Kotlin Gemini Nano bridge and native tests.
+- `AndroidNative/EssentialsAI/` — Kotlin Gemini Nano bridge, the shared JNI types, and native tests.
+- `AndroidNative/LiteRtLm/` — Kotlin LiteRT-LM bridge, compiled against the shared JNI types, and native tests.
+- `Microsoft.Maui.Essentials.AI.LiteRtLm/` — the opt-in LiteRT-LM package.
 - `Microsoft.Maui.Essentials.AI/Platform/Android/` — managed Android chat client
   and ML Kit callback adapters.
 - `AppleNative/EssentialsAI/PlainTextDeltas.swift` and
