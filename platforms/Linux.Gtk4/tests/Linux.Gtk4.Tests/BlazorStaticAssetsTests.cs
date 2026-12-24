@@ -21,7 +21,7 @@ public sealed class BlazorStaticAssetsBuildTests
 	}
 
 	[Fact]
-	public void ClassLibrariesWithSameNamedAssets_DoNotBreakTheAppsPublish()
+	public async Task ClassLibrariesWithSameNamedAssets_DoNotBreakTheAppsPublish()
 	{
 		// The Razor class libraries import the targets as a library that references the BlazorWebView package would.
 		// They must leave their assets to the app's own static web assets pipeline, which puts them under _content/<library>.
@@ -80,7 +80,9 @@ public sealed class BlazorStaticAssetsBuildTests
 			var text = process.StandardOutput.ReadToEndAsync();
 			var errors = process.StandardError.ReadToEndAsync();
 			Assert.True(process.WaitForExit(TimeSpan.FromMinutes(5)), "dotnet publish did not finish.");
-			Assert.True(process.ExitCode == 0, $"dotnet publish failed:{Environment.NewLine}{text.Result}{errors.Result}");
+			var standardOutput = await text;
+			var standardError = await errors;
+			Assert.True(process.ExitCode == 0, $"dotnet publish failed:{Environment.NewLine}{standardOutput}{standardError}");
 
 			Assert.Equal("/* LibA */", File.ReadAllText(Path.Combine(output, "wwwroot", "_content", "LibA", "css", "site.css")));
 			Assert.Equal("/* LibB */", File.ReadAllText(Path.Combine(output, "wwwroot", "_content", "LibB", "css", "site.css")));
