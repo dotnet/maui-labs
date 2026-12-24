@@ -29,6 +29,8 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
             [nameof(IView.FlowDirection)] = MapFlowDirection,
         };
 
+    static readonly HashSet<string> InitialMappingKeys = new(Mapper.GetKeys(), StringComparer.Ordinal);
+
     bool _updating;
     bool _rightToLeft;
 
@@ -67,6 +69,28 @@ public partial class EntryHandler : MacOSViewHandler<IEntry, NSTextField>
         base.PlatformArrange(rect);
         if (_rightToLeft != TextFlowDirection.IsRightToLeft(VirtualView))
             UpdateTextStyle(this, VirtualView);
+    }
+
+    public override void UpdateValue(string property)
+    {
+        if (property != nameof(IEntry.IsPassword))
+        {
+            base.UpdateValue(property);
+            return;
+        }
+
+        var handler = (IElementHandler)this;
+        var previous = handler.PlatformView;
+        base.UpdateValue(property);
+        if (previous is null || handler.PlatformView is null || ReferenceEquals(previous, handler.PlatformView)
+            || handler.VirtualView is not IEntry entry)
+            return;
+
+        // Bulk mapping already applies these to the final field on connect. Only the single
+        // IsPassword update needs to reapply customizations after replacing the native field.
+        foreach (var key in Mapper.GetKeys().Where(key => !InitialMappingKeys.Contains(key) && ViewMapper.GetProperty(key) is null).Distinct().ToArray())
+            base.UpdateValue(key);
+        MauiMapperBridge<IEntry>.ReplayForwardedProperties(Mapper, this, entry);
     }
 
     void OnEditingBegan(object? sender, EventArgs e) => UpdateTextStyle(this, VirtualView);

@@ -23,6 +23,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		{
 			[nameof(Shell.CurrentItem)] = MapCurrentItem,
 			[nameof(Shell.FlyoutBackgroundColor)] = MapFlyoutBackground,
+			[nameof(Shell.FlyoutBackground)] = MapFlyoutBackground,
 			[nameof(Shell.FlyoutHeaderTemplate)] = MapFlyoutHeader,
 			[nameof(Shell.FlyoutHeader)] = MapFlyoutHeader,
 			[nameof(Shell.FlyoutFooter)] = MapFlyoutHeader,
@@ -42,6 +43,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	NSSplitViewController? _splitViewController;
 	NSSplitViewItem? _sidebarSplitItem;
 	NSView? _sidebarView;
+	NSView? _sidebarBackground;
+	Brush? _flyoutBrush;
 	NSView? _contentView;
 	NSObject? _contentFrameChangedObserver;
 	NSObject? _sidebarFrameChangedObserver;
@@ -66,6 +69,9 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	// A FlyoutWidth set while the sidebar is collapsed (see SetSidebarWidth).
 	nfloat? _pendingSidebarWidth;
 	NSTimer? _sidebarWidthReleaseTimer;
+	// The width an animated reopening is heading for, until it settles (see TrackSidebarReopening).
+	nfloat? _reopeningSidebarWidth;
+	NSTimer? _sidebarReopenTimer;
 	static readonly nfloat DefaultSidebarWidth = 300;
 	static readonly nfloat MinimumSidebarWidth = 150;
 	static readonly nfloat MaximumSidebarWidth = 400;
@@ -252,6 +258,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		_sidebarCollapsedObserver?.Dispose();
 		_sidebarCollapsedObserver = null;
 		StopSidebarWidthRelease();
+		StopSidebarReopenTracking();
 		if (_contentFrameChangedObserver != null)
 		{
 			NSNotificationCenter.DefaultCenter.RemoveObserver(_contentFrameChangedObserver);
@@ -265,6 +272,11 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		AttachFlyoutPart(ref _flyoutContent, ref _nativeFlyoutContent, null);
 		AttachFlyoutPart(ref _flyoutHeader, ref _nativeFlyoutHeader, null);
 		AttachFlyoutPart(ref _flyoutFooter, ref _nativeFlyoutFooter, null);
+		// A reconnected handler creates a new sidebar, so the background view must be created again in it.
+		ObserveFlyoutBrush(null);
+		_sidebarBackground?.RemoveFromSuperview();
+		_sidebarBackground = null;
+		_sidebarView = null;
 		base.DisconnectHandler(platformView);
 	}
 
@@ -902,12 +914,80 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	public static void MapFlyoutBackground(ShellHandler handler, Shell shell)
 	{
-		if (handler._sidebarView != null)
+		handler.UpdateFlyoutBackground(shell);
+	}
+
+	// As on .NET MAUI's other platforms, a FlyoutBackground brush wins over FlyoutBackgroundColor. The sidebar
+	// material draws over the effect view's own layer, so the background is painted by a view beneath the sidebar's
+	// content that fills the whole column, including the strip under the title bar. Without one the material shows.
+	void UpdateFlyoutBackground(Shell shell)
+	{
+		ObserveFlyoutBrush(shell.FlyoutBackground);
+		if (_sidebarView == null)
+			return;
+
+		Paint? background = !Brush.IsNullOrEmpty(shell.FlyoutBackground)
+			? shell.FlyoutBackground
+			: shell.FlyoutBackgroundColor is { } color ? new SolidPaint(color) : null;
+		if (background == null)
 		{
-			handler._sidebarView.WantsLayer = true;
-			handler._sidebarView.Layer!.BackgroundColor =
-				shell.FlyoutBackgroundColor?.ToPlatformColor().CGColor;
+			if (_sidebarBackground != null)
+				_sidebarBackground.Hidden = true;
+			return;
 		}
+
+		if (_sidebarBackground == null)
+		{
+			_sidebarBackground = new SidebarBackgroundView
+			{
+				Frame = _sidebarView.Bounds,
+				AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
+			};
+			_sidebarView.AddSubview(_sidebarBackground, NSWindowOrderingMode.Below, null);
+		}
+		_sidebarBackground.Hidden = false;
+		MacOSViewHandler<IView, NSView>.UpdateBackground(_sidebarBackground, background);
+	}
+
+	// Shell doesn't raise FlyoutBackground when the assigned brush itself changes (a SolidColorBrush's Color, or a
+	// gradient's stops or points), unlike VisualElement.Background, so the handler follows the brush it shows.
+	void ObserveFlyoutBrush(Brush? brush)
+	{
+		if (ReferenceEquals(brush, Brush.Default))
+			brush = null;
+		if (ReferenceEquals(_flyoutBrush, brush))
+			return;
+		if (_flyoutBrush != null)
+		{
+			_flyoutBrush.PropertyChanged -= OnFlyoutBrushChanged;
+			if (_flyoutBrush is GradientBrush oldGradient)
+				oldGradient.InvalidateGradientBrushRequested -= OnFlyoutBrushChanged;
+		}
+		_flyoutBrush = brush;
+		if (brush != null)
+		{
+			brush.PropertyChanged += OnFlyoutBrushChanged;
+			if (brush is GradientBrush gradient)
+				gradient.InvalidateGradientBrushRequested += OnFlyoutBrushChanged;
+		}
+	}
+
+	// A brush can be changed on any thread, so the sidebar is repainted on the main thread, by a handler that is
+	// still connected and still showing that brush. Shell keeps an equal brush assigned in its place without raising
+	// FlyoutBackground (as for VisualElement.Background), so a change to the previous instance repaints from, and
+	// follows, the brush the Shell now holds.
+	void OnFlyoutBrushChanged(object? sender, EventArgs e)
+	{
+		if (NSThread.IsMain)
+			RepaintFlyoutBrush(sender);
+		else
+			NSApplication.SharedApplication.BeginInvokeOnMainThread(() => RepaintFlyoutBrush(sender));
+	}
+
+	void RepaintFlyoutBrush(object? sender)
+	{
+		if (_shell is { } shell && _sidebarView != null && ReferenceEquals(sender, _flyoutBrush))
+			UpdateFlyoutBackground(shell);
 	}
 
 	public static void MapFlyoutHeader(ShellHandler handler, Shell shell)
@@ -1044,6 +1124,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	void ResetSidebarWidth(Shell? shell)
 	{
 		StopSidebarWidthRelease();
+		StopSidebarReopenTracking();
 		_pendingSidebarWidth = null;
 		_flyoutWidth = shell is { FlyoutWidth: > 0 } ? (nfloat)shell.FlyoutWidth : DefaultSidebarWidth;
 		_sidebarResizable = shell == null || MacOSShell.GetIsSidebarResizable(shell);
@@ -1069,6 +1150,9 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		}
 
 		_pendingSidebarWidth = null;
+		// A width set while the sidebar is reopening is the one a collapse before it settles holds.
+		if (_reopeningSidebarWidth != null)
+			_reopeningSidebarWidth = target;
 		ApplySidebarThicknessLimits();
 		_splitViewController?.SplitView?.SetPositionOfDivider(target, 0);
 	}
@@ -1135,6 +1219,12 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		return true;
 	}
 
+	// Flipped like MAUI's own views, so gradient start and end points follow MAUI's top-left origin.
+	sealed class SidebarBackgroundView : NSView
+	{
+		public override bool IsFlipped => true;
+	}
+
 	sealed class ShellSplitViewController(ShellHandler handler) : NSSplitViewController
 	{
 		readonly WeakReference<ShellHandler> _handler = new(handler);
@@ -1152,6 +1242,47 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		_sidebarWidthReleaseTimer = null;
 	}
 
+	// The toggle reopens the sidebar with an animation. Collapsing it again before that settles (the toggle clicked
+	// twice, or FlyoutIsPresented set back) leaves AppKit with the partly opened width, at least the minimum, as the
+	// width to reopen to, so FlyoutWidth or the width the user chose would be lost from then on. Until the
+	// reopening settles, a collapse holds the width it was heading for instead, as for a FlyoutWidth set while
+	// collapsed. A held width reopens without the animation, so only an unheld reopening is tracked.
+	void TrackSidebarReopening()
+	{
+		if (_sidebarSplitItem == null || _sidebarView == null)
+			return;
+		if (_sidebarSplitItem.Collapsed)
+		{
+			if (_reopeningSidebarWidth is { } width)
+			{
+				StopSidebarReopenTracking();
+				SetSidebarWidth(width);
+			}
+			return;
+		}
+		if (_pendingSidebarWidth != null || _sidebarReopenTimer != null)
+			return;
+
+		// While collapsed the sidebar view keeps the width AppKit reopens it to; the content shows the animation. An
+		// occluded window can stall the animation, so it is tracked until the content has made room for the sidebar,
+		// or for a few seconds when the window is too narrow for it to.
+		_reopeningSidebarWidth = _sidebarView.Frame.Width;
+		var checks = 0;
+		_sidebarReopenTimer = NSTimer.CreateRepeatingScheduledTimer(0.05, timer =>
+		{
+			var room = (_splitViewController?.SplitView?.Frame.Width ?? 0) - (_contentContainer?.Frame.Width ?? 0);
+			if (room >= (_reopeningSidebarWidth ?? 0) - 1 || ++checks >= 100 || _sidebarSplitItem is not { Collapsed: false })
+				StopSidebarReopenTracking();
+		});
+	}
+
+	void StopSidebarReopenTracking()
+	{
+		_sidebarReopenTimer?.Invalidate();
+		_sidebarReopenTimer = null;
+		_reopeningSidebarWidth = null;
+	}
+
 	void OnSidebarFrameChanged()
 	{
 		ReleaseSidebarWidthAfterReopen();
@@ -1163,6 +1294,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	void OnSidebarCollapsedChanged()
 	{
+		TrackSidebarReopening();
 		ReleaseSidebarWidthAfterReopen();
 
 		// AppKit only lets the user collapse a Flyout sidebar (CanCollapse), so other changes are our own.

@@ -2,7 +2,7 @@ using Microsoft.Maui;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class ActivityIndicatorHandler : GtkViewHandler<IActivityIndicator, Gtk.Spinner>
+public partial class ActivityIndicatorHandler : GtkViewHandler<IActivityIndicator, Gtk.Spinner>
 {
 	public static IPropertyMapper<IActivityIndicator, ActivityIndicatorHandler> Mapper =
 		new PropertyMapper<IActivityIndicator, ActivityIndicatorHandler>(ViewMapper)
