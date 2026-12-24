@@ -50,6 +50,24 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	bool _updatingSelection;
 	INotifyCollectionChanged? _observedCollection;
 	readonly Dictionary<Gtk.Widget, GtkAllocationObserver> _templateAllocations = [];
+	readonly List<string> _rowTexts = [];
+	readonly Dictionary<nint, Gtk.ListItem> _boundItems = [];
+	readonly HashSet<INotifyCollectionChanged> _observedGroups = new(ReferenceEqualityComparer.Instance);
+	readonly Queue<(object? Sender, NotifyCollectionChangedEventArgs Change, int Epoch)> _collectionChanges = [];
+	readonly GtkUiThread _uiThread = new();
+	object? _mappedSource;
+	bool _hasMappedSource;
+	bool _applyingCollectionChange;
+	NotifyCollectionChangedEventArgs? _collectionChange;
+	object? _collectionSender;
+	int _collectionEpoch;
+	ScrollUpdate? _scrollUpdate;
+	uint _scrollUpdateSource;
+	double _scrollUpdateUpper = double.NaN;
+
+	readonly record struct Row(object? Item, bool IsGroupHeader, string Text);
+	readonly record struct ScrollUpdate(ItemsUpdatingScrollMode Mode, double Offset,
+		object? Item, int Index, double ItemOffset);
 
 	public static IPropertyMapper<IView, CollectionViewHandler> Mapper =
 		new PropertyMapper<IView, CollectionViewHandler>(ViewMapper)
@@ -120,6 +138,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			ClearRealizedViews();
 		}
 		DisconnectFactory();
+		_boundItems.Clear();
 		ClearTemplateAllocations();
 
 		var collectionView = VirtualView as CollectionView;
@@ -200,6 +219,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		var factory = Gtk.SignalListItemFactory.New();
 		factory.OnSetup += OnStringSetup;
 		factory.OnBind += OnStringBind;
+		factory.OnBind += OnItemBound;
+		factory.OnUnbind += OnItemUnbound;
 		return factory;
 	}
 
@@ -249,7 +270,9 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	{
 		var factory = Gtk.SignalListItemFactory.New();
 		factory.OnBind += OnTemplateBind;
+		factory.OnBind += OnItemBound;
 		factory.OnUnbind += OnTemplateUnbind;
+		factory.OnUnbind += OnItemUnbound;
 		factory.OnTeardown += OnTemplateTeardown;
 		return factory;
 	}
@@ -332,9 +355,24 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_factory.OnSetup -= OnStringSetup;
 		_factory.OnBind -= OnStringBind;
 		_factory.OnBind -= OnTemplateBind;
+		_factory.OnBind -= OnItemBound;
 		_factory.OnUnbind -= OnTemplateUnbind;
+		_factory.OnUnbind -= OnItemUnbound;
 		_factory.OnTeardown -= OnTemplateTeardown;
 		_factory = null;
+	}
+
+	void OnItemBound(Gtk.SignalListItemFactory sender, Gtk.SignalListItemFactory.BindSignalArgs args)
+	{
+		var item = (Gtk.ListItem)args.Object;
+		_boundItems[item.Handle.DangerousGetHandle()] = item;
+		_viewportObserver?.Invalidate();
+	}
+
+	void OnItemUnbound(Gtk.SignalListItemFactory sender, Gtk.SignalListItemFactory.UnbindSignalArgs args)
+	{
+		_boundItems.Remove(args.Object.Handle.DangerousGetHandle());
+		_viewportObserver?.Invalidate();
 	}
 
 	void RemoveRealizedView(Gtk.ListItem listItem)
@@ -683,6 +721,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void OnViewportAllocated(int width, int height)
 	{
+		QueueScrollUpdate();
 		if (_emptyRowBox is { } box && box.GetParent() != null)
 		{
 			if (_gridView != null)
@@ -693,6 +732,91 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			if (_templateAllocations.TryGetValue(box, out var observer))
 				observer.Invalidate();
 		}
+	}
+
+	void CaptureScrollUpdate(CollectionView collection)
+	{
+		if (_scrollUpdate != null)
+			return;
+		var adjustment = IsHorizontal ? _horizontalAdjustment : _verticalAdjustment;
+		int first = -1;
+		double firstOffset = double.PositiveInfinity;
+		using var point = Graphene.Point.Alloc();
+		point.Init(0, 0);
+		foreach (var item in _boundItems.Values)
+		{
+			int index = (int)item.GetPosition();
+			if (index >= 0 && index < _items.Count && item.GetChild() is { } child &&
+				child.GetMapped() && child.ComputePoint(PlatformView, point, out var origin))
+			{
+				double offset = IsHorizontal ? origin.X : origin.Y;
+				int extent = IsHorizontal ? child.GetAllocatedWidth() : child.GetAllocatedHeight();
+				if (offset + extent > 0 && offset < (adjustment?.GetPageSize() ?? 0) &&
+					(offset < firstOffset || offset == firstOffset && index < first))
+				{
+					first = index;
+					firstOffset = offset;
+				}
+			}
+		}
+		_scrollUpdate = new ScrollUpdate(collection.ItemsUpdatingScrollMode, adjustment?.GetValue() ?? 0,
+			first < 0 ? null : _items[first], first, first < 0 ? 0 : firstOffset);
+		_scrollUpdateUpper = double.NaN;
+	}
+
+	void CancelScrollUpdate()
+	{
+		if (_scrollUpdateSource != 0)
+			GLib.Functions.SourceRemove(_scrollUpdateSource);
+		_scrollUpdateSource = 0;
+		_scrollUpdate = null;
+	}
+
+	void QueueScrollUpdate()
+	{
+		if (_scrollUpdate == null || _scrollUpdateSource != 0)
+			return;
+		_scrollUpdateSource = GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
+		{
+			_scrollUpdateSource = 0;
+			if (_scrollUpdate is not { } update || !PlatformView.GetMapped())
+				return false;
+			if (RestoreScrollUpdate(update))
+				_scrollUpdate = null;
+			else
+				_viewportObserver?.Invalidate();
+			return false;
+		});
+	}
+
+	bool RestoreScrollUpdate(ScrollUpdate update)
+	{
+		var adjustment = IsHorizontal ? PlatformView.GetHadjustment() : PlatformView.GetVadjustment();
+		double upper = adjustment.GetUpper();
+		double target = update.Offset;
+		if (update.Mode == ItemsUpdatingScrollMode.KeepLastItemInView)
+			target = upper - adjustment.GetPageSize();
+		else if (update.Mode == ItemsUpdatingScrollMode.KeepItemsInView && update.Index >= 0 && _items.Count > 0)
+		{
+			int index = Enumerable.Range(0, _items.Count).Where(index => SameItem(_items[index], update.Item))
+				.OrderBy(index => Math.Abs(index - update.Index))
+				.DefaultIfEmpty(Math.Min(update.Index, _items.Count - 1)).First();
+			var child = _boundItems.Values.FirstOrDefault(item => item.GetPosition() == (uint)index)?.GetChild();
+			using var point = Graphene.Point.Alloc();
+			point.Init(0, 0);
+			if (child == null || !child.GetMapped() || !child.ComputePoint(PlatformView, point, out var origin))
+			{
+				_listView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
+				_gridView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
+				return false;
+			}
+			target = adjustment.GetValue() + (IsHorizontal ? origin.X : origin.Y) - update.ItemOffset;
+		}
+		target = Math.Clamp(target, adjustment.GetLower(), Math.Max(adjustment.GetLower(), upper - adjustment.GetPageSize()));
+		adjustment.SetValue(target);
+		bool settled = upper == _scrollUpdateUpper && Math.Abs(adjustment.GetValue() - target) <= 1;
+		_scrollUpdateUpper = upper;
+		return settled;
 	}
 
 	// Creates the view for a Header, Footer or EmptyView, or keeps the current one when its source
@@ -955,6 +1079,9 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	protected override void DisconnectHandler(Gtk.ScrolledWindow platformView)
 	{
+		_collectionEpoch++;
+		_collectionChanges.Clear();
+		CancelScrollUpdate();
 		if (VirtualView is CollectionView cv)
 			cv.ScrollToRequested -= OnScrollToRequested;
 
@@ -968,6 +1095,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_verticalAdjustment = null;
 		_emptyRowBox = null;
 		UnhookCollectionChanged();
+		_mappedSource = null;
+		_hasMappedSource = false;
 		if (_observedLayout != null)
 			_observedLayout.PropertyChanged -= OnItemsLayoutChanged;
 		_observedLayout = null;
@@ -977,6 +1106,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_gridView?.SetFactory(null);
 		ClearRealizedViews();
 		DisconnectFactory();
+		_boundItems.Clear();
 		ReleaseSpecialViews();
 		ClearTemplateAllocations();
 
@@ -985,6 +1115,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void OnScrollToRequested(object? sender, ScrollToRequestEventArgs e)
 	{
+		CancelScrollUpdate();
 		if (ItemsWidget == null)
 			return;
 
@@ -1137,6 +1268,13 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (view is not CollectionView collectionView)
 			return;
 
+		if (!handler._hasMappedSource || !ReferenceEquals(handler._mappedSource, collectionView.ItemsSource))
+		{
+			handler._collectionEpoch++;
+			handler._hasMappedSource = true;
+			handler._mappedSource = collectionView.ItemsSource;
+			handler._collectionChange = null;
+		}
 		handler._dataRows.Clear();
 		if (collectionView.ItemsSource != null)
 		{
@@ -1160,18 +1298,29 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		}
 
 		handler.PopulateRows(collectionView);
+		if (!ReferenceEquals(((IElementHandler)handler).VirtualView, collectionView))
+			return;
 
-		// Subscribe to INotifyCollectionChanged for live updates
-		handler.UnhookCollectionChanged();
-		if (collectionView.ItemsSource is INotifyCollectionChanged incc)
+		var observed = collectionView.ItemsSource as INotifyCollectionChanged;
+		if (!ReferenceEquals(observed, handler._observedCollection))
 		{
-			handler._observedCollection = incc;
-			incc.CollectionChanged += handler.OnCollectionChanged;
+			handler.UnhookCollectionChanged();
+			handler._observedCollection = observed;
+			if (observed != null)
+				observed.CollectionChanged += handler.OnCollectionChanged;
 		}
+		handler.ObserveGroups();
 	}
 
 	void PopulateRows(CollectionView collectionView)
 	{
+		bool incremental = _collectionChange is { Action: not NotifyCollectionChangedAction.Reset } &&
+			_model != null && _selectionModel != null;
+		var oldRows = incremental ? SnapshotRows() : [];
+		if (incremental)
+			CaptureScrollUpdate(collectionView);
+		else
+			CancelScrollUpdate();
 		if (collectionView.ItemsLayout is GridItemsLayout grid)
 			ConfigureGrid(grid);
 		_items.Clear();
@@ -1212,14 +1361,135 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			strings.Add(string.Empty);
 		}
 
-		// Replace model in one shot — avoids O(n) individual Append/Remove signals
-		UnhookSelectionChanged();
-		_model = Gtk.StringList.New(strings.ToArray());
-		_selectionModel = CreateSelectionModel(collectionView.SelectionMode, _model);
-		SetItemsModel(_selectionModel);
-		HookSelectionChanged();
+		_rowTexts.Clear();
+		_rowTexts.AddRange(strings);
+		if (incremental)
+		{
+			_updatingSelection = true;
+			try
+			{
+				if (!ApplyModelChange(collectionView, oldRows, SnapshotRows()))
+					return;
+			}
+			finally
+			{
+				_updatingSelection = false;
+			}
+			_viewportObserver?.Invalidate();
+		}
+		else
+		{
+			UnhookSelectionChanged();
+			_model = Gtk.StringList.New(strings.ToArray());
+			_selectionModel = CreateSelectionModel(collectionView.SelectionMode, _model);
+			SetItemsModel(_selectionModel);
+			HookSelectionChanged();
+		}
 
 		MapSelectedItem(this, collectionView);
+	}
+
+	Row[] SnapshotRows() => _items.Select((item, index) =>
+		new Row(item, _groupHeaderIndices.Contains(index), _rowTexts[index])).ToArray();
+
+	void InstallRows(IEnumerable<Row> rows)
+	{
+		_items.Clear();
+		_rowTexts.Clear();
+		_groupHeaderIndices.Clear();
+		foreach (var row in rows)
+		{
+			if (row.IsGroupHeader)
+				_groupHeaderIndices.Add(_items.Count);
+			_items.Add(row.Item);
+			_rowTexts.Add(row.Text);
+		}
+	}
+
+	static bool SameItem(object? first, object? second) => ReferenceEquals(first, second) ||
+		(first?.GetType().IsValueType == true && Equals(first, second));
+
+	static bool SameRow(Row first, Row second) => SameItem(first.Item, second.Item) &&
+		first.IsGroupHeader == second.IsGroupHeader && first.Text == second.Text;
+
+	(int Start, int Count)? ChangedRows(CollectionView collection, Row[] rows, int index, int count)
+	{
+		if (index < 0 || count < 0)
+			return null;
+		int start;
+		if (collection.IsGrouped && ReferenceEquals(_collectionSender, _observedCollection))
+		{
+			var headers = rows.Select((row, position) => (row, position))
+				.Where(pair => pair.row.IsGroupHeader).Select(pair => pair.position).ToList();
+			if (index + count > headers.Count)
+				return null;
+			int end = rows.Length > 0 && ReferenceEquals(rows[^1].Item, FooterRow) ? rows.Length - 1 : rows.Length;
+			start = index < headers.Count ? headers[index] : _headerRowCount + _dataRows.Count;
+			int stop = index + count < headers.Count ? headers[index + count] : end;
+			return (start, count == 0 ? 0 : stop - start);
+		}
+		if (collection.IsGrouped)
+		{
+			int group = Array.FindIndex(rows, row => row.IsGroupHeader && ReferenceEquals(row.Item, _collectionSender));
+			if (group < 0)
+				return null;
+			start = group + 1 + index;
+		}
+		else
+			start = _headerRowCount + index;
+		return start + count <= rows.Length ? (start, count) : null;
+	}
+
+	bool ApplyModelChange(CollectionView collection, Row[] before, Row[] after)
+	{
+		var model = _model!;
+		int epoch = _collectionEpoch;
+		bool IsCurrent() => epoch == _collectionEpoch && ReferenceEquals(_model, model) &&
+			ReferenceEquals(((IElementHandler)this).VirtualView, collection);
+		if (_collectionChange is { Action: NotifyCollectionChangedAction.Move, OldItems: { } moved } move &&
+			ChangedRows(collection, before, move.OldStartingIndex, moved.Count) is { } from &&
+			ChangedRows(collection, after, move.NewStartingIndex, moved.Count) is { } to && from.Count == to.Count)
+		{
+			var reordered = before.ToList();
+			var block = reordered.GetRange(from.Start, from.Count);
+			reordered.RemoveRange(from.Start, from.Count);
+			if (to.Start <= reordered.Count)
+			{
+				reordered.InsertRange(to.Start, block);
+				if (reordered.Count == after.Length && reordered.Zip(after).All(pair => SameRow(pair.First, pair.Second)))
+				{
+					if (from.Start != to.Start)
+					{
+						reordered.RemoveRange(to.Start, block.Count);
+						InstallRows(reordered);
+						model.Splice((uint)from.Start, (uint)from.Count, []);
+						if (!IsCurrent())
+							return false;
+						InstallRows(after);
+						model.Splice((uint)to.Start, 0, block.Select(row => row.Text).ToArray());
+					}
+					return IsCurrent();
+				}
+			}
+		}
+
+		var replacement = _collectionChange is { Action: NotifyCollectionChangedAction.Replace, OldItems: { } replaced } change
+			? ChangedRows(collection, before, change.OldStartingIndex, replaced.Count) : null;
+		int prefix = 0;
+		while (prefix < before.Length && prefix < after.Length && SameRow(before[prefix], after[prefix]) &&
+			!(replacement is { } prefixRange && prefix >= prefixRange.Start && prefix < prefixRange.Start + prefixRange.Count))
+			prefix++;
+		int suffix = 0;
+		while (suffix < before.Length - prefix && suffix < after.Length - prefix &&
+			SameRow(before[^(suffix + 1)], after[^(suffix + 1)]) &&
+			!(replacement is { } suffixRange && before.Length - suffix - 1 >= suffixRange.Start &&
+				before.Length - suffix - 1 < suffixRange.Start + suffixRange.Count))
+			suffix++;
+		int removed = before.Length - prefix - suffix;
+		var added = after.Skip(prefix).Take(after.Length - prefix - suffix).Select(row => row.Text).ToArray();
+		if (removed != 0 || added.Length != 0)
+			model.Splice((uint)prefix, (uint)removed, added);
+		return IsCurrent();
 	}
 
 	static Gtk.SelectionModel CreateSelectionModel(SelectionMode mode, Gtk.StringList model)
@@ -1247,16 +1517,58 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			_observedCollection.CollectionChanged -= OnCollectionChanged;
 			_observedCollection = null;
 		}
+		foreach (var group in _observedGroups)
+			group.CollectionChanged -= OnCollectionChanged;
+		_observedGroups.Clear();
+	}
+
+	void ObserveGroups()
+	{
+		var current = _dataRows.Where(row => row.IsGroupHeader).Select(row => row.Item)
+			.OfType<INotifyCollectionChanged>().ToHashSet<INotifyCollectionChanged>(ReferenceEqualityComparer.Instance);
+		foreach (var group in _observedGroups.Where(group => !current.Contains(group)).ToArray())
+		{
+			group.CollectionChanged -= OnCollectionChanged;
+			_observedGroups.Remove(group);
+		}
+		foreach (var group in current)
+			if (_observedGroups.Add(group))
+				group.CollectionChanged += OnCollectionChanged;
 	}
 
 	void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
 	{
-		if (VirtualView is not CollectionView collectionView)
-			return;
+		int epoch = _collectionEpoch;
+		if (_uiThread.IsCurrent)
+			ProcessCollectionChange(sender, e, epoch);
+		else
+			_uiThread.Post(() => ProcessCollectionChange(sender, e, epoch));
+	}
 
-		// For simplicity and correctness with grouped/template scenarios,
-		// do a full reload on any change. The batch StringList.New() makes this fast.
-		MapItemsSource(this, collectionView);
+	void ProcessCollectionChange(object? sender, NotifyCollectionChangedEventArgs change, int epoch)
+	{
+		_collectionChanges.Enqueue((sender, change, epoch));
+		if (_applyingCollectionChange)
+			return;
+		_applyingCollectionChange = true;
+		try
+		{
+			while (_collectionChanges.TryDequeue(out var pending))
+				if (pending.Epoch == _collectionEpoch && VirtualView is CollectionView collection &&
+					(ReferenceEquals(pending.Sender, _observedCollection) ||
+						pending.Sender is INotifyCollectionChanged group && _observedGroups.Contains(group)))
+				{
+					_collectionChange = pending.Change;
+					_collectionSender = pending.Sender;
+					MapItemsSource(this, collection);
+				}
+		}
+		finally
+		{
+			_collectionChange = null;
+			_collectionSender = null;
+			_applyingCollectionChange = false;
+		}
 	}
 
 	public static void MapSelectionMode(CollectionViewHandler handler, IView view)
@@ -1304,7 +1616,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 				{
 					var idx = handler._items.IndexOf(selected);
 					if (idx >= 0)
-						multi.SelectItem((uint)idx, true);
+						multi.SelectItem((uint)idx, false);
 				}
 			}
 		}
@@ -1422,7 +1734,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	}
 
 	public static void MapItemSizingStrategy(CollectionViewHandler handler, IView view) { }
-	public static void MapItemsUpdatingScrollMode(CollectionViewHandler handler, IView view) { }
+	public static void MapItemsUpdatingScrollMode(CollectionViewHandler handler, IView view) =>
+		handler.CancelScrollUpdate();
 	public static void MapIsGrouped(CollectionViewHandler handler, IView view)
 	{
 		// Grouping affects how ItemsSource is flattened — re-map items

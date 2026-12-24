@@ -123,6 +123,17 @@ Vertical `CollectionView` templates reflow at their allocated row width.
 CollectionView has a transparent native list surface: an unset background shows
 the parent, and `BackgroundColor` / `Background` brushes paint behind the items.
 Item templates retain their own backgrounds and GTK retains its selection styling.
+Observable CollectionView sources update the existing native model for Add,
+Remove, Replace and Move notifications, retaining the native selection model and
+unaffected item views. Group collections and observable items within each group
+are observed; headers, footers and EmptyView share the incremental row updates.
+Reset and replacing ItemsSource may rebuild the model.
+`ItemsUpdatingScrollMode.KeepItemsInView` preserves the visible item and its
+position within the viewport, including when items before it are removed.
+`KeepScrollOffset` preserves the pixel offset instead, and `KeepLastItemInView`
+follows the end after an update. These modes work with lists and grids on either
+scrolling axis. Deferred adjustments wait for committed GTK layout and are
+cancelled when a caller explicitly requests a scroll or disconnects the handler.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.
 Horizontal linear CollectionView templates are measured without a width bound
