@@ -9,6 +9,13 @@ using Microsoft.Maui.Platforms.MacOS.Essentials;
 using Microsoft.Maui.Platforms.MacOS.Hosting;
 using Microsoft.Maui.Storage;
 using AppKitEssentials = Microsoft.Maui.Platforms.MacOS.Essentials.EssentialsExtensions;
+#if !NET11_0_OR_GREATER
+using AppKit;
+using CoreGraphics;
+using Microsoft.Maui;
+using Microsoft.Maui.Platforms.MacOS.Handlers;
+using Microsoft.Maui.Platforms.MacOS.Platform;
+#endif
 
 namespace MacOS.RuntimeTests.Scenarios;
 
@@ -37,6 +44,9 @@ static class EssentialsRegistrationScenario
         }
         context.Pass("one-call startup");
 
+#if !NET11_0_OR_GREATER
+        NSApplication.Init();
+#endif
         CheckExplicitRegistration(context, "explicit before", builder =>
             builder.AddMacOSEssentials().UseMauiAppMacOS<Application>());
         CheckExplicitRegistration(context, "explicit after", builder =>
@@ -57,14 +67,41 @@ static class EssentialsRegistrationScenario
             "Explicit registration does not duplicate the AppKit default.");
         context.Assert(provider.GetServices<IScreenshot>().Single() == earlyOverride,
             "Neither registration path replaces or duplicates a preconfigured service.");
+#if !NET11_0_OR_GREATER
+        CheckCapture(context, new MauiContext(provider));
+#endif
 
         var lateOverride = new OverrideScreenshot();
         builder.Services.AddSingleton<IScreenshot>(lateOverride);
         using var updatedProvider = builder.Services.BuildServiceProvider();
         context.Assert(updatedProvider.GetRequiredService<IScreenshot>() == lateOverride,
             "An app can still override a service after configuring the backend.");
+#if !NET11_0_OR_GREATER
+        CheckCapture(context, new MacOSMauiContext(updatedProvider));
+#endif
         context.Pass(name);
     }
+
+#if !NET11_0_OR_GREATER
+    static void CheckCapture(RuntimeTestContext context, IMauiContext mauiContext)
+    {
+        var view = new ContentView();
+        var handler = new ContentViewHandler();
+        handler.SetMauiContext(mauiContext);
+        handler.SetVirtualView(view);
+        try
+        {
+            handler.PlatformView.Frame = new CGRect(0, 0, 64, 32);
+            var result = view.CaptureAsync().GetAwaiter().GetResult();
+            context.Assert(result is { Width: > 0, Height: > 0 },
+                "View.CaptureAsync returns an AppKit image while IScreenshot is overridden.");
+        }
+        finally
+        {
+            ((IElementHandler)handler).DisconnectHandler();
+        }
+    }
+#endif
 
     sealed class OverrideScreenshot : IScreenshot
     {

@@ -56,14 +56,10 @@ public static class EssentialsExtensions
 #if !NET11_0_OR_GREATER
         builder.Services.TryAddKeyedSingleton<Func<object, Task<IScreenshotResult?>>>(
             "Microsoft.Maui.ViewCapture",
-            (services, _) => platformView =>
-                ((ScreenshotImplementation)services.GetRequiredService<IScreenshot>())
-                    .CapturePlatformAsync(platformView));
+            CreateLegacyCapture);
         builder.Services.TryAddKeyedSingleton<Func<object, Task<IScreenshotResult?>>>(
             "Microsoft.Maui.WindowCapture",
-            (services, _) => platformView =>
-                ((ScreenshotImplementation)services.GetRequiredService<IScreenshot>())
-                    .CapturePlatformAsync(platformView));
+            CreateLegacyCapture);
 #endif
 
         // Stubs for APIs not available on macOS desktop
@@ -85,6 +81,12 @@ public static class EssentialsExtensions
     }
 
 #if !NET11_0_OR_GREATER
+    static readonly ScreenshotImplementation LegacyPlatformScreenshot = new();
+
+    static Func<object, Task<IScreenshotResult?>> CreateLegacyCapture(IServiceProvider services, object? _) =>
+        platformView => (services.GetRequiredService<IScreenshot>() as ScreenshotImplementation ?? LegacyPlatformScreenshot)
+            .CapturePlatformAsync(platformView);
+
     sealed class LegacyEssentialsInitializer : IMauiInitializeService
     {
         public void Initialize(IServiceProvider services)
