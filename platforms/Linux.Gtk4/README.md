@@ -677,6 +677,8 @@ from requests with that origin (or its Referer when WebKit omits Origin). Do not
 suppress the Referer on the hybrid page: same-origin WebKitGTK fetches can omit
 Origin. The desktop MAUI assemblies do not expose usable `WebResourceRequested` or
 native initialization event data.
+`EvaluateJavaScriptAsync` decodes JSON string escapes (quotes, backslashes, newlines,
+and Unicode); numbers, booleans, arrays, and objects retain their JSON representation.
 
 The package-only consumer fixture exercises .NET 10 and .NET 11 images, fonts,
 raw assets, icons, splash assets, referenced-library logical names (including

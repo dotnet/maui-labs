@@ -45,6 +45,13 @@ public sealed class HybridWebViewRuntimeTests(ITestOutputHelper output)
 			Assert.Equal("app://0.0.0.1/", native.GetUri());
 			Assert.Equal("200|404|404|404|200", Result(Invoke(view, "probeAssets", "ignored")));
 			Assert.Equal("GTK hybrid fixture", Result(view.EvaluateJavaScriptAsync("document.title")));
+			const string escaped = "quoted \"value\", slash \\, newline\n, tab\t, Unicode ✨";
+			Assert.Equal(escaped, Result(view.EvaluateJavaScriptAsync(System.Text.Json.JsonSerializer.Serialize(escaped))));
+			Assert.Equal("", Result(view.EvaluateJavaScriptAsync("''")));
+			Assert.Equal("42", Result(view.EvaluateJavaScriptAsync("42")));
+			Assert.Equal("{\"key\":\"value\"}", Result(view.EvaluateJavaScriptAsync("({key:'value'})")));
+			Assert.Null(Result(view.EvaluateJavaScriptAsync("null")));
+			Assert.Null(Result(view.EvaluateJavaScriptAsync("undefined")));
 			Assert.Equal("true", Result(view.EvaluateJavaScriptAsync(
 				"typeof window.webkit?.messageHandlers?.webwindowinterop === 'undefined'")));
 
