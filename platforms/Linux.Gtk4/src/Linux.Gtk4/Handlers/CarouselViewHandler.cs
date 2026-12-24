@@ -482,7 +482,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	{
 		// A slide that wraps travels outside the strip, which only a loop can lay out: settle it on the page.
 		if (handler.IsSliding)
+		{
 			handler.ScrollToCurrentPage(animate: false);
+			handler.SettleFocus();
+		}
 		else
 			handler.LayoutPages();
 	}
@@ -1226,6 +1229,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	/// <param name="tieDirection">The way to go when both ways around a loop are equally short.</param>
 	void ScrollToCurrentPage(bool animate, int direction = 0, int tieDirection = 1)
 	{
+		// An auto-sized carousel is as large as its shown page, which has just changed.
+		if (VirtualView is IView { } view && (double.IsNaN(view.Width) || double.IsNaN(view.Height)))
+			view.InvalidateMeasure();
+
 		StopSliding();
 		if (_pages.Count == 0)
 		{

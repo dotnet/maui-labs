@@ -1189,6 +1189,44 @@ public class CarouselViewHandlerTests
 		}
 	}
 
+	[GtkRuntimeFact]
+	public void AutoHeight_WithoutAnItemTemplate_FollowsTheSelectedPage()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var carousel = new CarouselView
+		{
+			WidthRequest = 160,
+			Loop = false,
+			ItemsSource = new[] { "Short", string.Join(' ', Enumerable.Repeat("a much longer page of wrapping text", 6)) },
+		};
+		var host = new VerticalStackLayout { carousel };
+		var widget = (Gtk.Widget)host.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			window.SetDefaultSize(400, 600);
+			window.SetChild(widget);
+			window.Present();
+			WaitUntil(() => carousel.Handler != null && ShownWidget(carousel) is { } shown && shown.GetMapped() && carousel.Height > 1);
+			var short_ = carousel.Height;
+
+			carousel.Position = 1;
+			WaitUntil(() => carousel.Height > short_ + 20, () => $"The carousel stayed {carousel.Height}px tall on the taller page (was {short_}px).");
+			var tall = carousel.Height;
+
+			carousel.Position = 0;
+			WaitUntil(() => carousel.Height < tall - 20, () => $"The carousel stayed {carousel.Height}px tall on the shorter page.");
+		}
+		finally
+		{
+			window.SetChild(null);
+			host.DisconnectHandlers();
+			window.Destroy();
+		}
+	}
+
 	sealed class InvalidatingView : ContentView
 	{
 		public View? Invalidates { get; set; }

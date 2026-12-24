@@ -456,6 +456,35 @@ public class CarouselViewPeekTests
 	}
 
 	[GtkRuntimeFact]
+	public void TogglingLoopDuringASlide_MovesFocusOutOfThePeekingPageThatHadIt()
+	{
+		WithCarousel(3, carousel =>
+		{
+			carousel.Loop = false;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+		}, carousel =>
+		{
+			AwaitPages(carousel, "first item shown", pages => pages.Length == 3 && pages[0].Shown && Near(pages[0].X, 40));
+			Settle();
+			var handler = (Handlers.CarouselViewHandler)carousel.Handler!;
+			var first = (Gtk.Widget)((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>().First().Handler!.PlatformView!;
+			first.GrabFocus();
+			Settle();
+			Assert.True(FocusIsInShownPage(carousel));
+
+			carousel.Position = 1;
+			Assert.True(handler.IsSliding);
+			// Snapping to the selected page leaves page 0 on screen as the leading sliver, still holding focus.
+			carousel.Loop = true;
+			Assert.False(handler.IsSliding);
+			Settle();
+			Assert.Equal(1, carousel.Position);
+			Assert.True(FocusIsInShownPage(carousel), "Focus stayed in the clipped page after the slide was settled.");
+		});
+	}
+
+	[GtkRuntimeFact]
 	public void Tab_BeforeGtkRelocatesFocusOutOfAHiddenPage_IsNotSwallowed()
 	{
 		var items = new System.Collections.ObjectModel.ObservableCollection<string>(new[] { "A", "B", "C", "D" });
