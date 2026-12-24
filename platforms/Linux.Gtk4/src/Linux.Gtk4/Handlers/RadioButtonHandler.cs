@@ -11,11 +11,14 @@ public partial class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.Check
 	static readonly ControlTemplate s_injectedDefaultTemplate = new(() => RadioButton.DefaultTemplate.CreateContent());
 	IView? _templatedContent;
 	bool _adjustingTemplate;
+	readonly Gtk.CheckButton _radioAnchor = Gtk.CheckButton.New();
+	string? _groupName;
 
 	public static IPropertyMapper<IRadioButton, RadioButtonHandler> Mapper =
 		new PropertyMapper<IRadioButton, RadioButtonHandler>(ViewMapper)
 		{
 			[nameof(IRadioButton.IsChecked)] = MapIsChecked,
+			[nameof(Microsoft.Maui.Controls.RadioButton.GroupName)] = MapGroupName,
 			[nameof(IRadioButton.Content)] = MapContent,
 			[nameof(TemplatedView.ControlTemplate)] = MapControlTemplate,
 			[nameof(ITextStyle.Font)] = MapFont,
@@ -46,6 +49,11 @@ public partial class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.Check
 	{
 		platformView.OnToggled -= OnToggled;
 		ReleaseTemplatedContent(platformView);
+		if (_groupName != null && _groupLeaders.TryGetValue(_groupName, out var leaderRef) &&
+			leaderRef.TryGetTarget(out var leader) && leader == platformView)
+			_groupLeaders.Remove(_groupName);
+		_groupName = null;
+		platformView.SetGroup(null);
 		base.DisconnectHandler(platformView);
 	}
 
@@ -123,23 +131,36 @@ public partial class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.Check
 
 	void UpdateGroup()
 	{
-		if (VirtualView is not Microsoft.Maui.Controls.RadioButton rb || string.IsNullOrEmpty(rb.GroupName))
+		if (VirtualView is not Microsoft.Maui.Controls.RadioButton rb)
 			return;
 
-		// Prune dead weak references
-		var deadKeys = _groupLeaders.Where(kvp => !kvp.Value.TryGetTarget(out _)).Select(kvp => kvp.Key).ToList();
-		foreach (var key in deadKeys)
-			_groupLeaders.Remove(key);
+		var name = string.IsNullOrEmpty(rb.GroupName) ? null : rb.GroupName;
+		if (_groupName != name && _groupName != null &&
+			_groupLeaders.TryGetValue(_groupName, out var oldRef) &&
+			oldRef.TryGetTarget(out var oldLeader) && oldLeader == PlatformView)
+			_groupLeaders.Remove(_groupName);
 
-		if (_groupLeaders.TryGetValue(rb.GroupName, out var leaderRef) &&
+		if (_groupName != name)
+		{
+			PlatformView.SetGroup(null);
+			_radioAnchor.SetGroup(null);
+		}
+
+		_groupName = name;
+		if (name != null && _groupLeaders.TryGetValue(name, out var leaderRef) &&
 			leaderRef.TryGetTarget(out var leader) && leader != PlatformView)
 		{
 			PlatformView.SetGroup(leader);
 		}
 		else
 		{
-			_groupLeaders[rb.GroupName] = new WeakReference<Gtk.CheckButton>(PlatformView);
+			// GTK only paints the round radio indicator when a button belongs to a group.
+			// A private anchor supplies that group without grouping unrelated parents.
+			PlatformView.SetGroup(_radioAnchor);
+			if (name != null)
+				_groupLeaders[name] = new WeakReference<Gtk.CheckButton>(PlatformView);
 		}
+		MapIsChecked(this, rb);
 	}
 
 	void OnToggled(Gtk.CheckButton sender, EventArgs args)
@@ -152,6 +173,11 @@ public partial class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.Check
 	{
 		if (handler.PlatformView?.GetActive() != radioButton.IsChecked)
 			handler.PlatformView?.SetActive(radioButton.IsChecked);
+	}
+
+	static void MapGroupName(RadioButtonHandler handler, IRadioButton radioButton)
+	{
+		handler.UpdateGroup();
 	}
 
 	public static void MapContent(RadioButtonHandler handler, IRadioButton radioButton)

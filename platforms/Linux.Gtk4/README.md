@@ -65,6 +65,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **Animations** — `TranslateTo`, `FadeTo`, `ScaleTo`, `RotateTo` via `GtkPlatformTicker` + `Gsk.Transform` at ~60fps.
 - **Transforms** — TranslationX/Y, Rotation, Scale via `Gsk.Transform`; Shadow (CSS `box-shadow`), Clip, ZIndex.
 - **VisualStateManager** — Normal, PointerOver, Pressed, Disabled, Focused states via GTK4 event controllers.
+- **RadioButton** — Ungrouped buttons use round GTK radio indicators; MAUI keeps sibling selection mutually exclusive within each parent. Changing `GroupName` detaches the old native group before joining the new one.
 - **ControlTemplate** — Full ContentPresenter and TemplatedView support via `IContentView` handler mapping.
 - **IndicatorTemplate** — IndicatorView hosts MAUI's templated indicator layout, including item binding contexts, selected visual states, collection changes, and a return to native dots when the template is cleared.
 - **RadioButton templates** — Explicit ControlTemplates and View content render through MAUI's PresentedContent; View content without a template uses the MAUI default template.
