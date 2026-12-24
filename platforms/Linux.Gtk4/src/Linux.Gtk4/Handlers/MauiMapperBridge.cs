@@ -35,7 +35,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
 		// CheckBox commands require the concrete stock handler. DatePicker commands expect IPicker.
 		if (type == typeof(ICheckBox))
 			return For<MauiHandler.ICheckBoxHandler>(() => MauiHandler.CheckBoxHandler.Mapper,
-				updateOnlyKey: nameof(Controls.CheckBox.Color));
+				redirectKey: nameof(Controls.CheckBox.Color));
 		if (type == typeof(IDatePicker))
 			return For<MauiHandler.IDatePickerHandler>(() => MauiHandler.DatePickerHandler.Mapper);
 		if (type == typeof(ITimePicker))
@@ -46,25 +46,22 @@ internal static class MauiMapperBridge<TView> where TView : IView
 	}
 
 	static Sources For<THandler>(Func<IPropertyMapper> properties, Func<CommandMapper>? commands = null,
-		string? standardNoOp = null, string? updateOnlyKey = null)
+		string? standardNoOp = null, string? redirectKey = null)
 		where THandler : IElementHandler =>
-		new(properties, commands, static handler => handler is THandler, standardNoOp, updateOnlyKey);
+		new(properties, commands, static handler => handler is THandler, standardNoOp, redirectKey);
 
 	sealed record Sources(Func<IPropertyMapper> Properties, Func<CommandMapper>? Commands,
-		Func<IElementHandler, bool> Accepts, string? StandardNoOp, string? UpdateOnlyKey)
-	{
-		// Controls' CheckBox.Color redirects to Foreground, which the backend already maps in bulk.
-		public IEnumerable<string> BulkKeys(IPropertyMapper source) =>
-			source.GetKeys().Where(key => key != UpdateOnlyKey);
-	}
+		Func<IElementHandler, bool> Accepts, string? StandardNoOp, string? RedirectKey);
 
 	sealed class PropertyBridge(IPropertyMapper platform, Sources stock) : IPropertyMapper
 	{
+		IElementHandler? _bulkColorHandler;
+		bool _foregroundInitialized;
 		// These audited standard mappings are no-ops on AppKit and GTK. The platform
 		// mapping must still run once, even when an app omits the MAUI previous delegate.
 		bool CanForward(string key) => key == stock.StandardNoOp || platform.GetProperty(key) is null;
 
-		public IEnumerable<string> GetKeys() => platform.GetKeys().Concat(stock.BulkKeys(stock.Properties())).Distinct();
+		public IEnumerable<string> GetKeys() => platform.GetKeys().Concat(stock.Properties().GetKeys()).Distinct();
 
 		public Action<IElementHandler, IElement>? GetProperty(string key)
 		{
@@ -81,14 +78,41 @@ internal static class MauiMapperBridge<TView> where TView : IView
 
 		public void UpdateProperties(IElementHandler handler, IElement view)
 		{
-			platform.UpdateProperties(handler, view);
 			var source = stock.Properties();
-			foreach (var key in stock.BulkKeys(source).Where(CanForward).Distinct().ToArray())
+			if (stock.RedirectKey is { } redirectKey)
+			{
+				// Let Controls' Color redirect initialize Foreground instead of applying
+				// it twice. App callbacks, including explicit UpdateValue calls, still run.
+				foreach (var key in platform.GetKeys().Where(key => key != nameof(ICheckBox.Foreground)).Distinct().ToArray())
+					platform.UpdateProperty(handler, view, key);
+				var previous = _bulkColorHandler;
+				var wasInitialized = _foregroundInitialized;
+				try
+				{
+					_bulkColorHandler = handler;
+					_foregroundInitialized = false;
+					Forward(source, handler, view, redirectKey);
+					// A replacement Color callback need not invoke MAUI's previous delegate.
+					if (!_foregroundInitialized)
+						platform.UpdateProperty(handler, view, nameof(ICheckBox.Foreground));
+				}
+				finally
+				{
+					_bulkColorHandler = previous;
+					_foregroundInitialized = wasInitialized;
+				}
+			}
+			else
+				platform.UpdateProperties(handler, view);
+
+			foreach (var key in source.GetKeys().Where(key => key != stock.RedirectKey).Where(CanForward).Distinct().ToArray())
 				Forward(source, handler, view, key);
 		}
 
 		public void UpdateProperty(IElementHandler handler, IElement view, string key)
 		{
+			if (ReferenceEquals(_bulkColorHandler, handler) && key == nameof(ICheckBox.Foreground))
+				_foregroundInitialized = true;
 			if (platform.GetProperty(key) is not null)
 				platform.UpdateProperty(handler, view, key);
 			if (CanForward(key))

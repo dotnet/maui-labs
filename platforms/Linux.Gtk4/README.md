@@ -233,6 +233,8 @@ mapper for `ActivityIndicator`, `CheckBox`, `DatePicker`, `Editor`, `Entry`, `La
 before or after `UseMauiAppLinuxGtk4`. The callback receives the actual GTK handler;
 pattern-match `PlatformView` to the native type. Use `UpdateValue(key)` to rerun a
 custom mapping.
+`CheckBox.Color` callbacks also run during connection; its built-in redirect does
+not initialize the native `Foreground` mapping a second time.
 
 The same controls also support new standard command keys, except for `CheckBox`
 (whose stock command mapper casts to MAUI's concrete `CheckBoxHandler`) and

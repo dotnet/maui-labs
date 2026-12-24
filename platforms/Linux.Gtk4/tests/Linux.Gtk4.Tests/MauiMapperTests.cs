@@ -17,6 +17,36 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class MauiMapperTests
 {
 	[GtkRuntimeFact]
+	public void InitialColorCallback_CanExplicitlyUpdateForeground()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		var checkBox = new CheckBox();
+		var foregroundCalls = 0;
+		GtkCheckBoxHandler.Mapper.AppendToMapping(nameof(ICheckBox.Foreground), (_, view) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+				foregroundCalls++;
+		});
+		CheckBoxHandler.Mapper.AppendToMapping(nameof(CheckBox.Color), (handler, view) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+				handler.UpdateValue(nameof(ICheckBox.Foreground));
+		});
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		_ = checkBox.ToPlatform(new GtkMauiContext(app.Services));
+		try
+		{
+			// One built-in initialization and one explicit request from the app callback.
+			Assert.Equal(2, foregroundCalls);
+		}
+		finally
+		{
+			checkBox.Handler?.DisconnectHandler();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void StandardMappers_RunCustomCallbacksOnceAroundNativeUpdates()
 	{
 		Gtk.Module.Initialize();
@@ -39,6 +69,7 @@ public class MauiMapperTests
 		var baseCalls = 0;
 		var overlappingCalls = 0;
 		var foregroundCalls = 0;
+		var colorCalls = 0;
 		var observedValue = double.NaN;
 		ViewHandler.ViewMapper.AppendToMapping(nameof(MauiMapperTests) + ".Base", (_, view) =>
 		{
@@ -59,6 +90,14 @@ public class MauiMapperTests
 		{
 			if (ReferenceEquals(view, checkBox))
 				foregroundCalls++;
+		});
+		CheckBoxHandler.Mapper.AppendToMapping(nameof(CheckBox.Color), (handler, view) =>
+		{
+			if (ReferenceEquals(view, checkBox))
+			{
+				Assert.IsType<GtkCheckBoxHandler>(handler);
+				colorCalls++;
+			}
 		});
 		Probe(LabelHandler.Mapper, new Label());
 		Probe(SwitchHandler.Mapper, new Switch());
@@ -154,8 +193,10 @@ public class MauiMapperTests
 				Assert.Same(handler, Assert.Single(calls));
 			}
 			Assert.Equal(1, foregroundCalls);
+			Assert.Equal(1, colorCalls);
 			checkBox.Color = Colors.Red;
 			Assert.Equal(2, foregroundCalls);
+			Assert.Equal(2, colorCalls);
 		}
 		finally
 		{
