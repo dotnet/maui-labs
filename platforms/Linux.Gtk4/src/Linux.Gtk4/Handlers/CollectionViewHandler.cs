@@ -738,9 +738,14 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	void CaptureScrollUpdate(CollectionView collection)
 	{
 		// A reset can report the retired model's adjustment until its first layout.
-		if (_scrollUpdate != null ||
-			(_modelResetPending && collection.ItemsUpdatingScrollMode != ItemsUpdatingScrollMode.KeepLastItemInView))
+		if (_scrollUpdate != null)
 			return;
+		if (_modelResetPending && collection.ItemsUpdatingScrollMode != ItemsUpdatingScrollMode.KeepLastItemInView)
+		{
+			_scrollUpdate = new ScrollUpdate(ItemsUpdatingScrollMode.KeepScrollOffset, 0, null, -1, 0);
+			_scrollUpdateUpper = double.NaN;
+			return;
+		}
 		var adjustment = IsHorizontal ? _horizontalAdjustment : _verticalAdjustment;
 		int first = -1;
 		double firstOffset = double.PositiveInfinity;
@@ -784,13 +789,18 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			_scrollUpdateSource = 0;
 			if (!PlatformView.GetMapped())
 				return false;
+			bool reset = _modelResetPending;
 			_modelResetPending = false;
 			if (_scrollUpdate is not { } update)
+			{
+				if (reset)
+					_viewportObserver?.Invalidate();
 				return false;
+			}
 			if (RestoreScrollUpdate(update))
 				_scrollUpdate = null;
-			else
-				_viewportObserver?.Invalidate();
+			// Allocation-dependent observers must see the committed scroll position.
+			_viewportObserver?.Invalidate();
 			return false;
 		});
 	}

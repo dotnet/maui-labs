@@ -61,6 +61,8 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 	{
 		WithUpdatingCollections(fixture =>
 		{
+			fixture.Collection.SelectionMode = SelectionMode.Single;
+			fixture.Pump();
 			fixture.ScrollMiddle();
 			var selected = fixture.Source[35];
 			fixture.Collection.SelectedItem = selected;
@@ -95,6 +97,8 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 	{
 		WithUpdatingCollections(fixture =>
 		{
+			fixture.Collection.SelectionMode = SelectionMode.Single;
+			fixture.Pump();
 			fixture.ScrollMiddle();
 			var before = fixture.FirstVisible();
 			fixture.Collection.SelectedItem = before.Item;
@@ -192,12 +196,34 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 	{
 		WithUpdatingCollections(fixture =>
 		{
-			fixture.Collection.Header = new Label { Text = "Managed header", HeightRequest = 40 };
-			fixture.Collection.Footer = new Label { Text = "Managed footer", HeightRequest = 40 };
+			fixture.Collection.Header = null;
+			fixture.Collection.Footer = new HorizontalStackLayout
+			{
+				Padding = new Thickness(12, 12, 12, 16),
+				HorizontalOptions = LayoutOptions.Center,
+				Children = { new Label { Text = "Footer status", FontSize = 13 } },
+			};
+			fixture.Collection.EmptyView = null;
+			fixture.Collection.ItemTemplate = new DataTemplate(() =>
+			{
+				var title = new Label { FontAttributes = FontAttributes.Bold };
+				title.SetBinding(Label.TextProperty, ".");
+				return new Grid
+				{
+				Padding = new Thickness(12, 10),
+				Children =
+				{
+					new VerticalStackLayout
+					{
+						Children = { title, new Label { Text = "Details", FontSize = 13 } },
+					},
+				},
+				};
+			});
 			fixture.Pump();
 			fixture.ScrollMiddle();
 			fixture.Source.Clear();
-			for (var i = 0; i < 80; i++)
+			for (var i = 0; i < 20; i++)
 				fixture.Source.Add($"Reset row {i:000}");
 			fixture.Pump();
 			Assert.InRange(fixture.Adjustment.GetValue(), 0, 1);
@@ -246,7 +272,7 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 				Header = "Header",
 				Footer = "Footer",
 				EmptyView = "No items",
-				SelectionMode = SelectionMode.Single,
+				SelectionMode = SelectionMode.None,
 				ItemTemplate = new DataTemplate(() =>
 				{
 					var label = new Label { WidthRequest = 120, HeightRequest = 44 };
