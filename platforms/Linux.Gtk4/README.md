@@ -283,7 +283,7 @@ BlazorWebView serves its content from the `wwwroot` folder next to the applicati
 `_framework/blazor.webview.js`. The BlazorWebView package's build targets copy the static web assets of the app's packages
 (and, in a Razor SDK project, of the app and its referenced projects) into `wwwroot` at build and publish, for the Razor SDK
 and the plain SDK alike, so the output runs from any folder or machine. The Razor SDK's own manifest lists absolute paths of
-the build machine and is not relied on. Set `EnableLinuxGtk4BlazorStaticWebAssets` to `false` to opt out.
+the build machine and is not relied on. Only an executable (the app head) copies: class libraries leave their assets to the referencing app's own static web assets pipeline (`_content/<library>`). Set `EnableLinuxGtk4BlazorStaticWebAssets` to `false` to opt out.
 
 ### Blazor link navigation
 

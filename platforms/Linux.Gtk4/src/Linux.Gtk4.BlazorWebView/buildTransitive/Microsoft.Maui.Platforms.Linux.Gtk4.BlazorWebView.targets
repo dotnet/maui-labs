@@ -5,14 +5,17 @@
        publish folder only, and the plain SDK knows nothing of them, so a build output that moves, or an app on the plain
        SDK, never finds the script. Copy them into wwwroot at build and publish, as MAUI's own targets do for its
        platforms. An app that already copies its own wwwroot files can keep doing so.
+       Only an executable (the app head) copies: a class library that references the package would otherwise hand its own
+       assets, without their _content/<library> prefix, to every app that references it.
        Set EnableLinuxGtk4BlazorStaticWebAssets=false to opt out. -->
+
 
   <!-- Razor SDK: the assets of the app, its packages and projects, framework script included. Publish already puts
        them in wwwroot. -->
   <Target Name="_IncludeGtkBlazorStaticWebAssets"
           BeforeTargets="AssignTargetPaths"
           DependsOnTargets="ResolveProjectReferences;StaticWebAssetsPrepareForRun"
-          Condition="'$(StaticWebAssetsEnabled)' == 'true' and '$(EnableLinuxGtk4BlazorStaticWebAssets)' != 'false'">
+          Condition="('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and '$(StaticWebAssetsEnabled)' == 'true' and '$(EnableLinuxGtk4BlazorStaticWebAssets)' != 'false'">
     <ComputeStaticWebAssetsTargetPaths Assets="@(StaticWebAsset)" PathPrefix="wwwroot">
       <Output TaskParameter="AssetsWithTargetPath" ItemName="_GtkBlazorStaticWebAsset" />
     </ComputeStaticWebAssetsTargetPaths>
@@ -25,7 +28,7 @@
   <Target Name="_IncludeGtkBlazorFrameworkAssets"
           BeforeTargets="AssignTargetPaths"
           DependsOnTargets="ResolveAssemblyReferences"
-          Condition="'$(StaticWebAssetsEnabled)' != 'true' and '$(EnableLinuxGtk4BlazorStaticWebAssets)' != 'false'">
+          Condition="('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and '$(StaticWebAssetsEnabled)' != 'true' and '$(EnableLinuxGtk4BlazorStaticWebAssets)' != 'false'">
     <ItemGroup>
       <_GtkBlazorWebViewReference Include="@(ReferencePath)" Condition="'%(Filename)' == 'Microsoft.AspNetCore.Components.WebView'" />
     </ItemGroup>
