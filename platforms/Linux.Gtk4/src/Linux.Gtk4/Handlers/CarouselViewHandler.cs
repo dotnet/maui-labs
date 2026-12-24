@@ -45,7 +45,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	double _slideAnchorOffset;
 	double _slideEased;
 	int _slideDirection;
-	int _arrangeDepth;
+	View? _arrangingView;
 	bool _layoutPosted;
 	bool _placing;
 	// Bumped whenever the realized pages are replaced, so a layout pass that was suspended in app code knows.
@@ -478,7 +478,14 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		handler.LayoutPages();
 	}
 
-	public static void MapLoop(CarouselViewHandler handler, IView view) => handler.LayoutPages();
+	public static void MapLoop(CarouselViewHandler handler, IView view)
+	{
+		// A slide that wraps travels outside the strip, which only a loop can lay out: settle it on the page.
+		if (handler.IsSliding)
+			handler.ScrollToCurrentPage(animate: false);
+		else
+			handler.LayoutPages();
+	}
 
 	public static void MapFlowDirection(CarouselViewHandler handler, IView view)
 	{
@@ -518,6 +525,18 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 					width = measured.Width + peekWidth;
 				if (double.IsNaN(iview.Height))
 					height = measured.Height + peekHeight;
+			}
+			else if (_pages.Count > 0)
+			{
+				// Without an item template the pages are text widgets, whose size the strip doesn't report.
+				var content = _pages[Math.Clamp(_currentPosition, 0, _pages.Count - 1)].Content;
+				content.MeasureNative(Gtk.Orientation.Horizontal, -1, out _, out var naturalWidth, out _, out _);
+				var pageWidth = width > 0 ? (int)Math.Max(0, width - peekWidth) : naturalWidth;
+				content.MeasureNative(Gtk.Orientation.Vertical, pageWidth, out _, out var naturalHeight, out _, out _);
+				if (double.IsNaN(iview.Width) && double.IsInfinity(widthConstraint))
+					width = naturalWidth + peekWidth;
+				if (double.IsNaN(iview.Height))
+					height = naturalHeight + peekHeight;
 			}
 			else
 			{
@@ -832,7 +851,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	/// </summary>
 	void OnPageInvalidated(RealizedPage page)
 	{
-		if (_arrangeDepth > 0)
+		// Arranging a page invalidates its own view on purpose; another page's invalidation is a real change.
+		if (ReferenceEquals(_arrangingView, page.View))
 			return;
 
 		page.Stale = true;
@@ -1024,7 +1044,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		if (width <= 0 || height <= 0)
 			return false;
 		var generation = LayoutGeneration;
-		_arrangeDepth++;
+		var previousArranging = _arrangingView;
+		_arrangingView = mauiView;
 		try
 		{
 			mauiView.InvalidateMeasure();
@@ -1042,7 +1063,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 		finally
 		{
-			_arrangeDepth--;
+			_arrangingView = previousArranging;
 		}
 	}
 

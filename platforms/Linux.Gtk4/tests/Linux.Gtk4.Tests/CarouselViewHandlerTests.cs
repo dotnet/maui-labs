@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Diagnostics;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Internals;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platform;
@@ -1135,6 +1136,106 @@ public class CarouselViewHandlerTests
 			Assert.Same(original, carousel.ItemsSource);
 			AssertPagesMatch(carousel, original);
 		}, () => created++);
+	}
+
+	[GtkRuntimeFact]
+	public void TogglingLoopDuringAWrappingSlide_SettlesOnTheSelectedPage()
+	{
+		foreach (var forward in new[] { false, true })
+		{
+			var items = new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)).ToArray();
+			WithMappedCarousel(items, carousel =>
+			{
+				carousel.Loop = true;
+				carousel.Position = forward ? 2 : 0;
+				WaitUntil(() => !Sliding(carousel) && ReferenceEquals(VisibleItem(carousel), items[forward ? 2 : 0]));
+				// The loop's short way round leaves the strip: before the first page, or past the last one.
+				carousel.Position = forward ? 0 : 2;
+				Assert.True(Sliding(carousel), "The wrapping selection did not slide.");
+
+				carousel.Loop = false;
+				var handler = (CarouselViewHandler)carousel.Handler!;
+				Assert.False(Sliding(carousel));
+				Assert.Equal(carousel.Position, handler.ScrollPosition);
+				Assert.Same(items[carousel.Position], VisibleItem(carousel));
+			});
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void AutoHeight_WithoutAnItemTemplate_MeasuresTheTextPage()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var carousel = new CarouselView { WidthRequest = 320, ItemsSource = new[] { "First page", "Second page" } };
+		var host = new VerticalStackLayout { carousel };
+		var widget = (Gtk.Widget)host.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		try
+		{
+			window.SetDefaultSize(400, 300);
+			window.SetChild(widget);
+			window.Present();
+			WaitUntil(() => carousel.Handler != null && ShownWidget(carousel) is { } shown && shown.GetMapped());
+			var desired = ((IView)carousel).Measure(320, double.PositiveInfinity);
+			Assert.True(desired.Height >= 10, $"An auto-height carousel of text pages measured {desired.Height}px.");
+		}
+		finally
+		{
+			window.SetChild(null);
+			host.DisconnectHandlers();
+			window.Destroy();
+		}
+	}
+
+	sealed class InvalidatingView : ContentView
+	{
+		public View? Invalidates { get; set; }
+		public int Measures { get; private set; }
+
+		protected override Size MeasureOverride(double widthConstraint, double heightConstraint)
+		{
+			Measures++;
+			if (Invalidates is IVisualElementController other)
+				other.InvalidateMeasure(InvalidationTrigger.MeasureChanged);
+			return base.MeasureOverride(widthConstraint, heightConstraint);
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void ArrangingOnePage_ThatInvalidatesAnother_ArrangesTheOtherAgain()
+	{
+		var pages = new List<InvalidatingView>();
+		var template = new DataTemplate(() =>
+		{
+			var page = new InvalidatingView { Content = new Label { Text = "page" } };
+			pages.Add(page);
+			return page;
+		});
+		WithMappedCarousel(new[] { "A", "B" }, carousel =>
+		{
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			WaitUntil(() => pages.Count == 2 && pages.All(page => page.Measures > 0 && page.Handler?.PlatformView is Gtk.Widget { } w && w.GetMapped()));
+			var (first, second) = (pages[0], pages[1]);
+			first.Invalidates = second;
+			Pump();
+			var before = second.Measures;
+
+			((IVisualElementController)first).InvalidateMeasure(InvalidationTrigger.MeasureChanged);
+			WaitUntil(() => second.Measures > before, () => "Arranging the first page invalidated the second, which was not arranged again.");
+		}, template: template);
+	}
+
+	static void Pump()
+	{
+		var timeout = Stopwatch.StartNew();
+		while (timeout.Elapsed < TimeSpan.FromMilliseconds(300))
+		{
+			while (GLib.MainContext.Default().Pending())
+				GLib.MainContext.Default().Iteration(false);
+			Thread.Sleep(10);
+		}
 	}
 
 	static void AssertSurvivors(CarouselView carousel, Dictionary<CarouselTestItem, Entry> before, IEnumerable<CarouselTestItem> items, VisibleChildWatcher flash)
