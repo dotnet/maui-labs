@@ -20,8 +20,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("map-overlays", 7, context => new MapOverlaysScenario().CreateDelegate(context),
-            ExpectedAssertions: 28, TimeoutSeconds: 240));
+        ScenarioRegistry.Register(new("map-overlays", 8, context => new MapOverlaysScenario().CreateDelegate(context),
+            ExpectedAssertions: 30, TimeoutSeconds: 240));
 }
 
 /// <summary>
@@ -66,7 +66,8 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
         await LiveUpdatesAsync(evidence, mapView);
         await MapClicksAsync(evidence, mapView);
         await ProjectedHitsAsync(evidence, mapView);
-        await PinClicksAsync(evidence, mapView);
+        await PinRealClickAsync(evidence, mapView);
+        await PinCalloutAsync(evidence, mapView);
         await MarkerClickedSubscribersAsync(evidence, mapView);
         await TeardownAsync(evidence, mapView);
     }
@@ -265,7 +266,10 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
     }
 #endif
 
-    async Task PinClicksAsync(RuntimeTestContext evidence, MKMapView mapView)
+    // A real click on the marker. MapKit ignores a first click on an annotation in a window that isn't key, and
+    // WindowServer may refuse to activate the runner (a locked screen does): then selection by the click is reported
+    // as blocked, and fails the run on CI.
+    async Task PinRealClickAsync(RuntimeTestContext evidence, MKMapView mapView)
     {
         var annotation = (IMKAnnotation)_pin.MarkerId!;
         var marker = mapView.ViewForAnnotation(annotation);
@@ -276,19 +280,46 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
         _events.Clear();
         await ClickAsync(mapView, MarkerPoint(mapView, marker!));
         var selectedByClick = await WaitForAsync(() => mapView.SelectedAnnotations?.Length == 1);
-        // MapKit ignores a first click on an annotation in a window that isn't key, and WindowServer may refuse to
-        // activate the runner (a locked screen does). The click still must not reach the map; MapKit then selects the
-        // pin the way a click in a key window does.
-        if (!selectedByClick)
-            mapView.SelectAnnotation(annotation, true);
-        evidence.AppendJson("clicks.jsonl", new
+        var key = mapView.Window!.IsKeyWindow && NSApplication.SharedApplication.Active;
+        evidence.AppendJson("clicks.jsonl", new { target = "pin", events = _events.ToArray(), selectedByClick, key });
+        evidence.Assert(!_events.Contains("map"),
+            $"A click on the pin doesn't reach the map; {string.Join(", ", _events)}.",
+            "map-overlays.marker-not-map");
+
+        if (key)
         {
-            target = "pin", events = _events.ToArray(), selectedByClick, active = NSApplication.SharedApplication.Active
-        });
+            evidence.Assert(selectedByClick && _events.SequenceEqual(["marker"]),
+                $"In the key window, the click selects the pin and raises MarkerClicked; {string.Join(", ", _events)}, " +
+                $"selected {mapView.SelectedAnnotations?.Length ?? 0}.",
+                "map-overlays.marker-clicked");
+        }
+        else
+        {
+            const string blocked = "Selection by a real click: BLOCKED, WindowServer did not make the runner's window key " +
+                "(locked screen or another active app), so MapKit ignored the click on the marker.";
+            evidence.WriteJson("pin-real-click-blocked.json", new { blocked, events = _events.ToArray(), selectedByClick });
+            Console.WriteLine($"SKIP pin-real-click: {blocked}");
+            var ci = Environment.GetEnvironmentVariable("CI") == "true";
+            evidence.Assert(!ci, $"{(ci ? "FAILED on CI" : "SKIPPED")}: {blocked}",
+                "map-overlays.marker-clicked");
+        }
+
+        mapView.DeselectAnnotation(annotation, false);
+        await RuntimeTestContext.FlushMainQueueAsync();
+        evidence.Pass("pin-real-click");
+    }
+
+    // The callout of a pin selected the way a click selects it, from code, so it runs whether or not the window is key.
+    async Task PinCalloutAsync(RuntimeTestContext evidence, MKMapView mapView)
+    {
+        var annotation = (IMKAnnotation)_pin.MarkerId!;
+        _events.Clear();
+        mapView.SelectAnnotation(annotation, true);
+        await RuntimeTestContext.FlushMainQueueAsync();
         evidence.Assert(_events.SequenceEqual(["marker"]) && mapView.SelectedAnnotations?.Length == 1,
-            $"Clicking the pin raises MarkerClicked, not MapClicked, and selects it; {string.Join(", ", _events)}, " +
+            $"Selecting the pin (programmatically) raises MarkerClicked once; {string.Join(", ", _events)}, " +
             $"selected {mapView.SelectedAnnotations?.Length ?? 0}.",
-            "map-overlays.marker-clicked");
+            "map-overlays.marker-selected");
 
         var callout = await FindCalloutAsync();
         evidence.WriteJson("callout.json", Hierarchy(callout?.Window ?? mapView.Window!));
@@ -333,7 +364,7 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
 #else
         evidence.Assert(true, "ShowInfoWindow and HideInfoWindow are MAUI 11 API.", "map-overlays.show-hide-info-window");
 #endif
-        evidence.Pass("pin-clicks");
+        evidence.Pass("pin-callout-programmatic-selection");
     }
 
     // MarkerClicked subscribers that change the pin before the handler shows its callout.

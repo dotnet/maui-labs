@@ -1,7 +1,7 @@
 {
   "name": "map-overlays",
-  "expectedCases": 7,
-  "expectedAssertions": 28,
+  "expectedCases": 8,
+  "expectedAssertions": 30,
   "evidence": [
     "assertions.txt"
   ],
