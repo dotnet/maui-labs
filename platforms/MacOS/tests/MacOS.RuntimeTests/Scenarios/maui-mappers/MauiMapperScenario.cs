@@ -16,7 +16,7 @@ static class Registration
 {
     [ModuleInitializer]
     internal static void Register() => ScenarioRegistry.Register(new("maui-mappers", 1,
-        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 31));
+        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 33));
 }
 
 sealed class MauiMapperScenario : MauiRuntimeScenario
@@ -29,6 +29,7 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
     readonly Slider _slider = new() { Value = 0.25 };
     readonly CheckBox _checkBox = new();
     readonly CheckBox _recolored = new() { Color = Colors.Blue };
+    readonly CheckBox _replaced = new() { Color = Colors.Blue };
     readonly List<(View View, List<IElementHandler> Calls)> _probes = [];
     readonly List<string> _observedText = [];
     NSTextField? _decoratedField;
@@ -119,6 +120,14 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
             if (ReferenceEquals(view, _recolored) && Equals(_recolored.Color, Colors.Blue))
                 _recolored.Color = Colors.Red;
         });
+        // A replacement that sets the native tint itself and skips MAUI's Color-to-Foreground redirect.
+        CheckBoxHandler.Mapper.ModifyMapping(nameof(CheckBox.Color), (handler, view, previous) =>
+        {
+            if (ReferenceEquals(view, _replaced))
+                ((NSButton)handler.PlatformView!).ContentTintColor = NSColor.FromSrgb(1, 0.5f, 0, 1);
+            else
+                previous?.Invoke(handler, view);
+        });
         MauiEntryHandler.CommandMapper.Add(Command, (handler, view, arg) =>
         {
             if (ReferenceEquals(view, _entry) && ReferenceEquals(handler, _entry.Handler) && arg is true)
@@ -149,11 +158,18 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
 
     public override Window CreateWindow(IActivationState? activationState)
     {
-        var layout = new VerticalStackLayout { _entry, _slider, _recolored };
+        var layout = new VerticalStackLayout { _entry, _slider, _recolored, _replaced };
         foreach (var (view, _) in _probes)
             layout.Add(view);
         return new Window(new ContentPage { Content = layout });
     }
+
+    static NSColor? Tint(CheckBox checkBox) =>
+        ((NSButton)checkBox.Handler!.PlatformView!).ContentTintColor?.UsingColorSpace(NSColorSpace.SRGBColorSpace);
+
+    static bool HasTint(CheckBox checkBox, double red, double green, double blue) => Tint(checkBox) is { } tint &&
+        Math.Abs(tint.RedComponent - red) < 0.05 && Math.Abs(tint.GreenComponent - green) < 0.05 &&
+        Math.Abs(tint.BlueComponent - blue) < 0.05;
 
     public override Task RunAsync(RuntimeTestContext context, Window window)
     {
@@ -223,6 +239,20 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
         _checkBox.Color = Colors.Red;
         context.Assert(_foregroundCalls == 2 && _colorCalls == 2,
             "Changing CheckBox.Color runs the app callback and redirects to the AppKit Foreground mapping once.");
+        context.Assert(HasTint(_replaced, 1, 0.5, 0),
+            $"A stock Color replacement that skips the redirect keeps the native tint it set on connect ({Tint(_replaced)}).");
+
+        // Last, because it gives every later CheckBox an AppKit Color mapping: the backend then owns the key, so the
+        // stock Color mapping (and its Foreground redirect) is not forwarded on connect, as for later updates.
+        var green = new CheckBox { Color = Colors.Blue };
+        AppKitCheckBoxHandler.Mapper.AppendToMapping(nameof(CheckBox.Color), (handler, view) =>
+        {
+            if (ReferenceEquals(view, green))
+                handler.PlatformView.ContentTintColor = NSColor.FromSrgb(0, 1, 0, 1);
+        });
+        ((Layout)((ContentPage)window.Page!).Content).Add(green);
+        context.Assert(HasTint(green, 0, 1, 0),
+            $"An AppKit CheckBox.Color mapping keeps precedence over the stock redirect on connect ({Tint(green)}).");
         context.Pass("standard-maui-mappers");
         return Task.CompletedTask;
     }

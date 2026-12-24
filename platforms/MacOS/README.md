@@ -244,9 +244,10 @@ because MAUI Controls replaces its stock Text mapping during hosting.
 AppKit update. Toggling `Entry.IsPassword` reapplies the AppKit Entry mappings,
 including customizations of existing keys such as `Placeholder`, and the forwarded
 keys to the replacement text field. Callbacks added to the standard `CheckBox.Color`
-mapping run on connect. On connect, `Foreground` is mapped through MAUI's own redirect
-of `Color` rather than a second time, so the native tint ends at the final color even
-when such a callback changes it.
+mapping run on connect. There, MAUI's redirect of `Color` to `Foreground` is skipped only
+when it would map the `Foreground` already mapped, so a callback that changes the color
+still updates the native tint, and a replacement that sets the tint itself keeps it. An
+AppKit mapping for `Color` takes precedence over the standard one on connect and updates.
 
 `Picker`, `ProgressBar`, and `Stepper` use stock property mappers that cast to
 concrete MAUI handlers despite their interface-typed public mapper fields.

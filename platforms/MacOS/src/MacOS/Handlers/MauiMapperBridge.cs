@@ -1,3 +1,4 @@
+using Microsoft.Maui.Graphics;
 using MauiHandler = Microsoft.Maui.Handlers;
 
 namespace Microsoft.Maui.Platforms.MacOS.Handlers;
@@ -41,7 +42,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
         // CheckBox commands require the concrete stock handler. DatePicker commands expect IPicker.
         if (type == typeof(ICheckBox))
             return For<MauiHandler.ICheckBoxHandler>(() => MauiHandler.CheckBoxHandler.Mapper,
-                redirect: (nameof(Microsoft.Maui.Controls.CheckBox.Color), nameof(ICheckBox.Foreground)));
+                redirectKey: nameof(Microsoft.Maui.Controls.CheckBox.Color));
         if (type == typeof(IDatePicker))
             return For<MauiHandler.IDatePickerHandler>(() => MauiHandler.DatePickerHandler.Mapper);
         if (type == typeof(ITimePicker))
@@ -52,19 +53,13 @@ internal static class MauiMapperBridge<TView> where TView : IView
     }
 
     static Sources For<THandler>(Func<IPropertyMapper> properties, Func<CommandMapper>? commands = null,
-        string? standardNoOp = null, (string From, string To)? redirect = null)
+        string? standardNoOp = null, string? redirectKey = null)
         where THandler : IElementHandler =>
-        new(properties, commands, static handler => handler is THandler, standardNoOp, redirect);
+        new(properties, commands, static handler => handler is THandler, standardNoOp, redirectKey);
 
-    // Redirect: Controls maps the From key by updating the To key (CheckBox.Color updates Foreground).
+    // RedirectKey: Controls maps CheckBox.Color by updating Foreground.
     sealed record Sources(Func<IPropertyMapper> Properties, Func<CommandMapper>? Commands,
-        Func<IElementHandler, bool> Accepts, string? StandardNoOp, (string From, string To)? Redirect);
-
-    // MAUI's own bulk pass over the platform mapper, without one key.
-    sealed class FilteredMapper(IPropertyMapper platform, string excluded) : PropertyMapper(platform)
-    {
-        public override IEnumerable<string> GetKeys() => base.GetKeys().Where(key => key != excluded);
-    }
+        Func<IElementHandler, bool> Accepts, string? StandardNoOp, string? RedirectKey);
 
     // These audited standard mappings are no-ops on AppKit and GTK. The platform
     // mapping must still run once, even when an app omits the MAUI previous delegate.
@@ -77,7 +72,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
             return;
 
         var source = stock.Properties();
-        foreach (var key in source.GetKeys().Where(key => key != stock.Redirect?.From && CanForward(platform, stock, key))
+        foreach (var key in source.GetKeys().Where(key => key != stock.RedirectKey && CanForward(platform, stock, key))
             .Distinct().ToArray())
             source.UpdateProperty(handler, view, key);
     }
@@ -85,11 +80,11 @@ internal static class MauiMapperBridge<TView> where TView : IView
     sealed class PropertyBridge(IPropertyMapper platform, Sources stock) : IPropertyMapper
     {
         IElementHandler? _bulkRedirectHandler;
-        bool _redirectTargetMapped;
+        Paint? _mappedForeground;
 
         // A redirect key is reached through its target, so callers enumerating keys do not map the target twice.
         public IEnumerable<string> GetKeys() =>
-            platform.GetKeys().Concat(stock.Properties().GetKeys().Where(key => key != stock.Redirect?.From)).Distinct();
+            platform.GetKeys().Concat(stock.Properties().GetKeys().Where(key => key != stock.RedirectKey)).Distinct();
 
         public Action<IElementHandler, IElement>? GetProperty(string key)
         {
@@ -106,39 +101,35 @@ internal static class MauiMapperBridge<TView> where TView : IView
 
         public void UpdateProperties(IElementHandler handler, IElement view)
         {
-            if (stock.Redirect is not { } redirect || !stock.Accepts(handler) || view is not TView)
+            platform.UpdateProperties(handler, view);
+            if (stock.RedirectKey is { } key && CanForward(platform, stock, key) && stock.Accepts(handler) &&
+                view is ICheckBox checkBox)
             {
-                platform.UpdateProperties(handler, view);
-                UpdateForwardedProperties(platform, stock, handler, view);
-                return;
-            }
-
-            // Controls maps the redirect key (CheckBox.Color) by updating its target (Foreground). The bulk pass leaves
-            // the target to that redirect, so app callbacks on the key run and the target is mapped with its final
-            // value, also when such a callback changes it; a replacement mapping that skips the redirect still gets it.
-            new FilteredMapper(platform, redirect.To).UpdateProperties(handler, view);
-            var previous = _bulkRedirectHandler;
-            var wasMapped = _redirectTargetMapped;
-            try
-            {
-                _bulkRedirectHandler = handler;
-                _redirectTargetMapped = false;
-                stock.Properties().UpdateProperty(handler, view, redirect.From);
-                if (!_redirectTargetMapped)
-                    platform.UpdateProperty(handler, view, redirect.To);
-            }
-            finally
-            {
-                _bulkRedirectHandler = previous;
-                _redirectTargetMapped = wasMapped;
+                // Controls maps CheckBox.Color by updating Foreground, which the bulk pass has just mapped. App callbacks
+                // on Color run once; only a redirect that would map the same Foreground again is skipped.
+                var previous = (_bulkRedirectHandler, _mappedForeground);
+                (_bulkRedirectHandler, _mappedForeground) = (handler, checkBox.Foreground);
+                try
+                {
+                    stock.Properties().UpdateProperty(handler, view, key);
+                }
+                finally
+                {
+                    (_bulkRedirectHandler, _mappedForeground) = previous;
+                }
             }
             UpdateForwardedProperties(platform, stock, handler, view);
         }
 
         public void UpdateProperty(IElementHandler handler, IElement view, string key)
         {
-            if (ReferenceEquals(_bulkRedirectHandler, handler) && key == stock.Redirect?.To)
-                _redirectTargetMapped = true;
+            if (ReferenceEquals(_bulkRedirectHandler, handler) && key == nameof(ICheckBox.Foreground) &&
+                view is ICheckBox checkBox)
+            {
+                if (SamePaint(checkBox.Foreground, _mappedForeground))
+                    return;
+                _mappedForeground = checkBox.Foreground;
+            }
             if (platform.GetProperty(key) is not null)
                 platform.UpdateProperty(handler, view, key);
             if (CanForward(platform, stock, key))
@@ -151,6 +142,9 @@ internal static class MauiMapperBridge<TView> where TView : IView
                 source.UpdateProperty(handler, view, key);
         }
     }
+
+    static bool SamePaint(Paint? first, Paint? second) => ReferenceEquals(first, second) ||
+        first is SolidPaint a && second is SolidPaint b && Equals(a.Color, b.Color);
 
     sealed class CommandBridge(CommandMapper platform, Func<CommandMapper> commands,
         Func<IElementHandler, bool> accepts) : CommandMapper
