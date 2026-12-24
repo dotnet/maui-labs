@@ -203,6 +203,53 @@ public class ContextFlyoutRuntimeTests
 		}
 	}
 
+	[GtkRuntimeFact]
+	public void RightClick_DisabledSubmenuBlocksItsItemsKeyboardAccelerators()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var commands = 0;
+		var refresh = new MenuFlyoutItem { Text = "Refresh", Command = new Command(() => commands++) };
+		refresh.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "F5" });
+		var view = new MenuFlyoutSubItem { Text = "View", IsEnabled = false };
+		view.Add(refresh);
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { view });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			RightClick(widget, 20, 20);
+			GtkFakeKeyboard.Press(window, 0xffc2);
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(0, commands);
+			Assert.True(HasPopover(widget), "A blocked shortcut must leave the menu as it was.");
+
+			view.IsEnabled = true;
+			GtkFakeKeyboard.Press(window, 0xffc2);
+			PumpUntil(() => commands == 1, "F5 did not run the item once its submenu was enabled again.");
+			PumpUntil(() => !HasPopover(widget), "The shortcut left the context menu open.");
+
+			// MAUI also disables the items of a disabled submenu while a menu is open.
+			RightClick(widget, 20, 20);
+			view.IsEnabled = false;
+			GtkFakeKeyboard.Press(window, 0xffc2);
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.Equal(1, commands);
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
 	static Gtk.Popover RightClick(Gtk.Widget widget, double x, double y)
 	{
 		PumpUntil(widget.GetMapped, "The context menu target was not mapped.");
