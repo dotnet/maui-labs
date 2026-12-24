@@ -8,7 +8,20 @@ internal static class GtkSystemTheme
 	internal static Gtk.InterfaceColorScheme ColorScheme { get; set; }
 	internal static AppTheme Theme { get; set; } = AppTheme.Unspecified;
 
-	internal static Func<string?>? DesktopThemeNameProviderOverride { get; set; }
+	static Func<string?>? _desktopThemeNameProviderOverride;
+
+	// A different desktop provider makes the previous snapshot stale.
+	internal static Func<string?>? DesktopThemeNameProviderOverride
+	{
+		get => _desktopThemeNameProviderOverride;
+		set
+		{
+			_desktopThemeNameProviderOverride = value;
+			Name = null;
+			ColorScheme = default;
+			Theme = AppTheme.Unspecified;
+		}
+	}
 
 	internal static bool SupportsInterfaceColorScheme =>
 		Gtk.Functions.GetMajorVersion() > 4 ||

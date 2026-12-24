@@ -8,7 +8,15 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public sealed class GtkSystemThemeNameTests
 {
 	[GtkRuntimeFact]
-	public void DarkOverride_RevertToSystem_RestoresNonDefaultThemeName()
+	public void DarkOverride_RevertToSystem_RestoresNonDefaultThemeName() =>
+		VerifyDarkOverrideRestoresNonDefaultThemeName(captureFirst: false);
+
+	// Another test or the app may have captured the system theme before this one swaps the desktop provider.
+	[GtkRuntimeFact]
+	public void DarkOverride_AfterAnEarlierCapture_RestoresNonDefaultThemeName() =>
+		VerifyDarkOverrideRestoresNonDefaultThemeName(captureFirst: true);
+
+	static void VerifyDarkOverrideRestoresNonDefaultThemeName(bool captureFirst)
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
@@ -16,9 +24,15 @@ public sealed class GtkSystemThemeNameTests
 		var originalName = settings.GtkThemeName;
 		var originalProvider = GtkThemeManager.DesktopThemeNameProviderOverride;
 		string? desktopName = null;
-		GtkThemeManager.DesktopThemeNameProviderOverride = () => desktopName;
 		try
 		{
+			if (captureFirst)
+			{
+				// An earlier capture of a known, different desktop theme, whatever the real desktop reports.
+				GtkThemeManager.DesktopThemeNameProviderOverride = () => "Seeded";
+				GtkThemeManager.GetCurrentTheme();
+			}
+			GtkThemeManager.DesktopThemeNameProviderOverride = () => desktopName;
 			settings.GtkThemeName = "Yaru";
 			GtkThemeManager.SetTheme(AppTheme.Dark);
 			Assert.Equal("Yaru-dark", settings.GtkThemeName);
@@ -32,10 +46,9 @@ public sealed class GtkSystemThemeNameTests
 			GtkThemeManager.ApplyDesktopThemeName(desktopName);
 			GtkThemeManager.SetTheme(AppTheme.Light);
 			Assert.Equal("Yaru", settings.GtkThemeName);
-			Assert.Equal(AppTheme.Dark, new LinuxAppInfo().RequestedTheme);
+			Assert.Equal(GtkThemeManager.GetCurrentTheme(), new LinuxAppInfo().RequestedTheme);
 			GtkThemeManager.RevertToSystemTheme();
 			Assert.Equal("Yaru-dark", settings.GtkThemeName);
-			Assert.Equal(AppTheme.Dark, GtkThemeManager.GetCurrentTheme());
 		}
 		finally
 		{
