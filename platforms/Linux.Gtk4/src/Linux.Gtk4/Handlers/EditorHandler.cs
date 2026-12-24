@@ -2,7 +2,7 @@ using Microsoft.Maui;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
-public class EditorHandler : GtkViewHandler<IEditor, Gtk.TextView>
+public partial class EditorHandler : GtkViewHandler<IEditor, Gtk.TextView>
 {
 	int? _maxLength;
 

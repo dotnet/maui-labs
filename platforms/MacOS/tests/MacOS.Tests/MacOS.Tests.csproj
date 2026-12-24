@@ -39,6 +39,10 @@
              Link="Hosting/WebViewBuilderExtensions.cs" />
     <Compile Include="../../src/MacOS.Essentials/MediaCaptureCoordinator.cs"
              Link="Essentials/MediaCaptureCoordinator.cs" />
+    <Compile Include="../../src/MacOS.Essentials/MacOSPermissions.cs"
+             Link="Essentials/MacOSPermissions.cs" />
+    <Compile Include="../../src/MacOS.Essentials/PendingLocationAuthorization.cs"
+             Link="Essentials/PendingLocationAuthorization.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -2,12 +2,14 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Internals;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 
 /// <summary>
 /// Builds a GTK4 PopoverMenuBar from MAUI MenuBarItem/MenuFlyoutItem collections.
-/// Wires Gio.SimpleAction objects on the window's action group so menu items are clickable.
+/// Wires Gio.SimpleAction objects on the window's action group so menu items are clickable, and
+/// KeyboardAccelerators as GTK shortcuts that activate the same actions.
 /// </summary>
 public static class GtkMenuBarManager
 {
@@ -59,14 +61,18 @@ public static class GtkMenuBarManager
 	}
 
 	// Containers that declare their own menu keep it; otherwise use the visible page's menu.
+	// A Shell always contributes its own menu and the current page adds to it, as on Windows and Mac Catalyst.
 	// The navigation override supplies the new top page while a push or pop is still in progress.
 	static Page? ResolveVisible(Page? page, List<Page> containers, NavigationPage? navigation = null, Page? navigationTop = null)
 	{
-		while (IsContainer(page) && page!.MenuBarItems.Count == 0)
+		while (IsContainer(page) && (page is Shell || page!.MenuBarItems.Count == 0))
 		{
 			containers.Add(page);
+			if (page is Shell { CurrentPage: null })
+				break;
 			page = page switch
 			{
+				Shell shell => shell.CurrentPage,
 				NavigationPage current when ReferenceEquals(current, navigation) => navigationTop,
 				NavigationPage current => current.CurrentPage,
 				FlyoutPage flyout => flyout.Detail,
@@ -77,7 +83,7 @@ public static class GtkMenuBarManager
 		return page;
 	}
 
-	static bool IsContainer(Page? page) => page is NavigationPage or FlyoutPage or TabbedPage;
+	static bool IsContainer(Page? page) => page is NavigationPage or FlyoutPage or TabbedPage or Shell;
 
 	static bool IsWithin(Element element, Page root)
 	{
@@ -105,7 +111,10 @@ public static class GtkMenuBarManager
 		readonly HashSet<INotifyCollectionChanged> _containerCollections = new();
 		readonly List<MenuBarItem> _headings = new();
 		readonly List<(Gio.SimpleAction Action, MenuBarItem Menu, MenuFlyoutItem Item)> _actions = new();
+		readonly HashSet<Shell> _shells = new();
+		readonly HashSet<ShellSection> _sections = new();
 		Gtk.PopoverMenuBar? _menuBar;
+		Gtk.ShortcutController? _shortcuts;
 		bool _queued;
 		bool _enabledQueued;
 		bool _reapplyQueued;
@@ -120,13 +129,16 @@ public static class GtkMenuBarManager
 			_headings.Clear();
 			foreach (var container in containers)
 				ObserveContainer(container);
-			ObserveCollection(page.MenuBarItems);
+			var menus = CollectMenus();
 			var revision = ++_revision;
 			var actionGroup = Gio.SimpleActionGroup.New();
 			var menuModel = Gio.Menu.New();
+			var shortcuts = Gtk.ShortcutController.New();
+			// Open menus are separate natives; without this the controller ignores keys sent to them.
+			shortcuts.SetPropagationLimit(Gtk.PropagationLimit.None);
 			int actionIndex = 0;
 
-			foreach (var menuBarItem in page.MenuBarItems)
+			foreach (var menuBarItem in menus)
 			{
 				ObserveItem(menuBarItem);
 				_headings.Add(menuBarItem);
@@ -146,6 +158,9 @@ public static class GtkMenuBarManager
 					if (element is MenuFlyoutItem flyoutItem)
 					{
 						ObserveItem(flyoutItem);
+						var accelerators = GtkKeyboardAccelerators.Resolve(flyoutItem);
+						foreach (var accelerator in flyoutItem.KeyboardAccelerators)
+							ObserveItem(accelerator);
 						var actionName = $"item{actionIndex++}";
 						var action = Gio.SimpleAction.New(actionName, null);
 						action.SetEnabled(menuBarItem.IsEnabled && flyoutItem.IsEnabled);
@@ -153,13 +168,20 @@ public static class GtkMenuBarManager
 						action.OnActivate += (_, _) =>
 						{
 							if (!_disposed && revision == _revision && menuBarItem.IsEnabled && flyoutItem.IsEnabled)
+							{
 								((IMenuItemController)flyoutItem).Activate();
+								// A shortcut runs the action without the row click that dismisses the open menu.
+								ClosePopovers(_menuBar);
+							}
 						};
 
 						actionGroup.AddAction(action);
 						_actions.Add((action, menuBarItem, flyoutItem));
 						var target = currentSection ?? submenu;
-						target.Append(flyoutItem.Text, $"{ActionPrefix}.{actionName}");
+						using var entry = Gio.MenuItem.New(flyoutItem.Text, $"{ActionPrefix}.{actionName}");
+						GtkKeyboardAccelerators.SetLabel(entry, accelerators);
+						target.AppendItem(entry);
+						GtkKeyboardAccelerators.AddShortcuts(shortcuts, $"{ActionPrefix}.{actionName}", accelerators);
 					}
 				}
 
@@ -170,7 +192,10 @@ public static class GtkMenuBarManager
 			}
 
 			window.InsertActionGroup(ActionPrefix, actionGroup);
-			if (page.MenuBarItems.Count == 0)
+			RemoveShortcuts();
+			_shortcuts = shortcuts;
+			window.AddController(shortcuts);
+			if (menus.Count == 0)
 			{
 				root.ClearMenuBar();
 				_menuBar = null;
@@ -187,6 +212,16 @@ public static class GtkMenuBarManager
 			UpdateHeadingSensitivity();
 		}
 
+		static void ClosePopovers(Gtk.Widget? widget)
+		{
+			for (var child = widget?.GetFirstChild(); child != null; child = child.GetNextSibling())
+			{
+				if (child is Gtk.Popover popover)
+					popover.Popdown();
+				ClosePopovers(child);
+			}
+		}
+
 		// GTK binds only the heading label from the model, so a disabled MenuBarItem needs its
 		// native heading widget made insensitive to stop it from opening on click or hover.
 		void UpdateHeadingSensitivity()
@@ -201,8 +236,39 @@ public static class GtkMenuBarManager
 			}
 		}
 
+		// The visible page's menus, after the Shell's own, ordered by priority like the Windows and Mac Catalyst menu bars.
+		List<MenuBarItem> CollectMenus()
+		{
+			var sources = new List<Page>();
+			if (containers.OfType<Shell>().FirstOrDefault() is { } shell)
+				sources.Add(shell);
+			if (!sources.Contains(page))
+				sources.Add(page);
+			var menus = new List<MenuBarItem>();
+			foreach (var source in sources)
+			{
+				ObserveCollection(source.MenuBarItems);
+				menus.AddRange(source.MenuBarItems);
+			}
+			return menus.OrderBy(menu => menu.Priority).ToList();
+		}
+
+		void RemoveShortcuts()
+		{
+			if (_shortcuts != null)
+			{
+				window.RemoveController(_shortcuts);
+				_shortcuts = null;
+			}
+		}
+
 		void ObserveContainer(Page container)
 		{
+			if (container is Shell shell && _shells.Add(shell))
+				shell.Navigated += OnShellNavigated;
+			// Pushing and popping inside the current section doesn't raise Shell.Navigated.
+			if ((container as Shell)?.CurrentItem?.CurrentItem is { } section && _sections.Add(section))
+				((IShellSectionController)section).NavigationRequested += OnSectionNavigationRequested;
 			if (_items.Add(container))
 				container.PropertyChanged += OnContainerPropertyChanged;
 			// A container that gains its own menu takes over from the visible page.
@@ -211,6 +277,11 @@ public static class GtkMenuBarManager
 		}
 
 		void OnContainerMenusChanged(object? sender, NotifyCollectionChangedEventArgs args) => QueueReapply();
+
+		// Shell pages and tabs navigate without touching a property the container raises.
+		void OnShellNavigated(object? sender, ShellNavigatedEventArgs args) => QueueReapply();
+
+		void OnSectionNavigationRequested(object? sender, NavigationRequestedEventArgs args) => QueueReapply();
 
 		// Tab switches and detail swaps change the visible page; NavigationPage stacks are handled by
 		// NavigationPageHandler, which knows the new top page before CurrentPage is updated.
@@ -256,7 +327,9 @@ public static class GtkMenuBarManager
 
 		void OnPropertyChanged(object? sender, PropertyChangedEventArgs args)
 		{
-			if (string.IsNullOrEmpty(args.PropertyName) || args.PropertyName == nameof(MenuFlyoutItem.Text))
+			if (string.IsNullOrEmpty(args.PropertyName)
+				|| args.PropertyName is nameof(MenuFlyoutItem.Text) or nameof(MenuFlyoutItem.KeyboardAccelerators)
+					or nameof(KeyboardAccelerator.Key) or nameof(KeyboardAccelerator.Modifiers) or nameof(MenuBarItem.Priority))
 				QueueRebuild();
 			else if (args.PropertyName == nameof(MenuFlyoutItem.IsEnabled))
 				QueueEnabledUpdate();
@@ -330,6 +403,12 @@ public static class GtkMenuBarManager
 				collection.CollectionChanged -= OnCollectionChanged;
 			foreach (var collection in _containerCollections)
 				collection.CollectionChanged -= OnContainerMenusChanged;
+			foreach (var shell in _shells)
+				shell.Navigated -= OnShellNavigated;
+			foreach (var section in _sections)
+				((IShellSectionController)section).NavigationRequested -= OnSectionNavigationRequested;
+			_shells.Clear();
+			_sections.Clear();
 			_containerCollections.Clear();
 			_items.Clear();
 			_collections.Clear();
@@ -341,6 +420,7 @@ public static class GtkMenuBarManager
 			Unsubscribe();
 			_actions.Clear();
 			PageOwners.Remove(page);
+			RemoveShortcuts();
 			window.InsertActionGroup(ActionPrefix, null);
 			root.ClearMenuBar();
 			_menuBar = null;

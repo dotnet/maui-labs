@@ -1,4 +1,5 @@
 using Foundation;
+using AppKit;
 
 using Microsoft.Maui.Platforms.MacOS.Platform;
 
@@ -12,4 +13,5 @@ public static class MacOSLifecycle
     public delegate void DidHide(NSNotification notification);
     public delegate void DidUnhide(NSNotification notification);
     public delegate void WillTerminate(NSNotification notification);
+    public delegate void OpenUrls(NSApplication application, NSUrl[] urls);
 }

@@ -62,6 +62,17 @@ By default the sidebar can be resized by dragging. To lock it:
 MacOSShell.SetIsSidebarResizable(shell, false);
 ```
 
+### Sidebar Background
+
+By default the Shell sidebar shows the system sidebar material. Setting `Shell.FlyoutBackgroundColor`, or a
+`Shell.FlyoutBackground` brush (which wins, as on other platforms), paints the whole sidebar column instead,
+including the strip under the traffic lights. Colors bound with `DynamicResource` or `AppThemeBinding` follow
+theme changes; clearing both brings the material back. A translucent color tints the material.
+
+```csharp
+shell.SetDynamicResource(Shell.FlyoutBackgroundColorProperty, "SidebarColor");
+```
+
 ### Collapsing the Sidebar
 
 `Shell.FlyoutBehavior` decides whether the sidebar can be collapsed, as on iOS and Mac Catalyst:
