@@ -110,56 +110,54 @@ public partial class MapHandler
     }
 
     // The topmost element under a click: within a circle's radius, inside a polygon, or near a polyline.
-    IMapElement? FindClickedElement(CGPoint point, CLLocationCoordinate2D coordinate)
+    IMapElement? FindClickedElement(CLLocationCoordinate2D coordinate)
     {
         for (var i = _elements.Count - 1; i >= 0; i--)
         {
             var element = _elements[i];
-            if (IsVisible(element) && Contains(element, point, coordinate))
+            if (IsVisible(element) && Contains(element, coordinate))
                 return element;
         }
 
         return null;
     }
 
-    bool Contains(IMapElement element, CGPoint point, CLLocationCoordinate2D coordinate)
+    // Hit-tests the shape MapKit draws: the renderer's path, in map points, where a polyline across the antimeridian
+    // runs past the world's edge and a circle is round in the Mercator projection. The click is tried in the world
+    // copies on either side too, and screen-point widths are converted at the current zoom.
+    bool Contains(IMapElement element, CLLocationCoordinate2D coordinate)
     {
-        switch (element.MapElementId)
+        using var renderer = element.MapElementId switch
         {
-            case MKCircle circle:
-                using (var center = new CLLocation(circle.Coordinate.Latitude, circle.Coordinate.Longitude))
-                using (var clicked = new CLLocation(coordinate.Latitude, coordinate.Longitude))
-                    return center.DistanceFrom(clicked) <= circle.Radius;
-            case MKPolygon polygon:
-                using (var path = CreatePath(polygon))
-                    return path.ContainsPoint(point, true);
-            case MKPolyline polyline:
-                using (var path = CreatePath(polyline))
-                using (var stroke = path.CopyByStrokingPath(
-                    (nfloat)Math.Max(element.StrokeThickness, PolylineHitWidth), CGLineCap.Round, CGLineJoin.Round, 1))
-                    return stroke.ContainsPoint(point, false);
-            default:
-                return false;
-        }
-    }
+            MKPolygon polygon => (MKOverlayPathRenderer)new MKPolygonRenderer(polygon),
+            MKPolyline polyline => new MKPolylineRenderer(polyline),
+            MKCircle circle => new MKCircleRenderer(circle),
+            _ => null,
+        };
+        if (renderer is null)
+            return false;
 
-    // The shape's outline in the map view's coordinates, so hit widths are in points at any zoom level.
-    CGPath CreatePath(MKMultiPoint shape)
-    {
-        var path = new CGPath();
-        var points = shape.Points;
-        for (var i = 0; i < points.Length; i++)
+        renderer.CreatePath();
+        if (renderer.Path is not { } path || PlatformView.VisibleMapRect.Width <= 0)
+            return false;
+
+        var mapPointsPerPoint = PlatformView.VisibleMapRect.Width / PlatformView.Bounds.Width;
+        using var stroke = renderer is MKPolylineRenderer
+            ? path.CopyByStrokingPath(
+                (nfloat)(Math.Max(element.StrokeThickness, PolylineHitWidth) * mapPointsPerPoint),
+                CGLineCap.Round, CGLineJoin.Round, 1)
+            : null;
+
+        var clicked = MKMapPoint.FromCoordinate(coordinate);
+        var world = MKMapSize.World.Width;
+        foreach (var offset in (ReadOnlySpan<double>)[0, world, -world])
         {
-            var point = PlatformView.ConvertCoordinate(MKMapPoint.ToCoordinate(points[i]), PlatformView);
-            if (i == 0)
-                path.MoveToPoint(point);
-            else
-                path.AddLineToPoint(point);
+            var point = renderer.PointForMapPoint(new MKMapPoint(clicked.X + offset, clicked.Y));
+            if (stroke?.ContainsPoint(point, false) ?? path.ContainsPoint(point, true))
+                return true;
         }
 
-        if (shape is MKPolygon)
-            path.CloseSubpath();
-        return path;
+        return false;
     }
 
 #if NET11_0_OR_GREATER

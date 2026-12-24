@@ -20,8 +20,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("map-overlays", 6, context => new MapOverlaysScenario().CreateDelegate(context),
-            ExpectedAssertions: 26, TimeoutSeconds: 180));
+        ScenarioRegistry.Register(new("map-overlays", 7, context => new MapOverlaysScenario().CreateDelegate(context),
+            ExpectedAssertions: 28, TimeoutSeconds: 240));
 }
 
 /// <summary>
@@ -65,6 +65,7 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
         await ElementsAsync(evidence, mapView);
         await LiveUpdatesAsync(evidence, mapView);
         await MapClicksAsync(evidence, mapView);
+        await ProjectedHitsAsync(evidence, mapView);
         await PinClicksAsync(evidence, mapView);
         await MarkerClickedSubscribersAsync(evidence, mapView);
         await TeardownAsync(evidence, mapView);
@@ -192,6 +193,77 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
 #endif
         evidence.Pass("map-clicks");
     }
+
+    // Clicks hit what MapKit draws: an MKPolyline across the antimeridian takes the short way over 180°, and an MKCircle
+    // is a circle in the Mercator projection, not on the ground.
+    async Task ProjectedHitsAsync(RuntimeTestContext evidence, MKMapView mapView)
+    {
+#if NET11_0_OR_GREATER
+        // Out of the way while the map shows other parts of the world.
+        _map.Pins.Remove(_pin);
+        var dateLine = new Polyline { StrokeColor = Colors.Purple, StrokeWidth = 4, Geopath = { new(-17, 175), new(-17, -175) } };
+        dateLine.PolylineClicked += (_, _) => _events.Add("date-line");
+        _map.MapElements.Add(dateLine);
+        var line = (MKPolyline)dateLine.MapElementId!;
+
+        // Centred on Greenwich, the line is off screen on both sides; a straight segment between the two longitudes
+        // in view coordinates would cross the middle.
+        await MoveAsync(mapView, new Location(-17, 0), 100, 180);
+        var greenwich = await ClickEventsAsync(mapView, new Location(-17, 0));
+        await MoveAsync(mapView, new Location(-17, 95), 100, 180);
+        var dateLineClick = await ClickEventsAsync(mapView, new Location(-17, 180));
+        evidence.AppendJson("clicks.jsonl", new
+        {
+            target = "date-line", worldWidth = MKMapSize.World.Width,
+            points = line.Points.Select(p => new { p.X, p.Y }).ToArray(), greenwich, dateLine = dateLineClick
+        });
+        evidence.Assert(greenwich.SequenceEqual(["map"]) && dateLineClick.SequenceEqual(["map", "date-line"]),
+            $"A polyline from 175°E to 175°W is clicked at 180°, not at Greenwich; Greenwich {string.Join(", ", greenwich)}, " +
+            $"180° {string.Join(", ", dateLineClick)}.",
+            "map-overlays.date-line");
+        _map.MapElements.Remove(dateLine);
+
+        // 500 km around 70°N, 20°E: MapKit draws it from about 65.0°N to 74.0°N, while the ground distance reaches
+        // 65.5°N and 74.5°N.
+        var polar = new Circle { Center = new(70, 20), Radius = Distance.FromKilometers(500), FillColor = Colors.Teal };
+        polar.CircleClicked += (_, _) => _events.Add("polar");
+        _map.MapElements.Add(polar);
+        await MoveAsync(mapView, new Location(70, 20), 16, 40);
+        evidence.Capture(mapView.Window!, "polar-circle.png");
+        var north = await ClickEventsAsync(mapView, new Location(74.3, 20));
+        var south = await ClickEventsAsync(mapView, new Location(65.25, 20));
+        evidence.AppendJson("clicks.jsonl", new { target = "polar-circle", north, south });
+        evidence.Assert(north.SequenceEqual(["map"]) && south.SequenceEqual(["map", "polar"]),
+            $"A 500 km circle at 70°N is clicked where it is drawn: 74.3°N {string.Join(", ", north)}, " +
+            $"65.25°N {string.Join(", ", south)}.",
+            "map-overlays.polar-circle");
+        _map.MapElements.Remove(polar);
+        _map.Pins.Add(_pin);
+        await MoveAsync(mapView, Center, 0, 0);
+#else
+        evidence.Assert(true, "Element Clicked events are MAUI 11 API.", "map-overlays.date-line");
+        evidence.Assert(true, "Element Clicked events are MAUI 11 API.", "map-overlays.polar-circle");
+#endif
+        evidence.Pass("projected-hits");
+    }
+
+#if NET11_0_OR_GREATER
+    // Without animation: Core Animation doesn't advance while the display sleeps.
+    async Task MoveAsync(MKMapView mapView, Location center, double latitudeDegrees, double longitudeDegrees)
+    {
+        _map.MoveToRegion(latitudeDegrees > 0
+            ? new MapSpan(center, latitudeDegrees, longitudeDegrees)
+            : MapSpan.FromCenterAndRadius(center, Distance.FromKilometers(2.2)), animated: false);
+        await WaitForAsync(() => IsNear(mapView.Region.Center, center, 0.5));
+    }
+
+    async Task<string[]> ClickEventsAsync(MKMapView mapView, Location location)
+    {
+        _events.Clear();
+        await ClickAsync(mapView, Point(mapView, location));
+        return [.. _events];
+    }
+#endif
 
     async Task PinClicksAsync(RuntimeTestContext evidence, MKMapView mapView)
     {
@@ -465,6 +537,9 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
 
     static bool IsNear(Location actual, Location expected, double tolerance) =>
         Math.Abs(actual.Latitude - expected.Latitude) < tolerance && Math.Abs(actual.Longitude - expected.Longitude) < tolerance;
+
+    static string Describe(MKCoordinateRegion region) =>
+        $"{region.Center.Latitude:F3}, {region.Center.Longitude:F3} ({region.Span.LatitudeDelta:F3} x {region.Span.LongitudeDelta:F3})";
 
     static string Describe(IMKOverlay[] overlays) => string.Join(", ", overlays.Select(o => o.GetType().Name));
 

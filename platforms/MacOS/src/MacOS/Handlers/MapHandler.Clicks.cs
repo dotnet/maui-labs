@@ -65,7 +65,7 @@ public partial class MapHandler
         var coordinate = PlatformView.ConvertPoint(point, PlatformView);
         VirtualView.Clicked(new Location(coordinate.Latitude, coordinate.Longitude));
 #if NET11_0_OR_GREATER
-        FindClickedElement(point, coordinate)?.Clicked();
+        FindClickedElement(coordinate)?.Clicked();
 #endif
     }
 
