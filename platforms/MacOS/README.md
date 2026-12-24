@@ -195,7 +195,8 @@ registers AppKit handlers for `Map` (an `MKMapView`) and `Pin` (an `MKPointAnnot
 iOS, `MapType`, `IsShowingUser`, `IsScrollEnabled`, `IsZoomEnabled`, `IsTrafficEnabled`, `MoveToRegion` (also from a
 page's constructor) and `VisibleRegion` are mapped, and pins show their `Label`, `Address` and `Location` and follow
 changes. `IsShowingUser` asks for when-in-use location access, so the app's `Info.plist` needs
-`NSLocationUsageDescription`. A map sizes like a `WebView`. Map elements, clicks and callouts, clustering, pin images
+`NSLocationWhenInUseUsageDescription` and `NSLocationUsageDescription` (macOS's location prompt reads the latter first
+and falls back to the former). A map sizes like a `WebView`. Map elements, clicks and callouts, clustering, pin images
 and `MapStyle` are not mapped yet. The backend's own `MapView` control is unchanged. The `maps` native scenario covers
 this.
 

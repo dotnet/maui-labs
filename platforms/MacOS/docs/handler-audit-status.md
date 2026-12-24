@@ -507,7 +507,7 @@ iOS handlers.
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| [x] **MapHandler** | ✅ | `MKMapView`; MapType, IsShowingUser (requests when-in-use location access), IsScrollEnabled, IsZoomEnabled, IsTrafficEnabled; sizes like `WebView` |
+| [x] **MapHandler** | ✅ | `MKMapView`; MapType, IsShowingUser (requests when-in-use location access; Info.plist needs `NSLocationWhenInUseUsageDescription` and `NSLocationUsageDescription`), IsScrollEnabled, IsZoomEnabled, IsTrafficEnabled; sizes like `WebView` |
 | [x] **Region** | ✅ | `MoveToRegion` (animated or not, also before the map is laid out) → `SetRegion`; `VisibleRegion` from `regionDidChangeAnimated` |
 | [x] **Pins** | ✅ | `MapPinHandler` → `MKPointAnnotation` (Label, Address, Location, live); pins added and removed individually |
 | [ ] **Map elements, clicks, callouts, clustering, pin ImageSource, MapStyle** | ❌ | Not mapped yet (MapStyle is unsupported on iOS too) |
