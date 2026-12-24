@@ -187,6 +187,23 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 		});
 	}
 
+	[GtkRuntimeFact]
+	public void CollectionChange_ResetThenRefillDoesNotRestoreRetiredOffset()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			fixture.Collection.Header = new Label { Text = "Managed header", HeightRequest = 40 };
+			fixture.Collection.Footer = new Label { Text = "Managed footer", HeightRequest = 40 };
+			fixture.Pump();
+			fixture.ScrollMiddle();
+			fixture.Source.Clear();
+			for (var i = 0; i < 80; i++)
+				fixture.Source.Add($"Reset row {i:000}");
+			fixture.Pump();
+			Assert.InRange(fixture.Adjustment.GetValue(), 0, 1);
+		});
+	}
+
 	static void WithUpdatingCollections(Action<UpdatingCollection> test)
 	{
 		Gtk.Module.Initialize();

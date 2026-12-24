@@ -62,6 +62,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	object? _collectionSender;
 	int _collectionEpoch;
 	ScrollUpdate? _scrollUpdate;
+	bool _modelResetPending;
 	uint _scrollUpdateSource;
 	double _scrollUpdateUpper = double.NaN;
 
@@ -736,7 +737,9 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void CaptureScrollUpdate(CollectionView collection)
 	{
-		if (_scrollUpdate != null)
+		// A reset can report the retired model's adjustment until its first layout.
+		if (_scrollUpdate != null ||
+			(_modelResetPending && collection.ItemsUpdatingScrollMode != ItemsUpdatingScrollMode.KeepLastItemInView))
 			return;
 		var adjustment = IsHorizontal ? _horizontalAdjustment : _verticalAdjustment;
 		int first = -1;
@@ -774,12 +777,15 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void QueueScrollUpdate()
 	{
-		if (_scrollUpdate == null || _scrollUpdateSource != 0)
+		if ((_scrollUpdate == null && !_modelResetPending) || _scrollUpdateSource != 0)
 			return;
 		_scrollUpdateSource = GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
 		{
 			_scrollUpdateSource = 0;
-			if (_scrollUpdate is not { } update || !PlatformView.GetMapped())
+			if (!PlatformView.GetMapped())
+				return false;
+			_modelResetPending = false;
+			if (_scrollUpdate is not { } update)
 				return false;
 			if (RestoreScrollUpdate(update))
 				_scrollUpdate = null;
@@ -1082,6 +1088,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_collectionEpoch++;
 		_collectionChanges.Clear();
 		CancelScrollUpdate();
+		_modelResetPending = false;
 		if (VirtualView is CollectionView cv)
 			cv.ScrollToRequested -= OnScrollToRequested;
 
@@ -1115,7 +1122,6 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void OnScrollToRequested(object? sender, ScrollToRequestEventArgs e)
 	{
-		CancelScrollUpdate();
 		if (ItemsWidget == null)
 			return;
 
@@ -1158,6 +1164,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (index < 0 || index >= _items.Count)
 			return;
 
+		CancelScrollUpdate();
+		_modelResetPending = false;
 		_listView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
 		_gridView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
 	}
@@ -1320,7 +1328,10 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (incremental)
 			CaptureScrollUpdate(collectionView);
 		else
+		{
 			CancelScrollUpdate();
+			_modelResetPending = true;
+		}
 		if (collectionView.ItemsLayout is GridItemsLayout grid)
 			ConfigureGrid(grid);
 		_items.Clear();

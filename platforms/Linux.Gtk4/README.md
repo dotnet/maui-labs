@@ -127,7 +127,8 @@ Observable CollectionView sources update the existing native model for Add,
 Remove, Replace and Move notifications, retaining the native selection model and
 unaffected item views. Group collections and observable items within each group
 are observed; headers, footers and EmptyView share the incremental row updates.
-Reset and replacing ItemsSource may rebuild the model.
+Reset and replacing ItemsSource may rebuild the model. Refilling immediately
+after a reset does not restore the retired model's offset.
 `ItemsUpdatingScrollMode.KeepItemsInView` preserves the visible item and its
 position within the viewport, including when items before it are removed.
 `KeepScrollOffset` preserves the pixel offset instead, and `KeepLastItemInView`
