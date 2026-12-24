@@ -542,16 +542,41 @@ sealed class MapOverlaysScenario : MauiRuntimeScenario
     }
 
     // A real mouse click through AppKit, at a point in the view's coordinates.
+    // A CI runner launches the host in the background, where the cooperative NSApplication.Activate() is only a
+    // request that is not granted. Activate as shell-flyout's MakeKeyAsync does: force the activation and, if that
+    // isn't enough, hide the app once so the next activation brings it forward from hidden.
+    static async Task MakeKeyAsync(NSWindow window)
+    {
+        var app = NSApplication.SharedApplication;
+        var hideAt = DateTime.UtcNow.AddSeconds(2);
+        var deadline = DateTime.UtcNow.AddSeconds(8);
+        var hidden = false;
+        while (true)
+        {
+#pragma warning disable CA1422 // The only activation that is not a request on macOS 14 and later.
+            app.ActivateIgnoringOtherApps(true);
+#pragma warning restore CA1422
+            window.MakeKeyAndOrderFront(null);
+            await Task.Delay(50);
+            await RuntimeTestContext.FlushMainQueueAsync();
+            if ((window.IsKeyWindow && app.Active) || DateTime.UtcNow > deadline)
+                break;
+            if (!hidden && DateTime.UtcNow > hideAt)
+            {
+                hidden = true;
+                app.Hide(app);
+                await Task.Delay(200);
+                await RuntimeTestContext.FlushMainQueueAsync();
+            }
+        }
+    }
+
     static async Task ClickAsync(NSView view, CGPoint point)
     {
         var window = view.Window!;
-        NSApplication.SharedApplication.Activate();
-        if (!window.IsKeyWindow && window.CanBecomeKeyWindow)
-        {
-            // A click on a window that isn't key only activates it.
-            window.MakeKeyAndOrderFront(null);
-            await WaitForAsync(() => window.IsKeyWindow);
-        }
+        // A click on a window that isn't key only activates it.
+        if (!(window.IsKeyWindow && NSApplication.SharedApplication.Active) && window.CanBecomeKeyWindow)
+            await MakeKeyAsync(window);
         var location = view.ConvertPointToView(point, null);
         var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var monitor = NSEvent.AddLocalMonitorForEventsMatchingMask(NSEventMask.LeftMouseUp, mouseEvent =>
