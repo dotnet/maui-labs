@@ -16,7 +16,7 @@ static class Registration
 {
     [ModuleInitializer]
     internal static void Register() => ScenarioRegistry.Register(new("maui-mappers", 1,
-        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 33));
+        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 34));
 }
 
 sealed class MauiMapperScenario : MauiRuntimeScenario
@@ -30,6 +30,7 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
     readonly CheckBox _checkBox = new();
     readonly CheckBox _recolored = new() { Color = Colors.Blue };
     readonly CheckBox _replaced = new() { Color = Colors.Blue };
+    readonly CheckBox _checkedOnConnect = new() { Color = Colors.Blue };
     readonly List<(View View, List<IElementHandler> Calls)> _probes = [];
     readonly List<string> _observedText = [];
     NSTextField? _decoratedField;
@@ -80,6 +81,12 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
             if (ReferenceEquals(view, _entry))
                 _placeholderField = handler.PlatformView;
         });
+        // A backend Foreground mapping whose tint follows IsChecked.
+        AppKitCheckBoxHandler.Mapper.AppendToMapping(nameof(ICheckBox.Foreground), (handler, view) =>
+        {
+            if (ReferenceEquals(view, _checkedOnConnect))
+                handler.PlatformView.ContentTintColor = view.IsChecked ? NSColor.FromSrgb(0.5f, 0, 1, 1) : NSColor.FromSrgb(0.5f, 0.5f, 0.5f, 1);
+        });
         AppKitCheckBoxHandler.Mapper.AppendToMapping(nameof(ICheckBox.Foreground), (_, view) =>
         {
             if (ReferenceEquals(view, _checkBox))
@@ -119,6 +126,8 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
                 _colorCalls++;
             if (ReferenceEquals(view, _recolored) && Equals(_recolored.Color, Colors.Blue))
                 _recolored.Color = Colors.Red;
+            if (ReferenceEquals(view, _checkedOnConnect))
+                _checkedOnConnect.IsChecked = true;
         });
         // A replacement that sets the native tint itself and skips MAUI's Color-to-Foreground redirect.
         CheckBoxHandler.Mapper.ModifyMapping(nameof(CheckBox.Color), (handler, view, previous) =>
@@ -158,7 +167,7 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
 
     public override Window CreateWindow(IActivationState? activationState)
     {
-        var layout = new VerticalStackLayout { _entry, _slider, _recolored, _replaced };
+        var layout = new VerticalStackLayout { _entry, _slider, _recolored, _replaced, _checkedOnConnect };
         foreach (var (view, _) in _probes)
             layout.Add(view);
         return new Window(new ContentPage { Content = layout });
@@ -239,6 +248,8 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
         _checkBox.Color = Colors.Red;
         context.Assert(_foregroundCalls == 2 && _colorCalls == 2,
             "Changing CheckBox.Color runs the app callback and redirects to the AppKit Foreground mapping once.");
+        context.Assert(_checkedOnConnect.IsChecked && HasTint(_checkedOnConnect, 0.5, 0, 1),
+            $"A Color callback that checks the CheckBox on connect lets IsChecked remap Foreground ({Tint(_checkedOnConnect)}).");
         context.Assert(HasTint(_replaced, 1, 0.5, 0),
             $"A stock Color replacement that skips the redirect keeps the native tint it set on connect ({Tint(_replaced)}).");
 

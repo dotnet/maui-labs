@@ -1,4 +1,5 @@
-using Microsoft.Maui.Graphics;
+using BindableObject = Microsoft.Maui.Controls.BindableObject;
+using PropertyChangingEventArgs = Microsoft.Maui.Controls.PropertyChangingEventArgs;
 using MauiHandler = Microsoft.Maui.Handlers;
 
 namespace Microsoft.Maui.Platforms.MacOS.Handlers;
@@ -80,7 +81,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
     sealed class PropertyBridge(IPropertyMapper platform, Sources stock) : IPropertyMapper
     {
         IElementHandler? _bulkRedirectHandler;
-        Paint? _mappedForeground;
+        bool _redirectPending;
 
         // A redirect key is reached through its target, so callers enumerating keys do not map the target twice.
         public IEnumerable<string> GetKeys() =>
@@ -103,19 +104,25 @@ internal static class MauiMapperBridge<TView> where TView : IView
         {
             platform.UpdateProperties(handler, view);
             if (stock.RedirectKey is { } key && CanForward(platform, stock, key) && stock.Accepts(handler) &&
-                view is ICheckBox checkBox)
+                view is ICheckBox)
             {
-                // Controls maps CheckBox.Color by updating Foreground, which the bulk pass has just mapped. App callbacks
-                // on Color run once; only a redirect that would map the same Foreground again is skipped.
-                var previous = (_bulkRedirectHandler, _mappedForeground);
-                (_bulkRedirectHandler, _mappedForeground) = (handler, checkBox.Foreground);
+                // Controls maps CheckBox.Color by asking for Foreground, which the bulk pass has just mapped. That request,
+                // issued by the Color mapping before it changes anything, is the one skipped. Any Foreground request after
+                // a property change (a Color callback that checks the box or recolors it) maps as usual.
+                var previous = (_bulkRedirectHandler, _redirectPending);
+                (_bulkRedirectHandler, _redirectPending) = (handler, true);
+                var bindable = view as BindableObject;
+                if (bindable != null)
+                    bindable.PropertyChanging += OnViewPropertyChanging;
                 try
                 {
                     stock.Properties().UpdateProperty(handler, view, key);
                 }
                 finally
                 {
-                    (_bulkRedirectHandler, _mappedForeground) = previous;
+                    if (bindable != null)
+                        bindable.PropertyChanging -= OnViewPropertyChanging;
+                    (_bulkRedirectHandler, _redirectPending) = previous;
                 }
             }
             UpdateForwardedProperties(platform, stock, handler, view);
@@ -123,12 +130,10 @@ internal static class MauiMapperBridge<TView> where TView : IView
 
         public void UpdateProperty(IElementHandler handler, IElement view, string key)
         {
-            if (ReferenceEquals(_bulkRedirectHandler, handler) && key == nameof(ICheckBox.Foreground) &&
-                view is ICheckBox checkBox)
+            if (_redirectPending && ReferenceEquals(_bulkRedirectHandler, handler) && key == nameof(ICheckBox.Foreground))
             {
-                if (SamePaint(checkBox.Foreground, _mappedForeground))
-                    return;
-                _mappedForeground = checkBox.Foreground;
+                _redirectPending = false;
+                return;
             }
             if (platform.GetProperty(key) is not null)
                 platform.UpdateProperty(handler, view, key);
@@ -136,15 +141,14 @@ internal static class MauiMapperBridge<TView> where TView : IView
                 Forward(stock.Properties(), handler, view, key);
         }
 
+        void OnViewPropertyChanging(object? sender, PropertyChangingEventArgs e) => _redirectPending = false;
+
         void Forward(IPropertyMapper source, IElementHandler handler, IElement view, string key)
         {
             if (stock.Accepts(handler) && view is TView)
                 source.UpdateProperty(handler, view, key);
         }
     }
-
-    static bool SamePaint(Paint? first, Paint? second) => ReferenceEquals(first, second) ||
-        first is SolidPaint a && second is SolidPaint b && Equals(a.Color, b.Color);
 
     sealed class CommandBridge(CommandMapper platform, Func<CommandMapper> commands,
         Func<IElementHandler, bool> accepts) : CommandMapper
