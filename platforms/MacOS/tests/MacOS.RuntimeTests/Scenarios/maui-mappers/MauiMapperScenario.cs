@@ -16,7 +16,7 @@ static class Registration
 {
     [ModuleInitializer]
     internal static void Register() => ScenarioRegistry.Register(new("maui-mappers", 1,
-        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 30));
+        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 31));
 }
 
 sealed class MauiMapperScenario : MauiRuntimeScenario
@@ -28,6 +28,7 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
     readonly Entry _entry = new() { Text = "initial", IsPassword = true };
     readonly Slider _slider = new() { Value = 0.25 };
     readonly CheckBox _checkBox = new();
+    readonly CheckBox _recolored = new() { Color = Colors.Blue };
     readonly List<(View View, List<IElementHandler> Calls)> _probes = [];
     readonly List<string> _observedText = [];
     NSTextField? _decoratedField;
@@ -115,6 +116,8 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
         {
             if (ReferenceEquals(view, _checkBox))
                 _colorCalls++;
+            if (ReferenceEquals(view, _recolored) && Equals(_recolored.Color, Colors.Blue))
+                _recolored.Color = Colors.Red;
         });
         MauiEntryHandler.CommandMapper.Add(Command, (handler, view, arg) =>
         {
@@ -146,7 +149,7 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
 
     public override Window CreateWindow(IActivationState? activationState)
     {
-        var layout = new VerticalStackLayout { _entry, _slider };
+        var layout = new VerticalStackLayout { _entry, _slider, _recolored };
         foreach (var (view, _) in _probes)
             layout.Add(view);
         return new Window(new ContentPage { Content = layout });
@@ -213,6 +216,10 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
                 $"{view.GetType().Name} runs its stock append once with the actual AppKit handler.");
         context.Assert(_foregroundCalls == 1, "The CheckBox.Color redirect does not run Foreground twice on connect.");
         context.Assert(_colorCalls == 1, "An app callback on the stock CheckBox.Color key runs once on connect.");
+        var tint = ((NSButton)_recolored.Handler!.PlatformView!).ContentTintColor?.UsingColorSpace(NSColorSpace.SRGBColorSpace);
+        context.Assert(Equals(_recolored.Color, Colors.Red) && tint is { } final &&
+            final.RedComponent > 0.9 && final.GreenComponent < 0.1 && final.BlueComponent < 0.1,
+            $"A Color callback that recolors the CheckBox while it connects leaves the native tint at the final color ({tint}).");
         _checkBox.Color = Colors.Red;
         context.Assert(_foregroundCalls == 2 && _colorCalls == 2,
             "Changing CheckBox.Color runs the app callback and redirects to the AppKit Foreground mapping once.");
