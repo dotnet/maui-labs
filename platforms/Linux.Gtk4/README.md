@@ -261,6 +261,17 @@ padding and the child's desired size. Horizontal drags reveal the configured
 drags remain available to a parent scroll view. Tapping open content dismisses the
 row without activating the content. Action visibility, text, background, icon and
 enabled state update live; custom action widths follow content measurement changes.
+With `SwipeItems.Mode="Execute"`, releasing past the threshold invokes the first
+visible action (its command and `Invoked` event) rather than just revealing it.
+Disabled actions are not invoked. `Auto` and `Close` close the row after execution;
+`RemainOpen` leaves the actions open. Reveal mode still requires tapping an action.
+The existing target-specific threshold behavior is preserved: MAUI 10's threshold
+sets the open distance, while MAUI 11's threshold sets the trigger distance.
+Execution is deferred until GTK's drag callback returns, so commands can remove
+the row synchronously without retiring an active native gesture controller.
+Dragging an already-open Execute side snaps it like Reveal without invoking
+again. Close the row before executing the same side again; crossing from an open
+side to the opposite Execute side can invoke that opposite action.
 
 `CarouselView` renders a MAUI `ItemTemplate` (including `DataTemplateSelector`)
 with each item as its binding context. Template roots inherit the carousel's
