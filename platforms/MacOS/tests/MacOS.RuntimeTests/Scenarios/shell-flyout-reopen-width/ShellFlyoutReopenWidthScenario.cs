@@ -9,8 +9,8 @@ namespace MacOS.RuntimeTests.Scenarios.ShellFlyoutReopenWidth;
 static class Registration
 {
     [ModuleInitializer]
-    public static void Register() => ScenarioRegistry.Register(new("shell-flyout-reopen-width", 3,
-        context => new ShellFlyoutReopenWidthScenario().CreateDelegate(context), ExpectedAssertions: 7));
+    public static void Register() => ScenarioRegistry.Register(new("shell-flyout-reopen-width", 4,
+        context => new ShellFlyoutReopenWidthScenario().CreateDelegate(context), ExpectedAssertions: 9));
 }
 
 // A Flyout sidebar collapsed again while the toggle is still animating it open must reopen later at the width it was
@@ -103,6 +103,22 @@ sealed class ShellFlyoutReopenWidthScenario : MauiRuntimeScenario
         context.Assert(await WaitFor(() => Open(320)),
             $"Once the reopened sidebar has settled it can be dragged again, and keeps that width ({Leading()}).");
         context.Pass("dragged-width");
+
+        // A FlyoutWidth set while the sidebar is reopening replaces the width an interrupted reopening keeps.
+        _split.ToggleSidebar(_split);
+        await WaitFor(Collapsed);
+        _split.ToggleSidebar(_split);
+        await Task.Delay(80);
+        Record("width-change-opening");
+        _shell.FlyoutWidth = 340;
+        _shell.FlyoutIsPresented = false;
+        await WaitFor(Collapsed);
+        Record("width-change-interrupted");
+        context.Assert(Collapsed() && !_shell.FlyoutIsPresented, "FlyoutIsPresented=false collapses the reopening sidebar.");
+        _split.ToggleSidebar(_split);
+        context.Assert(await WaitFor(() => Open(340)) && _shell.FlyoutIsPresented,
+            $"The sidebar reopens at the FlyoutWidth set while it was reopening ({Leading()}).");
+        context.Pass("width-during-reopening");
     }
 
     async Task InterruptToggleOpening(Action collapse, string name)

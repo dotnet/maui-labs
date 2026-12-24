@@ -1,7 +1,7 @@
 {
   "name": "shell-flyout-reopen-width",
-  "expectedCases": 3,
-  "expectedAssertions": 7,
+  "expectedCases": 4,
+  "expectedAssertions": 9,
   "evidence": [
     "states.jsonl",
     "assertions.txt"

@@ -1074,6 +1074,9 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		}
 
 		_pendingSidebarWidth = null;
+		// A width set while the sidebar is reopening is the one a collapse before it settles holds.
+		if (_reopeningSidebarWidth != null)
+			_reopeningSidebarWidth = target;
 		ApplySidebarThicknessLimits();
 		_splitViewController?.SplitView?.SetPositionOfDivider(target, 0);
 	}
@@ -1181,13 +1184,12 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		// While collapsed the sidebar view keeps the width AppKit reopens it to; the content shows the animation. An
 		// occluded window can stall the animation, so it is tracked until the content has made room for the sidebar,
 		// or for a few seconds when the window is too narrow for it to.
-		var target = _sidebarView.Frame.Width;
-		_reopeningSidebarWidth = target;
+		_reopeningSidebarWidth = _sidebarView.Frame.Width;
 		var checks = 0;
 		_sidebarReopenTimer = NSTimer.CreateRepeatingScheduledTimer(0.05, timer =>
 		{
 			var room = (_splitViewController?.SplitView?.Frame.Width ?? 0) - (_contentContainer?.Frame.Width ?? 0);
-			if (room >= target - 1 || ++checks >= 100 || _sidebarSplitItem is not { Collapsed: false })
+			if (room >= (_reopeningSidebarWidth ?? 0) - 1 || ++checks >= 100 || _sidebarSplitItem is not { Collapsed: false })
 				StopSidebarReopenTracking();
 		});
 	}
