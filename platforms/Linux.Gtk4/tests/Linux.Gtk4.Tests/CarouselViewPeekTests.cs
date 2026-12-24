@@ -191,7 +191,7 @@ public class CarouselViewPeekTests
 			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
 		}, carousel =>
 		{
-			AwaitPages(carousel, "second item peeking", pages => pages.Length == 3 && pages[1].Shown);
+			AwaitPages(carousel, "second item peeking", pages => pages.Length == 3 && pages[1].Shown && Near(pages[1].X, 290));
 			second = ((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>().ElementAt(1);
 
 			// Tab can land on a control in the peeking sliver; that page must come into view rather than keep a
@@ -283,6 +283,192 @@ public class CarouselViewPeekTests
 				GLib.MainContext.Default().Iteration(false);
 			Thread.Sleep(10);
 		}
+	}
+
+	sealed class RemoveOnMeasureView : ContentView
+	{
+		public static Action<RemoveOnMeasureView>? MeasureHook;
+
+		protected override Size MeasureOverride(double widthConstraint, double heightConstraint)
+		{
+			MeasureHook?.Invoke(this);
+			return base.MeasureOverride(widthConstraint, heightConstraint);
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void LayoutPass_SuspendedInAppCodeThatRemovesAPage_DoesNotRecreateItsRepeatedPicture()
+	{
+		var items = new System.Collections.ObjectModel.ObservableCollection<string>(new[] { "A", "B" });
+		WithCarousel(0, carousel =>
+		{
+			carousel.Loop = true;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+			carousel.ItemsSource = items;
+			carousel.ItemTemplate = new DataTemplate(() => new RemoveOnMeasureView { Content = new Entry() });
+		}, carousel =>
+		{
+			var container = ((Gtk.Widget)carousel.Handler!.PlatformView!).GetFirstChild()!;
+			var timeout = Stopwatch.StartNew();
+			while (timeout.Elapsed < TimeSpan.FromSeconds(5) && Ghosts(carousel, container).Count == 0)
+			{
+				while (GLib.MainContext.Default().Pending())
+					GLib.MainContext.Default().Iteration(false);
+				Thread.Sleep(10);
+			}
+			Assert.NotEmpty(Ghosts(carousel, container));
+			Settle();
+
+			// Measuring B, while it is laid out again, removes B.
+			var viewB = ((IVisualTreeElement)carousel).GetVisualChildren().OfType<RemoveOnMeasureView>().Single(v => (string?)v.BindingContext == "B");
+			RemoveOnMeasureView.MeasureHook = view =>
+			{
+				if (!ReferenceEquals(view, viewB))
+					return;
+				RemoveOnMeasureView.MeasureHook = null;
+				items.Remove("B");
+			};
+			try
+			{
+				viewB.Padding = new Thickness(2);
+				Settle();
+			}
+			finally
+			{
+				RemoveOnMeasureView.MeasureHook = null;
+			}
+
+			Assert.Single(items);
+			var children = new List<Gtk.Widget>();
+			for (var child = container.GetFirstChild(); child != null; child = child.GetNextSibling())
+				children.Add(child);
+			Assert.Single(children);
+			Assert.DoesNotContain(children, child => child is Gtk.Picture);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void RetargetedSlide_KeepsTheWayRoundThatTheSlideStartedWith()
+	{
+		var items = new System.Collections.ObjectModel.ObservableCollection<string>(new[] { "A", "B", "C", "D" });
+		WithCarousel(0, carousel =>
+		{
+			carousel.Loop = true;
+			carousel.ItemsSource = items;
+			carousel.Position = 2;
+			// Nothing to focus, so only the slide is under test.
+			carousel.ItemTemplate = new DataTemplate(() => new BoxView { Color = Colors.Orange });
+		}, carousel =>
+		{
+			var handler = (Handlers.CarouselViewHandler)carousel.Handler!;
+			var timeout = Stopwatch.StartNew();
+			while (timeout.Elapsed < TimeSpan.FromSeconds(5) && !(handler.ShownPage is { } shown && shown.GetMapped() && shown.GetAllocatedWidth() > 1))
+			{
+				while (GLib.MainContext.Default().Pending())
+					GLib.MainContext.Default().Iteration(false);
+				Thread.Sleep(10);
+			}
+			Settle();
+			Assert.Equal(2, carousel.Position);
+			Assert.Equal(2, handler.ScrollPosition, 3);
+
+			// 2 to 0 is two items either way round; the programmatic jump goes backwards.
+			carousel.Position = 0;
+			Assert.True(handler.IsSliding, $"No slide started: scroll={handler.ScrollPosition} position={carousel.Position}");
+			timeout.Restart();
+			while (timeout.Elapsed < TimeSpan.FromSeconds(5) && handler.IsSliding && handler.ScrollPosition > 1.8)
+			{
+				while (GLib.MainContext.Default().Pending())
+					GLib.MainContext.Default().Iteration(false);
+				Thread.Sleep(2);
+			}
+			Assert.True(handler.IsSliding, $"The slide ended before it could be changed under (scroll={handler.ScrollPosition}).");
+			double before = handler.ScrollPosition;
+			Assert.InRange(before, 0, 1.9);
+
+			items[3] = "Z";
+			Assert.True(handler.IsSliding, "Replacing an unrelated item ended the slide.");
+			Assert.True(Math.Abs(handler.ScrollPosition - before) < 0.5,
+				$"The strip jumped from {before:0.00} to {handler.ScrollPosition:0.00} when an unrelated item was replaced.");
+
+			WaitUntilIdle(handler);
+			Assert.Equal(0, carousel.Position);
+			Assert.Equal(0, handler.ScrollPosition, 3);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void FocusAskedForDuringASlide_IsHandledOnceTheSlideHasSettled()
+	{
+		WithCarousel(3, carousel =>
+		{
+			carousel.Loop = false;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+		}, carousel =>
+		{
+			AwaitPages(carousel, "second item peeking", pages => pages.Length == 3 && pages[1].Shown && Near(pages[1].X, 290));
+			Settle();
+			var handler = (Handlers.CarouselViewHandler)carousel.Handler!;
+			var first = (Gtk.Widget)((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>().First().Handler!.PlatformView!;
+
+			carousel.Position = 1;
+			Assert.True(handler.IsSliding);
+			first.GrabFocus();
+
+			// Focus went to the page that is now only the leading sliver, so the carousel goes there, as when idle.
+			WaitUntilIdle(handler);
+			Settle();
+			Assert.Equal(0, carousel.Position);
+			Assert.True(FocusIsInShownPage(carousel), "Focus is left in a page that isn't shown.");
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void FocusInThePageThatWasLeft_MovesToTheShownPage()
+	{
+		WithCarousel(3, carousel =>
+		{
+			carousel.Loop = false;
+			carousel.PeekAreaInsets = new Thickness(40, 0);
+			carousel.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 10 };
+		}, carousel =>
+		{
+			AwaitPages(carousel, "first item shown", pages => pages.Length == 3 && pages[0].Shown && Near(pages[0].X, 40));
+			Settle();
+			var handler = (Handlers.CarouselViewHandler)carousel.Handler!;
+			var first = (Gtk.Widget)((IVisualTreeElement)carousel).GetVisualChildren().OfType<Entry>().First().Handler!.PlatformView!;
+			first.GrabFocus();
+			Settle();
+			Assert.True(FocusIsInShownPage(carousel));
+
+			// The page that was left stays on screen as the leading sliver, and keeps focus unless it is moved.
+			carousel.Position = 1;
+			WaitUntilIdle(handler);
+			Settle();
+			Assert.Equal(1, carousel.Position);
+			Assert.True(FocusIsInShownPage(carousel), "Focus stayed in the page that was left, or was lost.");
+		});
+	}
+
+	static void WaitUntilIdle(Handlers.CarouselViewHandler handler)
+	{
+		var timeout = Stopwatch.StartNew();
+		while (timeout.Elapsed < TimeSpan.FromSeconds(5) && handler.IsSliding)
+		{
+			while (GLib.MainContext.Default().Pending())
+				GLib.MainContext.Default().Iteration(false);
+			Thread.Sleep(5);
+		}
+		Assert.False(handler.IsSliding);
+	}
+
+	static bool FocusIsInShownPage(CarouselView carousel)
+	{
+		var shown = ((Handlers.CarouselViewHandler)carousel.Handler!).ShownPage;
+		var focus = ((Gtk.Window?)((Gtk.Widget)carousel.Handler!.PlatformView!).GetRoot())?.GetFocus();
+		return shown != null && focus != null && (focus.IsAncestor(shown) || ReferenceEquals(focus, shown));
 	}
 
 	static void AwaitFirstTemplateRoot(CarouselView carousel, List<VerticalStackLayout> stacks)
