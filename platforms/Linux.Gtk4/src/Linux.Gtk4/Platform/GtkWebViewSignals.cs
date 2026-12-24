@@ -30,6 +30,7 @@ public static class GtkWebViewSignals
 	public sealed class LoadFailedArgs : OwnedArgs
 	{
 		public string FailingUri => Extract<string>(Args[2]);
+		public GLib.Error Error => Extract<GLib.Error>(Args[3]);
 	}
 
 	public sealed class ScriptMessageArgs : OwnedArgs
