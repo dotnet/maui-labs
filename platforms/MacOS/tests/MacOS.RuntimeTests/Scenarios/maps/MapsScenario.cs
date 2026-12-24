@@ -113,13 +113,16 @@ sealed class MapsScenario : MauiRuntimeScenario
         {
             handlers.AddHandler<IMap, AppMapHandler>();
             handlers.AddHandler<IMapPin, AppPinHandler>();
+            handlers.AddHandler<IMapElement, AppMapElementHandler>();
         });
         await using var interfaceApp = byInterface.Build();
         var interfaceHandlers = interfaceApp.Services.GetRequiredService<IMauiHandlersFactory>();
         evidence.Assert(interfaceHandlers.GetHandlerType(typeof(Map)) == typeof(AppMapHandler) &&
-            interfaceHandlers.GetHandlerType(typeof(Pin)) == typeof(AppPinHandler),
-            $"The app's IMap and IMapPin handlers win over the backend's; got " +
-            $"{interfaceHandlers.GetHandlerType(typeof(Map))?.Name}, {interfaceHandlers.GetHandlerType(typeof(Pin))?.Name}.",
+            interfaceHandlers.GetHandlerType(typeof(Pin)) == typeof(AppPinHandler) &&
+            interfaceHandlers.GetHandlerType(typeof(Circle)) == typeof(AppMapElementHandler),
+            $"The app's IMap, IMapPin and IMapElement handlers win over the backend's; got " +
+            $"{interfaceHandlers.GetHandlerType(typeof(Map))?.Name}, {interfaceHandlers.GetHandlerType(typeof(Pin))?.Name}, " +
+            $"{interfaceHandlers.GetHandlerType(typeof(Circle))?.Name}.",
             "maps.app-interface-handlers");
 
         // With UseMauiMaps too: .NET MAUI's own concrete Map and Pin handlers would resolve before the app's interface
