@@ -1,7 +1,7 @@
 {
   "name": "maps",
   "expectedCases": 4,
-  "expectedAssertions": 21,
+  "expectedAssertions": 22,
   "evidence": [
     "assertions.txt"
   ],

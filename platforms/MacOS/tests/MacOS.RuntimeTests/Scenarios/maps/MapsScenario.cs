@@ -20,7 +20,7 @@ static class Registration
     [ModuleInitializer]
     public static void Register() =>
         ScenarioRegistry.Register(new("maps", 4, context => new MapsScenario().CreateDelegate(context),
-            ExpectedAssertions: 21));
+            ExpectedAssertions: 22));
 }
 
 /// <summary>
@@ -118,6 +118,25 @@ sealed class MapsScenario : MauiRuntimeScenario
             $"The app's IMap and IMapPin handlers win over the backend's; got " +
             $"{interfaceHandlers.GetHandlerType(typeof(Map))?.Name}, {interfaceHandlers.GetHandlerType(typeof(Pin))?.Name}.",
             "maps.app-interface-handlers");
+
+        // With UseMauiMaps too: .NET MAUI's own concrete Map and Pin handlers would resolve before the app's interface
+        // registrations, and they throw on AppKit.
+        var byInterfaceWithMaps = MauiApp.CreateBuilder();
+        byInterfaceWithMaps.UseMauiAppMacOS<RuntimeMauiApplication>();
+        byInterfaceWithMaps.UseMauiMaps();
+        byInterfaceWithMaps.ConfigureMauiHandlers(handlers =>
+        {
+            handlers.AddHandler<IMap, AppMapHandler>();
+            handlers.AddHandler<IMapPin, AppPinHandler>();
+        });
+        await using var interfaceMapsApp = byInterfaceWithMaps.Build();
+        var interfaceMapsHandlers = interfaceMapsApp.Services.GetRequiredService<IMauiHandlersFactory>();
+        evidence.Assert(interfaceMapsHandlers.GetHandlerType(typeof(Map)) == typeof(AppMapHandler) &&
+            interfaceMapsHandlers.GetHandlerType(typeof(Pin)) == typeof(AppPinHandler) &&
+            interfaceMapsHandlers.GetHandler(typeof(Map)) is AppMapHandler,
+            $"With UseMauiMaps as well, the app's IMap and IMapPin handlers are used for Map and Pin; got " +
+            $"{interfaceMapsHandlers.GetHandlerType(typeof(Map))?.FullName}, {interfaceMapsHandlers.GetHandlerType(typeof(Pin))?.FullName}.",
+            "maps.app-interface-handlers-with-maui-maps");
         evidence.Pass("registration");
     }
 
