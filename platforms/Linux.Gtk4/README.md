@@ -536,9 +536,12 @@ and registration, or `--blazor true` to include the BlazorWebView package and it
 `AddLinuxGtk4BlazorWebView()` registration. With the `Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView`
 package referenced, the standard `builder.Services.AddMauiBlazorWebView()` is enough: `UseMauiAppLinuxGtk4`
 finds the package and selects its handler for `BlazorWebView`, whichever call comes first.
-`AddLinuxGtk4BlazorWebView()` and `AddMauiBlazorWebView().UsePlatformHandler<BlazorWebViewHandler>()` keep working, and a
+`AddLinuxGtk4BlazorWebView()` and the explicit
+`AddMauiBlazorWebView().UsePlatformHandler<Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView.BlazorWebViewHandler>()`
+keep working, and a
 handler the app registers itself (`UsePlatformHandler<MyHandler>()`, a factory, or a mapping for `BlazorWebView`) is kept: the
-GTK4 handler is only added after all registrations, when the app chose none.
+GTK4 handler is only added after all registrations, when the app chose none, before
+the handler collection is exposed to initializers or the handler factory.
 
 ### Option 2: Add to an existing project manually
 
