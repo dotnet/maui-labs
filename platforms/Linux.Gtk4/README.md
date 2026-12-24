@@ -132,6 +132,9 @@ Notifications run after GTK layout so commands can safely append items.
 Only scrolling (a change to a native scroll adjustment value) evaluates the
 threshold; initial layout, threshold changes and item changes alone do not load
 another page. Item changes still re-arm the next scroll notification.
+If replacing a scrolled source clamps its nonzero offset back into range, that
+clamp counts as scrolling and can request another page even when the new items
+fit the viewport. A fresh short source at the origin still does not auto-load.
 Item templates retain their own backgrounds and GTK retains its selection styling.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.

@@ -160,12 +160,24 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
 		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		foreach (var grid in new[] { false, true })
+			foreach (var orientation in new[] { ItemsLayoutOrientation.Vertical, ItemsLayoutOrientation.Horizontal })
+				VerifyShortListSourceChanges(app.Services, grid, orientation);
+	}
+
+	static void VerifyShortListSourceChanges(IServiceProvider services, bool grid, ItemsLayoutOrientation orientation)
+	{
 		var source = new System.Collections.ObjectModel.ObservableCollection<string> { "First" };
 		var events = 0;
-		var collection = new CollectionView { ItemsSource = source, RemainingItemsThreshold = 5 };
+		var collection = new CollectionView
+		{
+			ItemsSource = source,
+			RemainingItemsThreshold = 5,
+			ItemsLayout = grid ? new GridItemsLayout(2, orientation) : new LinearItemsLayout(orientation),
+		};
 		collection.RemainingItemsThresholdReached += (_, _) => events++;
 		var handler = new CollectionViewHandler();
-		handler.SetMauiContext(new GtkMauiContext(app.Services));
+		handler.SetMauiContext(new GtkMauiContext(services));
 		using var window = Gtk.Window.New();
 		try
 		{
@@ -182,15 +194,21 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 			window.SetDefaultSize(420, 260);
 			PumpLayout();
 			Assert.Equal(0, events);
-			collection.ItemsSource = Enumerable.Range(0, 30).Select(i => $"Long list {i}").ToArray();
+			collection.RemainingItemsThreshold = 5;
+			collection.ItemsSource = Enumerable.Range(0, 60).Select(i => $"Long list {i}").ToArray();
 			PumpLayout();
 			Assert.Equal(0, events);
-			var adjustment = handler.PlatformView.GetVadjustment();
+			var adjustment = orientation == ItemsLayoutOrientation.Horizontal
+				? handler.PlatformView.GetHadjustment() : handler.PlatformView.GetVadjustment();
 			adjustment.SetValue(adjustment.GetUpper() - adjustment.GetPageSize());
 			WaitUntil(() => events == 1);
+			collection.ItemsSource = Enumerable.Range(0, 4).Select(i => $"Filtered {i}").ToArray();
+			PumpLayout();
+			Assert.Equal(0, adjustment.GetValue());
+			Assert.Equal(2, events);
 			collection.ItemsSource = source;
 			PumpLayout();
-			Assert.Equal(1, events);
+			Assert.Equal(2, events);
 		}
 		finally
 		{

@@ -54,6 +54,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	bool _remainingItemsThresholdReached;
 	bool _remainingItemsScrollPending;
 	bool _remainingItemsSourceChanged;
+	double _remainingItemsSourceHorizontalOffset;
+	double _remainingItemsSourceVerticalOffset;
 	uint _remainingItemsCheckSource;
 
 	public static IPropertyMapper<IView, CollectionViewHandler> Mapper =
@@ -363,12 +365,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_remainingItemsCheckSource = GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
 		{
 			_remainingItemsCheckSource = 0;
-			if (_remainingItemsSourceChanged)
-			{
-				_remainingItemsSourceChanged = false;
-				_remainingItemsScrollPending = false;
-				return false;
-			}
+			_remainingItemsSourceChanged = false;
 			if (_remainingItemsScrollPending)
 			{
 				_remainingItemsScrollPending = false;
@@ -758,8 +755,15 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void OnScrollValueChanged(Gtk.Adjustment sender, EventArgs args)
 	{
-		// New models can clamp the adjustment back to the origin during layout.
-		if (!_remainingItemsSourceChanged)
+		if (_remainingItemsSourceChanged)
+		{
+			// A source replacement can scroll back from a nonzero offset when it shrinks.
+			var previous = ReferenceEquals(sender, _horizontalAdjustment)
+				? _remainingItemsSourceHorizontalOffset : _remainingItemsSourceVerticalOffset;
+			if (previous != 0 && sender.GetValue() != previous)
+				_remainingItemsScrollPending = true;
+		}
+		else
 			_remainingItemsScrollPending = VirtualView is CollectionView { RemainingItemsThreshold: >= 0 };
 		_viewportObserver?.Invalidate();
 	}
@@ -1258,6 +1262,12 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			return;
 
 		handler._remainingItemsThresholdReached = false;
+		if (!handler._remainingItemsSourceChanged)
+		{
+			handler._remainingItemsSourceHorizontalOffset = handler._horizontalAdjustment?.GetValue() ?? 0;
+			handler._remainingItemsSourceVerticalOffset = handler._verticalAdjustment?.GetValue() ?? 0;
+			handler._remainingItemsScrollPending = false;
+		}
 		handler._remainingItemsSourceChanged = true;
 		handler._viewportObserver?.Invalidate();
 		handler._dataRows.Clear();
@@ -1283,7 +1293,6 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		}
 
 		handler.PopulateRows(collectionView);
-		handler._remainingItemsScrollPending = false;
 
 		// Subscribe to INotifyCollectionChanged for live updates
 		handler.UnhookCollectionChanged();
