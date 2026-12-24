@@ -24,9 +24,11 @@
     </ItemGroup>
   </Target>
 
-  <!-- Plain SDK: only the framework script, found beside the Microsoft.AspNetCore.Components.WebView reference. -->
+  <!-- Plain SDK: only the framework script, found beside the Microsoft.AspNetCore.Components.WebView reference.
+       Runs after AssignTargetPaths so that a file the app already copies to the same path (a common workaround) is
+       kept as it is: two items with one publish path fail the publish with NETSDK1152. -->
   <Target Name="_IncludeGtkBlazorFrameworkAssets"
-          BeforeTargets="AssignTargetPaths"
+          AfterTargets="AssignTargetPaths"
           DependsOnTargets="ResolveAssemblyReferences"
           Condition="('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and '$(StaticWebAssetsEnabled)' != 'true' and '$(EnableLinuxGtk4BlazorStaticWebAssets)' != 'false'">
     <ItemGroup>
@@ -34,20 +36,22 @@
     </ItemGroup>
     <PropertyGroup>
       <_GtkBlazorPackageRoot>@(_GtkBlazorWebViewReference->'%(RootDir)%(Directory)../../')</_GtkBlazorPackageRoot>
+      <_GtkBlazorOwnsScript Condition="@(ContentWithTargetPath->WithMetadataValue('TargetPath', 'wwwroot/_framework/blazor.webview.js')->Count()) &gt; 0 or @(ContentWithTargetPath->WithMetadataValue('TargetPath', 'wwwroot\_framework\blazor.webview.js')->Count()) &gt; 0">true</_GtkBlazorOwnsScript>
+      <_GtkBlazorOwnsModules Condition="@(ContentWithTargetPath->WithMetadataValue('TargetPath', 'wwwroot/_framework/blazor.modules.json')->Count()) &gt; 0 or @(ContentWithTargetPath->WithMetadataValue('TargetPath', 'wwwroot\_framework\blazor.modules.json')->Count()) &gt; 0">true</_GtkBlazorOwnsModules>
     </PropertyGroup>
     <ItemGroup Condition="'$(_GtkBlazorPackageRoot)' != ''">
       <ContentWithTargetPath Include="$(_GtkBlazorPackageRoot)staticwebassets/blazor.webview.js"
                              TargetPath="wwwroot/_framework/blazor.webview.js"
                              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
-                             Condition="Exists('$(_GtkBlazorPackageRoot)staticwebassets/blazor.webview.js')" />
+                             Condition="'$(_GtkBlazorOwnsScript)' != 'true' and Exists('$(_GtkBlazorPackageRoot)staticwebassets/blazor.webview.js')" />
       <ContentWithTargetPath Include="$(_GtkBlazorPackageRoot)build/blazor.modules.json"
                              TargetPath="wwwroot/_framework/blazor.modules.json"
                              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
-                             Condition="Exists('$(_GtkBlazorPackageRoot)build/blazor.modules.json')" />
+                             Condition="'$(_GtkBlazorOwnsModules)' != 'true' and Exists('$(_GtkBlazorPackageRoot)build/blazor.modules.json')" />
       <ContentWithTargetPath Include="$(_GtkBlazorPackageRoot)staticwebassets/blazor.modules.json"
                              TargetPath="wwwroot/_framework/blazor.modules.json"
                              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
-                             Condition="Exists('$(_GtkBlazorPackageRoot)staticwebassets/blazor.modules.json')" />
+                             Condition="'$(_GtkBlazorOwnsModules)' != 'true' and Exists('$(_GtkBlazorPackageRoot)staticwebassets/blazor.modules.json')" />
     </ItemGroup>
   </Target>
 </Project>

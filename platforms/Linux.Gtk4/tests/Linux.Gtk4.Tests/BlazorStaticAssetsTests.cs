@@ -25,47 +25,91 @@ public sealed class BlazorStaticAssetsBuildTests
 	{
 		// The Razor class libraries import the targets as a library that references the BlazorWebView package would.
 		// They must leave their assets to the app's own static web assets pipeline, which puts them under _content/<library>.
-		var work = Path.Combine(Path.GetTempPath(), "gtk-blazor-rcl-" + Guid.NewGuid().ToString("N"));
-		try
+		using var project = new NestedProject();
+		foreach (var library in new[] { "LibA", "LibB" })
 		{
-			var targets = Path.Combine(AppContext.BaseDirectory, "BuildContracts",
-				"Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView.targets");
-			Assert.True(File.Exists(targets));
-			var webView = typeof(WebViewManager).Assembly;
-			var tfm = $"net{Environment.Version.Major}.0";
-			var version = webView.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+			Directory.CreateDirectory(Path.Combine(project.Work, library, "wwwroot", "css"));
+			File.WriteAllText(Path.Combine(project.Work, library, "wwwroot", "css", "site.css"), $"/* {library} */");
+			File.WriteAllText(Path.Combine(project.Work, library, $"{library}.csproj"),
+				$"<Project Sdk=\"Microsoft.NET.Sdk.Razor\"><PropertyGroup><TargetFramework>{project.Tfm}</TargetFramework></PropertyGroup>" +
+				$"<Import Project=\"{project.Targets}\" /></Project>");
+		}
+		Directory.CreateDirectory(Path.Combine(project.Work, "App", "wwwroot"));
+		File.WriteAllText(Path.Combine(project.Work, "App", "wwwroot", "index.html"), "<html></html>");
+		File.WriteAllText(Path.Combine(project.Work, "App", "Program.cs"), "sealed class Program { static void Main() { } }");
+		File.WriteAllText(Path.Combine(project.Work, "App", "App.csproj"),
+			$"<Project Sdk=\"Microsoft.NET.Sdk.Razor\"><PropertyGroup><TargetFramework>{project.Tfm}</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>" +
+			$"<ItemGroup><PackageReference Include=\"Microsoft.AspNetCore.Components.WebView\" Version=\"{project.WebViewVersion}\" /></ItemGroup>" +
+			"<ItemGroup><ProjectReference Include=\"../LibA/LibA.csproj\" /><ProjectReference Include=\"../LibB/LibB.csproj\" /></ItemGroup>" +
+			$"<Import Project=\"{project.Targets}\" /></Project>");
+
+		var output = await project.PublishAsync();
+
+		Assert.Equal("/* LibA */", File.ReadAllText(Path.Combine(output, "wwwroot", "_content", "LibA", "css", "site.css")));
+		Assert.Equal("/* LibB */", File.ReadAllText(Path.Combine(output, "wwwroot", "_content", "LibB", "css", "site.css")));
+		Assert.True(File.Exists(Path.Combine(output, "wwwroot", "_framework", "blazor.webview.js")));
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task PlainSdkApp_PublishesTheScriptAndKeepsAnAppOwnedCopy(bool appOwnsScript)
+	{
+		// An app on the plain SDK may already copy the script itself; the targets must not add a second item for the same path.
+		using var project = new NestedProject();
+		Directory.CreateDirectory(Path.Combine(project.Work, "App", "wwwroot", "_framework"));
+		File.WriteAllText(Path.Combine(project.Work, "App", "wwwroot", "index.html"), "<html></html>");
+		if (appOwnsScript)
+			File.WriteAllText(Path.Combine(project.Work, "App", "wwwroot", "_framework", "blazor.webview.js"), "/* app owned */");
+		File.WriteAllText(Path.Combine(project.Work, "App", "Program.cs"), "sealed class Program { static void Main() { } }");
+		File.WriteAllText(Path.Combine(project.Work, "App", "App.csproj"),
+			$"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>{project.Tfm}</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>" +
+			$"<ItemGroup><PackageReference Include=\"Microsoft.AspNetCore.Components.WebView\" Version=\"{project.WebViewVersion}\" /></ItemGroup>" +
+			"<ItemGroup><Content Include=\"wwwroot/**\" CopyToOutputDirectory=\"PreserveNewest\" CopyToPublishDirectory=\"PreserveNewest\" /></ItemGroup>" +
+			$"<Import Project=\"{project.Targets}\" /></Project>");
+
+		var output = await project.PublishAsync();
+
+		var script = File.ReadAllText(Path.Combine(output, "wwwroot", "_framework", "blazor.webview.js"));
+		if (appOwnsScript)
+			Assert.Equal("/* app owned */", script);
+		else
+			Assert.True(script.Length > 10_000, "The package's blazor.webview.js was not published.");
+	}
+
+	// A throwaway solution folder that publishes with the BlazorWebView package's build targets imported.
+	sealed class NestedProject : IDisposable
+	{
+		public string Work { get; } = Path.Combine(Path.GetTempPath(), "gtk-blazor-rcl-" + Guid.NewGuid().ToString("N"));
+		public string Targets { get; } = Path.Combine(AppContext.BaseDirectory, "BuildContracts",
+			"Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView.targets");
+		public string Tfm { get; } = $"net{Environment.Version.Major}.0";
+		public string WebViewVersion { get; }
+
+		public NestedProject()
+		{
+			Assert.True(File.Exists(Targets));
+			WebViewVersion = typeof(WebViewManager).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+				.InformationalVersion.Split('+')[0];
 			// The test project restored this package, so the global packages folder is itself a valid feed and the
 			// nested restore needs no network or user feed.
 			var packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES")
 				?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
-			Assert.True(Directory.Exists(Path.Combine(packages, "microsoft.aspnetcore.components.webview", version)),
-				$"Microsoft.AspNetCore.Components.WebView {version} is not in {packages}.");
-			Directory.CreateDirectory(work);
-			File.WriteAllText(Path.Combine(work, "NuGet.config"),
+			Assert.True(Directory.Exists(Path.Combine(packages, "microsoft.aspnetcore.components.webview", WebViewVersion)),
+				$"Microsoft.AspNetCore.Components.WebView {WebViewVersion} is not in {packages}.");
+			Directory.CreateDirectory(Work);
+			File.WriteAllText(Path.Combine(Work, "NuGet.config"),
 				"<configuration><packageSources><clear />" +
 				$"<add key=\"packages\" value=\"{packages}\" />" +
 				"</packageSources></configuration>");
-			foreach (var library in new[] { "LibA", "LibB" })
-			{
-				Directory.CreateDirectory(Path.Combine(work, library, "wwwroot", "css"));
-				File.WriteAllText(Path.Combine(work, library, "wwwroot", "css", "site.css"), $"/* {library} */");
-				File.WriteAllText(Path.Combine(work, library, $"{library}.csproj"),
-					$"<Project Sdk=\"Microsoft.NET.Sdk.Razor\"><PropertyGroup><TargetFramework>{tfm}</TargetFramework></PropertyGroup>" +
-					$"<Import Project=\"{targets}\" /></Project>");
-			}
-			Directory.CreateDirectory(Path.Combine(work, "App", "wwwroot"));
-			File.WriteAllText(Path.Combine(work, "App", "wwwroot", "index.html"), "<html></html>");
-			File.WriteAllText(Path.Combine(work, "App", "Program.cs"), "sealed class Program { static void Main() { } }");
-			File.WriteAllText(Path.Combine(work, "App", "App.csproj"),
-				$"<Project Sdk=\"Microsoft.NET.Sdk.Razor\"><PropertyGroup><TargetFramework>{tfm}</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>" +
-				$"<ItemGroup><PackageReference Include=\"Microsoft.AspNetCore.Components.WebView\" Version=\"{version}\" /></ItemGroup>" +
-				"<ItemGroup><ProjectReference Include=\"../LibA/LibA.csproj\" /><ProjectReference Include=\"../LibB/LibB.csproj\" /></ItemGroup>" +
-				$"<Import Project=\"{targets}\" /></Project>");
+		}
 
-			var output = Path.Combine(work, "out");
+		public async Task<string> PublishAsync()
+		{
+			var output = Path.Combine(Work, "out");
 			var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
 			{
-				WorkingDirectory = Path.Combine(work, "App"),
+				WorkingDirectory = Path.Combine(Work, "App"),
 				RedirectStandardOutput = true,
 				RedirectStandardError = true,
 			};
@@ -84,15 +128,13 @@ public sealed class BlazorStaticAssetsBuildTests
 			var standardOutput = await text;
 			var standardError = await errors;
 			Assert.True(process.ExitCode == 0, $"dotnet publish failed:{Environment.NewLine}{standardOutput}{standardError}");
-
-			Assert.Equal("/* LibA */", File.ReadAllText(Path.Combine(output, "wwwroot", "_content", "LibA", "css", "site.css")));
-			Assert.Equal("/* LibB */", File.ReadAllText(Path.Combine(output, "wwwroot", "_content", "LibB", "css", "site.css")));
-			Assert.True(File.Exists(Path.Combine(output, "wwwroot", "_framework", "blazor.webview.js")));
+			return output;
 		}
-		finally
+
+		public void Dispose()
 		{
-			if (Directory.Exists(work))
-				Directory.Delete(work, recursive: true);
+			if (Directory.Exists(Work))
+				Directory.Delete(Work, recursive: true);
 		}
 	}
 }
