@@ -98,16 +98,14 @@ public partial class PlatformAgentService
         var start = ToWindow(view, view.Bounds.Width / 2, view.Bounds.Height / 2);
         var hit = window.HitTest(start, null);
         var touched = hit != null && (ReferenceEquals(hit, view) || hit.IsDescendantOfView(view)) ? hit : view;
+        // Only scroll views the finger actually lands in; a pager beside the hit would not see it.
         for (var current = touched; current != null && current is not UIWindow; current = current.Superview)
         {
             if (current is UIScrollView scroller && GetTrackingScrollPan(scroller, dx, dy) != null)
                 return IsTrackingPager(scroller, dx, dy) ? scroller : null;
         }
 
-        // Native pan also tries a descendant scroll view even when the centre hits a sibling.
-        return FindApplePanScrollView(view) is { } scrollTarget && IsTrackingPager(scrollTarget, dx, dy)
-            ? scrollTarget
-            : null;
+        return null;
     }
 
     private static bool IsTrackingPager(UIScrollView scrollView, double dx, double dy)
@@ -1092,9 +1090,6 @@ public partial class PlatformAgentService
         return $"UIRotationGestureRecognizer {degrees:0.#}°";
     }
 
-    private static UIScrollView? FindApplePanScrollView(UIView view)
-        => view as UIScrollView ?? FindNativeSubview<UIScrollView>(view);
-
     private static async Task<string?> ApplePanAsync(
         VisualElement element, double deltaX, double deltaY, int durationMs, int steps,
         AppleRawTouchPolicy? rawTouch, bool includeAncestors = true)
@@ -1108,7 +1103,7 @@ public partial class PlatformAgentService
 
         // 2. Scroll views — including WKWebView's inner one — move honestly by content offset,
         // but only when there is somewhere to move; a page that fits falls through.
-        var scrollView = FindApplePanScrollView(view);
+        var scrollView = view as UIScrollView ?? FindNativeSubview<UIScrollView>(view);
         if (scrollView != null)
         {
             var offset = scrollView.ContentOffset;

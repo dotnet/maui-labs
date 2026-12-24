@@ -31,8 +31,9 @@ internal static class AppleScrollViewPaging
     private static extern void SendWillEndDragging(
         IntPtr receiver, IntPtr selector, IntPtr scrollView, CGPoint velocity, ref CGPoint targetContentOffset);
 
-    // A release faster than this (points per millisecond, UIKit's unit for the delegate's
-    // velocity) carries on to the next page even when less than half of one was dragged.
+    // A release faster than this (points per millisecond, the unit UIKit documents for
+    // scrollViewWillEndDragging:withVelocity:targetContentOffset:) carries on to the next page
+    // even when less than half of one was dragged.
     private const double FlickVelocity = 0.3;
     private const int SettleDurationMs = 250;
     private const int SettleSteps = 12;
@@ -102,6 +103,11 @@ internal static class AppleScrollViewPaging
                 pager.Handle,
                 velocity,
                 ref target);
+
+            // A delegate may retarget anywhere; settle only within the scrollable range, as UIKit does.
+            target = new CGPoint(
+                Bounded((double)target.X, targetX, minX, maxX),
+                Bounded((double)target.Y, targetY, minY, maxY));
         }
 
         var released = pager.ContentOffset;
@@ -156,11 +162,15 @@ internal static class AppleScrollViewPaging
         if (page <= 0 || max - min <= 0.5)
             return Math.Clamp(release, min, max);
 
-        var index = release / page;
+        // Pages start at the inset-adjusted minimum offset, not at zero.
+        var index = (release - min) / page;
         var settled = Math.Abs(velocity) < FlickVelocity ? Math.Round(index)
             : velocity > 0 ? Math.Ceiling(index - 0.001) : Math.Floor(index + 0.001);
-        return Math.Clamp(settled * page, min, max);
+        return Math.Clamp(min + settled * page, min, max);
     }
+
+    private static double Bounded(double value, double fallback, double min, double max)
+        => double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
 
     private static void Send(Foundation.NSObject? target, string selector, UIScrollView scrollView)
     {
