@@ -12,11 +12,10 @@ internal sealed class GtkContextFlyout : IDisposable
 	readonly IGtkFontManager? _fontManager;
 	readonly List<Action> _releaseActions = [];
 	readonly List<Gio.Menu> _ownedMenus = [];
-	readonly List<(string Id, Gtk.Widget Widget)> _customChildren = [];
-	readonly Dictionary<MenuFlyoutItem, Gtk.Image> _iconImages = [];
+	readonly List<Gtk.PopoverMenu> _popovers = [];
+	readonly Dictionary<MenuFlyoutItem, RowSlot> _slots = [];
 	int _customChildCounter;
 	Gtk.PopoverMenu? _popover;
-	CancellationTokenSource? _openCts;
 
 	public GtkContextFlyout(Gtk.Widget widget, MenuFlyout flyout, IGtkFontManager? fontManager)
 	{
@@ -29,25 +28,35 @@ internal sealed class GtkContextFlyout : IDisposable
 		_widget.AddController(_gesture);
 	}
 
-	async void OnPressed(Gtk.GestureClick sender, Gtk.GestureClick.PressedSignalArgs args)
+	// Where a row lives, so a later IconImageSource change (while this same popover instance
+	// is open) can swap it between a plain action row and a custom icon row in place: a
+	// GMenuItem's attributes are a snapshot taken when it's appended, so changing one means
+	// removing and re-inserting the whole entry at the same spot in its own (section or
+	// submenu) menu. Button/Image are non-null only while the row is currently a custom child.
+	sealed class RowSlot
+	{
+		public required Gio.Menu Owner;
+		public required int Index;
+		public required string DetailedAction;
+		public Gtk.Button? Button;
+		public Gtk.Image? Image;
+		public CancellationTokenSource? LoadCts;
+	}
+
+	void OnPressed(Gtk.GestureClick sender, Gtk.GestureClick.PressedSignalArgs args)
 	{
 		if (!_widget.GetMapped() || _flyout.Count == 0)
 			return;
 
 		RemovePopover();
-		var cts = new CancellationTokenSource();
-		_openCts = cts;
-
-		// Load every item's icon before building the model: a GtkPopoverMenu row's custom
-		// child is measured once, when the popover first shows, so an icon added to it later
-		// (e.g. via a model mutation after Popup()) has no row space reserved for it.
-		var icons = await LoadIconsAsync(_flyout, cts.Token);
-		if (cts.IsCancellationRequested || !_widget.GetMapped())
-			return;
+		// Claim the sequence immediately: an outer view's own ContextFlyout (or any other
+		// gesture competing for the same click) must not win arbitration while this builds.
+		sender.SetState(Gtk.EventSequenceState.Claimed);
 
 		var group = Gio.SimpleActionGroup.New();
 		using var menu = Gio.Menu.New();
-		AddSections(menu, _flyout, group, icons);
+		var pendingCustomChildren = new List<(string Id, Gtk.Widget Widget, MenuFlyoutItem Item)>();
+		AddSections(menu, _flyout, group, pendingCustomChildren);
 		if (menu.GetNItems() == 0)
 		{
 			group.Dispose();
@@ -58,8 +67,20 @@ internal sealed class GtkContextFlyout : IDisposable
 		// Parent only while open, after the target is mapped and has a native surface.
 		var popover = Gtk.PopoverMenu.NewFromModelFull(menu, Gtk.PopoverMenuFlags.Nested);
 		_popover = popover;
-		foreach (var (id, widget) in _customChildren)
-			popover.AddChild(widget, id);
+		_popovers.Add(popover);
+		CollectPopovers(popover, _popovers);
+
+		// A Nested popover creates one child GtkPopoverMenu per submenu level up front, each
+		// only accepting the custom children whose "custom" attribute belongs to its own
+		// model; AddChild on the wrong one (e.g. the root, for a child inside a submenu)
+		// fails. Register each against whichever popover in the tree owns it, and fall back to
+		// a plain action row - rather than a silently empty one - if none of them do.
+		foreach (var (id, widget, item) in pendingCustomChildren)
+		{
+			if (!_popovers.Any(p => p.AddChild(widget, id)))
+				DowngradeToPlainRow(item);
+		}
+
 		popover.SetHasArrow(false);
 		popover.InsertActionGroup(ActionGroup, group);
 		popover.OnUnmap += OnPopoverUnmap;
@@ -67,37 +88,16 @@ internal sealed class GtkContextFlyout : IDisposable
 		using var rect = new Gdk.Rectangle { X = (int)args.X, Y = (int)args.Y, Width = 1, Height = 1 };
 		popover.SetPointingTo(rect);
 		popover.Popup();
-		// The innermost view with a context flyout handles the click, as on Windows and macOS.
-		sender.SetState(Gtk.EventSequenceState.Claimed);
+
+		// Icons load independently of showing the menu and of each other: a slow (or failing)
+		// file/URI icon must neither delay the popover nor hold up any other row's icon, and a
+		// row inside a submenu the user hasn't opened yet shouldn't be waited on at all.
+		foreach (var item in pendingCustomChildren.Select(c => c.Item))
+			_ = LoadIconAsync(popover, item);
 	}
 
-	async Task<Dictionary<MenuFlyoutItem, Gdk.Texture>> LoadIconsAsync(IEnumerable<IMenuElement> items, CancellationToken cancellationToken)
-	{
-		var pending = new List<(MenuFlyoutItem Item, Task<Gdk.Texture?> Load)>();
-		void Collect(IEnumerable<IMenuElement> elements)
-		{
-			foreach (var element in elements)
-			{
-				if (element is not MenuFlyoutItem item)
-					continue;
-				if (item is not MenuFlyoutSubItem && item.IconImageSource is { IsEmpty: false })
-					pending.Add((item, GtkImageSourceLoader.LoadTextureAsync(item.IconImageSource, cancellationToken, _fontManager)));
-				if (item is MenuFlyoutSubItem subItem)
-					Collect(subItem);
-			}
-		}
-		Collect(items);
-
-		var result = new Dictionary<MenuFlyoutItem, Gdk.Texture>();
-		foreach (var (item, load) in pending)
-		{
-			if (await load is { } texture)
-				result[item] = texture;
-		}
-		return result;
-	}
-
-	void AddSections(Gio.Menu menu, IEnumerable<IMenuElement> items, Gio.SimpleActionGroup group, Dictionary<MenuFlyoutItem, Gdk.Texture> icons)
+	void AddSections(Gio.Menu menu, IEnumerable<IMenuElement> items, Gio.SimpleActionGroup group,
+		List<(string Id, Gtk.Widget Widget, MenuFlyoutItem Item)> pendingCustomChildren)
 	{
 		var section = Gio.Menu.New();
 		_ownedMenus.Add(section);
@@ -114,19 +114,20 @@ internal sealed class GtkContextFlyout : IDisposable
 					break;
 				case MenuFlyoutSubItem subItem:
 				{
-					// Submenu rows don't get the custom icon treatment below (out of scope: GTK's
-					// "custom" attribute and a "submenu" link on the same entry are untested together).
-					using (var submenu = Gio.Menu.New())
-					{
-						AddSections(submenu, subItem, group, icons);
-						using var entry = Gio.MenuItem.NewSubmenu(subItem.Text ?? "", submenu);
-						entry.SetDetailedAction(AddAction(group, subItem, activate: false));
-						section.AppendItem(entry);
-					}
+					// The submenu's own header row doesn't get the custom icon treatment below
+					// (out of scope: GTK's "custom" attribute and a "submenu" link on the same
+					// entry are untested together), but its children do.
+					var submenu = Gio.Menu.New();
+					_ownedMenus.Add(submenu);
+					AddSections(submenu, subItem, group, pendingCustomChildren);
+					var detailedAction = AddAction(group, subItem, activate: false);
+					using var entry = Gio.MenuItem.NewSubmenu(subItem.Text ?? "", submenu);
+					entry.SetDetailedAction(detailedAction);
+					section.AppendItem(entry);
 					break;
 				}
 				case MenuFlyoutItem item:
-					AppendEntry(section, item, group, icons);
+					AppendEntry(section, item, group, pendingCustomChildren);
 					break;
 			}
 		}
@@ -134,78 +135,166 @@ internal sealed class GtkContextFlyout : IDisposable
 			menu.AppendSection(null, section);
 	}
 
-	void AppendEntry(Gio.Menu section, MenuFlyoutItem item, Gio.SimpleActionGroup group, Dictionary<MenuFlyoutItem, Gdk.Texture> icons)
+	void AppendEntry(Gio.Menu section, MenuFlyoutItem item, Gio.SimpleActionGroup group,
+		List<(string Id, Gtk.Widget Widget, MenuFlyoutItem Item)> pendingCustomChildren)
 	{
-		// GTK's PopoverMenu theme hides a plain row icon attribute (it follows the GNOME HIG
-		// "no icons in app menus" convention), so a row with one is rendered as a custom child:
-		// a small Image + Label box, matching the IconImageSource the toolbar's own buttons show.
+		var detailedAction = AddAction(group, item, activate: true);
+		var slot = new RowSlot { Owner = section, Index = section.GetNItems(), DetailedAction = detailedAction };
+		_slots[item] = slot;
+
 		if (item.IconImageSource is { IsEmpty: false })
 		{
-			var id = $"maui-context-icon-{_customChildCounter++}";
-			var image = Gtk.Image.New();
-			image.SetPixelSize(20);
-			icons.TryGetValue(item, out var texture);
-			if (texture != null)
-				image.SetFromPaintable(texture);
-			_iconImages[item] = image;
-
-			var box = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
-			box.Append(image);
-			box.Append(Gtk.Label.New(item.Text ?? string.Empty));
-			_customChildren.Add((id, box));
-
-			var detailedAction = AddAction(group, item, activate: true, box);
+			var (id, button, image) = CreateCustomRow(item, detailedAction);
+			slot.Button = button;
+			slot.Image = image;
 			using var entry = Gio.MenuItem.New(null, null);
 			entry.SetAttributeValue("custom", GLib.Variant.NewString(id));
 			entry.SetDetailedAction(detailedAction);
 			section.AppendItem(entry);
+			pendingCustomChildren.Add((id, button, item));
 		}
 		else
 		{
-			var detailedAction = AddAction(group, item, activate: true);
 			using var entry = Gio.MenuItem.New(item.Text ?? "", null);
 			entry.SetDetailedAction(detailedAction);
 			section.AppendItem(entry);
 		}
 
-		// Live-update the icon if it changes while this same popover instance is open: the
-		// row stays a custom child only when it already had one when the popover was built.
+		// Live-update the icon if it changes while this same popover instance is open:
+		// promotes a plain row to a custom one, demotes it back, or just refreshes the image.
 		void OnIconChanged(object? s, System.ComponentModel.PropertyChangedEventArgs e)
 		{
 			if (e.PropertyName == MenuItem.IconImageSourceProperty.PropertyName)
-				_ = ReplaceIconAsync(item);
+				OnIconImageSourceChanged(item);
 		}
 		item.PropertyChanged += OnIconChanged;
 		_releaseActions.Add(() => item.PropertyChanged -= OnIconChanged);
 	}
 
-	async Task ReplaceIconAsync(MenuFlyoutItem item)
+	(string Id, Gtk.Button Button, Gtk.Image Image) CreateCustomRow(MenuFlyoutItem item, string detailedAction)
 	{
-		var cts = _openCts;
-		if (cts == null || !_iconImages.TryGetValue(item, out var image))
+		var id = $"maui-context-icon-{_customChildCounter++}";
+		var image = Gtk.Image.New();
+		image.SetPixelSize(20);
+
+		var box = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
+		box.Append(image);
+		var label = Gtk.Label.New(item.Text ?? string.Empty);
+		label.SetXalign(0);
+		box.Append(label);
+
+		// GTK's PopoverMenu theme hides a plain row's icon attribute entirely (its internal
+		// GtkImage stays un-realized, following the GNOME HIG convention against icons in app
+		// menus), so an icon-bearing row needs its own fully interactive widget rather than
+		// relying on that attribute: a real, focusable, menu-styled button, action-routed the
+		// same way a plain row is (so IsEnabled/CanExecute keep applying automatically and
+		// pointer/keyboard activation both work), that closes the popover once activated.
+		var button = Gtk.Button.New();
+		button.AddCssClass("flat");
+		button.SetHexpand(true);
+		button.SetChild(box);
+		button.SetDetailedActionName(detailedAction);
+		button.AccessibleRole = Gtk.AccessibleRole.MenuItem;
+		if (GtkAccessibilityExtensions.SupportsPropertyUpdates)
+			button.SetAccessibleText(Gtk.AccessibleProperty.Label, item.Text);
+		button.OnClicked += (_, _) => _popover?.Popdown();
+		return (id, button, image);
+	}
+
+	void DowngradeToPlainRow(MenuFlyoutItem item)
+	{
+		if (!_slots.TryGetValue(item, out var slot) || slot.Button == null)
+			return;
+		slot.Image = null;
+		slot.Button = null;
+		slot.Owner.Remove(slot.Index);
+		using var entry = Gio.MenuItem.New(item.Text ?? "", null);
+		entry.SetDetailedAction(slot.DetailedAction);
+		slot.Owner.InsertItem(slot.Index, entry);
+	}
+
+	void OnIconImageSourceChanged(MenuFlyoutItem item)
+	{
+		if (_popover is not { } popover || !_slots.TryGetValue(item, out var slot))
 			return;
 
-		var texture = await GtkImageSourceLoader.LoadTextureAsync(item.IconImageSource, cts.Token, _fontManager);
-		if (cts.IsCancellationRequested || !ReferenceEquals(_openCts, cts))
+		var hasIcon = item.IconImageSource is { IsEmpty: false };
+		if (slot.Image == null && hasIcon)
+		{
+			// No icon yet: promote this row to a custom one so there's somewhere to load into.
+			var (id, button, image) = CreateCustomRow(item, slot.DetailedAction);
+			if (!_popovers.Any(p => p.AddChild(button, id)))
+				return;
+			slot.Button = button;
+			slot.Image = image;
+			slot.Owner.Remove(slot.Index);
+			using var entry = Gio.MenuItem.New(null, null);
+			entry.SetAttributeValue("custom", GLib.Variant.NewString(id));
+			entry.SetDetailedAction(slot.DetailedAction);
+			slot.Owner.InsertItem(slot.Index, entry);
+		}
+		else if (slot.Image != null && !hasIcon)
+		{
+			// Had an icon, now cleared: fall back to the plain row.
+			DowngradeToPlainRow(item);
+			return;
+		}
+
+		_ = LoadIconAsync(popover, item);
+	}
+
+	async Task LoadIconAsync(Gtk.PopoverMenu popover, MenuFlyoutItem item)
+	{
+		if (!_slots.TryGetValue(item, out var slot) || slot.Image is not { } image)
+			return;
+
+		slot.LoadCts?.Cancel();
+		slot.LoadCts?.Dispose();
+		var cts = new CancellationTokenSource();
+		slot.LoadCts = cts;
+
+		Gdk.Texture? texture;
+		try
+		{
+			texture = await GtkImageSourceLoader.LoadTextureAsync(item.IconImageSource, cts.Token, _fontManager);
+		}
+		catch (OperationCanceledException)
+		{
+			return;
+		}
+		catch
+		{
+			// A bad source (e.g. a 404 URI) shows the row without an icon rather than losing
+			// the whole menu; the row stays fully usable (text, action, keyboard/pointer).
+			texture = null;
+		}
+
+		if (cts.IsCancellationRequested || !ReferenceEquals(_popover, popover) || !ReferenceEquals(slot.LoadCts, cts))
 			return;
 
 		GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
 		{
-			if (!cts.IsCancellationRequested && ReferenceEquals(_openCts, cts))
+			if (!cts.IsCancellationRequested && ReferenceEquals(_popover, popover) && ReferenceEquals(slot.LoadCts, cts))
 				image.SetFromPaintable(texture);
 			return false;
 		});
 	}
 
-	string AddAction(Gio.SimpleActionGroup group, MenuFlyoutItem item, bool activate, Gtk.Widget? customChild = null)
+	static void CollectPopovers(Gtk.Widget widget, List<Gtk.PopoverMenu> popovers)
+	{
+		for (var child = widget.GetFirstChild(); child != null; child = child.GetNextSibling())
+		{
+			if (child is Gtk.PopoverMenu nested)
+				popovers.Add(nested);
+			CollectPopovers(child, popovers);
+		}
+	}
+
+	string AddAction(Gio.SimpleActionGroup group, MenuFlyoutItem item, bool activate)
 	{
 		var name = $"item{_releaseActions.Count}";
 		var action = Gio.SimpleAction.New(name, null);
 		action.SetEnabled(item.IsEnabled);
-		// GTK dims a plain row from its bound action's enabled state automatically, but can't
-		// reach into a custom child's own content to do the same, so that child's sensitivity
-		// is driven explicitly here too.
-		customChild?.SetSensitive(item.IsEnabled);
 		GObject.SignalHandler<Gio.SimpleAction, Gio.SimpleAction.ActivateSignalArgs>? activated = null;
 		if (activate)
 		{
@@ -217,18 +306,15 @@ internal sealed class GtkContextFlyout : IDisposable
 			action.OnActivate += activated;
 		}
 
-		// Keep the row's sensitivity in sync while the menu is open.
-		void UpdateEnabled()
-		{
-			action.SetEnabled(item.IsEnabled);
-			customChild?.SetSensitive(item.IsEnabled);
-		}
+		// Keep the row's sensitivity in sync while the menu is open. A row's own enabled state
+		// is action-routed (both the native row and our custom button track it automatically),
+		// so there's nothing extra to drive here for a custom row.
 		void OnItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
 		{
 			if (e.PropertyName == MenuItem.IsEnabledProperty.PropertyName)
-				UpdateEnabled();
+				action.SetEnabled(item.IsEnabled);
 		}
-		void OnCanExecuteChanged(object? sender, EventArgs e) => UpdateEnabled();
+		void OnCanExecuteChanged(object? sender, EventArgs e) => action.SetEnabled(item.IsEnabled);
 		var command = item.Command;
 		item.PropertyChanged += OnItemPropertyChanged;
 		if (command != null)
@@ -260,11 +346,13 @@ internal sealed class GtkContextFlyout : IDisposable
 
 	void RemovePopover()
 	{
-		_openCts?.Cancel();
-		_openCts?.Dispose();
-		_openCts = null;
-		_iconImages.Clear();
-		_customChildren.Clear();
+		foreach (var slot in _slots.Values)
+		{
+			slot.LoadCts?.Cancel();
+			slot.LoadCts?.Dispose();
+		}
+		_slots.Clear();
+		_popovers.Clear();
 
 		if (_popover is { } popover)
 		{
