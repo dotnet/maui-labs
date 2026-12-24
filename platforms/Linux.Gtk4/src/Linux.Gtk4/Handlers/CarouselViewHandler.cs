@@ -512,9 +512,11 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		double width = !double.IsNaN(iview.Width) ? iview.Width
 			: !double.IsInfinity(widthConstraint) ? widthConstraint
 			: 0;
-		// The width the carousel ends up with: what it asks for, but no more than the parent offers.
+		// The width the carousel ends up with: its request within its minimum and maximum, and no more than the parent
+		// offers. Text wraps at that width, so the height is measured there.
 		if (!double.IsInfinity(widthConstraint))
-			width = Math.Min(width, widthConstraint);
+			width = Microsoft.Maui.Layouts.LayoutManager.ResolveConstraints(
+				widthConstraint, iview.Width, width, iview.MinimumWidth, iview.MaximumWidth);
 		double height = !double.IsNaN(iview.Height) ? iview.Height : 0;
 
 		if ((double.IsNaN(iview.Width) && double.IsInfinity(widthConstraint)) || double.IsNaN(iview.Height))

@@ -1228,39 +1228,48 @@ public class CarouselViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
-	public void AutoHeight_WithoutAnItemTemplate_MeasuresAtTheWidthTheParentAllows()
+	public void AutoHeight_WithoutAnItemTemplate_MeasuresAtTheWidthTheCarouselEndsUpWith()
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
 		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
-		var carousel = new CarouselView
+		foreach (var maximum in new[] { false, true })
 		{
-			WidthRequest = 400,
-			Loop = false,
-			ItemsSource = new[] { string.Join(' ', Enumerable.Repeat("a long page of wrapping text", 6)) },
-		};
-		// The parent offers 200px, less than the carousel asks for: the text wraps at 200, not at 400.
-		var host = new Grid { ColumnDefinitions = { new ColumnDefinition(200) }, Children = { carousel } };
-		var widget = (Gtk.Widget)host.ToPlatform(new GtkMauiContext(app.Services));
-		using var window = Gtk.Window.New();
-		try
-		{
-			window.SetDefaultSize(500, 600);
-			window.SetChild(widget);
-			window.Present();
-			WaitUntil(() => carousel.Handler != null && ShownWidget(carousel) is { } shown && shown.GetMapped() && carousel.Height > 1);
+			// Either the carousel asks for 400px in a 200px column, or it allows 200px at most in a 400px column:
+			// the text wraps at 200 in both.
+			var carousel = new CarouselView
+			{
+				Loop = false,
+				ItemsSource = new[] { string.Join(' ', Enumerable.Repeat("a long page of wrapping text", 6)) },
+			};
+			if (maximum)
+				carousel.MaximumWidthRequest = 200;
+			else
+				carousel.WidthRequest = 400;
+			var host = new Grid { ColumnDefinitions = { new ColumnDefinition(maximum ? 400 : 200) }, Children = { carousel } };
+			var widget = (Gtk.Widget)host.ToPlatform(new GtkMauiContext(app.Services));
+			using var window = Gtk.Window.New();
+			try
+			{
+				window.SetDefaultSize(500, 600);
+				window.SetChild(widget);
+				window.Present();
+				WaitUntil(() => carousel.Handler != null && ShownWidget(carousel) is { } shown && shown.GetMapped() && carousel.Height > 1);
 
-			var wide = ((IView)carousel).Measure(400, double.PositiveInfinity);
-			var narrow = ((IView)carousel).Measure(200, double.PositiveInfinity);
-			Assert.Equal(200, narrow.Width);
-			Assert.True(narrow.Height > wide.Height + 10, $"Measured {narrow.Height}px at 200px wide and {wide.Height}px at 400px.");
-			WaitUntil(() => carousel.Height >= narrow.Height - 1, () => $"The carousel is {carousel.Height}px tall, the wrapped text needs {narrow.Height}px.");
-		}
-		finally
-		{
-			window.SetChild(null);
-			host.DisconnectHandlers();
-			window.Destroy();
+				var offered = ((IView)carousel).Measure(maximum ? 400 : 200, double.PositiveInfinity);
+				var reference = ((IView)carousel).Measure(200, double.PositiveInfinity);
+				Assert.Equal(200, offered.Width);
+				Assert.Equal(reference.Height, offered.Height);
+				// Several lines at 200px, two at 400px: the height was not measured at the wider width.
+				Assert.True(reference.Height > 40, $"Measured {reference.Height}px at 200px wide ({(maximum ? "maximum" : "request")}).");
+				WaitUntil(() => carousel.Height >= reference.Height - 1, () => $"The carousel is {carousel.Height}px tall, the wrapped text needs {reference.Height}px.");
+			}
+			finally
+			{
+				window.SetChild(null);
+				host.DisconnectHandlers();
+				window.Destroy();
+			}
 		}
 	}
 
