@@ -116,7 +116,7 @@ try {
         $hive = Join-Path $modeRoot 'hive'
         Invoke-DotNet @('new', 'install', $templatePackage[0].FullName, '--debug:custom-hive', $hive)
         $variants = @(
-            @{ Name = 'Default'; Essentials = $true; Blazor = $false; Options = @() },
+            @{ Name = 'Default'; Essentials = $false; Blazor = $false; Options = @() },
             @{ Name = 'Neither'; Essentials = $false; Blazor = $false; Options = @('--essentials', 'false', '--blazor', 'false') },
             @{ Name = 'Essentials'; Essentials = $true; Blazor = $false; Options = @('--essentials', 'true', '--blazor', 'false') },
             @{ Name = 'Blazor'; Essentials = $false; Blazor = $true; Options = @('--essentials', 'false', '--blazor', 'true') },

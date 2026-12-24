@@ -16,6 +16,10 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.Hosting;
 
 public static class EssentialsHostBuilderExtensions
 {
+	/// <summary>
+	/// Registers GTK Essentials defaults without replacing existing app services.
+	/// The GTK host calls this automatically; calling it again is safe.
+	/// </summary>
 	public static MauiAppBuilder AddLinuxGtk4Essentials(this MauiAppBuilder builder)
 	{
 		// Tier 1 — Pure .NET

@@ -1,4 +1,5 @@
 using Microsoft.Maui.ApplicationModel;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.AppModel;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
@@ -31,6 +32,7 @@ public sealed class GtkSystemThemeNameTests
 			GtkThemeManager.ApplyDesktopThemeName(desktopName);
 			GtkThemeManager.SetTheme(AppTheme.Light);
 			Assert.Equal("Yaru", settings.GtkThemeName);
+			Assert.Equal(AppTheme.Dark, new LinuxAppInfo().RequestedTheme);
 			GtkThemeManager.RevertToSystemTheme();
 			Assert.Equal("Yaru-dark", settings.GtkThemeName);
 			Assert.Equal(AppTheme.Dark, GtkThemeManager.GetCurrentTheme());

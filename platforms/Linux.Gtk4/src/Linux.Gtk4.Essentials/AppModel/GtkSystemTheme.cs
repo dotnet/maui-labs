@@ -1,0 +1,98 @@
+using Microsoft.Maui.ApplicationModel;
+
+namespace Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.AppModel;
+
+internal static class GtkSystemTheme
+{
+	internal static string? Name { get; set; }
+	internal static Gtk.InterfaceColorScheme ColorScheme { get; set; }
+	internal static AppTheme Theme { get; set; } = AppTheme.Unspecified;
+
+	internal static Func<string?>? DesktopThemeNameProviderOverride { get; set; }
+
+	internal static bool SupportsInterfaceColorScheme =>
+		Gtk.Functions.GetMajorVersion() > 4 ||
+		(Gtk.Functions.GetMajorVersion() == 4 && Gtk.Functions.GetMinorVersion() >= 20);
+
+	internal static AppTheme GetCurrentTheme()
+	{
+		if (Theme != AppTheme.Unspecified)
+			return Theme;
+
+		var settings = Gtk.Settings.GetDefault();
+		if (settings == null)
+			return AppTheme.Unspecified;
+
+		CaptureSystemTheme(settings);
+		return Theme;
+	}
+
+	internal static void CaptureSystemTheme(Gtk.Settings settings)
+	{
+		if (Name != null)
+			return;
+
+		Name = TryGetDesktopThemeName(out var themeName) ? themeName : settings.GtkThemeName;
+		if (SupportsInterfaceColorScheme)
+			ColorScheme = TryGetDesktopColorScheme(out var scheme) ? scheme : settings.GtkInterfaceColorScheme;
+		Theme = DetectTheme(Name, ColorScheme);
+	}
+
+	internal static AppTheme DetectTheme(string? themeName, Gtk.InterfaceColorScheme scheme)
+	{
+		if (SupportsInterfaceColorScheme)
+		{
+			if (scheme == Gtk.InterfaceColorScheme.Dark)
+				return AppTheme.Dark;
+			if (scheme == Gtk.InterfaceColorScheme.Light)
+				return AppTheme.Light;
+		}
+		return DetectThemeFromName(themeName);
+	}
+
+	internal static AppTheme DetectThemeFromName(string? themeName)
+	{
+		if (string.IsNullOrEmpty(themeName))
+			return AppTheme.Light;
+
+		return themeName.EndsWith("-dark", StringComparison.OrdinalIgnoreCase)
+			? AppTheme.Dark
+			: AppTheme.Light;
+	}
+
+	internal static bool TryGetDesktopColorScheme(out Gtk.InterfaceColorScheme scheme)
+	{
+		scheme = Gtk.InterfaceColorScheme.Unsupported;
+		var display = Gdk.Display.GetDefault();
+		if (display == null)
+			return false;
+
+		using var value = new GObject.Value(Gtk.InterfaceColorScheme.Unsupported);
+		if (!display.GetSetting("gtk-interface-color-scheme", value))
+			return false;
+
+		scheme = value.GetEnum<Gtk.InterfaceColorScheme>();
+		return true;
+	}
+
+	internal static bool TryGetDesktopThemeName(out string? themeName)
+	{
+		themeName = null;
+		if (DesktopThemeNameProviderOverride is { } provider)
+		{
+			themeName = provider();
+			return !string.IsNullOrEmpty(themeName);
+		}
+
+		var display = Gdk.Display.GetDefault();
+		if (display == null)
+			return false;
+
+		using var value = new GObject.Value(string.Empty);
+		if (!display.GetSetting("gtk-theme-name", value))
+			return false;
+
+		themeName = value.GetString();
+		return !string.IsNullOrEmpty(themeName);
+	}
+}
