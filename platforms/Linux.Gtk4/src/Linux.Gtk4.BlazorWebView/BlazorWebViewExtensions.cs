@@ -7,7 +7,8 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView;
 public static class BlazorWebViewExtensions
 {
 	/// <summary>
-	/// Adds the shared MAUI BlazorWebView services and selects the GTK4 handler.
+	/// Adds the shared MAUI BlazorWebView services and selects the GTK4 handler. Referencing this package already
+	/// selects the GTK4 handler for <c>AddMauiBlazorWebView()</c>; this call stays for existing apps.
 	/// </summary>
 #if NET11_0_OR_GREATER
 	public static IMauiBlazorWebViewBuilder AddLinuxGtk4BlazorWebView(this IServiceCollection services)

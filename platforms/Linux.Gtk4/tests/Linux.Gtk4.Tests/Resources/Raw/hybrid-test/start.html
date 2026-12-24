@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>GTK hybrid fixture</title>
+<link rel="stylesheet" href="style.css">
+<script src="_framework/hybridwebview.js"></script>
+<p>GTK hybrid fixture</p>
+<script>
+    const invokePath = '/__hwvInvokeDotNet';
+    window.addEventListener('HybridWebViewMessageReceived', e => {
+        HybridWebView.SendRawMessage('reply:' + e.detail.message);
+    });
+    // A top-level lexical binding is not a window property; MAUI still resolves it by name.
+    const lexicalEcho = value => 'const:' + value;
+    window.echoAsync = async value => 'js:' + value;
+    window.unicodeEcho = value => `✨ ${value} é`;
+    window.returnNull = () => null;
+    window.throwError = () => { throw new TypeError('js failure ✨'); };
+    window.probeAssets = async () => {
+        const paths = ['style.css', 'missing.css', '..%2Fweb%2Findex.html', '%2Fetc%2Fpasswd', '_framework/hybridwebview.js'];
+        const responses = await Promise.all(paths.map(path => fetch(path)));
+        return responses.map(response => response.status).join('|');
+    };
+    window.callDotNet = value => HybridWebView.InvokeDotNet('Echo', [value]);
+    window.waitForever = () => {
+        window.waitStarted = true;
+        return new Promise(() => {});
+    };
+    window.probeInvokeRoute = async () => {
+        const responses = await Promise.all([
+            fetch(invokePath),
+            fetch(invokePath, { method: 'POST', body: '{}' })
+        ]);
+        return responses.map(response => response.status).join('|');
+    };
+    window.probeForeignFrame = () => new Promise(resolve => {
+        const frame = document.createElement('iframe');
+        frame.sandbox = 'allow-scripts';
+        const listener = e => {
+            if (e.source === frame.contentWindow) {
+                window.removeEventListener('message', listener);
+                frame.remove();
+                resolve(e.data);
+            }
+        };
+        window.addEventListener('message', listener);
+        frame.srcdoc = `<script>
+            (async () => {
+                const root = ${JSON.stringify(location.origin)};
+                const headers = { 'X-Maui-Invoke-Token': 'HybridWebView' };
+                const dotnet = JSON.stringify({ MethodName: 'Echo', ParamValues: ['"foreign"'] });
+                const post = (path, body) => fetch(root + path, { method: 'POST', headers, body })
+                    .then(r => r.ok, () => false);
+                const results = await Promise.all([
+                    post('/__hwvInvokeDotNet', dotnet),
+                    post('/__hwvSendMessage', '__RawMessage|foreign')
+                ]);
+                parent.postMessage(results.some(Boolean) ? 'allowed' : 'blocked', '*');
+            })();
+        <\/script>`;
+        document.body.append(frame);
+    });
+    window.addEventListener('load', () => {
+        HybridWebView.SendRawMessage('ready:' + getComputedStyle(document.body).color);
+    });
+</script>

@@ -50,11 +50,24 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	bool _updatingSelection;
 	INotifyCollectionChanged? _observedCollection;
 	readonly Dictionary<Gtk.Widget, GtkAllocationObserver> _templateAllocations = [];
+	readonly Dictionary<nint, Gtk.ListItem> _boundItems = [];
+	bool _remainingItemsThresholdReached;
+	bool _remainingItemsScrollPending;
+	bool _remainingItemsSourceChanged;
+	double _remainingItemsSourceHorizontalOffset;
+	double _remainingItemsSourceVerticalOffset;
+	uint _remainingItemsCheckSource;
 
 	public static IPropertyMapper<IView, CollectionViewHandler> Mapper =
 		new PropertyMapper<IView, CollectionViewHandler>(ViewMapper)
 		{
 			["ItemsSource"] = MapItemsSource,
+			[nameof(ItemsView.RemainingItemsThreshold)] = (handler, _) =>
+			{
+				handler._remainingItemsThresholdReached = false;
+				handler._remainingItemsScrollPending = false;
+				handler._viewportObserver?.Invalidate();
+			},
 			["SelectionMode"] = MapSelectionMode,
 			["SelectedItem"] = MapSelectedItem,
 			["SelectedItems"] = MapSelectedItems,
@@ -120,6 +133,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			ClearRealizedViews();
 		}
 		DisconnectFactory();
+		_boundItems.Clear();
 		ClearTemplateAllocations();
 
 		var collectionView = VirtualView as CollectionView;
@@ -200,6 +214,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		var factory = Gtk.SignalListItemFactory.New();
 		factory.OnSetup += OnStringSetup;
 		factory.OnBind += OnStringBind;
+		factory.OnBind += OnItemBound;
+		factory.OnUnbind += OnItemUnbound;
 		return factory;
 	}
 
@@ -249,7 +265,9 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	{
 		var factory = Gtk.SignalListItemFactory.New();
 		factory.OnBind += OnTemplateBind;
+		factory.OnBind += OnItemBound;
 		factory.OnUnbind += OnTemplateUnbind;
+		factory.OnUnbind += OnItemUnbound;
 		factory.OnTeardown += OnTemplateTeardown;
 		return factory;
 	}
@@ -323,6 +341,77 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		RemoveRealizedView((Gtk.ListItem)args.Object);
 	}
 
+	void OnItemBound(Gtk.SignalListItemFactory sender, Gtk.SignalListItemFactory.BindSignalArgs args)
+	{
+		var item = (Gtk.ListItem)args.Object;
+		_boundItems[item.Handle.DangerousGetHandle()] = item;
+		_viewportObserver?.Invalidate();
+	}
+
+	void OnItemUnbound(Gtk.SignalListItemFactory sender, Gtk.SignalListItemFactory.UnbindSignalArgs args)
+	{
+		_boundItems.Remove(args.Object.Handle.DangerousGetHandle());
+		_viewportObserver?.Invalidate();
+	}
+
+	void QueueRemainingItemsCheck()
+	{
+		if (_remainingItemsCheckSource != 0 ||
+			(!_remainingItemsSourceChanged && VirtualView is not CollectionView { RemainingItemsThreshold: >= 0 }))
+			return;
+
+		// Run after GTK has committed allocations, not inside a factory or scroll callback:
+		// the command may synchronously replace the source/model.
+		_remainingItemsCheckSource = GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
+		{
+			_remainingItemsCheckSource = 0;
+			_remainingItemsSourceChanged = false;
+			if (_remainingItemsScrollPending)
+			{
+				_remainingItemsScrollPending = false;
+				CheckRemainingItemsThreshold();
+			}
+			return false;
+		});
+	}
+
+	void CheckRemainingItemsThreshold()
+	{
+		if (VirtualView is not CollectionView collection || collection.RemainingItemsThreshold < 0 ||
+			!PlatformView.GetMapped())
+			return;
+
+		int count = _dataRows.Count - _groupHeaderIndices.Count;
+		int lastVisible = -1;
+		var viewport = GetItemsViewport();
+		using var point = Graphene.Point.Alloc();
+		point.Init(0, 0);
+		foreach (var item in _boundItems.Values)
+		{
+			int position = (int)item.GetPosition();
+			if (position >= 0 && position < _items.Count && _items[position] is not SpecialRow &&
+				!_groupHeaderIndices.Contains(position) && item.GetChild() is { } child &&
+				child.GetMapped() && child.GetAllocatedWidth() > 0 && child.GetAllocatedHeight() > 0 &&
+				child.ComputePoint(PlatformView, point, out var origin) &&
+				origin.X < viewport.Width && origin.X + child.GetAllocatedWidth() > 0 &&
+				origin.Y < viewport.Height && origin.Y + child.GetAllocatedHeight() > 0)
+			{
+				int index = position - _headerRowCount - _groupHeaderIndices.Count(header => header < position);
+				lastVisible = Math.Max(lastVisible, index);
+			}
+		}
+
+		bool reached = count > 0 && lastVisible >= 0 &&
+			lastVisible >= count - 1 - collection.RemainingItemsThreshold;
+		if (!reached)
+			_remainingItemsThresholdReached = false;
+		else if (!_remainingItemsThresholdReached)
+		{
+			_remainingItemsThresholdReached = true;
+			collection.SendRemainingItemsThresholdReached();
+		}
+	}
+
 	void DisconnectFactory()
 	{
 		if (_factory == null)
@@ -332,7 +421,9 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_factory.OnSetup -= OnStringSetup;
 		_factory.OnBind -= OnStringBind;
 		_factory.OnBind -= OnTemplateBind;
+		_factory.OnBind -= OnItemBound;
 		_factory.OnUnbind -= OnTemplateUnbind;
+		_factory.OnUnbind -= OnItemUnbound;
 		_factory.OnTeardown -= OnTemplateTeardown;
 		_factory = null;
 	}
@@ -662,6 +753,21 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	void OnViewportChanged(Gtk.Adjustment sender, EventArgs args) =>
 		_viewportObserver?.Invalidate();
 
+	void OnScrollValueChanged(Gtk.Adjustment sender, EventArgs args)
+	{
+		if (_remainingItemsSourceChanged)
+		{
+			// A source replacement can scroll back from a nonzero offset when it shrinks.
+			var previous = ReferenceEquals(sender, _horizontalAdjustment)
+				? _remainingItemsSourceHorizontalOffset : _remainingItemsSourceVerticalOffset;
+			if (previous != 0 && sender.GetValue() != previous)
+				_remainingItemsScrollPending = true;
+		}
+		else
+			_remainingItemsScrollPending = VirtualView is CollectionView { RemainingItemsThreshold: >= 0 };
+		_viewportObserver?.Invalidate();
+	}
+
 	int SpecialRowHeight(CollectionView collectionView, SpecialRow row, int width)
 	{
 		if (MeasureBoundSpecialRow(row, Gtk.Orientation.Vertical, width) is { } boundHeight)
@@ -683,6 +789,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void OnViewportAllocated(int width, int height)
 	{
+		if (_remainingItemsScrollPending || _remainingItemsSourceChanged)
+			QueueRemainingItemsCheck();
 		if (_emptyRowBox is { } box && box.GetParent() != null)
 		{
 			if (_gridView != null)
@@ -951,6 +1059,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_verticalAdjustment = platformView.GetVadjustment();
 		_horizontalAdjustment.OnChanged += OnViewportChanged;
 		_verticalAdjustment.OnChanged += OnViewportChanged;
+		_horizontalAdjustment.OnValueChanged += OnScrollValueChanged;
+		_verticalAdjustment.OnValueChanged += OnScrollValueChanged;
 	}
 
 	protected override void DisconnectHandler(Gtk.ScrolledWindow platformView)
@@ -960,10 +1070,19 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 		_viewportObserver?.Dispose();
 		_viewportObserver = null;
+		if (_remainingItemsCheckSource != 0)
+			GLib.Functions.SourceRemove(_remainingItemsCheckSource);
+		_remainingItemsCheckSource = 0;
 		if (_horizontalAdjustment != null)
+		{
 			_horizontalAdjustment.OnChanged -= OnViewportChanged;
+			_horizontalAdjustment.OnValueChanged -= OnScrollValueChanged;
+		}
 		if (_verticalAdjustment != null)
+		{
 			_verticalAdjustment.OnChanged -= OnViewportChanged;
+			_verticalAdjustment.OnValueChanged -= OnScrollValueChanged;
+		}
 		_horizontalAdjustment = null;
 		_verticalAdjustment = null;
 		_emptyRowBox = null;
@@ -977,6 +1096,10 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		_gridView?.SetFactory(null);
 		ClearRealizedViews();
 		DisconnectFactory();
+		_boundItems.Clear();
+		_remainingItemsThresholdReached = false;
+		_remainingItemsScrollPending = false;
+		_remainingItemsSourceChanged = false;
 		ReleaseSpecialViews();
 		ClearTemplateAllocations();
 
@@ -985,6 +1108,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void OnScrollToRequested(object? sender, ScrollToRequestEventArgs e)
 	{
+		_remainingItemsSourceChanged = false;
 		if (ItemsWidget == null)
 			return;
 
@@ -1137,6 +1261,15 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (view is not CollectionView collectionView)
 			return;
 
+		handler._remainingItemsThresholdReached = false;
+		if (!handler._remainingItemsSourceChanged)
+		{
+			handler._remainingItemsSourceHorizontalOffset = handler._horizontalAdjustment?.GetValue() ?? 0;
+			handler._remainingItemsSourceVerticalOffset = handler._verticalAdjustment?.GetValue() ?? 0;
+			handler._remainingItemsScrollPending = false;
+		}
+		handler._remainingItemsSourceChanged = true;
+		handler._viewportObserver?.Invalidate();
 		handler._dataRows.Clear();
 		if (collectionView.ItemsSource != null)
 		{

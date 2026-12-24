@@ -44,6 +44,9 @@ public static class EssentialsExtensions
         builder.Services.TryAddSingleton<IVibration, VibrationImplementation>();
         builder.Services.TryAddSingleton<ISemanticScreenReader, SemanticScreenReaderImplementation>();
         builder.Services.TryAddSingleton<IGeolocation, GeolocationImplementation>();
+#if NET11_0_OR_GREATER
+        builder.Services.TryAddSingleton<IPermissions>(_ => new MacOSPermissions(new NativeMacOSPermissions()));
+#endif
 
         // New implementations
         builder.Services.TryAddSingleton<IEmail, EmailImplementation>();

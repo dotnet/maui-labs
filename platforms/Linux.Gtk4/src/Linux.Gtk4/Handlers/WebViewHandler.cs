@@ -396,7 +396,7 @@ public class WebViewHandler : GtkViewHandler<IWebView, WebKit.WebView>, IWebView
 		return explicitFile ? baseUrl : "about:blank";
 	}
 
-	static void EnsureWebKitInitialized()
+	internal static void EnsureWebKitInitialized()
 	{
 		if (_moduleInitialized)
 			return;
