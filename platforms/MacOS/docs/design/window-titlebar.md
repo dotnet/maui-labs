@@ -1,425 +1,446 @@
 # Design proposal: `Window.TitleBar` on the AppKit backend
 
-> **Status: design proposal. Nothing here is implemented yet.** This document asks the
-> reviewers (@Redth, @aritchie) to decide the open questions at the end before
-> implementation starts. Backend paths are relative to `platforms/MacOS/src/` at
-> `16875a70`. Upstream links point to dotnet/maui `main` at `ad1c87ea` ([`U`][u]).
+> **Status: design proposal, revision 2. Nothing here is implemented.** Revision 2 adds spike
+> results for `NSTitlebarAccessoryViewController` `.top` and a fixed-height `.bottom`. It also defines
+> the toolbar collision policy, a single content rectangle for pages and modals, and the
+> template adapter against the MAUI versions the backend actually pins. Three decisions (§4) are needed
+> from @Redth and @aritchie before implementation starts. Backend paths are relative to
+> `platforms/MacOS/src/` at `16875a70`. Upstream links point to dotnet/maui `main` at `ad1c87ea` ([`U`][u]).
 
 ## 1. Problem
 
-`Microsoft.Maui.Controls.Window.TitleBar` ([`Window.cs:85-88, 222-226`][u-window]) is
-silently ignored on AppKit. `WindowHandler.Mapper` has no `TitleBar` entry
-(`MacOS/Handlers/WindowHandler.cs:120-137`), so the `TitleBar` never gets a handler: DevFlow
-reports it at `-1 × -1` and the window shows the standard titlebar. The .NET MAUI Gallery
-therefore disables its TitleBar sample on macOS (`MacOSPlatformNotes.cs`, `"title-bar"`).
+`Microsoft.Maui.Controls.Window.TitleBar` ([`Window.cs:85-88`][u-window]) is ignored on AppKit.
+`WindowHandler.Mapper` has no `TitleBar` entry (`MacOS/Handlers/WindowHandler.cs:120-137`), so the
+TitleBar never gets a handler. DevFlow reports it at `-1 × -1`, and the .NET MAUI Gallery turns its
+sample off on macOS. The AppKit head consumes the generic Controls/Core assets at the pinned versions
+**10.0.110 and 11.0.10** (`platforms/MacOS/MacOS.Versions.props:3-5`). There:
 
-The AppKit head consumes the **generic `net10.0`/`net11.0` Controls and Core assets**. There:
-
-* `IWindow.TitleBar` does not exist, because it is compiled only `#if WINDOWS || MACCATALYST`
-  ([`IWindow.cs:143-144`][u-iwindow]). The backend must therefore read the
-  `Controls.Window.TitleBar` property and key its mapper on the string `"TitleBar"`, as it already
-  does for its `MacOSWindow` attached properties.
-* `TitleBar` has no platform partial, so `IsVisible` changes are not forwarded to any root
-  manager (compare [`TitleBar.Windows.cs`][u-tbwin] and [`TitleBar.iOS.cs`][u-tbios]).
-* The default template reserves space for **Windows** caption buttons, because the margin is
-  applied whenever `MACCATALYST` is not defined (§8).
+* `IWindow.TitleBar` is compiled only `#if WINDOWS || MACCATALYST` ([`IWindow.cs:143-144`][u-iwindow]).
+  The backend therefore reads `Controls.Window.TitleBar` and keys its mapper on `"TitleBar"`.
+* `TitleBar` has no platform partial for AppKit, so `IsVisible` changes reach no root manager
+  (compare [`TitleBar.Windows.cs`][u-tbwin] and [`TitleBar.iOS.cs`][u-tbios]).
+* The default template reserves room for the **Windows** caption buttons on both pins (§11).
 
 ## 2. Goals and non-goals
 
-**Goals**
-1. Any MAUI app that sets `Window.TitleBar` gets a working custom titlebar on AppKit with no
-   app code: the same `TitleBar` type, the same default template, and the same `Title`,
-   `Subtitle`, `Icon`, `LeadingContent`, `Content` and `TrailingContent`, plus
-   `PassthroughElements`, `IsVisible`, height and `FlowDirection` semantics as Windows and
-   Mac Catalyst.
-2. The window stays a good Mac citizen: native traffic lights, window dragging, the system
-   double-click action, full screen, right-to-left layout, VoiceOver, and the existing native
-   `NSToolbar`, sidebar and sheets keep working.
-3. No behaviour change for windows without a `TitleBar`. The new code path is entered only
-   while a `TitleBar` is set.
+**Goals.**
+1. An app that sets `Window.TitleBar` gets a working titlebar with no app code. That covers the default
+   template, `Title`, `Subtitle`, `Icon`, `LeadingContent`, `Content` and `TrailingContent`,
+   `PassthroughElements`, `IsVisible` and `FlowDirection`.
+2. Native traffic lights, dragging, the double-click action, full screen, RTL, VoiceOver, the
+   existing `NSToolbar`, sidebar, sheets and overlay modals keep working. **Nothing may overlap a
+   functional control.**
+3. Windows without a TitleBar don't change at all: no shared helpers change their behaviour.
 4. No new public API.
 
-**Non-goals**
-* Repositioning or restyling the traffic lights (`trafficLightPosition`-style hacks). §6.
-* Hosting `ToolbarItems` inside the `TitleBar`, or moving the `NSToolbar` below it.
-* `IWindow.TitleBarDragRectangles` (Windows-only, [`WindowHandler.cs:41`][u-whandler]).
-* Per-window titlebar materials or vibrancy beyond the `TitleBar.Background` the app sets.
+**Non-goals.** Repositioning the traffic lights; hosting `ToolbarItems` inside the TitleBar;
+`TitleBarDragRectangles` (Windows-only, [`WindowHandler.cs:41`][u-whandler]); changing
+`Window.Activated` semantics.
+
+Where AppKit forces a choice, this document calls it **AppKit policy** rather than parity.
 
 ## 3. How the other platforms do it
 
 | | Windows | Mac Catalyst |
 |---|---|---|
-| Host | `WindowRootView` puts the platform view in `AppTitleBarContentControl`, and the content gets a top margin equal to its height ([`WindowRootView.cs:458-520`][u-wrv]). | `WindowViewController` adds the view above a content wrapper whose top constraint equals the measured height ([`WindowViewController.cs:107-185`][u-wvc]). |
-| Height | Measured; ≥ 48 selects the *Tall* caption height. | `Measure(width, ∞)`, then arranged at the measured height (`:179`). |
-| System buttons | Hard-coded 150 pt template margin. `AppWindowTitleBar.LeftInset`/`RightInset` are **not** exposed. | 80/90 pt leading margin applied only to the default template, and 0 in full screen ([`TitleBar.cs:50-91`][u-tb-cat], dotnet/maui#30378, dotnet/maui#33157). |
-| Drag / passthrough | `InputNonClientPointerSource` passthrough rectangles of each passthrough element's *presented content*, so the empty parts of `PART_Content` still drag ([`WindowRootView.cs:231-262, 572-601`][u-wrv-pass]). | **None**: "Only dragging the top of the titlebar will move the window … inside of elements like buttons" ([`WindowViewController.cs:31-35`][u-wvc]). |
-| Native title | n/a | `UITitlebar.TitleVisibility = Hidden` while a TitleBar is set (`:141-151`). |
-| Safe area | `TitleBar` reports `ISafeAreaView.IgnoreSafeArea => true` ([`TitleBar.cs:358`][u-tb-safe]). | Same. |
-| Active state | `Window.Activated`/`Deactivated` drive the `TitleBarTitleActive/Inactive` visual states ([`TitleBar.cs:405-416, 491-499`][u-tb-act]). | Same. |
+| Host | `WindowRootView` content control; the content gets a top margin equal to the TitleBar height ([`WindowRootView.cs:458-520`][u-wrv]). | `WindowViewController` with a content wrapper pushed down by the measured height, `Measure(w, ∞)` ([`WindowViewController.cs:107-185`][u-wvc]). |
+| System buttons | Hard-coded 150 pt template margin. `LeftInset`/`RightInset` aren't exposed. | An 80/90 pt leading margin on the **default** template only, 0 in full screen ([`TitleBar.cs:50-91`][u-tb-cat]; dotnet/maui#30378, dotnet/maui#33157). |
+| Passthrough | Non-client passthrough rectangles of each element's presented content ([`WindowRootView.cs:231-262`][u-wrv-pass]). | None: "only dragging the top of the titlebar will move the window" ([`WindowViewController.cs:31-35`][u-wvc]). |
+| Native title | n/a | `UITitlebar.TitleVisibility = Hidden` (`:141-151`). |
+| Page title / toolbar | A separate row **below** the TitleBar. | `UINavigationBar` **below** the TitleBar. |
 
-## 4. Recommended architecture
+## 4. Decisions requested
 
-**A content-hosted titlebar band over a transparent native titlebar.** In short:
+* **D1. Placement mechanism (§5).** We recommend a hybrid:
+  * **inline:** a content-hosted band, used when nothing native can collide with it;
+  * **stacked:** a fixed-height `.bottom` titlebar accessory otherwise.
 
-1. **Mapping.** Add `[nameof(Window.TitleBar)] = MapTitleBar` to `WindowHandler.Mapper`.
-   `MapTitleBar` reads `((Window)VirtualView).TitleBar` and, as Catalyst does, disconnects the
-   previous TitleBar's handlers when it is replaced (`WindowViewController.cs:123-136`). It then
-   creates or updates one internal `MacOSTitleBarHost` per window. Verify, and if needed add,
-   the handler registration for `TitleBar`/`TemplatedView` → `ContentViewHandler`
-   (`MacOS/Hosting/AppHostBuilderExtensions.cs:36-37` registers only `ContentView` and
-   `ContentPresenter`).
-2. **Host.** `MacOSTitleBarHost` is a flipped `NSView` that contains the TitleBar's platform
-   view. It owns hit testing (§7), the reserved insets (§6) and its own layout. It is
-   inserted above the root content in z-order, at the top of the window's content
-   **column** (§5).
-3. **Native chrome while a TitleBar is visible.** The host turns on `FullSizeContentView`,
-   `titlebarAppearsTransparent = true` and `titleVisibility = .hidden`, which Catalyst also
-   hides. It restores the `MacOSWindow` values when the TitleBar is hidden or removed (§10).
-   Transparency is **load-bearing**. With the backend's default opaque titlebar
-   (`MacOSWindow.cs:92-97`, `README.md:89-91`), `NSToolbarView` swallows every click in the
-   band. The spike measured this in `itemsOpaque`, with every band hit going to
-   `NSToolbarView`.
-4. **Content below it.** Content moves down by the TitleBar's effective height `H` (§9):
-   * In the plain root, the page frame is pushed to `y = H` in
-     `FlippedNSView.RelayoutContent` (`WindowHandler.cs:41-60`). This matches Catalyst's
-     wrapper constraint.
-   * In the split root, the detail column's root view gets
-     `additionalSafeAreaInsets.top = max(0, H − nativeBand)` ([doc][a-asai], macOS 11+).
-     The existing safe-area consumers then move automatically: `ShellContentContainer` tabs
-     (`ShellContentContainer.cs:64`), `MacOSContainerView` (`MacOSContainerView.cs:99-111`) and
-     overlay modals that use `SafeAreaRect` (`MacOSModalManager.cs:382, 427`).
+  `.top` is rejected on evidence: it covers the toolbar and caps the height.
+* **D2. Toolbar collision policy (§6).** We recommend:
+  * **The TitleBar wins the title.** The toolbar's page-title item is omitted while the TitleBar is
+    visible.
+  * **Inline only when no toolbar item can land in its span.** Otherwise stacked, which can't overlap.
+    Measuring item frames to stay inline is a later option.
+* **D3. The default template's 150 pt space (§11).** File the upstream fix first, ideally with a
+  platform inset hook. Should the backend ship a shape-checked, reversible adapter in the meantime?
 
-   The spike confirmed that both mechanisms propagate to descendants (Appendix A6).
-5. **Sheets.** Modal sheets (`NSWindow.BeginSheet`, `MacOSModalManager.cs:13, 187`) attach at
-   the top of the content layout rectangle, which is now inside the TitleBar.
-   `MacOSWindowDelegate` implements `window(_:willPositionSheet:using:)` ([doc][a-sheet]) to
-   attach them at the TitleBar's bottom edge.
+## 5. Placement: evidence and choice
 
-### Alternatives considered
+All results come from a native Swift spike on macOS 27.3. Window 900 × 500 pt. The teal band is a
+stand-in for the TitleBar and contains a passthrough `NSButton`. Hits use `themeFrame.hitTest`
+(Appendix).
 
-| Option | Pros | Cons | Verdict |
-|---|---|---|---|
-| **A. Content-hosted band (recommended)** | It is an ordinary MAUI view tree, so layout, VSM, bindings, VoiceOver and `FlowDirection` work as elsewhere. Any height. It owns the top edge like Windows and Catalyst. The spike verified hit testing for passthrough, drag, traffic lights and toolbar items. | We own dragging, double-click and insets. Requires a transparent titlebar. Toolbar items overlay the band. | ✅ |
-| **B. `NSTitlebarAccessoryViewController` (`.bottom`)** | Native placement, safe area included automatically (spike: `contentSafeAreaTop` 52 → 88), and native full-screen reveal through `fullScreenMinHeight` ([doc][a-fsmh]). | It is a **second row under** the traffic lights and toolbar, not a titlebar (Appendix A4). Only `.bottom/.left/.right` are allowed ([doc][a-layout]). AppKit chose the height: 32 requested, 36 laid out. A different visual contract from Windows and Catalyst. | ❌ Possibly a later opt-in. |
-| **C. One `NSToolbarItem` whose view is the TitleBar** | Native toolbar behaviour. | Item sizing and overflow fight a full-width view. Height is limited to the toolbar style. Conflicts with `ToolbarItems`. | ❌ |
-| **D. Replace the native titlebar (borderless or `titled` off)** | Full control. | Loses traffic lights, resize corners, full screen, Stage Manager and the accessibility window role. | ❌ |
-
-## 5. Both window roots
-
-`MapContent` has two roots (`WindowHandler.cs:320-404`):
-
-* **Plain root.** `FlippedNSView` is the `contentView` (`:289-290, :379-393`). The host spans the
-  full window width at `y = 0`, and the traffic lights overlay its leading edge. This is the
-  gallery sample's case and the first phase.
-* **Split root.** Shell, `FlyoutPage` and the native-sidebar `FlyoutPage` set an
-  `NSSplitViewController` as `contentViewController` (`:330-376`), with a full-height sidebar
-  (`ShellHandler.cs:204, 217`). **Recommendation: place the host at the top of the *detail
-  (content) column*.** While the sidebar is open, the traffic lights and the toggle-sidebar item
-  stay in the sidebar, and the TitleBar starts at the divider. That keeps PR #1041's sidebar
-  chrome and the tracking separator intact. When the sidebar collapses, the detail column spans
-  the window and the host's leading inset grows to cover the traffic lights and the toggle.
-  The spike's `split` case verified hit testing and pixels.
-  *Alternative:* wrap the split VC in a container VC with the band full width above it
-  (spike `splitWrapped`). That matches the Windows and Catalyst geometry, where the TitleBar
-  spans above the flyout. It costs the full-height sidebar, makes the tracking separator
-  meaningless, and puts the toggle-sidebar button **on top of** the TitleBar's leading content
-  (Appendix A5). → Open question Q1.
-
-Switching roots at runtime (`Window.Page` replaced) re-parents the host. Modal hosting is
-recreated on the split path today (`:366-371`), and the host must survive that.
-
-## 6. Traffic lights and reserved insets
-
-* Inset source: the union of `standardWindowButton(.close/.miniaturize/.zoom)` frames
-  ([doc][a-swb]), converted into host coordinates, plus a fixed 8 pt gap. While the sidebar is
-  collapsed it also includes the toggle-sidebar item. The geometry changes with the toolbar
-  style, so the values are **read, never hard-coded**. On macOS 27.3 the spike measured the lights
-  spanning x 9–69 with no toolbar (32 pt band), 12–72 with `UnifiedCompact` (40 pt) and 19–79 with
-  `Unified` (52 pt). Upstream had to update its hard-coded Catalyst value for Liquid Glass
-  (dotnet/maui#33157). Reading the frames avoids that class of bug.
-* Recompute when: the frame changes, the toolbar or toolbar style changes, full screen is
-  entered or left, the sidebar collapses or expands, or the layout direction changes.
-* Toolbar items that overlay the band are covered in §11 and Q2.
-* Exposure to templates: MAUI exposes **no** inset API on any platform. Windows hard-codes
-  150 pt, and Catalyst applies a margin to the default template only. Parity means:
-  **the default template gets the inset (§8); custom templates are the app's responsibility**,
-  as they are on Windows and Catalyst. Options to expose it without public API are in Q4.
-* No repositioning: moving the buttons (`setFrameOrigin` on the standard buttons) is reset by
-  AppKit on resize and full screen, and is a well-known source of flicker. Vertical centring in
-  a tall TitleBar is deferred (Q5).
-
-## 7. PassthroughElements, dragging and double-click
-
-`MacOSTitleBarHost.HitTest` calls `base.HitTest`. If the result is, or is inside, the platform
-view of a passthrough element, the host returns it so the control receives the event. Like
-Windows, the host uses each `IContentView` element's `PresentedContent`
-(`WindowRootView.cs:583-586`), so the empty part of `PART_Content` still drags. Otherwise it
-returns itself. `mouseDown` then calls `window.performDrag(with:)` ([doc][a-drag]), which gives
-window-server drags, Spaces and Stage Manager. The backend's BlazorWebView titlebar overlay
-already uses the same pattern (`MacOS.BlazorWebView/BlazorWebViewHandler.cs:690-751`).
-
-* The spike verified that a content-hosted band under a **transparent** titlebar gets the hit for
-  empty band areas and for passthrough controls. The traffic lights still hit
-  `_NSThemeCloseWidget`. `NSToolbar` item views keep priority, and the gaps between items fall
-  through to the band (Appendix A2).
-* **Double-click:** AppKit does **not** apply the titlebar double-click action to content views.
-  The spike's synthetic double-click inside the band only reached the view, and the frame did
-  not change. `mouseDownCanMoveWindow` alone did not zoom either. The host therefore reads the
-  global `AppleActionOnDoubleClick` default: `Minimize` → `performMiniaturize`;
-  `Maximize`/`Zoom`/`Fill` → `performZoom`; `None` → nothing. The legacy
-  `AppleMiniaturizeOnDoubleClick` is the fallback. This key is **undocumented**. macOS 26+
-  writes `Fill` (iina/iina#6658), and `performZoom` only approximates *Fill*. The existing
-  Blazor overlay always zooms (`BlazorWebViewHandler.cs:744-750`), and should share this helper.
-* Passthrough content keeps normal AppKit focus and keyboard behaviour. Gestures on
-  non-passthrough TitleBar children drag the window, as they do on Windows.
-* **BlazorWebView conflict:** its overlay is added to the theme frame above everything and
-  intercepts the band (`BlazorWebViewHandler.cs:602-650`). It must not install while a TitleBar
-  host owns the band. Otherwise passthrough elements become unclickable.
-
-## 8. The default template's 150 pt margin
-
-Measured with a probe against the real NuGet assets:
-
-| Asset | Default template, LTR | RTL | Mechanism |
-|---|---|---|---|
-| Controls **11.0.10** `net11.0` (the same on `main`) | `PART_Root.Margin = 0,0,150,0` | `150,0,0,0` | `FlowDirectionGroup` VSM setters `#if !MACCATALYST` ([`TitleBar.cs:711-740`][u-tb-flow]) |
-| Controls **10.0.41** `net10.0` | margin 0 | 0 | An extra fixed `ColumnDefinition(150)` `#if !MACCATALYST` |
-
-What the probe showed:
-* A local `Margin` on `PART_Root` **loses** to the VSM setter on MAUI 11, because VSM has a
-  higher specificity than a manual value ([`SetterSpecificity.cs:11-16`][u-spec]).
-* A handler-specificity value (`IElementController.SetValueFromRenderer`) is overwritten on the
-  next `FlowDirection` change.
-* Swapping in a wrapper `ControlTemplate` works visually, but flips the
-  `ReferenceEquals(ControlTemplate, DefaultTemplate)` check that upstream uses. It also **leaks
-  stale `PassthroughElements`**: `OnApplyTemplate` never clears the list
-  ([`TitleBar.cs:460-489`][u-tb-apply]), so the count goes from 3 to 6.
-
-**Recommendation (backend, no API):** only when
-`ReferenceEquals(titleBar.ControlTemplate, TitleBar.DefaultTemplate)`, the same test Catalyst
-uses (`:469`):
-* **MAUI 11:** rewrite *this instance's* `FlowDirectionGroup` margin setters. The groups are
-  built per template instance, so nothing global changes. Then re-enter the current flow
-  state. The probe showed the rewritten value surviving later `FlowDirection` changes.
-* **MAUI 10:** set the trailing 150 column's width to 0, and set the root's leading margin as
-  a local value. The probe showed it sticks, because MAUI 10 has no VSM margin.
-
-The values are physical insets mapped to logical margins. On AppKit, MAUI's LTR frames are
-mirrored for RTL parents (`MacOSViewGeometry.cs:41-52`), so `Thickness.Left` is the *leading*
-edge. The LTR state gets `(physLeft, 0, physRight, 0)` and the RTL state gets
-`(physRight, 0, physLeft, 0)`. Custom templates are never touched.
-This version-specific adaptation is a stopgap. **File upstream** (draft):
-> *TitleBar default template applies Windows caption-button space on all non-Catalyst TFMs.*
-> The generic `net10.0`/`net11.0` assets, used by third-party backends such as maui-labs AppKit
-> and GTK, get Windows' 150 pt trailing space (a VSM margin in 11.x, a column in 10.x).
-> Proposal: (1) `#if WINDOWS` instead of `#if !MACCATALYST`. (2) Let the platform supply the
-> reserved leading/trailing insets to the default template, for example through an internal
-> hook or a bindable `SystemInsets`, replacing the Catalyst and Windows constants. (3) Clear
-> `PassthroughElements` in `OnApplyTemplate`.
-
-## 9. Height and visibility
-
-* **Height:** measure with `(columnWidth, ∞)`, as Catalyst does, and arrange at
-  `H = max(measured, nativeBand)`. `nativeBand = window.frame.height − contentLayoutRect.height`,
-  the same formula as `BlazorWebViewHandler.cs:627`. Without the `max`, a short TitleBar under a
-  52 pt toolbar band would leave the traffic lights and toolbar items over the page.
-  `TitleBar.Height` therefore reports ≥ 32 pt with no toolbar and ≥ 52 pt with *Unified*
-  (Q5).
-* Relayout on `MeasureInvalidated` (`HeightRequest`, content changes), window resize, and
-  column changes such as sidebar resize or collapse.
-* **`IsVisible = false`:** hide the host, set `H = 0` and restore the native chrome (§10). The
-  content returns to the titlebar region, matching the documented contract
-  ([`TitleBar.cs:13-14`][u-tb]). The generic asset has no `OnIsVisibleChanged` hook, so the
-  host listens to the TitleBar's `PropertyChanged`.
-* **Removal or replacement:** remove the view, disconnect the old handlers, restore the
-  chrome, and unsubscribe. Moving a TitleBar instance between windows disconnects it from
-  the first window, as Windows does (`WindowRootView.cs:483-492`).
-
-## 10. Interaction with `MacOSWindow` options
-
-| Property | While a TitleBar is visible | Why |
+| Option | Measured | Verdict |
 |---|---|---|
-| `FullSizeContentView` | forced `true` | The band must sit under the titlebar. |
-| `TitlebarTransparent` | forced `true` | Hit testing (§4.3). |
-| `TitleVisibility` | forced `Hidden` | Catalyst parity. `NSWindow.title` stays set for the Window menu, Mission Control and accessibility. |
-| `TitlebarStyle` | honoured | It selects the band height and traffic-light geometry. |
-| `TitlebarSeparatorStyle` | `None` unless the app explicitly set it (`IsSet`) | The separator would otherwise cut through a TitleBar taller than the band. |
+| **Content band** (fullSizeContentView, transparent titlebar) | Any height. Full width, so the background reaches under the traffic lights. Passthrough → button, empty → band, lights → `_NSThemeCloseWidget`. Toolbar items keep priority, but **only with a transparent titlebar**: when opaque, every band point hits `NSToolbarView` (A2, A2′). | ✅ **Inline mode** |
+| **`.top` accessory** (header: supported for linked 10.13+, requires FullSizeContentView, "the normal titlebar will not be drawn") | AppKit **reserves the traffic lights automatically**: x 78–891 with no toolbar, 88–891 with Unified, 0–813 in RTL. Passthrough and drag work. **But:** (a) it covers the `NSToolbar`, so a toolbar item's centre hits the band and Item1/Item2, the sidebar toggle and the tracking separator stop working (A10, A11); (b) height is **capped at the native band**: a 60 pt view is laid out at 32, and resizing it to 60 puts it at y −28, unhittable (A12); (c) in a split view it spans the sidebar (x 88) and can't be confined to the detail column; (d) no background behind the lights. | ❌ Breaks the toolbar and the height contract. |
+| **`.bottom` accessory, `automaticallyAdjustsSize = false`, explicit height** | Exact height: 32 → 32 and 60 → 60. In revision 1, 32 → 36 came from the default automatic sizing. The safe area includes it (root safe top 64/92). **In a split window AppKit puts it over the detail column only** (x 220, w 680; RTL x 0) and keeps the full-height sidebar, toggle, separator and toolbar hits (A13). Passthrough and drag work. Full screen: `fullScreenMinHeight` keeps it visible (header, doc). | ✅ **Stacked mode**, which can't overlap. |
+| `.leading`/`.trailing` accessory | Header: placed beside the lights in the titlebar row. On macOS 27+ it is placed in the titlebar area only when there's no toolbar (or Expanded/Preference). It's a row slot, not a titlebar. | ❌ |
+| A toolbar item hosting the TitleBar | Height is tied to the toolbar style, and sizing and overflow fight a full-width view. | ❌ |
+| A borderless window | Loses the traffic lights, full screen and the window accessibility role. | ❌ |
 
-The mappers (`WindowHandler.cs:570-614`) compute effective values instead of writing the
-attached values directly, so the overrides and restores go through one place. Document this in
-`docs/guides/window.md`.
+**Recommendation:** one internal `MacOSTitleBarHost` (a flipped `NSView` holding the TitleBar's platform
+view, with hit testing in §10) that can be parented in two ways:
 
-## 11. Toolbar coexistence
+* **Inline.** The host sits at the top of the content column, above the page in z-order. The window
+  gets `FullSizeContentView`, a transparent titlebar and a hidden title (§13). This is the expected look
+  for the main case: a window with a TitleBar and no competing toolbar content, which includes the
+  Gallery sample.
+* **Stacked.** The host is the view of an `NSTitlebarAccessoryViewController` with `layoutAttribute =
+  .bottom`, `automaticallyAdjustsSize = false`, `view.frame.height = measured`, and
+  `fullScreenMinHeight = height`. Native chrome is untouched.
 
-* **No toolbar content:** for plain pages without toolbar items, the backend already detaches
-  the `NSToolbar` (`ToolbarHandler.cs:473-482`). The TitleBar owns the whole band.
-* **`ToolbarItems`, back button, search:** they stay in the transparent `NSToolbar`, overlay
-  the band's trailing area, and keep click priority (Appendix A2). The default-template inset
-  covers only the **leading** traffic lights. Icon items have no `view`
-  (`ToolbarHandler.cs:1255-1260`), so AppKit exposes no frame to compute a trailing inset.
-  This overlap can collide with `TrailingContent` → Q2.
-* **Toggle-sidebar item** (`ToolbarHandler.cs:406-410, 507`) and **tracking separator**
-  (`WindowHandler.cs:363`): with the detail-column placement they stay over the sidebar. While
-  the sidebar is collapsed, the toggle joins the leading inset. Its frame is not public either,
-  so the backend's view-based toggle (`ToolbarHandler.cs:1054-1073`) may be needed for a
-  measurable frame (Q2).
-* The toolbar must stay attached for split roots (`ToolbarHandler.cs:470-476`). Nothing
-  changes there.
+  This mode is a **row below** the traffic lights and toolbar. That is AppKit policy, and it is the same
+  ordering as Windows and Catalyst, where the navigation row sits below the TitleBar, only reversed.
 
-## 12. Full screen
+## 6. Toolbar collision policy
 
-In full screen the titlebar and toolbar move into AppKit's auto-revealing overlay, and the
-traffic lights are hidden in the content window. The content-hosted TitleBar stays visible at
-the top. Like Catalyst (dotnet/maui#30378), the leading inset drops to 0. The host observes
-`NSWindow.willEnterFullScreen/didExitFullScreen` and recomputes. The revealed toolbar slides
-over the TitleBar, which is the standard AppKit behaviour. **Unverified:** the spike's
-`toggleFullScreen` did nothing because the test Mac's console was locked
-(`IOConsoleLocked = true`), so this section relies on documentation and must be confirmed by
-the runtime test (§14).
+`MacOSToolbarManager` builds the content area as tracking separator → Back → `[flex][page title][flex]`
+→ items → More (`Handlers/ToolbarHandler.cs:616-622, 697-702, 745`). The page title is a toolbar item
+with its own `NSTextField` (`:1123-1146`), so hiding `NSWindow.title` does not hide it.
 
-## 13. RTL and accessibility
+* **Which title wins.** While a TitleBar is visible, the TitleBar's `Title` is the visible window title:
+  * the **default-layout page-title item is omitted** in both modes;
+  * an app's explicit `TitleLayoutItem` is kept, because the app placed it, and counts as toolbar content;
+  * `NSWindow.title` keeps following the page title (`:113-115`) for the Window menu, Mission Control
+    and VoiceOver.
+* **Mode rule, evaluated after every toolbar refresh.** A window is inline only if no toolbar item can
+  appear inside the host's span:
+  * **Plain root.** The toolbar is empty: no Back, search, `ToolbarItems`, More, explicit layout,
+    `MacOSToolbar` items or explicit title. The backend already detaches an empty toolbar
+    (`ToolbarHandler.cs:468-481`).
+  * **Split root.** No content-area items **and** the sidebar is open. While it is collapsed, the system
+    toggle lands in the detail column, and its frame is not public.
 
-* **RTL.** Traffic-light placement follows the *application's* layout direction
-  (`NSApplication.userInterfaceLayoutDirection`, [doc][a-uild]), not MAUI's `FlowDirection`.
-  With `-NSForceRightToLeftWritingDirection YES`, the spike measured the lights mirrored to
-  the right (close at x 877–891 in a 900 pt window), and toolbar items mirrored to the left.
-  The host computes **physical** insets from the frames and maps them as described in §8,
-  which also covers a MAUI RTL TitleBar in an LTR app and the reverse. The host's drag region
-  is direction-agnostic.
-* **Accessibility.** TitleBar content is ordinary MAUI views, so the existing accessibility
-  mappings apply. The host itself is not an accessibility element. The traffic lights stay
-  native (`AXCloseButton`, …). `NSWindow.title` stays meaningful while hidden. Passthrough
-  controls join the key-view loop. **Risk:** `Window.Activated`/`Deactivated` are raised
-  app-wide (`Platform/MacOSMauiApplication.cs:75-85`), so with two windows both TitleBars show
-  the *active* state. Per-window key status would fix that, but changes `Window.Activated`
-  semantics → Q6.
+  Otherwise the window is **stacked**. Nothing is ever placed over an item whose bounds can't be measured,
+  and this rule needs no measurement at all.
+* **Consequence.** Pushing a page with a Back button, or collapsing the sidebar, moves the TitleBar from
+  inline to stacked. We propose an animated switch for phase 1, and a later **measured-inline** mode:
+  reserve the union of measurable views, such as Back (`:1082-1118`), search (`:1401-1405`), text items
+  (`:1263-1278`) and the backend's view-based sidebar toggle (`:1054-1073`). That mode would stay stacked
+  whenever an image item (`:1255-1260`), More (`:1035-1040`) or a system item is in the span. → D2/Q1.
+* Toolbar items, Back, search and the system toggle always keep their native position and hit priority.
+  The policy never hides them.
 
-## 14. Testing plan
+## 7. Window roots and transitions
 
-**`MacOS.RuntimeTests` scenario `window-titlebar`**, in the shared runner with fresh processes
-and WindowServer captures. The spike proved that `screencapture -l` works even with a locked
-console. The baseline is current `main`, where the TitleBar has no platform view, which fails
-case 1.
-1. **Plain root.** The host frame is at the top and the page starts at `H`. Check the chrome
-   flags, the hidden title and `TitleBar.Height`, with light and dark pixel checks.
-2. **Set, replace, remove and re-add at runtime.** The old handler is disconnected, chrome is
-   restored, and no `TitleBar` or `Window` leaks (weak references after close).
-3. **`IsVisible` and `HeightRequest`** toggles move the content, and the height is at least the
-   native band.
-4. **Hit testing** through the theme frame's `hitTest`: a passthrough `LeadingContent` button,
-   the title label and empty area (host, so it drags), the traffic lights, and toolbar items.
-5. **Default template.** On both TFMs, no 150 pt reserve and a leading inset equal to the
-   light frames. Cover MAUI RTL, system RTL (launch argument), and the mixed cases. Custom
-   templates are untouched.
-6. **Double-click.** A synthetic `clickCount = 2` event zooms the window (`performZoom` works in
-   a locked session, as the spike showed). Check `Minimize` and `None` through the argument
-   domain (`-AppleActionOnDoubleClick Minimize`).
-7. **Shell.** The detail-column placement, the full-height sidebar, the toggle and tracking
-   separator present, and the inset growing when the sidebar collapses. Repeat for `FlyoutPage`,
-   both native and non-native sidebars.
-8. **Modals.** Sheets attach at the TitleBar's bottom, and overlay modals sit inside the shifted
-   safe area.
-9. **`MacOSWindow` options** are restored after removal, and an explicitly set separator style
-   is honoured.
-10. **Full screen.** Best effort: skip with a logged reason if the runner cannot enter full
-    screen.
+`MapContent` has two roots (`WindowHandler.cs:320-404`).
 
-In addition, a **portable `MacOS.Tests`** test for the template adapter (§8), using the probe's
-inline dispatcher on `net10.0` and `net11.0`. The Gallery follow-up enables its sample when the
-platform is `macOS` (`TitleBarPage.xaml.cs` gates on Catalyst/WinUI) and removes the
-`title-bar` note.
+* **Plain root.** `FlippedNSView` is the `contentView` (`:289-290, 379-393`).
+  * Inline: the host spans the full width at y = 0.
+  * Stacked: the accessory.
+* **Split root** (Shell, FlyoutPage, native-sidebar FlyoutPage; `NSSplitViewController` as
+  `contentViewController`, `:330-376`).
+  * Inline: over the detail column, only while the sidebar is open and the detail column has no items.
+  * Stacked: the accessory, which AppKit places over the detail column (A13).
+* **Split → plain.** Today the plain branch adds the page to `_contentContainer` but never re-installs
+  it: `contentView` is assigned only at creation (`:290`), and `ContentViewController` keeps the split
+  controller. The modal manager and `SetSplitView` also stay pointed at the split root. This is from
+  reading the code and was not reproduced, but the design requires an explicit teardown:
+  1. `ContentViewController = null; ContentView = _contentContainer`;
+  2. `_toolbarManager.SetSplitView(null)` and a toolbar refresh, which drops the tracking separator and
+     toggle;
+  3. `ClearModalStack()`, then recreate `MacOSModalManager` on `_contentContainer`;
+  4. re-parent the host and re-evaluate the mode.
+* **Plain → split.** Keep the existing steps (`:342-376`), then re-parent the host and re-evaluate the
+  mode.
+* Both directions are tested with and without an open modal (§16).
 
-## 15. Public API
+## 8. One content rectangle for pages and modals
 
-**None.** Everything is internal (`MacOSTitleBarHost`, mapper, delegate hooks). Q4 lists the
-only candidate, which we propose to defer.
+The window handler owns a single `ContentRect`. It is in window-root coordinates, and every consumer
+converts it.
 
-## 16. Estimated size and phasing
+* **No TitleBar visible:** exactly today's behaviour, the root's `SafeAreaRect`.
+* **Inline:** the root bounds, with `top = host.bottom`. That is `H` (§12) for the plain root, and the
+  detail column's titlebar bottom for the split root. Horizontal extent: plain → the full root; split →
+  the detail column (with the sidebar open). Nothing is placed over the sidebar in either mode.
+* **Stacked:** the root's `SafeAreaRect`, which already includes the accessory (A4, A13).
 
-The total is about 1,400–1,600 lines, including about 700 of tests, so it is split into
-separate PRs:
-1. **Plain root.** Host, mapping, chrome overrides and restore, height and visibility,
-   passthrough and drag, double-click, insets, RTL, the template adapter, sheets, Blazor overlay
-   suppression, and tests 1–6, 8 and 9. About 900 lines.
-2. **Split roots.** Detail-column placement (or Q1's alternative), sidebar-collapse insets,
-   toggle frame, and test 7. About 400 lines.
-3. **Follow-ups, if wanted.** Full-screen verification on an unlocked runner, vertical centring
-   (Q5), per-window active state (Q6), and the upstream template fix once it ships.
+Consumers:
 
-## 17. Risks
+* **Pages, including ones that ignore safe areas.**
+  * In the plain root the page frame is `ContentRect`, set in `FlippedNSView.RelayoutContent`
+    (`WindowHandler.cs:41-60`). A page that ignores safe areas still never sits under the TitleBar
+    (Catalyst parity).
+  * In the split root, the detail containers offset their content by the TitleBar's top reservation
+    through a small internal interface:
+    * `ShellContentContainer` (`_content` frame, `Platform/ShellContentContainer.cs:52-74`);
+    * `FlyoutPageHandler._detailContainer` (`:20, 74`);
+    * `NativeSidebarFlyoutPageHandler` (`:349`).
 
-* An undocumented double-click preference (`Fill` is approximated).
-* No public frames for system or icon toolbar items, so the trailing inset is incomplete
-  (Q2).
-* The template adapter depends on upstream's internal `FlowDirectionGroup` and `PART_Root`
-  shape. Mitigation: guard it on the group and setter shape, add a no-op fallback, the
-  portable test, and the upstream issue.
-* Forced transparency changes the look the backend defaults to (an opaque titlebar).
-* Full screen is unverified (§12).
-* Handler resolution for `TemplatedView` is not yet confirmed (§4.1).
+  `additionalSafeAreaInsets` is **not** used: it would not move pages that ignore safe areas.
+* **Overlay modals.** `MacOSModalManager` gets a `Func<CGRect>` instead of reading
+  `_contentContainer.SafeAreaRect` (`Platform/MacOSModalManager.cs:382, 427`). Today that container is
+  the window root (`WindowHandler.cs:297, 366-371`), so an inset on a detail child would not move them.
+  The backdrop still covers the root. Overlays are re-laid out when `ContentRect` changes, for example
+  when the TitleBar's height changes while a modal is open.
+* **Sheets** (`BeginSheet`, `MacOSModalManager.cs:187`): `MacOSWindowDelegate` implements
+  `window(_:willPositionSheet:using:)` ([doc][a-sheet]) and returns `ContentRect.top`. AppKit calls it
+  again on resize.
 
-## 18. Open questions for @Redth and @aritchie
+## 9. Traffic lights and insets (inline only)
 
-* **Q1:** Shell/FlyoutPage. Should the TitleBar sit over the **detail column** (native: keeps
-  the full-height sidebar and the toggle; recommended) or span the **full window** (Windows
-  and Catalyst geometry; loses the full-height sidebar)?
-* **Q2:** Toolbar overlap. Should we accept `ToolbarItems` overlaying the TitleBar's trailing
-  area (recommended for phase 1), make toolbar items view-based while a TitleBar is shown so a
-  trailing inset can be measured, or hide the toolbar while a TitleBar is visible?
-* **Q3:** The default-template inset. Is the per-instance VSM setter rewrite acceptable as a
-  stopgap, alongside the upstream issue in §8?
-* **Q4:** Should insets be exposed to custom templates? Options: none, as on Windows and
-  Catalyst (recommended); the backend setting `TitleBar.Padding`, which applies to every
-  template and diverges from the other platforms; or public `MacOSWindow` read-only inset
-  properties (new API).
-* **Q5:** Should we report `H = max(measured, nativeBand)` (recommended), or the measured height
-  with overlap? Should a tall TitleBar centre the traffic lights by selecting an empty
-  *Unified*/*UnifiedCompact* toolbar (Electron `hiddenInset` style)?
-* **Q6:** Is it OK to make `Window.Activated`/`Deactivated` follow per-window key status? Today
-  they are app-wide.
-* **Q7:** Should we force transparency only while a TitleBar is visible (recommended), or also
-  allow an opaque native band with the TitleBar below it (alternative B as an opt-in)?
+The leading inset is the union of the `standardWindowButton` frames ([doc][a-swb]) in host
+coordinates, plus 8 pt. It is read, never hard-coded:
 
-## Appendix: spike results
+| Native band | Traffic lights, x (pt) |
+|---|---|
+| No toolbar, 32 pt | 9–69 |
+| `UnifiedCompact`, 40 pt | 12–72 |
+| `Unified`, 52 pt | 19–79 |
 
-A throwaway native Swift spike (not committed) used `NSWindow` with
-`fullSizeContentView`, a teal 32–52 pt band view containing a "Passthrough" `NSButton`, and the
-hit-test policy from §7. Hits come from `themeFrame.hitTest`. Run on macOS 27.3 (26C62),
-900 × 500 pt.
+The inset is recomputed on resize, toolbar or style changes, full screen, sidebar collapse and
+layout-direction changes. Stacked mode needs no inset, because the row below the lights is free. The
+buttons are never moved.
 
-| # | Case | Native band | Traffic lights x (y) | Hits |
+Custom templates get no inset, as on Windows and Catalyst. Exposing one is Q3.
+
+## 10. Passthrough, dragging, double-click, Blazor
+
+* **Hit testing.** `HitTest` returns the hit view when it is inside a passthrough element's platform
+  view. Like Windows, it uses each `IContentView`'s `PresentedContent` (`WindowRootView.cs:583-586`), so
+  the empty part of `PART_Content` still drags. Anything else returns the host, whose `mouseDown` calls
+  `window.performDrag(with:)` ([doc][a-drag]). The spike shows this works in both modes and in RTL.
+* **Double-click.** Handled **only inside the TitleBar host**: `AppleActionOnDoubleClick` →
+  `Minimize` → `performMiniaturize`; `Maximize`/`Zoom`/`Fill` → `performZoom`; `None` → nothing.
+  The legacy key `AppleMiniaturizeOnDoubleClick` is the fallback.
+  * The key is undocumented. macOS 26+ writes `Fill` (iina/iina#6658), which `performZoom` only
+    approximates.
+  * The spike shows AppKit doesn't apply the action to a content band (A8).
+  * The BlazorWebView overlay's existing zoom-only behaviour (`BlazorWebViewHandler.cs:744-750`) is
+    **not** changed. Windows without a TitleBar keep today's behaviour.
+* **Blazor titlebar overlay.** `BlazorWebViewHandler` adds an overlay to the theme frame covering
+  `frame − contentLayoutRect`, the full band, including any accessory (`:602-650`). It would swallow
+  the TitleBar's passthrough clicks.
+  * While a TitleBar is visible, in either mode, the overlay is not installed.
+  * Showing a TitleBar at runtime **removes an already-installed overlay**.
+  * Hiding or removing it **re-installs** the overlay, recomputing the height, which is otherwise
+    captured once at install (`:627`).
+  * The handler asks the window for an internal "titlebar owned" flag and listens for changes to it.
+
+## 11. The default template's 150 pt space
+
+The probe ran against the real NuGet assets (Appendix B):
+
+| Asset | Default template, LTR / RTL | Mechanism |
+|---|---|---|
+| **10.0.110** (pinned for `net10`) | `PART_Root.Margin` 0,0,150,0 / 150,0,0,0 | `FlowDirectionGroup` VSM setters, `#if !MACCATALYST` |
+| **11.0.10** (pinned for `net11`) and `main` | the same | the same ([`TitleBar.cs:711-740`][u-tb-flow]) |
+| 10.0.41 (not a backend pin) | no margin, an extra `ColumnDefinition(150)` | not targeted. Revision 1's column path is dropped. |
+
+* A local `Margin` loses to the VSM setter ([`SetterSpecificity.cs:11-16`][u-spec]).
+* A handler-specificity value is lost on the next `FlowDirection` change.
+* A wrapper template leaks stale `PassthroughElements` (3 → 6), because `OnApplyTemplate` never clears
+  them ([`TitleBar.cs:460-489`][u-tb-apply]).
+
+**Preferred: fix it upstream.** Draft issue: *"The TitleBar default template applies Windows
+caption-button space on all non-Catalyst TFMs."* Proposed changes:
+1. `#if WINDOWS` instead of `#if !MACCATALYST`;
+2. an internal or bindable **platform inset hook** that the default template binds to, replacing both the
+   Windows and the Catalyst constants;
+3. clear `PassthroughElements` in `OnApplyTemplate`;
+4. don't drop the TitleBar's own listener in `Cleanup()` (§12).
+
+**Temporary adapter (D3), only if wanted before upstream ships:**
+
+* **Applies when:** `ReferenceEquals(ControlTemplate, TitleBar.DefaultTemplate)`, the same test as
+  Catalyst (`:469`). Custom templates are never touched.
+* **Shape check:** the template root is named `PART_Root`, and its `FlowDirectionGroup` has exactly the
+  states `TitleBarLeftToRight` and `TitleBarRightToLeft`. Each state has exactly one `Margin` setter, with
+  `TargetName == PART_Root` and the value `(0,0,150,0)` or `(150,0,0,0)`. Anything else is a no-op with a
+  diagnostic.
+* **Mapping.**
+  * **Inline:** both setters (per template instance) are rewritten. MAUI's LTR frames are mirrored in RTL
+    parents (`MacOSViewGeometry.cs:41-52`), so `Left` is the leading edge. LTR gets
+    `(physLeft, 0, physRight, 0)` and RTL gets `(physRight, 0, physLeft, 0)`. The physical sides come from
+    the traffic-light frames (§9).
+  * **Stacked:** the margin is set to 0.
+  * In both modes the current flow state is then re-entered, which the probe showed is required.
+* **Reversible:** the original values are stashed and restored when the TitleBar is hidden, removed,
+  moved to another window, or re-templated.
+* **Tested** against both pinned assets in portable `MacOS.Tests` (`net10.0` at 10.0.110 and `net11.0`
+  at 11.0.10). The test fails if upstream changes the shape, so the adapter can be retired.
+
+## 12. Height, visibility and lifecycle
+
+* **`H` is the host's reservation, not a guaranteed `TitleBar.Height`.**
+  * Inline: `H = max(measured(width, ∞), nativeBand)`, with
+    `nativeBand = frame.height − contentLayoutRect.height` (as in `BlazorWebViewHandler.cs:627`). The
+    TitleBar is arranged to fill `H`, so the lights never overlap the page. That is AppKit policy;
+    Catalyst arranges at the measured height.
+  * Stacked: `H = measured`, and the accessory height follows it.
+  * Re-measure on `MeasureInvalidated`, resize and column changes.
+* **`IsVisible = false`.** The host hides, `H = 0`, the inline chrome overrides are dropped, the
+  page-title item comes back, and the Blazor overlay is restored. This is **AppKit policy**: the generic
+  asset has no `OnIsVisibleChanged` hook, so the host observes `PropertyChanged`.
+* **Remove, replace, re-add, move.** Disconnect the old handlers (Catalyst,
+  `WindowViewController.cs:123-136`), reverse the adapter and restore the overlay.
+  * Upstream `Window.TitleBarChanged` calls `TitleBar.Cleanup()` ([`Window.cs:466-480`][u-window-chg]).
+    That removes the TitleBar's **own** `PropertyChanged` listener (`TitleBar.cs:392-394`).
+  * The probe showed that a removed and re-added instance **no longer updates its flow-direction
+    state** on either pin. It loses its `Window.Activated` hookup too.
+  * The host therefore drives the flow-direction and active visual states itself (public
+    `VisualStateManager.GoToState`). That part goes in the upstream issue.
+
+## 13. `MacOSWindow` options
+
+Overrides apply only while the TitleBar is **inline**. Stacked mode leaves native chrome as configured.
+
+| Option | Inline | Why |
+|---|---|---|
+| `FullSizeContentView` | forced `true` | The band sits under the titlebar. |
+| `TitlebarTransparent` | forced `true` | Opaque → `NSToolbarView` takes every hit (A2′). Backend default: opaque (`MacOSWindow.cs:92-97`). |
+| `TitleVisibility` | forced `Hidden` | Catalyst does the same. `NSWindow.title` stays set. |
+| `TitlebarStyle` | honoured | It sets the band height and the traffic-light geometry. |
+| `TitlebarSeparatorStyle` | `None` unless `IsSet` | A separator would cut through a tall TitleBar. |
+
+The mappers (`WindowHandler.cs:570-614`) compute effective values, and leaving inline mode restores the
+attached values.
+
+## 14. Full screen
+
+According to the documentation and header (unverified, because the test Mac's console was locked and
+`toggleFullScreen` had no effect, A9):
+
+* **Stacked:** `fullScreenMinHeight = H` keeps the row visible while the menu bar is hidden ([doc][a-fsmh]).
+* **Inline:** the content-hosted TitleBar stays in place, and the auto-revealing titlebar/toolbar slides
+  over it. The traffic lights leave the content window, so the inset becomes 0 (Catalyst does the same,
+  dotnet/maui#30378). The host observes `willEnter`/`didExitFullScreen`.
+
+Both behaviours are release criteria (§16).
+
+## 15. RTL, accessibility, active state
+
+* **RTL.** The lights follow `NSApplication.userInterfaceLayoutDirection` ([doc][a-uild]), not MAUI
+  `FlowDirection`. With `-NSForceRightToLeftWritingDirection YES` they sit at x 831–891, and the toolbar
+  items, `.top` and `.bottom` accessories all mirror (A7, A13). Inline insets are computed physically and
+  mapped as in §11. That covers a MAUI RTL TitleBar in an LTR app and the reverse.
+* **Accessibility.**
+  * TitleBar content uses the existing MAUI accessibility mappings, and the host isn't an accessibility
+    element.
+  * The lights stay native, and `NSWindow.title` stays meaningful.
+  * Passthrough controls join the key-view loop.
+  * Unverified with VoiceOver: release criterion.
+* **Active state, kept local.** `Window.Activated`/`Deactivated` are raised app-wide
+  (`Platform/MacOSMauiApplication.cs:75-85`), and that does **not** change. Instead the host observes its
+  own `NSWindow` `didBecomeKey`/`didResignKey`, and re-applies `TitleBarTitleActive`/`Inactive` after app
+  activation callbacks. Other code doesn't change behaviour.
+
+## 16. Testing plan and release criteria
+
+**`MacOS.RuntimeTests` scenario `window-titlebar`.** A fresh process per launch, with WindowServer
+captures (which work on a locked console). The baseline is `main`, where the TitleBar has no platform
+view.
+
+1. Inline plain root: geometry, `ContentRect`, chrome flags, page-title item absent, light and dark
+   pixels.
+2. Stacked: the accessory height equals the measured height, no overlap with any toolbar item, and the
+   root safe area includes it.
+3. **Collision matrix at 900, 600 and 420 pt widths, LTR and RTL:** Back, search, a text item, an icon
+   item, More, the native toggle (sidebar open and collapsed) and `TrailingContent` all together. Assert:
+   * the mode;
+   * no TitleBar passthrough frame intersects any toolbar item view, or the lights;
+   * every item centre hits its item;
+   * the TitleBar title is the only visible title.
+4. Mode switching: push and pop with Back, collapse and expand the sidebar, add and remove `ToolbarItems`.
+5. Hit testing: a passthrough `LeadingContent` button, the title label and empty area (drag), the lights.
+6. Template adapter: no 150 pt space, insets per mode, MAUI RTL × system RTL; custom templates untouched;
+   the original setters restored after removal.
+7. Lifecycle:
+   * set, replace and remove;
+   * **remove and re-add the same instance**, then a `FlowDirection` change and window activation;
+   * **move between two windows**;
+   * no leaks.
+8. Roots: **split → plain and plain → split, each with and without an open overlay modal and an open
+   sheet**. Assert `contentView`, the toolbar tracking separator and toggle, the modal container and host
+   placement.
+9. Modals: overlay frame equals `ContentRect`; the sheet attaches at `ContentRect.top`; the **TitleBar
+   height changes while a modal is open**.
+10. Blazor: installing a TitleBar removes an existing overlay; hiding or removing it restores the
+    overlay; passthrough stays clickable.
+11. `MacOSWindow` restore; `IsVisible`; `HeightRequest`; double-click with `Minimize`, `None` and the
+    default through the argument domain (the spike showed `performZoom` works on a locked console).
+
+**Portable `MacOS.Tests`.** The adapter's shape check, mapping and reversal on both pins.
+
+**Release criteria on an unlocked Mac, with a manual pass and a recorded video.** The spike is
+hit-testing evidence only. It does not prove any of these, all of which must pass before shipping:
+* real mouse drags (window moves, Spaces, Stage Manager);
+* real double-click with each system setting;
+* keyboard focus through passthrough controls;
+* VoiceOver navigation;
+* full screen in both modes.
+
+## 17. API, size, risks
+
+* **Public API: none.** Everything is internal.
+* **Size.** About 1.8–2.0k lines, including about 900 of tests, in separate PRs:
+  1. Plain root, both modes, collision rule, `ContentRect`, modals and sheets, Blazor overlay, lifecycle,
+     double-click: about 1,100.
+  2. Split roots and transitions: about 500.
+  3. Optional: the measured-inline mode, and retiring the adapter once upstream ships.
+* **Risks.**
+  * An undocumented double-click key.
+  * A visible inline → stacked jump on navigation (D2).
+  * The adapter depends on upstream's template shape (mitigated by the shape check, reversal and tests).
+  * The split → plain teardown touches existing code.
+  * Full screen, VoiceOver and real dragging are unverified.
+  * Handler resolution of `TitleBar` (`TemplatedView`) → `ContentViewHandler` isn't confirmed
+    (`MacOS/Hosting/AppHostBuilderExtensions.cs:36-37`).
+
+## 18. Open questions
+
+* **Q1:** Animate the inline ↔ stacked switch, or keep a window stacked once it has needed it ("sticky")?
+  Should split roots always be stacked (simplest, fully native)?
+* **Q2:** Is omitting the default-layout page-title item while a TitleBar is visible acceptable, given
+  that Windows and Catalyst show both titles in separate rows?
+* **Q3:** Insets for custom templates: none, as on the other platforms (recommended), `TitleBar.Padding`,
+  or a future upstream inset hook (§11)?
+* **Q4:** Is `H = max(measured, nativeBand)` for inline acceptable?
+
+## Appendix A: native spike (macOS 27.3 (26C62), Xcode 27.2; not committed)
+
+| # | Case | Band | Lights x | Result |
 |---|---|---|---|---|
-| A1 | No toolbar | 32 | 9–69 (9) | empty → band, button → button, light → `_NSThemeCloseWidget` |
-| A2 | Unified, 2 items, **transparent** | 52 | 19–79 (19) | items → item; gap → band; empty → band |
-| A2′ | Same, **opaque** | 52 | 19–79 | every band point → `NSToolbarView` |
-| A3 | `UnifiedCompact`, empty | 40 | 12–72 (13) | as A1 |
-| A4 | Accessory `.bottom` + toolbar | 52 + 36 | 19–79 | band works; safe-area top 88 (second row) |
-| A5 | Split VC, band in detail column / wrapped | 52 | 19–79 | as A2; wrapped: the toggle item overlays the band text |
-| A6 | `additionalSafeAreaInsets.top = 16` on the root | 32 | — | descendants' safe-area top 48; frame push instead → 0 |
-| A7 | RTL (`-NSForceRightToLeftWritingDirection YES`) | 32 / 52 | 831–891 / 821–881 | mirrored; hits unchanged |
-| A8 | Double-click on a band (`mouseDownCanMoveWindow`) | 32 | — | event reaches the view, no zoom; direct `performZoom` zooms |
-| A9 | `toggleFullScreen` | — | — | no effect: console locked; unverified |
+| A1 | Content band, no toolbar | 32 | 9–69 | empty → band, button → button, light → `_NSThemeCloseWidget` |
+| A2 | Content band, Unified + 2 items, transparent | 52 | 19–79 | item → item; gap → band |
+| A2′ | Same, opaque | 52 | 19–79 | every band point → `NSToolbarView` |
+| A3 | Content band, `UnifiedCompact` | 40 | 12–72 | as A1 |
+| A4 | `.bottom` (auto size) + toolbar | 52 + 36 | 19–79 | second row; root safe top 88 |
+| A5 | Content band in split detail / wrapped | 52 | 19–79 | as A2; wrapped: toggle overlays band text |
+| A6 | `additionalSafeAreaInsets` vs frame push | 32 | — | 48 vs 0 on descendants (frame push chosen, §8) |
+| A7 | RTL, content band | 32 / 52 | 831–891 / 821–881 | mirrored; hits unchanged |
+| A8 | Synthetic double-click on content band | 32 | — | reaches the view; no zoom. A direct `performZoom` zooms |
+| A9 | `toggleFullScreen` | — | — | no effect: console locked |
+| A10 | `.top`, no toolbar (32 / RTL) | 32 | 9–69 / 831–891 | accessory x 78–891 / 0–813; passthrough and drag work |
+| A11 | `.top` + Unified items / + split toggle | 52 | 19–79 | accessory x 88–891 **covers the toolbar**: item centre → band |
+| A12 | `.top` sized 60 (at creation / after insert) | 32 | 9–69 | laid out at 32 / y −28, unhittable |
+| A13 | `.bottom`, fixed 32/60; split (LTR/RTL) | 32 + 32/60; 52 + 32 | 19–79 | exact height; split: x 220 w 680 / x 0; items and toggle keep hits |
+
+## Appendix B: template probe (`net11.0` console against the real NuGet assets)
+
+| Pin | Default LTR / RTL | Local | From handler | Setter rewrite + re-enter | Re-add same instance, then RTL |
+|---|---|---|---|---|---|
+| 10.0.110 | 0,0,150,0 / 150,0,0,0 | loses | lost on FlowDirection | sticks | stays 0,0,150,0 (listener lost) |
+| 11.0.10 | the same | loses | lost | sticks | the same |
 
 [u]: https://github.com/dotnet/maui/tree/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e
 [u-window]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/Window/Window.cs#L85-L88
+[u-window-chg]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/Window/Window.cs#L466-L480
 [u-iwindow]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Core/src/Core/IWindow.cs#L143-L153
 [u-whandler]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Core/src/Handlers/Window/WindowHandler.cs#L26-L42
 [u-tbwin]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/TitleBar/TitleBar.Windows.cs
 [u-tbios]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/TitleBar/TitleBar.iOS.cs
-[u-tb]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/TitleBar/TitleBar.cs#L8-L16
 [u-tb-cat]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/TitleBar/TitleBar.cs#L50-L94
-[u-tb-safe]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/TitleBar/TitleBar.cs#L356-L361
-[u-tb-act]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/TitleBar/TitleBar.cs#L405-L425
 [u-tb-apply]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/TitleBar/TitleBar.cs#L460-L489
 [u-tb-flow]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/TitleBar/TitleBar.cs#L711-L742
 [u-spec]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Controls/src/Core/SetterSpecificity.cs#L7-L49
 [u-wvc]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Core/src/Platform/iOS/WindowViewController.cs#L25-L185
 [u-wrv]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Core/src/Platform/Windows/WindowRootView.cs#L458-L520
 [u-wrv-pass]: https://github.com/dotnet/maui/blob/ad1c87ea8974a3919c3ef5d8fc1fd1c30797732e/src/Core/src/Platform/Windows/WindowRootView.cs#L231-L262
-[a-asai]: https://developer.apple.com/documentation/appkit/nsview/additionalsafeareainsets
 [a-sheet]: https://developer.apple.com/documentation/appkit/nswindowdelegate/window(_:willpositionsheet:using:)
 [a-fsmh]: https://developer.apple.com/documentation/appkit/nstitlebaraccessoryviewcontroller/fullscreenminheight
-[a-layout]: https://developer.apple.com/documentation/appkit/nstitlebaraccessoryviewcontroller/layoutattribute
 [a-swb]: https://developer.apple.com/documentation/appkit/nswindow/standardwindowbutton(_:)
 [a-drag]: https://developer.apple.com/documentation/appkit/nswindow/performdrag(with:)
 [a-uild]: https://developer.apple.com/documentation/appkit/nsapplication/userinterfacelayoutdirection
