@@ -272,6 +272,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		ObserveFlyoutBrush(null);
 		_sidebarBackground?.RemoveFromSuperview();
 		_sidebarBackground = null;
+		_sidebarView = null;
 		base.DisconnectHandler(platformView);
 	}
 
@@ -967,9 +968,21 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		}
 	}
 
+	// A brush can be changed on any thread, so the sidebar is repainted on the main thread, by a handler that is
+	// still connected and still showing that brush. Shell keeps an equal brush assigned in its place without raising
+	// FlyoutBackground (as for VisualElement.Background), so a change to the previous instance repaints from, and
+	// follows, the brush the Shell now holds.
 	void OnFlyoutBrushChanged(object? sender, EventArgs e)
 	{
-		if (VirtualView is { } shell)
+		if (NSThread.IsMain)
+			RepaintFlyoutBrush(sender);
+		else
+			NSApplication.SharedApplication.BeginInvokeOnMainThread(() => RepaintFlyoutBrush(sender));
+	}
+
+	void RepaintFlyoutBrush(object? sender)
+	{
+		if (_shell is { } shell && _sidebarView != null && ReferenceEquals(sender, _flyoutBrush))
 			UpdateFlyoutBackground(shell);
 	}
 

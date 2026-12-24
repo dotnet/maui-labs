@@ -14,8 +14,8 @@ namespace MacOS.RuntimeTests.Scenarios.ShellFlyoutBackground;
 static class Registration
 {
     [ModuleInitializer]
-    public static void Register() => ScenarioRegistry.Register(new("shell-flyout-background", 7,
-        context => new ShellFlyoutBackgroundScenario().CreateDelegate(context), ExpectedAssertions: 15));
+    public static void Register() => ScenarioRegistry.Register(new("shell-flyout-background", 8,
+        context => new ShellFlyoutBackgroundScenario().CreateDelegate(context), ExpectedAssertions: 18));
 }
 
 // Shell.FlyoutBackgroundColor and FlyoutBackground paint the whole sidebar column, including the strip under the
@@ -96,13 +96,52 @@ sealed class ShellFlyoutBackgroundScenario : MauiRuntimeScenario
         var recolored = await Measure(nativeWindow, "solid-brush-recolored");
         context.Assert(Matches(recolored.Strip, Recolored) && Matches(recolored.Body, Recolored),
             $"Changing the assigned SolidColorBrush's Color repaints the sidebar ({recolored.Strip}, {recolored.Body}).");
+
+        // An equal brush assigned in its place raises no FlyoutBackground change (BindableProperty compares with
+        // Equals), as for VisualElement.Background. A change to the previous instance repaints from the Shell's brush
+        // and follows that instance from then on.
+        var equal = new SolidColorBrush(Recolored);
+        _shell.FlyoutBackground = equal;
+        solid.Color = Colors.Orange;
+        var previous = await Measure(nativeWindow, "equal-brush-previous-changed");
+        context.Assert(ReferenceEquals(_shell.FlyoutBackground, equal) && Matches(previous.Strip, Recolored),
+            $"A change to the replaced brush repaints from the equal brush the Shell holds ({previous.Strip}).");
+        equal.Color = Light;
+        var followed = await Measure(nativeWindow, "equal-brush-recolored");
+        context.Assert(Matches(followed.Strip, Light) && Matches(followed.Body, Light),
+            $"The sidebar then follows the equal brush's own changes ({followed.Strip}, {followed.Body}).");
         context.Pass("brush-in-place");
+
+        // A brush changed on a worker thread repaints the sidebar on the main thread; AppKit rejects views touched
+        // elsewhere.
+        NSApplication.CheckForIllegalCrossThreadCalls = true;
+        var offMain = new LinearGradientBrush(
+            [new GradientStop(Colors.Red, 0), new GradientStop(Colors.Blue, 1)], new Point(0, 0), new Point(0, 1));
+        _shell.FlyoutBackground = offMain;
+        await Measure(nativeWindow, "gradient-off-main");
+        var failure = await Task.Run(() =>
+        {
+            try
+            {
+                offMain.GradientStops.Clear();
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex;
+            }
+        });
+        var offMainEmptied = await Measure(nativeWindow, "gradient-emptied-off-main");
+        context.Assert(failure == null && Matches(offMainEmptied.Strip, Dark) && Matches(offMainEmptied.Body, Dark),
+            $"Emptying the gradient on a worker thread repaints FlyoutBackgroundColor on the main thread ({failure?.GetType().Name}: {failure?.Message}; {offMainEmptied.Strip}).");
+        context.Pass("brush-off-main");
 
         _shell.ClearValue(Shell.FlyoutBackgroundProperty);
         // Setting a value replaces the DynamicResource, which ClearValue alone would leave in place.
         _shell.FlyoutBackgroundColor = null;
         var cleared = await Measure(nativeWindow, "cleared");
-        context.Assert(!Matches(cleared.Strip, Dark, 30) && cleared.Strip.R < 200,
+        // The material blends what is behind the window, so it is only required to be none of the colours set before.
+        context.Assert(new[] { Light, Dark, Recolored, Colors.Orange }.All(color => !Matches(cleared.Strip, color, 8)),
             $"Without a flyout background the sidebar material shows again ({cleared.Strip}).");
         context.Assert(Math.Abs(cleared.Strip.R - cleared.Strip.G) < 20 && Math.Abs(cleared.Strip.G - cleared.Strip.B) < 20,
             $"The material is the neutral sidebar material, not a leftover colour or gradient ({cleared.Strip}).");
