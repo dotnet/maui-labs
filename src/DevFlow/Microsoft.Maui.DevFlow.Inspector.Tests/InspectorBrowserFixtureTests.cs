@@ -42,6 +42,9 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
     private readonly ConcurrentQueue<int> _pointerMoveBytes = new();
     private readonly ConcurrentQueue<string> _pageErrors = new();
     private readonly ConcurrentDictionary<IRequest, DateTime> _pendingRequests = new();
+    // Guards _pendingRequests updates together with _lastRequestSettledUtc so the drain sees both atomically.
+    private readonly object _requestActivityLock = new();
+    private DateTime _lastRequestSettledUtc = DateTime.MinValue;
     private readonly ConcurrentDictionary<WebSocket, byte> _eventSockets = new();
     private readonly SemaphoreSlim _eventSendGate = new(1, 1);
     private string _text = "Original text";
@@ -322,9 +325,13 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
                 }
             }
             _page.PageError += (_, error) => _pageErrors.Enqueue(error);
-            _page.Request += (_, request) => _pendingRequests.TryAdd(request, DateTime.UtcNow);
-            _page.RequestFinished += (sender, request) => _pendingRequests.TryRemove(request, out _);
-            _page.RequestFailed += (sender, request) => _pendingRequests.TryRemove(request, out _);
+            _page.Request += (_, request) =>
+            {
+                lock (_requestActivityLock)
+                    _pendingRequests.TryAdd(request, DateTime.UtcNow);
+            };
+            _page.RequestFinished += (_, request) => SettleRequest(request);
+            _page.RequestFailed += (_, request) => SettleRequest(request);
             // Observe socket readiness before app startup; track timers and pagehide for teardown.
             await Page.AddInitScriptAsync("""
                 window.fixtureIntervals = [];
@@ -954,7 +961,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
 
         await Page.ReloadAsync(new() { WaitUntil = WaitUntilState.DOMContentLoaded });
         // Request callbacks from the replaced document are not guaranteed after navigation.
-        _pendingRequests.Clear();
+        ForgetPendingRequests();
         await Expect(Page.Locator("#screenshot")).ToHaveCountAsync(0);
         await Expect(Page.Locator("#df-retry-connection")).ToBeVisibleAsync();
         await Expect(Page.Locator("#df-preview-health-label")).ToHaveTextAsync("Capture unavailable");
@@ -974,7 +981,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         await Expect(Page.Locator("#df-preview-health-label")).ToHaveTextAsync("Live");
         // The forced retry aborts the failed fetch; Playwright may not emit a terminal request
         // callback for that aborted fetch even though the replacement refresh completed.
-        _pendingRequests.Clear();
+        ForgetPendingRequests();
         Assert.Empty(_pageErrors);
     }
 
@@ -1139,12 +1146,33 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
             const string rejection = "Pointer interaction did not start — frame-superseded.";
             await Expect(status).ToHaveTextAsync(rejection);
 
-            await Page.RunAndWaitForRequestAsync(
+            // The held end invalidated the Inspector frame cache when it reached the server, so the
+            // committed frame may already be superseded. Releasing that success must not clear the
+            // rejection, and the final tap must wait for the replacement frame or it gets a real 409.
+            var supersededFrameId = await CurrentPreviewFrameIdAsync();
+            var freshState = await Page.RunAndWaitForResponseAsync(
                 () => Task.FromResult(releaseEndReply.TrySetResult()),
-                request => request.Url.Contains("/api/state?", StringComparison.Ordinal)
-                    && request.Url.Contains("fresh=1", StringComparison.Ordinal),
+                response => response.Url.Contains("/api/state?", StringComparison.Ordinal)
+                    && response.Url.Contains("fresh=1", StringComparison.Ordinal),
                 new() { Timeout = 10_000 });
             await Expect(status).ToHaveTextAsync(rejection);
+            Assert.True(freshState.Ok);
+            var freshFrameId = (await freshState.JsonAsync())!.Value.GetProperty("frameId").GetString();
+            Assert.False(string.IsNullOrEmpty(freshFrameId));
+            Assert.NotEqual(supersededFrameId, freshFrameId);
+            // #screenshot changes only after a replacement image decodes and its frame is committed.
+            // Every frame created since the held end is current; normally that is freshFrameId, but a
+            // later poll may legitimately commit a newer one, so wait for any non-superseded frame.
+            await Page.WaitForFunctionAsync(
+                """
+                superseded => {
+                  const image = document.querySelector('#screenshot');
+                  const frame = image?.src ? new URL(image.src).searchParams.get('frame') : null;
+                  return frame !== null && frame !== superseded && image.complete && image.naturalWidth > 0;
+                }
+                """,
+                supersededFrameId,
+                new() { Timeout = 10_000 });
         }
         finally
         {
@@ -4064,29 +4092,54 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         throw new TimeoutException($"Pointer event '{prefix}' was not observed. Events: {string.Join(", ", _pointerEvents)}");
     }
 
+    private void SettleRequest(IRequest request)
+    {
+        lock (_requestActivityLock)
+        {
+            _pendingRequests.TryRemove(request, out _);
+            _lastRequestSettledUtc = DateTime.UtcNow;
+        }
+    }
+
+    private void ForgetPendingRequests()
+    {
+        lock (_requestActivityLock)
+        {
+            _pendingRequests.Clear();
+            _lastRequestSettledUtc = DateTime.UtcNow;
+        }
+    }
+
     // Bounded request drain with the same 500 ms quiet window as Playwright's network idle, so a
-    // refresh chain still starting its next request (state, then screenshot) is waited for. Unlike
-    // network idle, it names any request that never settles instead of timing out after 30 s.
+    // refresh chain still starting its next request (state, then screenshot) is waited for. Quiet
+    // time is measured from the last settled request, not from samples, so a request that starts
+    // and finishes between two polls still restarts the window. Unlike network idle, it names any
+    // request that never settles instead of timing out after 30 s.
     // The UI event WebSocket is not an HTTP request, so it never holds the drain open.
     private async Task WaitForRequestsToDrainAsync()
     {
         var quietWindow = TimeSpan.FromMilliseconds(500);
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        DateTime? quietSince = null;
-        while (DateTime.UtcNow < deadline)
+        var drainStarted = DateTime.UtcNow;
+        var deadline = drainStarted + TimeSpan.FromSeconds(10);
+        while (true)
         {
-            if (!_pendingRequests.IsEmpty)
-                quietSince = null;
-            else if ((quietSince ??= DateTime.UtcNow) + quietWindow <= DateTime.UtcNow)
-                return;
+            lock (_requestActivityLock)
+            {
+                var now = DateTime.UtcNow;
+                var quietSince = _lastRequestSettledUtc > drainStarted ? _lastRequestSettledUtc : drainStarted;
+                if (_pendingRequests.IsEmpty && now - quietSince >= quietWindow)
+                    return;
+                if (now >= deadline)
+                    break;
+            }
             await Task.Delay(25);
         }
 
-        var now = DateTime.UtcNow;
+        var timedOutAt = DateTime.UtcNow;
         throw new TimeoutException(
             "Inspector HTTP requests did not drain before teardown: " +
             string.Join(", ", _pendingRequests.Select(pending =>
-                $"{pending.Key.Method} {pending.Key.Url} in flight {(now - pending.Value).TotalMilliseconds:F0} ms")));
+                $"{pending.Key.Method} {pending.Key.Url} in flight {(timedOutAt - pending.Value).TotalMilliseconds:F0} ms")));
     }
 
     private Task WaitForPointerIdleAsync()
