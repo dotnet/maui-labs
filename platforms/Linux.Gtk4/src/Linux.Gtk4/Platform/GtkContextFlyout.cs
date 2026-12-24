@@ -42,10 +42,7 @@ internal sealed class GtkContextFlyout : IDisposable
 		popover.SetHasArrow(false);
 		popover.InsertActionGroup(ActionGroup, group);
 		// The shortcuts a menu shows work while it is open.
-		var shortcuts = Gtk.ShortcutController.New();
-		foreach (var (action, accelerators) in _accelerators)
-			GtkKeyboardAccelerators.AddShortcuts(shortcuts, action, accelerators);
-		popover.AddController(shortcuts);
+		AddShortcuts(popover);
 		popover.OnUnmap += OnPopoverUnmap;
 		popover.SetParent(_widget);
 		using var rect = new Gdk.Rectangle { X = (int)args.X, Y = (int)args.Y, Width = 1, Height = 1 };
@@ -53,6 +50,21 @@ internal sealed class GtkContextFlyout : IDisposable
 		popover.Popup();
 		// The innermost view with a context flyout handles the click, as on Windows and macOS.
 		sender.SetState(Gtk.EventSequenceState.Claimed);
+	}
+
+	// Each submenu is a separate native that only gets its own controller's shortcuts, so the menu and
+	// every submenu popover carry the full set. A key goes to the innermost open menu, so an item runs once.
+	void AddShortcuts(Gtk.Widget widget)
+	{
+		if (widget is Gtk.Popover)
+		{
+			var shortcuts = Gtk.ShortcutController.New();
+			foreach (var (action, accelerators) in _accelerators)
+				GtkKeyboardAccelerators.AddShortcuts(shortcuts, action, accelerators);
+			widget.AddController(shortcuts);
+		}
+		for (var child = widget.GetFirstChild(); child != null; child = child.GetNextSibling())
+			AddShortcuts(child);
 	}
 
 	void AddSections(Gio.Menu menu, IEnumerable<IMenuElement> items, Gio.SimpleActionGroup group)

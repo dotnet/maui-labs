@@ -158,6 +158,51 @@ public class ContextFlyoutRuntimeTests
 		}
 	}
 
+	[GtkRuntimeFact]
+	public void RightClick_SubmenuItemRunsEveryKeyboardAcceleratorOnce()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var commands = 0;
+		var refresh = new MenuFlyoutItem { Text = "Refresh", Command = new Command(() => commands++) };
+		refresh.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "F5" });
+		refresh.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = "R", Modifiers = KeyboardAcceleratorModifiers.Ctrl });
+		var view = new MenuFlyoutSubItem { Text = "View" };
+		view.Add(refresh);
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { view });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			foreach (var (name, keys) in new (string, uint[])[] { ("F5", [0xffc2]), ("Ctrl+R", [GtkFakeKeyboard.Control, 'r']) })
+			{
+				commands = 0;
+				var popover = RightClick(widget, 20, 20);
+				Click(ModelButtons(popover, includeSubmenus: false)[0]);
+				var item = Assert.Single(ModelButtons(popover, includeSubmenus: true), button => Text(button) == "Refresh");
+				PumpUntil(item.GetMapped, "Choosing the submenu did not open it.");
+
+				GtkFakeKeyboard.Press(window, keys);
+				PumpUntil(() => commands > 0, $"{name} did not run the submenu item.");
+				PumpUntil(() => !HasPopover(widget), $"{name} left the context menu open.");
+				Pump(TimeSpan.FromMilliseconds(300));
+				Assert.Equal(1, commands);
+			}
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
 	static Gtk.Popover RightClick(Gtk.Widget widget, double x, double y)
 	{
 		PumpUntil(widget.GetMapped, "The context menu target was not mapped.");

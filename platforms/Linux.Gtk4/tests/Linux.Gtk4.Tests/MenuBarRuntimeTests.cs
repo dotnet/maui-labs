@@ -504,8 +504,7 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 				output.WriteLine($"{name} with the menu open: commands={commands}, clicks={clicks}");
 				Assert.Equal(1, commands);
 				Assert.Equal(1, clicks);
-				openPopover.Popdown();
-				Drain();
+				PumpUntil(() => !openPopover.GetMapped(), $"{name} left the menu open.");
 			}
 		}
 		finally

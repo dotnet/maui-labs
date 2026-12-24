@@ -168,7 +168,11 @@ public static class GtkMenuBarManager
 						action.OnActivate += (_, _) =>
 						{
 							if (!_disposed && revision == _revision && menuBarItem.IsEnabled && flyoutItem.IsEnabled)
+							{
 								((IMenuItemController)flyoutItem).Activate();
+								// A shortcut runs the action without the row click that dismisses the open menu.
+								ClosePopovers(_menuBar);
+							}
 						};
 
 						actionGroup.AddAction(action);
@@ -206,6 +210,16 @@ public static class GtkMenuBarManager
 				_menuBar.SetMenuModel(menuModel);
 			}
 			UpdateHeadingSensitivity();
+		}
+
+		static void ClosePopovers(Gtk.Widget? widget)
+		{
+			for (var child = widget?.GetFirstChild(); child != null; child = child.GetNextSibling())
+			{
+				if (child is Gtk.Popover popover)
+					popover.Popdown();
+				ClosePopovers(child);
+			}
 		}
 
 		// GTK binds only the heading label from the model, so a disabled MenuBarItem needs its
