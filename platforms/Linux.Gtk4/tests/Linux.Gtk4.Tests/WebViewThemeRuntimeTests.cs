@@ -13,7 +13,7 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 [Collection("GTK runtime")]
 public sealed class WebViewThemeRuntimeTests
 {
-	[GtkRuntimeFact(requiresGtk420: true)]
+	[GtkRuntimeFact]
 	public void AppTheme_SwitchesPrefersColorScheme_InWebViewAndBlazorWebView()
 	{
 		Gtk.Module.Initialize();
@@ -43,7 +43,7 @@ public sealed class WebViewThemeRuntimeTests
 			WaitUntil(() => !native.IsLoading && !nativeBlazor.IsLoading &&
 				native.GetUri() != null && nativeBlazor.GetUri() != null);
 			var systemDark = EvaluateDark(native);
-			var systemPreferDark = Gtk.Settings.GetDefault()!.GtkApplicationPreferDarkTheme;
+			Assert.Equal(systemDark, EvaluateDark(nativeBlazor));
 
 			foreach (var (theme, dark) in new[]
 			{
@@ -53,13 +53,12 @@ public sealed class WebViewThemeRuntimeTests
 			})
 			{
 				application.UserAppTheme = theme;
-				WaitUntil(() => Gtk.Settings.GetDefault()?.GtkApplicationPreferDarkTheme == dark);
 				Assert.Equal(dark, EvaluateDark(native));
 				Assert.Equal(dark, EvaluateDark(nativeBlazor));
 			}
 
 			application.UserAppTheme = AppTheme.Unspecified;
-			WaitUntil(() => Gtk.Settings.GetDefault()?.GtkApplicationPreferDarkTheme == systemPreferDark);
+			applicationHandler.UpdateValue(nameof(IApplication.UserAppTheme));
 			Assert.Equal(systemDark, EvaluateDark(native));
 			Assert.Equal(systemDark, EvaluateDark(nativeBlazor));
 		}
@@ -76,69 +75,7 @@ public sealed class WebViewThemeRuntimeTests
 		}
 	}
 
-	[GtkRuntimeFact(requiresGtk420: true)]
-	public void UnspecifiedTheme_FollowsLaterDesktopSchemeChanges()
-	{
-		Gtk.Module.Initialize();
-		Gtk.Functions.Init();
-		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
-		var application = (Application)app.Services.GetRequiredService<IApplication>();
-		var handler = new ApplicationHandler();
-		handler.SetMauiContext(new GtkMauiContext(app.Services));
-		handler.SetVirtualView(application);
-		GtkThemeManager.StartMonitoring();
-		GtkThemeManager.RevertToSystemTheme();
-		var originalScheme = Gtk.Settings.GetDefault()!.GtkInterfaceColorScheme;
-		var web = new Microsoft.Maui.Controls.WebView
-		{
-			Source = new HtmlWebViewSource { Html = "<html><body>System theme</body></html>" },
-		};
-		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
-		using var window = Gtk.Window.New();
-		window.SetChild(native);
-		window.Present();
-		try
-		{
-			WaitUntil(() => !native.IsLoading && native.GetUri() != null);
-			GtkThemeManager.ApplyDesktopColorScheme(Gtk.InterfaceColorScheme.Dark);
-			Assert.Equal(AppTheme.Dark, GtkThemeManager.GetCurrentTheme());
-			Assert.True(EvaluateDark(native));
-			GtkThemeManager.ApplyDesktopColorScheme(Gtk.InterfaceColorScheme.Light);
-			Assert.False(EvaluateDark(native));
-
-			application.UserAppTheme = AppTheme.Dark;
-			application.UserAppTheme = AppTheme.Light;
-			Assert.False(EvaluateDark(native));
-			Assert.Equal(Gtk.InterfaceColorScheme.Light, Gtk.Settings.GetDefault()!.GtkInterfaceColorScheme);
-
-			GtkThemeManager.ApplyDesktopColorScheme(Gtk.InterfaceColorScheme.Dark);
-			Assert.Equal(AppTheme.Dark, GtkThemeManager.GetCurrentTheme());
-			Assert.False(EvaluateDark(native));
-
-			application.UserAppTheme = AppTheme.Unspecified;
-			handler.UpdateValue(nameof(IApplication.UserAppTheme));
-			GtkThemeManager.ApplyDesktopColorScheme(Gtk.InterfaceColorScheme.Dark);
-			Assert.Equal(AppTheme.Dark, GtkThemeManager.GetCurrentTheme());
-			Assert.Equal(Gtk.InterfaceColorScheme.Dark, Gtk.Settings.GetDefault()!.GtkInterfaceColorScheme);
-			Assert.True(EvaluateDark(native));
-
-			GtkThemeManager.ApplyDesktopColorScheme(Gtk.InterfaceColorScheme.Light);
-			Assert.Equal(AppTheme.Light, GtkThemeManager.GetCurrentTheme());
-			Assert.False(EvaluateDark(native));
-		}
-		finally
-		{
-			application.UserAppTheme = AppTheme.Unspecified;
-			GtkThemeManager.RevertToSystemTheme();
-			GtkThemeManager.ApplyDesktopColorScheme(originalScheme);
-			window.SetChild(null);
-			web.Handler?.DisconnectHandler();
-			application.Handler?.DisconnectHandler();
-			window.Destroy();
-		}
-	}
-
-	static bool EvaluateDark(WebKit.WebView webView)
+	internal static bool EvaluateDark(WebKit.WebView webView)
 	{
 		var result = webView.EvaluateJavaScriptToStringAsync(
 			"matchMedia('(prefers-color-scheme: dark)').matches.toString()");
@@ -146,7 +83,7 @@ public sealed class WebViewThemeRuntimeTests
 		return bool.Parse(result.GetAwaiter().GetResult()!);
 	}
 
-	static void WaitUntil(Func<bool> done)
+	internal static void WaitUntil(Func<bool> done)
 	{
 		var timeout = Stopwatch.StartNew();
 		while (!done() && timeout.Elapsed < TimeSpan.FromSeconds(15))
