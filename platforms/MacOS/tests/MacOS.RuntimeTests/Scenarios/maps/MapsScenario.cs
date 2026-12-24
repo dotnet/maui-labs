@@ -134,14 +134,17 @@ sealed class MapsScenario : MauiRuntimeScenario
         {
             handlers.AddHandler<IMap, AppMapHandler>();
             handlers.AddHandler<IMapPin, AppPinHandler>();
+            handlers.AddHandler<IMapElement, AppMapElementHandler>();
         });
         await using var interfaceMapsApp = byInterfaceWithMaps.Build();
         var interfaceMapsHandlers = interfaceMapsApp.Services.GetRequiredService<IMauiHandlersFactory>();
         evidence.Assert(interfaceMapsHandlers.GetHandlerType(typeof(Map)) == typeof(AppMapHandler) &&
             interfaceMapsHandlers.GetHandlerType(typeof(Pin)) == typeof(AppPinHandler) &&
+            interfaceMapsHandlers.GetHandlerType(typeof(Circle)) == typeof(AppMapElementHandler) &&
             interfaceMapsHandlers.GetHandler(typeof(Map)) is AppMapHandler,
-            $"With UseMauiMaps as well, the app's IMap and IMapPin handlers are used for Map and Pin; got " +
-            $"{interfaceMapsHandlers.GetHandlerType(typeof(Map))?.FullName}, {interfaceMapsHandlers.GetHandlerType(typeof(Pin))?.FullName}.",
+            $"With UseMauiMaps as well, the app's IMap, IMapPin and IMapElement handlers are used for Map, Pin and Circle; " +
+            $"got {interfaceMapsHandlers.GetHandlerType(typeof(Map))?.FullName}, " +
+            $"{interfaceMapsHandlers.GetHandlerType(typeof(Pin))?.FullName}, {interfaceMapsHandlers.GetHandlerType(typeof(Circle))?.FullName}.",
             "maps.app-interface-handlers-with-maui-maps");
         evidence.Pass("registration");
     }
