@@ -67,7 +67,9 @@ MacOSShell.SetIsSidebarResizable(shell, false);
 By default the Shell sidebar shows the system sidebar material. Setting `Shell.FlyoutBackgroundColor`, or a
 `Shell.FlyoutBackground` brush (which wins, as on other platforms), paints the whole sidebar column instead,
 including the strip under the traffic lights. Colors bound with `DynamicResource` or `AppThemeBinding` follow
-theme changes; clearing both brings the material back. A translucent color tints the material.
+theme changes; clearing both brings the material back. A translucent color tints the material. MAUI gives every
+Shell a white (dark theme: black) `FlyoutBackgroundColor` by default; that color keeps the material too, so use a
+`SolidColorBrush` as `FlyoutBackground` for an opaque white or black sidebar.
 
 ```csharp
 shell.SetDynamicResource(Shell.FlyoutBackgroundColorProperty, "SidebarColor");

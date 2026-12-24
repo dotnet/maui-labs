@@ -14,8 +14,8 @@ namespace MacOS.RuntimeTests.Scenarios.ShellFlyoutBackground;
 static class Registration
 {
     [ModuleInitializer]
-    public static void Register() => ScenarioRegistry.Register(new("shell-flyout-background", 8,
-        context => new ShellFlyoutBackgroundScenario().CreateDelegate(context), ExpectedAssertions: 18));
+    public static void Register() => ScenarioRegistry.Register(new("shell-flyout-background", 10,
+        context => new ShellFlyoutBackgroundScenario().CreateDelegate(context), ExpectedAssertions: 21));
 }
 
 // Shell.FlyoutBackgroundColor and FlyoutBackground paint the whole sidebar column, including the strip under the
@@ -66,6 +66,15 @@ sealed class ShellFlyoutBackgroundScenario : MauiRuntimeScenario
         context.Assert(Matches(light.Strip, Light), $"The strip under the traffic lights is FlyoutBackgroundColor ({light.Strip}).");
         context.Assert(Matches(light.Body, Light), $"The sidebar below the FlyoutContent is FlyoutBackgroundColor ({light.Body}).");
         context.Pass("light");
+
+        // The background only paints: the strip under the traffic lights still hit-tests to the sidebar itself, as
+        // without a background, so title-bar drags and clicks there behave as before.
+        var sidebarView = ((NSSplitViewController)nativeWindow.ContentViewController!).SplitViewItems[0].ViewController.View;
+        var top = new CGPoint(sidebarView.Bounds.GetMidX(), sidebarView.IsFlipped ? 6 : sidebarView.Bounds.Height - 6);
+        var hit = sidebarView.HitTest(sidebarView.Superview!.ConvertPointFromView(top, sidebarView));
+        context.Assert(ReferenceEquals(hit, sidebarView),
+            $"The painted strip hit-tests to the sidebar, not to its background view ({hit?.GetType().Name}).");
+        context.Pass("hit-test");
 
         // The theme switch the gallery does: the app theme changes and the DynamicResource follows it.
         application.UserAppTheme = AppTheme.Dark;
@@ -190,6 +199,31 @@ sealed class ShellFlyoutBackgroundScenario : MauiRuntimeScenario
             "A reconnected handler paints the second Shell's FlyoutBackgroundColor in its new sidebar.");
         ((IElementHandler)handler).DisconnectHandler();
         context.Pass("reconnect");
+
+        // A Shell the app leaves alone gets MAUI's default white (dark: black) FlyoutBackgroundColor binding, which
+        // other platforms paint. On AppKit it keeps the sidebar material.
+        foreach (var theme in new[] { AppTheme.Light, AppTheme.Dark })
+        {
+            application.UserAppTheme = theme;
+            var untouched = CreateShell(FlyoutBehavior.Locked, nativeSidebar: false);
+            var untouchedWindow = new Window(untouched) { Width = 900, Height = 600, Title = $"Default sidebar {theme}" };
+            _nextWindow = untouchedWindow;
+            application.OpenWindow(untouchedWindow);
+            var openBy = DateTime.UtcNow.AddSeconds(5);
+            while (untouchedWindow.Handler?.PlatformView is not NSWindow && DateTime.UtcNow < openBy)
+                await Task.Delay(50);
+            var untouchedNative = (NSWindow)untouchedWindow.Handler!.PlatformView!;
+            untouchedNative.MakeKeyAndOrderFront(null);
+            var shown = await Measure(untouchedNative, $"default-{theme.ToString().ToLowerInvariant()}");
+            var themeDefault = theme == AppTheme.Dark ? Colors.Black : Colors.White;
+            var backgroundShown = SidebarOf(untouched.Handler!.PlatformView as NSView ?? throw new InvalidOperationException("No Shell view."))
+                .Subviews.Any(view => !view.Hidden && view.GetType().Name == "SidebarBackgroundView");
+            context.Assert(Equals(untouched.FlyoutBackgroundColor, themeDefault) && !backgroundShown && !Matches(shown.Strip, themeDefault, 3),
+                $"An untouched Shell's default {theme} FlyoutBackgroundColor keeps the sidebar material ({untouched.FlyoutBackgroundColor}, painted={backgroundShown}, {shown.Strip}).");
+            application.CloseWindow(untouchedWindow);
+            await Settle(nativeWindow);
+        }
+        context.Pass("default-color");
     }
 
     static NSVisualEffectView SidebarOf(NSView view) => FindSidebar(view)
