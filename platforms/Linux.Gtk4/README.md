@@ -295,8 +295,15 @@ removed items are released, and the visible page doesn't slide. The linked `Indi
 redraws on the GTK thread too. `CurrentItem` prefers the exact collection instance, then the
 nearest value-equal item. Assigning `CurrentItem` a different instance that is `Equals` to the
 current one is a no-op, because MAUI raises no property change for an equal value; use `Position`
-to switch between value-equal items. All items are still realized up front (no virtualization), and
-`PeekAreaInsets` does not yet reveal neighboring items.
+to switch between value-equal items. All items are still realized up front (no virtualization), but
+only the items that reach into the viewport are shown. Like iOS and Android, `PeekAreaInsets` narrow
+each item by the leading and trailing inset along the scroll axis (`Left`/`Right`, or `Top`/`Bottom`
+for a vertical `LinearItemsLayout`) so the neighbouring items show in the insets, and
+`LinearItemsLayout.ItemSpacing` separates items. Swipes and position changes slide to the next item,
+and with `Loop` the neighbours wrap around the ends (a two-item loop shows the other item on both
+sides, drawing it a second time as a picture). A right-to-left `FlowDirection` mirrors the strip and the
+swipe direction. Moving keyboard focus into a neighbouring item brings that item into view, and an item
+whose layout changes is arranged again without a resize.
 
 `ContentViewHandler` now hosts its content in `GtkLayoutPanel`, so child translation,
 scale, rotation, anchors, and MAUI-arranged offsets use the same native allocation

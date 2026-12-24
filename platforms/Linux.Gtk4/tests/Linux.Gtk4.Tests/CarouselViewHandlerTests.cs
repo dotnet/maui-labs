@@ -222,8 +222,6 @@ public class CarouselViewHandlerTests
 			window.SetDefaultSize(400, 240);
 			window.SetChild(rootWidget);
 			window.Present();
-			var stack = Assert.IsType<Gtk.Stack>(Assert.IsType<Gtk.Box>(carousel.Handler!.PlatformView).GetFirstChild());
-
 			WaitUntil(() => indicator.Count == 3 && ((IVisualTreeElement)carousel).GetVisualChildren().Count == 3);
 			Assert.Equal(1, carousel.Position);
 			Assert.Same(items[1], carousel.CurrentItem);
@@ -238,14 +236,12 @@ public class CarouselViewHandlerTests
 			carousel.CurrentItem = items[1];
 			Assert.Equal(1, carousel.Position);
 			WaitUntil(() => indicator.Position == 1);
-			WaitUntil(() => !stack.GetTransitionRunning());
-			var transitionType = stack.GetTransitionType();
+			WaitUntil(() => !Sliding(carousel));
 
-			// Live ObservableCollection update realizes the new item without animating or retargeting the stack
+			// Live ObservableCollection update realizes the new item without sliding
 			items.Add(new CarouselTestItem("Four"));
 			WaitUntil(() => ((IVisualTreeElement)carousel).GetVisualChildren().Count == 4);
-			Assert.False(stack.GetTransitionRunning());
-			Assert.Equal(transitionType, stack.GetTransitionType());
+			Assert.False(Sliding(carousel));
 			Assert.Equal(4, indicator.Count);
 
 			// When an earlier item is removed, keep the selected item at its new position.
@@ -416,7 +412,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 2;
-			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[2]) && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[2]) && !Sliding(carousel));
 			var viewC = RealizedView(carousel, items[2]);
 			viewC.Text = "typed into C";
 			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
@@ -456,7 +452,7 @@ public class CarouselViewHandlerTests
 			Assert.Equal(2, carousel.Position);
 			Assert.Same(successor, carousel.CurrentItem);
 			Assert.Same(successor, VisibleItem(carousel));
-			Assert.False(Stack(carousel).GetTransitionRunning());
+			Assert.False(Sliding(carousel));
 			AssertSurvivors(carousel, before, items, flash);
 		});
 	}
@@ -468,7 +464,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Sliding(carousel));
 			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
 			var selected = items[1];
 			using var flash = new VisibleChildWatcher(carousel);
@@ -503,7 +499,7 @@ public class CarouselViewHandlerTests
 			Assert.Equal(3, carousel.Position);
 			Assert.Same(replacement2, carousel.CurrentItem);
 			Assert.Same(replacement2, VisibleItem(carousel));
-			Assert.False(Stack(carousel).GetTransitionRunning());
+			Assert.False(Sliding(carousel));
 
 			// Reset is allowed to rebuild but must still end up consistent.
 			items.Clear();
@@ -522,13 +518,13 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 2;
-			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[2]) && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[2]) && !Sliding(carousel));
 
 			var replacement = new[] { "X", "Y", "Z" }.Select(t => new CarouselTestItem(t)).ToArray();
 			carousel.ItemsSource = replacement;
 			Assert.Equal(2, carousel.Position);
 			Assert.Same(replacement[2], VisibleItem(carousel));
-			Assert.False(Stack(carousel).GetTransitionRunning());
+			Assert.False(Sliding(carousel));
 		});
 	}
 
@@ -585,7 +581,7 @@ public class CarouselViewHandlerTests
 	static void AssertPagesMatch(CarouselView carousel, IList<CarouselTestItem> items)
 	{
 		Assert.Equal(items.Count, RealizedViews(carousel).Count());
-		AssertStackModelMatchesChildren(Stack(carousel));
+		AssertStripMatchesPages(carousel);
 		int original = carousel.Position;
 		for (int i = 0; i < items.Count; i++)
 		{
@@ -596,28 +592,18 @@ public class CarouselViewHandlerTests
 		carousel.Position = original;
 	}
 
-	// GTK's indexed selection and accessibility use the stack's page model, so it has to agree with the children.
-	static void AssertStackModelMatchesChildren(Gtk.Stack stack)
+	// Every realized page is a child of the strip, and nothing else is.
+	static void AssertStripMatchesPages(CarouselView carousel)
 	{
+		var strip = Strip(carousel);
 		var children = new List<Gtk.Widget>();
-		for (var child = stack.GetFirstChild(); child != null; child = child.GetNextSibling())
+		for (var child = strip.GetFirstChild(); child != null; child = child.GetNextSibling())
 			children.Add(child);
 
-		// GirCore doesn't expose the page model as a Gio.ListModel, so read it through GIO.
-		var model = ((GObject.Object)stack.GetPages()).Handle.DangerousGetHandle();
-		Assert.Equal(children.Count, (int)g_list_model_get_n_items(model));
-		for (int i = 0; i < children.Count; i++)
-		{
-			var page = (Gtk.StackPage)GObject.Internal.InstanceWrapper.WrapHandle<Gtk.StackPage>(g_list_model_get_item(model, (uint)i), true);
-			Assert.Same(children[i], page.GetChild());
-		}
+		var pages = RealizedViews(carousel).Select(v => ((Gtk.Widget)v.Handler!.PlatformView!).GetParent()!).ToList();
+		Assert.Equal(pages.Count, children.Count);
+		Assert.All(pages, page => Assert.Contains(page, children));
 	}
-
-	[System.Runtime.InteropServices.DllImport("libgio-2.0.so.0")]
-	static extern uint g_list_model_get_n_items(IntPtr list);
-
-	[System.Runtime.InteropServices.DllImport("libgio-2.0.so.0")]
-	static extern IntPtr g_list_model_get_item(IntPtr list, uint position);
 
 	static void Settle()
 	{
@@ -675,10 +661,10 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Sliding(carousel));
 			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
 			var c = items[2];
-			int pages = ChildCount(Stack(carousel));
+			int pages = ChildCount(Strip(carousel));
 			lock (templateThreads)
 				templateThreads.Clear();
 
@@ -690,7 +676,7 @@ public class CarouselViewHandlerTests
 			});
 
 			// Nothing touched GTK on the worker thread.
-			Assert.Equal(pages, ChildCount(Stack(carousel)));
+			Assert.Equal(pages, ChildCount(Strip(carousel)));
 			lock (templateThreads)
 				Assert.Empty(templateThreads);
 
@@ -782,7 +768,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 2;
-			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[2]) && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[2]) && !Sliding(carousel));
 			var before = items.ToDictionary(i => i, i => RealizedView(carousel, i));
 			var selected = items[2];
 			using var flash = new VisibleChildWatcher(carousel);
@@ -801,7 +787,7 @@ public class CarouselViewHandlerTests
 			Assert.Equal(2, carousel.Position);
 			Assert.Same(items[2], carousel.CurrentItem);
 			Assert.Same(items[2], VisibleItem(carousel));
-			Assert.False(Stack(carousel).GetTransitionRunning());
+			Assert.False(Sliding(carousel));
 			flash.Reset();
 			AssertSurvivors(carousel, before, items, flash);
 		});
@@ -942,7 +928,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Sliding(carousel));
 			bool armed = true;
 			// Inserting at the front moves the selected page to 2; the listener asks for the first one.
 			carousel.PositionChanged += (_, _) =>
@@ -967,7 +953,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Sliding(carousel));
 			var b = items[1];
 
 			RunOnWorkerThread(() => items.Insert(0, new CarouselTestItem("Z")));
@@ -1008,7 +994,8 @@ public class CarouselViewHandlerTests
 		{
 			items[0] = new KindedItem("X", "new");
 
-			var card = Assert.IsAssignableFrom<Gtk.Widget>(Stack(carousel).GetVisibleChild());
+			var host = Assert.IsAssignableFrom<Gtk.Widget>(ShownWidget(carousel));
+			var card = Assert.IsAssignableFrom<Gtk.Widget>(host.GetFirstChild());
 			Assert.Equal("X/new", Assert.IsType<Gtk.Label>(card.GetFirstChild()).GetText());
 		}, withTemplate: false);
 	}
@@ -1020,7 +1007,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Sliding(carousel));
 			var c = items[2];
 			bool armed = true;
 			// B moves to index 2 and Position is published; the listener picks C in response.
@@ -1049,7 +1036,7 @@ public class CarouselViewHandlerTests
 		WithMappedCarousel(items, carousel =>
 		{
 			carousel.Position = 1;
-			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Stack(carousel).GetTransitionRunning());
+			WaitUntil(() => ReferenceEquals(VisibleItem(carousel), items[1]) && !Sliding(carousel));
 			var b = items[1];
 
 			carousel.CurrentItem = new CarouselTestItem("Not in the list");
@@ -1062,7 +1049,7 @@ public class CarouselViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
-	public void StackPageModel_StaysInStepWithTheChildrenAfterAMove()
+	public void Strip_StaysInStepWithTheItemsAfterAMove()
 	{
 		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C", "D" }.Select(t => new CarouselTestItem(t)));
 		WithMappedCarousel(items, carousel =>
@@ -1070,7 +1057,7 @@ public class CarouselViewHandlerTests
 			items.Move(0, 3);
 			items.Move(2, 1);
 
-			AssertStackModelMatchesChildren(Stack(carousel));
+			AssertStripMatchesPages(carousel);
 			AssertPagesMatch(carousel, items);
 		});
 	}
@@ -1081,7 +1068,7 @@ public class CarouselViewHandlerTests
 		var items = new ObservableCollection<CarouselTestItem>(new[] { "A", "B", "C" }.Select(t => new CarouselTestItem(t)));
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
-		// Removing a widget from a stack that isn't its parent only logs a GTK critical. Installing a handler
+		// Removing a widget from a container that isn't its parent only logs a GTK critical. Installing a handler
 		// for them makes that visible: GirCore throws from the callback, and anything it records is asserted below.
 		var criticals = new List<string>();
 		var handlerId = GLib.Functions.LogSetHandler("Gtk", GLib.LogLevelFlags.LevelCritical,
@@ -1091,7 +1078,7 @@ public class CarouselViewHandlerTests
 			WithMappedCarousel(items, carousel =>
 			{
 				carousel.Position = 1;
-				WaitUntil(() => !Stack(carousel).GetTransitionRunning());
+				WaitUntil(() => !Sliding(carousel));
 				// Removing the selected B makes C the shown page; measuring it disconnects the carousel.
 				DisconnectOnMeasureView.MeasureHook = view =>
 				{
@@ -1159,7 +1146,7 @@ public class CarouselViewHandlerTests
 			Assert.NotNull(view.Handler);
 		}
 
-		AssertStackModelMatchesChildren(Stack(carousel));
+		AssertStripMatchesPages(carousel);
 
 		// Every position must still map to its item's page.
 		var list = items.ToList();
@@ -1171,7 +1158,7 @@ public class CarouselViewHandlerTests
 			Assert.Same(list[i], VisibleItem(carousel));
 		}
 		carousel.Position = original;
-		WaitUntil(() => !Stack(carousel).GetTransitionRunning());
+		WaitUntil(() => !Sliding(carousel));
 		flash.Reset();
 	}
 
@@ -1181,48 +1168,67 @@ public class CarouselViewHandlerTests
 	static Entry RealizedView(CarouselView carousel, object item)
 		=> RealizedViews(carousel).Single(v => ReferenceEquals(v.BindingContext, item));
 
-	static Gtk.Stack Stack(CarouselView carousel)
-		=> Assert.IsType<Gtk.Stack>(((Gtk.Widget)carousel.Handler!.PlatformView!).GetFirstChild());
+	static Gtk.Widget Strip(CarouselView carousel)
+		=> Assert.IsType<GtkLayoutPanel>(((Gtk.Widget)carousel.Handler!.PlatformView!).GetFirstChild());
+
+	static bool Sliding(CarouselView carousel) => ((CarouselViewHandler)carousel.Handler!).IsSliding;
+
+	static Gtk.Widget? ShownWidget(CarouselView carousel) => ((CarouselViewHandler)carousel.Handler!).ShownPage;
+
+	static IEnumerable<Gtk.Widget> VisiblePages(CarouselView carousel)
+	{
+		for (var child = Strip(carousel).GetFirstChild(); child != null; child = child.GetNextSibling())
+		{
+			if (child.GetVisible())
+				yield return child;
+		}
+	}
 
 	static object? VisibleItem(CarouselView carousel)
 	{
-		var visible = Stack(carousel).GetVisibleChild();
-		return RealizedViews(carousel).FirstOrDefault(v => ReferenceEquals(v.Handler?.PlatformView, visible))?.BindingContext;
+		var visible = ShownWidget(carousel);
+		return visible != null
+			? RealizedViews(carousel).FirstOrDefault(v => ReferenceEquals((v.Handler?.PlatformView as Gtk.Widget)?.GetParent(), visible))?.BindingContext
+			: null;
 	}
 
+	// The strip shows exactly the selected page, and no frame between two selections shows another one.
 	sealed class VisibleChildWatcher : IDisposable
 	{
-		readonly Gtk.Stack _stack;
+		readonly CarouselView _carousel;
+		readonly uint _tick;
 		Gtk.Widget? _initial;
-		int _notifications;
+		int _flashes;
 
 		public VisibleChildWatcher(CarouselView carousel)
 		{
-			_stack = Stack(carousel);
-			_initial = _stack.GetVisibleChild();
-			_stack.OnNotify += OnNotify;
+			_carousel = carousel;
+			_initial = ShownWidget(carousel);
+			_tick = Strip(carousel).AddTickCallback((_, _) =>
+			{
+				if (!ShowsOnlyTheInitialPage())
+					_flashes++;
+				return true;
+			});
 		}
 
-		void OnNotify(GObject.Object sender, GObject.Object.NotifySignalArgs args)
-		{
-			if (args.Pspec.GetName() == "visible-child")
-				_notifications++;
-		}
+		bool ShowsOnlyTheInitialPage() => VisiblePages(_carousel).SequenceEqual(new[] { _initial! });
 
 		public void Reset()
 		{
-			_notifications = 0;
-			_initial = _stack.GetVisibleChild();
+			_flashes = 0;
+			_initial = ShownWidget(_carousel);
 		}
 
 		public void AssertUnchanged()
 		{
-			Assert.Equal(0, _notifications);
-			Assert.False(_stack.GetTransitionRunning());
-			Assert.Same(_initial, _stack.GetVisibleChild());
+			Assert.Equal(0, _flashes);
+			Assert.False(Sliding(_carousel));
+			Assert.Same(_initial, ShownWidget(_carousel));
+			Assert.True(ShowsOnlyTheInitialPage());
 		}
 
-		public void Dispose() => _stack.OnNotify -= OnNotify;
+		public void Dispose() => Strip(_carousel).RemoveTickCallback(_tick);
 	}
 
 	static void WithMappedCarousel(System.Collections.IList items, Action<CarouselView> test, Action? onTemplateCreated = null,
@@ -1249,8 +1255,8 @@ public class CarouselViewHandlerTests
 			window.SetDefaultSize(400, 200);
 			window.SetChild(widget);
 			window.Present();
-			WaitUntil(() => ChildCount(Stack(carousel)) == items.Count
-				&& Stack(carousel).GetVisibleChild() is { } visible && visible.GetMapped() && visible.GetAllocatedWidth() > 0);
+			WaitUntil(() => ChildCount(Strip(carousel)) == items.Count
+				&& ShownWidget(carousel) is { } visible && visible.GetMapped() && visible.GetAllocatedWidth() > 0);
 			test(carousel);
 		}
 		finally
