@@ -1,7 +1,7 @@
 {
   "name": "hybrid-web-view",
   "expectedCases": 1,
-  "expectedAssertions": 30,
+  "expectedAssertions": 31,
   "evidence": [
     "assertions.txt"
   ],
