@@ -148,6 +148,10 @@ public class ContextFlyoutIconRuntimeTests
 			var nested = Descendants(popover).OfType<Gtk.PopoverMenu>().Single();
 			var button = Assert.Single(Descendants(nested).OfType<Gtk.Button>());
 			var image = Descendants(button).OfType<Gtk.Image>().Single();
+
+			// The icon only starts loading once this submenu actually opens (see
+			// RightClick_IconInAnUnopenedNestedSubmenu_DoesNotLoadUntilThatSubmenuOpens).
+			nested.Popup();
 			PumpUntil(() => image.GetPaintable() != null, "The nested submenu's icon did not load.");
 
 			Click(button);
@@ -198,6 +202,202 @@ public class ContextFlyoutIconRuntimeTests
 			slowLoad.SetResult(new MemoryStream(Png1X1Red));
 			Pump(TimeSpan.FromMilliseconds(300));
 			Assert.Same(afterFast, image.GetPaintable());
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RightClick_IconImageSourceSetOnAlreadyOpenPlainRow_PromotesItToACustomIconRow()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var opens = 0;
+		var open = new MenuFlyoutItem { Text = "Open", Command = new Command(() => opens++) };
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			// Starts as an ordinary native row: no icon, so no custom Gtk.Button yet.
+			Assert.Empty(Descendants(popover).OfType<Gtk.Button>());
+
+			// GTK only accepts AddChild for a "custom" id once the model entry referencing it
+			// has actually been inserted (false before, true after, on GTK 4.20.4) - setting
+			// IconImageSource on an already-open row has to update the model before attaching
+			// the widget, or the promotion silently never happens.
+			open.IconImageSource = new FontImageSource { Glyph = "+", Size = 24 };
+
+			Gtk.Button? button = null;
+			PumpUntil(() => (button = Descendants(popover).OfType<Gtk.Button>().SingleOrDefault()) != null,
+				"Setting IconImageSource on an already-open plain row did not promote it to a custom icon row.");
+			var image = Descendants(button!).OfType<Gtk.Image>().Single();
+			PumpUntil(() => image.GetPaintable() != null, "The promoted row's icon did not load.");
+
+			Click(button!);
+			PumpUntil(() => !HasPopover(widget), "The promoted row did not stay clickable.");
+			Assert.Equal(1, opens);
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RightClick_HoveringAnIconRow_MovesMenuFocusOntoItLikeANativeRowWould()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var open = new MenuFlyoutItem { Text = "Open", Command = new Command(() => { }) };
+		var copyLink = new MenuFlyoutItem
+		{
+			Text = "Copy Link",
+			IconImageSource = new FontImageSource { Glyph = "+", Size = 24 },
+			Command = new Command(() => { }),
+		};
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open, copyLink });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var plainRow = Descendants(popover).First(w => TypeName(w) == "GtkModelButton");
+			var iconRow = Assert.Single(Descendants(popover).OfType<Gtk.Button>());
+
+			plainRow.GrabFocus();
+			PumpUntil(plainRow.GetHasFocus, "The plain row never took keyboard focus.");
+
+			// Simulates the pointer entering the icon row (no click, no keyboard): a native
+			// row's own GtkModelButton would move keyboard focus onto itself the same way, so
+			// only one row is ever highlighted whether the user hovers or arrow-navigates.
+			using var controllers = iconRow.ObserveControllers();
+			var motion = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
+				.Select(index => controllers.GetObject((uint)index))
+				.OfType<Gtk.EventControllerMotion>());
+			EmitEnter(motion, 4, 4);
+
+			PumpUntil(iconRow.GetHasFocus,
+				"Hovering the icon row did not move keyboard focus onto it like a native row would.");
+			Assert.False(plainRow.GetHasFocus(), "The plain row stayed focused/selected after the icon row was hovered.");
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RightClick_WithAnIconRow_DoesNotStartLoadingItsIconBeforeTheMenuCanShowItsFirstFrame()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var loadStarted = 0;
+		var open = new MenuFlyoutItem
+		{
+			Text = "Open",
+			// The callback itself runs synchronously the moment the loader invokes it, exactly
+			// like the start of a real (synchronous) file decode would - this counts when that
+			// start actually happens relative to the click, without needing a real slow file or
+			// a wall-clock race to make the test reliable.
+			IconImageSource = new StreamImageSource { Stream = _ =>
+			{
+				loadStarted++;
+				return Task.FromResult<Stream>(new MemoryStream(Png1X1Red));
+			} },
+		};
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			PumpUntil(widget.GetMapped, "The context menu target was not mapped.");
+			using var controllers = widget.ObserveControllers();
+			var gesture = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
+				.Select(index => controllers.GetObject((uint)index))
+				.OfType<Gtk.GestureClick>(), controller => controller.GetButton() == 3);
+			EmitPressed(gesture, 1, 20, 20);
+
+			// Popup() doesn't itself yield: if the load started inline in the same call as the
+			// press, it would already have run by the time EmitPressed returns, before the main
+			// loop gets a chance to let the popover draw its first frame.
+			Assert.Equal(0, loadStarted);
+
+			PumpUntil(() => loadStarted > 0, "The icon load never started at all.");
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RightClick_IconInAnUnopenedNestedSubmenu_DoesNotLoadUntilThatSubmenuOpens()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var loadStarted = 0;
+		var archive = new MenuFlyoutItem
+		{
+			Text = "Archive",
+			IconImageSource = new StreamImageSource { Stream = _ =>
+			{
+				loadStarted++;
+				return Task.FromResult<Stream>(new MemoryStream(Png1X1Red));
+			} },
+			Command = new Command(() => { }),
+		};
+		var moveTo = new MenuFlyoutSubItem { Text = "Move To" };
+		moveTo.Add(archive);
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { moveTo });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var nested = Descendants(popover).OfType<Gtk.PopoverMenu>().Single();
+			Pump(TimeSpan.FromMilliseconds(300));
+			Assert.False(nested.GetMapped());
+			// A submenu the user hasn't opened yet must not have its icon loading at all.
+			Assert.Equal(0, loadStarted);
+
+			nested.Popup();
+			PumpUntil(() => loadStarted > 0, "The nested submenu's icon never started loading once it opened.");
 		}
 		finally
 		{
@@ -294,6 +494,35 @@ public class ContextFlyoutIconRuntimeTests
 			Assert.NotEqual(0u, signal);
 			g_signal_emitv(values, signal, 0, IntPtr.Zero);
 			for (var i = 0; i < 4; i++)
+				g_value_unset(values + GValueSize * i);
+		}
+		finally
+		{
+			Marshal.FreeHGlobal(values);
+		}
+	}
+
+	// GtkEventControllerMotion::enter(x, y): same technique and shape as EmitPressed, minus the
+	// leading int arg "pressed" has.
+	static void EmitEnter(Gtk.EventControllerMotion controller, double x, double y)
+	{
+		const int GValueSize = 24;
+		var instance = controller.Handle.DangerousGetHandle();
+		var values = Marshal.AllocHGlobal(GValueSize * 3);
+		try
+		{
+			for (var i = 0; i < GValueSize * 3; i++)
+				Marshal.WriteByte(values, i, 0);
+			g_value_init(values, g_type_from_instance(instance));
+			g_value_set_object(values, instance);
+			g_value_init(values + GValueSize, (nuint)(15 << 2)); // G_TYPE_DOUBLE
+			g_value_set_double(values + GValueSize, x);
+			g_value_init(values + GValueSize * 2, (nuint)(15 << 2));
+			g_value_set_double(values + GValueSize * 2, y);
+			var signal = g_signal_lookup("enter", g_type_from_instance(instance));
+			Assert.NotEqual(0u, signal);
+			g_signal_emitv(values, signal, 0, IntPtr.Zero);
+			for (var i = 0; i < 3; i++)
 				g_value_unset(values + GValueSize * i);
 		}
 		finally

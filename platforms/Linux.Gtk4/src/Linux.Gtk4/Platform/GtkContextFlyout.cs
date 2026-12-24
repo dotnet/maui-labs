@@ -73,12 +73,21 @@ internal sealed class GtkContextFlyout : IDisposable
 		// A Nested popover creates one child GtkPopoverMenu per submenu level up front, each
 		// only accepting the custom children whose "custom" attribute belongs to its own
 		// model; AddChild on the wrong one (e.g. the root, for a child inside a submenu)
-		// fails. Register each against whichever popover in the tree owns it, and fall back to
-		// a plain action row - rather than a silently empty one - if none of them do.
+		// fails. Register each against whichever popover in the tree owns it - and remember
+		// which one, so its icon can wait for that specific popover rather than the whole menu
+		// - falling back to a plain action row (rather than a silently empty one) if none do.
+		var byOwner = new Dictionary<Gtk.PopoverMenu, List<MenuFlyoutItem>>();
 		foreach (var (id, widget, item) in pendingCustomChildren)
 		{
-			if (!_popovers.Any(p => p.AddChild(widget, id)))
+			var owner = _popovers.FirstOrDefault(p => p.AddChild(widget, id));
+			if (owner == null)
+			{
 				DowngradeToPlainRow(item);
+				continue;
+			}
+			if (!byOwner.TryGetValue(owner, out var items))
+				byOwner[owner] = items = [];
+			items.Add(item);
 		}
 
 		popover.SetHasArrow(false);
@@ -89,11 +98,38 @@ internal sealed class GtkContextFlyout : IDisposable
 		popover.SetPointingTo(rect);
 		popover.Popup();
 
-		// Icons load independently of showing the menu and of each other: a slow (or failing)
-		// file/URI icon must neither delay the popover nor hold up any other row's icon, and a
-		// row inside a submenu the user hasn't opened yet shouldn't be waited on at all.
-		foreach (var item in pendingCustomChildren.Select(c => c.Item))
-			_ = LoadIconAsync(popover, item);
+		// Popup() doesn't itself yield, and the loader can decode a file-based icon
+		// synchronously; starting a load inline here would run that decode before the main
+		// loop gets a turn to show the popover's own first frame. Deferring to an idle lets
+		// that frame draw first. A row inside a submenu the user hasn't opened yet isn't loaded
+		// at all until that submenu actually maps, so a slow icon several levels deep can't
+		// block anything the user can currently see either.
+		if (byOwner.TryGetValue(popover, out var rootItems))
+			ScheduleIconLoads(popover, rootItems);
+
+		foreach (var nested in _popovers)
+		{
+			if (nested == popover || !byOwner.TryGetValue(nested, out var nestedItems))
+				continue;
+			var started = false;
+			nested.OnMap += (_, _) =>
+			{
+				if (started)
+					return;
+				started = true;
+				ScheduleIconLoads(nested, nestedItems);
+			};
+		}
+	}
+
+	void ScheduleIconLoads(Gtk.PopoverMenu popover, List<MenuFlyoutItem> items)
+	{
+		GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
+		{
+			foreach (var item in items)
+				_ = LoadIconAsync(popover, item);
+			return false;
+		});
 	}
 
 	void AddSections(Gio.Menu menu, IEnumerable<IMenuElement> items, Gio.SimpleActionGroup group,
@@ -198,12 +234,23 @@ internal sealed class GtkContextFlyout : IDisposable
 		if (GtkAccessibilityExtensions.SupportsPropertyUpdates)
 			button.SetAccessibleText(Gtk.AccessibleProperty.Label, item.Text);
 		button.OnClicked += (_, _) => _popover?.Popdown();
+
+		// A native row's own GtkModelButton moves keyboard focus onto itself as soon as the
+		// pointer enters it, so only one row is ever highlighted at a time whether the user is
+		// hovering or arrow-navigating. This custom button sits outside that machinery, so
+		// without this it could keep showing its own hover state while whatever row last had
+		// real keyboard focus stays visibly focused too. Grabbing focus on enter reuses GTK's
+		// own single-focus-widget-per-root mechanism to clear that other row instead of trying
+		// to reach into widgets this class doesn't own.
+		var hover = Gtk.EventControllerMotion.New();
+		hover.OnEnter += (_, _) => button.GrabFocus();
+		button.AddController(hover);
 		return (id, button, image);
 	}
 
 	void DowngradeToPlainRow(MenuFlyoutItem item)
 	{
-		if (!_slots.TryGetValue(item, out var slot) || slot.Button == null)
+		if (!_slots.TryGetValue(item, out var slot))
 			return;
 		slot.Image = null;
 		slot.Button = null;
@@ -222,16 +269,28 @@ internal sealed class GtkContextFlyout : IDisposable
 		if (slot.Image == null && hasIcon)
 		{
 			// No icon yet: promote this row to a custom one so there's somewhere to load into.
+			// GTK only accepts AddChild for an id once a "custom" entry referencing it already
+			// exists in the model that popover is showing - it returns false if called before
+			// that entry is inserted and true once it is (confirmed on GTK 4.20.4) - so the
+			// model has to be updated first, and only then can the widget be attached. If
+			// attaching still fails, put the plain row back rather than leaving an empty slot.
 			var (id, button, image) = CreateCustomRow(item, slot.DetailedAction);
+			slot.Owner.Remove(slot.Index);
+			using (var entry = Gio.MenuItem.New(null, null))
+			{
+				entry.SetAttributeValue("custom", GLib.Variant.NewString(id));
+				entry.SetDetailedAction(slot.DetailedAction);
+				slot.Owner.InsertItem(slot.Index, entry);
+			}
+
 			if (!_popovers.Any(p => p.AddChild(button, id)))
+			{
+				DowngradeToPlainRow(item);
 				return;
+			}
+
 			slot.Button = button;
 			slot.Image = image;
-			slot.Owner.Remove(slot.Index);
-			using var entry = Gio.MenuItem.New(null, null);
-			entry.SetAttributeValue("custom", GLib.Variant.NewString(id));
-			entry.SetDetailedAction(slot.DetailedAction);
-			slot.Owner.InsertItem(slot.Index, entry);
 		}
 		else if (slot.Image != null && !hasIcon)
 		{
@@ -243,6 +302,11 @@ internal sealed class GtkContextFlyout : IDisposable
 		_ = LoadIconAsync(popover, item);
 	}
 
+	// Limitation: once a load actually starts (from the idle in OnPressed, or immediately here
+	// for a live update after the popover is already showing), GtkImageSourceLoader still
+	// decodes a file-based source synchronously on the UI thread - this only moves *when* that
+	// decode starts relative to the popover's first frame and a submenu's own open, not how
+	// long it takes. Making the loader itself non-blocking is out of scope for this fix.
 	async Task LoadIconAsync(Gtk.PopoverMenu popover, MenuFlyoutItem item)
 	{
 		if (!_slots.TryGetValue(item, out var slot) || slot.Image is not { } image)
@@ -269,12 +333,16 @@ internal sealed class GtkContextFlyout : IDisposable
 			texture = null;
 		}
 
-		if (cts.IsCancellationRequested || !ReferenceEquals(_popover, popover) || !ReferenceEquals(slot.LoadCts, cts))
+		// _popovers (not just the root _popover) stays current for exactly this session: it's
+		// repopulated fresh in OnPressed and cleared in RemovePopover, so checking against it
+		// still catches a load that outlived the whole context menu closing, but - unlike
+		// comparing against the root alone - doesn't also reject every nested-submenu load.
+		if (cts.IsCancellationRequested || !_popovers.Contains(popover) || !ReferenceEquals(slot.LoadCts, cts))
 			return;
 
 		GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_DEFAULT_IDLE, () =>
 		{
-			if (!cts.IsCancellationRequested && ReferenceEquals(_popover, popover) && ReferenceEquals(slot.LoadCts, cts))
+			if (!cts.IsCancellationRequested && _popovers.Contains(popover) && ReferenceEquals(slot.LoadCts, cts))
 				image.SetFromPaintable(texture);
 			return false;
 		});
