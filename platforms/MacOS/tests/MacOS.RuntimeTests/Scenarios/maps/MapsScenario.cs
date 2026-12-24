@@ -93,13 +93,16 @@ sealed class MapsScenario : MauiRuntimeScenario
         {
             handlers.AddHandler<Map, AppMapHandler>();
             handlers.AddHandler<Pin, AppPinHandler>();
+            handlers.AddHandler<MapElement, AppMapElementHandler>();
         });
         await using var overridden = overriding.Build();
         var appHandlers = overridden.Services.GetRequiredService<IMauiHandlersFactory>();
         evidence.Assert(appHandlers.GetHandlerType(typeof(Map)) == typeof(AppMapHandler) &&
-            appHandlers.GetHandlerType(typeof(Pin)) == typeof(AppPinHandler),
-            $"The app's own Map and Pin handlers win over the backend's; got {appHandlers.GetHandlerType(typeof(Map))?.Name}, " +
-            $"{appHandlers.GetHandlerType(typeof(Pin))?.Name}.",
+            appHandlers.GetHandlerType(typeof(Pin)) == typeof(AppPinHandler) &&
+            appHandlers.GetHandlerType(typeof(Circle)) == typeof(AppMapElementHandler),
+            $"The app's own Map, Pin and MapElement handlers win over the backend's; got " +
+            $"{appHandlers.GetHandlerType(typeof(Map))?.Name}, {appHandlers.GetHandlerType(typeof(Pin))?.Name}, " +
+            $"{appHandlers.GetHandlerType(typeof(Circle))?.Name}.",
             "maps.app-handlers");
 
         // Handlers an app registers for the interfaces, without UseMauiMaps, stay too: the backend's concrete
@@ -266,6 +269,8 @@ sealed class MapsScenario : MauiRuntimeScenario
     sealed class AppMapHandler : MapHandler;
 
     sealed class AppPinHandler : MapPinHandler;
+
+    sealed class AppMapElementHandler : MapElementHandler;
 
     static MKPointAnnotation[] PinAnnotations(MKMapView mapView) =>
         mapView.Annotations?.OfType<MKPointAnnotation>().ToArray() ?? [];
