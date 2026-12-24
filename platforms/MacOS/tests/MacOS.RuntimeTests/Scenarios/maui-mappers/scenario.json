@@ -1,6 +1,6 @@
 {
   "name": "maui-mappers",
   "expectedCases": 1,
-  "expectedAssertions": 34,
+  "expectedAssertions": 35,
   "evidence": ["assertions.txt"]
 }

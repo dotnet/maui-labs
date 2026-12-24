@@ -16,7 +16,7 @@ static class Registration
 {
     [ModuleInitializer]
     internal static void Register() => ScenarioRegistry.Register(new("maui-mappers", 1,
-        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 34));
+        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 35));
 }
 
 sealed class MauiMapperScenario : MauiRuntimeScenario
@@ -253,6 +253,29 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
         context.Assert(HasTint(_replaced, 1, 0.5, 0),
             $"A stock Color replacement that skips the redirect keeps the native tint it set on connect ({Tint(_replaced)}).");
 
+        // A CheckBox that is not a BindableObject: its own Color mapping recolors it and asks for Foreground, which
+        // must map rather than be taken for Controls' redirect. (A prepended callback can't show this: Controls'
+        // redirect runs after it for any ICheckBox and maps the final color anyway.)
+        CheckBoxHandler.Mapper.ModifyMapping(nameof(CheckBox.Color), (handler, view, previous) =>
+        {
+            if (view is PlainCheckBox plain && plain.Foreground is SolidPaint { Color: var color } && Equals(color, Colors.Blue))
+            {
+                plain.Foreground = new SolidPaint(Colors.Red);
+                handler.UpdateValue(nameof(ICheckBox.Foreground));
+            }
+            else
+                previous?.Invoke(handler, view);
+        });
+        var plainCheckBox = new PlainCheckBox();
+        var plainHandler = new AppKitCheckBoxHandler();
+        plainHandler.SetMauiContext(_entry.Handler.MauiContext!);
+        plainHandler.SetVirtualView(plainCheckBox);
+        var plainTint = plainHandler.PlatformView.ContentTintColor?.UsingColorSpace(NSColorSpace.SRGBColorSpace);
+        context.Assert(plainTint is { } plainFinal && plainFinal.RedComponent > 0.95 && plainFinal.GreenComponent < 0.05 &&
+            plainFinal.BlueComponent < 0.05,
+            $"A Color callback that recolors a non-bindable ICheckBox on connect leaves the native tint red ({plainTint}).");
+        ((IElementHandler)plainHandler).DisconnectHandler();
+
         // Last, because it gives every later CheckBox an AppKit Color mapping: the backend then owns the key, so the
         // stock Color mapping (and its Foreground redirect) is not forwarded on connect, as for later updates.
         var green = new CheckBox { Color = Colors.Blue };
@@ -266,5 +289,54 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
             $"An AppKit CheckBox.Color mapping keeps precedence over the stock redirect on connect ({Tint(green)}).");
         context.Pass("standard-maui-mappers");
         return Task.CompletedTask;
+    }
+
+    // A minimal ICheckBox outside Controls: no BindableObject, so no property change notifications.
+    sealed class PlainCheckBox : ICheckBox
+    {
+        public bool IsChecked { get; set; }
+        public Paint? Foreground { get; set; } = new SolidPaint(Colors.Blue);
+        public string AutomationId => string.Empty;
+        public FlowDirection FlowDirection => FlowDirection.LeftToRight;
+        public Microsoft.Maui.Primitives.LayoutAlignment HorizontalLayoutAlignment => Microsoft.Maui.Primitives.LayoutAlignment.Start;
+        public Microsoft.Maui.Primitives.LayoutAlignment VerticalLayoutAlignment => Microsoft.Maui.Primitives.LayoutAlignment.Start;
+        public Semantics? Semantics => null;
+        public IShape? Clip => null;
+        public IShadow? Shadow => null;
+        public bool IsEnabled => true;
+        public bool IsFocused { get; set; }
+        public Visibility Visibility => Visibility.Visible;
+        public double Opacity => 1;
+        public Paint? Background => null;
+        public Rect Frame { get; set; }
+        public double Width => -1;
+        public double MinimumWidth => -1;
+        public double MaximumWidth => double.PositiveInfinity;
+        public double Height => -1;
+        public double MinimumHeight => -1;
+        public double MaximumHeight => double.PositiveInfinity;
+        public Thickness Margin => Thickness.Zero;
+        public Size DesiredSize { get; set; }
+        public int ZIndex => 0;
+        public IViewHandler? Handler { get; set; }
+        IElementHandler? IElement.Handler { get => Handler; set => Handler = (IViewHandler?)value; }
+        public IElement? Parent => null;
+        public bool InputTransparent => false;
+        public double TranslationX => 0;
+        public double TranslationY => 0;
+        public double Scale => 1;
+        public double ScaleX => 1;
+        public double ScaleY => 1;
+        public double Rotation => 0;
+        public double RotationX => 0;
+        public double RotationY => 0;
+        public double AnchorX => 0.5;
+        public double AnchorY => 0.5;
+        public Size Arrange(Rect bounds) => (Frame = bounds).Size;
+        public Size Measure(double widthConstraint, double heightConstraint) => DesiredSize = Size.Zero;
+        public void InvalidateMeasure() { }
+        public void InvalidateArrange() { }
+        public bool Focus() => false;
+        public void Unfocus() { }
     }
 }

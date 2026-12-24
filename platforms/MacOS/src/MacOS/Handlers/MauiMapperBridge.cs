@@ -104,26 +104,28 @@ internal static class MauiMapperBridge<TView> where TView : IView
         {
             platform.UpdateProperties(handler, view);
             if (stock.RedirectKey is { } key && CanForward(platform, stock, key) && stock.Accepts(handler) &&
-                view is ICheckBox)
+                view is ICheckBox and BindableObject bindable)
             {
                 // Controls maps CheckBox.Color by asking for Foreground, which the bulk pass has just mapped. That request,
                 // issued by the Color mapping before it changes anything, is the one skipped. Any Foreground request after
-                // a property change (a Color callback that checks the box or recolors it) maps as usual.
+                // a property change (a Color callback that checks the box or recolors it) maps as usual. Changes are only
+                // observable on a BindableObject, so another ICheckBox runs the stock Color mapping unfiltered.
                 var previous = (_bulkRedirectHandler, _redirectPending);
                 (_bulkRedirectHandler, _redirectPending) = (handler, true);
-                var bindable = view as BindableObject;
-                if (bindable != null)
-                    bindable.PropertyChanging += OnViewPropertyChanging;
+                bindable.PropertyChanging += OnViewPropertyChanging;
                 try
                 {
                     stock.Properties().UpdateProperty(handler, view, key);
                 }
                 finally
                 {
-                    if (bindable != null)
-                        bindable.PropertyChanging -= OnViewPropertyChanging;
+                    bindable.PropertyChanging -= OnViewPropertyChanging;
                     (_bulkRedirectHandler, _redirectPending) = previous;
                 }
+            }
+            else if (stock.RedirectKey is { } other && CanForward(platform, stock, other))
+            {
+                Forward(stock.Properties(), handler, view, other);
             }
             UpdateForwardedProperties(platform, stock, handler, view);
         }
