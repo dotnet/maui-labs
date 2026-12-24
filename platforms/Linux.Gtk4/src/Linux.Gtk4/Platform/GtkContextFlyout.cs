@@ -1,3 +1,4 @@
+using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
@@ -245,19 +246,78 @@ internal sealed class GtkContextFlyout : IDisposable
 		var hover = Gtk.EventControllerMotion.New();
 		hover.OnEnter += (_, _) => button.GrabFocus();
 		button.AddController(hover);
+
+		// Grabbing focus above moves real keyboard focus off whatever row had it, but a native
+		// GtkModelButton's highlight is driven by its own GTK_STATE_FLAG_SELECTED, which GTK's
+		// internal popover keynav only clears when it moves selection between rows *it* manages
+		// - it has no reason to touch that flag for a foreign widget gaining focus, so the old
+		// row's SELECTED can otherwise survive invisibly alongside this one's real focus. This
+		// button's own highlight stays exactly the native :focus/:hover CSS pair a flat button
+		// already gets for free, so nothing extra is needed for it to lose that look in turn
+		// once focus moves elsewhere.
+		var focus = Gtk.EventControllerFocus.New();
+		focus.OnEnter += (_, _) =>
+		{
+			if (_popover is { } popover)
+				ClearSelectionStateFlags(popover);
+		};
+		button.AddController(focus);
 		return (id, button, image);
 	}
 
-	void DowngradeToPlainRow(MenuFlyoutItem item)
+	static void ClearSelectionStateFlags(Gtk.Widget widget)
+	{
+		widget.UnsetStateFlags(Gtk.StateFlags.Selected);
+		for (var child = widget.GetFirstChild(); child != null; child = child.GetNextSibling())
+			ClearSelectionStateFlags(child);
+	}
+
+	// Promoting or demoting a row replaces its widget outright (the model attribute change
+	// means removing and re-inserting the whole entry), so if that row happened to hold
+	// keyboard focus, focus would otherwise just drop. A custom row's widget is always
+	// `slot.Button` - known directly - but a plain row is a native GtkModelButton this class
+	// never keeps a reference to, so finding or re-finding one goes by matching its Label text
+	// instead (assuming distinct row text, true of the gallery's own samples): walk down to a
+	// Label with that text, then up to the nearest focusable ancestor, which is the row itself.
+	static Gtk.Widget? FindFocusableAncestor(Gtk.Widget widget)
+	{
+		for (Gtk.Widget? w = widget; w != null; w = w.GetParent())
+			if (w.GetFocusable())
+				return w;
+		return null;
+	}
+
+	static Gtk.Widget? FindRowByLabelText(Gtk.Widget root, string text)
+	{
+		for (var child = root.GetFirstChild(); child != null; child = child.GetNextSibling())
+		{
+			if (child is Gtk.Label label && label.GetLabel() == text)
+				return FindFocusableAncestor(child);
+			var found = FindRowByLabelText(child, text);
+			if (found != null)
+				return found;
+		}
+		return null;
+	}
+
+	bool RowHadFocus(RowSlot slot, MenuFlyoutItem item) =>
+		slot.Button?.GetHasFocus()
+			?? (_popover is { } popover && FindRowByLabelText(popover, item.Text ?? "") is { } row && row.GetHasFocus());
+
+	void DowngradeToPlainRow(MenuFlyoutItem item, bool hadFocus = false)
 	{
 		if (!_slots.TryGetValue(item, out var slot))
 			return;
+		hadFocus |= RowHadFocus(slot, item);
 		slot.Image = null;
 		slot.Button = null;
 		slot.Owner.Remove(slot.Index);
 		using var entry = Gio.MenuItem.New(item.Text ?? "", null);
 		entry.SetDetailedAction(slot.DetailedAction);
 		slot.Owner.InsertItem(slot.Index, entry);
+
+		if (hadFocus && _popover is { } popover)
+			FindRowByLabelText(popover, item.Text ?? "")?.GrabFocus();
 	}
 
 	void OnIconImageSourceChanged(MenuFlyoutItem item)
@@ -274,6 +334,7 @@ internal sealed class GtkContextFlyout : IDisposable
 			// that entry is inserted and true once it is (confirmed on GTK 4.20.4) - so the
 			// model has to be updated first, and only then can the widget be attached. If
 			// attaching still fails, put the plain row back rather than leaving an empty slot.
+			var hadFocus = RowHadFocus(slot, item);
 			var (id, button, image) = CreateCustomRow(item, slot.DetailedAction);
 			slot.Owner.Remove(slot.Index);
 			using (var entry = Gio.MenuItem.New(null, null))
@@ -285,12 +346,14 @@ internal sealed class GtkContextFlyout : IDisposable
 
 			if (!_popovers.Any(p => p.AddChild(button, id)))
 			{
-				DowngradeToPlainRow(item);
+				DowngradeToPlainRow(item, hadFocus);
 				return;
 			}
 
 			slot.Button = button;
 			slot.Image = image;
+			if (hadFocus)
+				button.GrabFocus();
 		}
 		else if (slot.Image != null && !hasIcon)
 		{
@@ -302,11 +365,15 @@ internal sealed class GtkContextFlyout : IDisposable
 		_ = LoadIconAsync(popover, item);
 	}
 
-	// Limitation: once a load actually starts (from the idle in OnPressed, or immediately here
-	// for a live update after the popover is already showing), GtkImageSourceLoader still
-	// decodes a file-based source synchronously on the UI thread - this only moves *when* that
-	// decode starts relative to the popover's first frame and a submenu's own open, not how
-	// long it takes. Making the loader itself non-blocking is out of scope for this fix.
+	// Keeps GtkImageSourceLoader itself untouched: a file or stream source still decodes
+	// synchronously inside it, so that work is moved off the GTK thread here instead, via
+	// Task.Run, rather than changing the shared loader. Gdk.Texture is immutable and safe to
+	// construct off the main thread - verified in the container (no GLib/X11 cross-thread
+	// warnings or crashes across every test and gallery run below) - so this is a real
+	// off-thread decode, not just a deferral: even if the idle in OnPressed/ScheduleIconLoads
+	// ran before the popover's first frame, the actual blocking work no longer runs on the
+	// same thread as that frame's own painting. A font glyph renders via Cairo/Pango and stays
+	// on this thread; a URI source already awaits real network I/O before its own decode.
 	async Task LoadIconAsync(Gtk.PopoverMenu popover, MenuFlyoutItem item)
 	{
 		if (!_slots.TryGetValue(item, out var slot) || slot.Image is not { } image)
@@ -317,10 +384,13 @@ internal sealed class GtkContextFlyout : IDisposable
 		var cts = new CancellationTokenSource();
 		slot.LoadCts = cts;
 
+		var source = item.IconImageSource;
 		Gdk.Texture? texture;
 		try
 		{
-			texture = await GtkImageSourceLoader.LoadTextureAsync(item.IconImageSource, cts.Token, _fontManager);
+			texture = source is IFileImageSource or IStreamImageSource
+				? await Task.Run(() => GtkImageSourceLoader.LoadTextureAsync(source, cts.Token, _fontManager), cts.Token)
+				: await GtkImageSourceLoader.LoadTextureAsync(source, cts.Token, _fontManager);
 		}
 		catch (OperationCanceledException)
 		{

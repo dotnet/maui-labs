@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platform;
@@ -318,13 +319,13 @@ public class ContextFlyoutIconRuntimeTests
 		var open = new MenuFlyoutItem
 		{
 			Text = "Open",
-			// The callback itself runs synchronously the moment the loader invokes it, exactly
-			// like the start of a real (synchronous) file decode would - this counts when that
-			// start actually happens relative to the click, without needing a real slow file or
-			// a wall-clock race to make the test reliable.
+			// The callback itself runs synchronously the moment the loader invokes it - now off
+			// the GTK thread (see RightClick_WithAFileOrStreamIcon_DecodesOffTheGtkThread) - so
+			// this counts when that start actually happens relative to the click, without
+			// needing a real slow file or a wall-clock race to make the test reliable.
 			IconImageSource = new StreamImageSource { Stream = _ =>
 			{
-				loadStarted++;
+				Interlocked.Increment(ref loadStarted);
 				return Task.FromResult<Stream>(new MemoryStream(Png1X1Red));
 			} },
 		};
@@ -348,9 +349,9 @@ public class ContextFlyoutIconRuntimeTests
 			// Popup() doesn't itself yield: if the load started inline in the same call as the
 			// press, it would already have run by the time EmitPressed returns, before the main
 			// loop gets a chance to let the popover draw its first frame.
-			Assert.Equal(0, loadStarted);
+			Assert.Equal(0, Volatile.Read(ref loadStarted));
 
-			PumpUntil(() => loadStarted > 0, "The icon load never started at all.");
+			PumpUntil(() => Volatile.Read(ref loadStarted) > 0, "The icon load never started at all.");
 		}
 		finally
 		{
@@ -372,7 +373,7 @@ public class ContextFlyoutIconRuntimeTests
 			Text = "Archive",
 			IconImageSource = new StreamImageSource { Stream = _ =>
 			{
-				loadStarted++;
+				Interlocked.Increment(ref loadStarted);
 				return Task.FromResult<Stream>(new MemoryStream(Png1X1Red));
 			} },
 			Command = new Command(() => { }),
@@ -394,10 +395,205 @@ public class ContextFlyoutIconRuntimeTests
 			Pump(TimeSpan.FromMilliseconds(300));
 			Assert.False(nested.GetMapped());
 			// A submenu the user hasn't opened yet must not have its icon loading at all.
-			Assert.Equal(0, loadStarted);
+			Assert.Equal(0, Volatile.Read(ref loadStarted));
 
 			nested.Popup();
-			PumpUntil(() => loadStarted > 0, "The nested submenu's icon never started loading once it opened.");
+			PumpUntil(() => Volatile.Read(ref loadStarted) > 0, "The nested submenu's icon never started loading once it opened.");
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RightClick_MovingFocusBetweenRows_LeavesExactlyOneRowSelectedOrFocused()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var open = new MenuFlyoutItem { Text = "Open", Command = new Command(() => { }) };
+		var copyLink = new MenuFlyoutItem
+		{
+			Text = "Copy Link",
+			IconImageSource = new FontImageSource { Glyph = "+", Size = 24 },
+			Command = new Command(() => { }),
+		};
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open, copyLink });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var plainRow = Descendants(popover).First(w => TypeName(w) == "GtkModelButton");
+			var iconRow = Assert.Single(Descendants(popover).OfType<Gtk.Button>());
+
+			// Simulate the plain row already being the highlighted one - as GTK's own popover
+			// keynav/hover would leave it - via the same GTK_STATE_FLAG_SELECTED its internal
+			// navigation uses, independently of real keyboard focus.
+			plainRow.SetStateFlags(Gtk.StateFlags.Selected, false);
+			Assert.True(IsSelectedOrFocused(plainRow));
+
+			using var controllers = iconRow.ObserveControllers();
+			var motion = Assert.Single(Enumerable.Range(0, (int)controllers.GetNItems())
+				.Select(index => controllers.GetObject((uint)index))
+				.OfType<Gtk.EventControllerMotion>());
+			EmitEnter(motion, 4, 4);
+			PumpUntil(iconRow.GetHasFocus, "Hovering the icon row never moved focus onto it.");
+
+			Assert.False(IsSelectedOrFocused(plainRow),
+				"The plain row stayed selected/focused after the icon row was focused.");
+			Assert.True(IsSelectedOrFocused(iconRow), "The icon row isn't shown as the focused row.");
+
+			// And the reverse direction: moving real focus back onto the plain row (as arrow-key
+			// navigation would) must, in turn, clear the icon row's own highlight - its flat
+			// button's :focus/:hover CSS, tied directly to real widget focus.
+			plainRow.GrabFocus();
+			PumpUntil(plainRow.GetHasFocus, "The plain row never regained focus.");
+			Assert.False(iconRow.GetHasFocus(), "The icon row stayed focused after the plain row regained focus.");
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	static bool IsSelectedOrFocused(Gtk.Widget widget) =>
+		widget.GetHasFocus() || (widget.GetStateFlags() & Gtk.StateFlags.Selected) != 0;
+
+	[GtkRuntimeFact]
+	public void RightClick_WithAFileOrStreamIcon_DecodesOffTheGtkThread()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var uiThreadId = Environment.CurrentManagedThreadId;
+		var decodeThreadId = -1;
+		var open = new MenuFlyoutItem
+		{
+			Text = "Open",
+			IconImageSource = new StreamImageSource { Stream = _ =>
+			{
+				Interlocked.Exchange(ref decodeThreadId, Environment.CurrentManagedThreadId);
+				return Task.FromResult<Stream>(new MemoryStream(Png1X1Red));
+			} },
+		};
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var button = Assert.Single(Descendants(popover).OfType<Gtk.Button>());
+			var image = Descendants(button).OfType<Gtk.Image>().Single();
+			PumpUntil(() => image.GetPaintable() != null, "The icon never loaded.");
+
+			Assert.NotEqual(-1, Volatile.Read(ref decodeThreadId));
+			Assert.NotEqual(uiThreadId, Volatile.Read(ref decodeThreadId));
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RightClick_PromotingAFocusedPlainRow_RestoresFocusToTheNewIconRow()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var open = new MenuFlyoutItem { Text = "Open", Command = new Command(() => { }) };
+		var copyLink = new MenuFlyoutItem { Text = "Copy Link", Command = new Command(() => { }) };
+		var delete = new MenuFlyoutItem { Text = "Delete", Command = new Command(() => { }) };
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open, copyLink, delete });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			// Focus the *middle* row specifically: a naive "focus whatever's first focusable"
+			// fallback (rather than this row's own replacement) would land on "Open" instead,
+			// which this distinguishes from a correct, row-specific restore.
+			var focusedRow = Descendants(popover).First(w => TypeName(w) == "GtkModelButton" && RowText(w) == "Copy Link");
+			focusedRow.GrabFocus();
+			PumpUntil(focusedRow.GetHasFocus, "The row never took keyboard focus.");
+
+			copyLink.IconImageSource = new FontImageSource { Glyph = "+", Size = 24 };
+
+			Gtk.Button? button = null;
+			PumpUntil(() => (button = Descendants(popover).OfType<Gtk.Button>().SingleOrDefault()) != null,
+				"The row was not promoted to a custom icon row.");
+			PumpUntil(button!.GetHasFocus,
+				"Promoting the focused \"Copy Link\" row never moved focus onto its new icon row.");
+		}
+		finally
+		{
+			grid.Handler?.DisconnectHandler();
+			window.SetChild(null);
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
+	public void RightClick_DemotingAFocusedIconRow_RestoresFocusToTheNewPlainRow()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var open = new MenuFlyoutItem { Text = "Open", Command = new Command(() => { }) };
+		var copyLink = new MenuFlyoutItem
+		{
+			Text = "Copy Link",
+			IconImageSource = new FontImageSource { Glyph = "+", Size = 24 },
+			Command = new Command(() => { }),
+		};
+		var delete = new MenuFlyoutItem { Text = "Delete", Command = new Command(() => { }) };
+		var grid = new Grid { new Label { Text = "Right-click target" } };
+		FlyoutBase.SetContextFlyout(grid, new MenuFlyout { open, copyLink, delete });
+		using var widget = (GtkLayoutPanel)grid.ToPlatform(new GtkMauiContext(app.Services));
+		using var window = Gtk.Window.New();
+		window.SetDefaultSize(320, 240);
+		window.SetChild(widget);
+		window.Present();
+
+		try
+		{
+			var popover = RightClick(widget, 20, 20);
+			var button = Assert.Single(Descendants(popover).OfType<Gtk.Button>());
+			button.GrabFocus();
+			PumpUntil(button.GetHasFocus, "The icon row never took keyboard focus.");
+
+			copyLink.IconImageSource = null;
+
+			PumpUntil(() => !Descendants(popover).OfType<Gtk.Button>().Any(), "The row was not demoted to a plain row.");
+			// A naive "focus whatever's first focusable" fallback (rather than this row's own
+			// replacement) would land on "Open" instead, which this distinguishes from a
+			// correct, row-specific restore.
+			var plainRow = Descendants(popover).First(w => TypeName(w) == "GtkModelButton" && RowText(w) == "Copy Link");
+			PumpUntil(plainRow.GetHasFocus,
+				"Demoting the focused \"Copy Link\" row never moved focus onto its new plain row.");
 		}
 		finally
 		{
@@ -451,6 +647,9 @@ public class ContextFlyoutIconRuntimeTests
 
 	static string TypeName(Gtk.Widget widget) =>
 		Marshal.PtrToStringUTF8(g_type_name_from_instance(widget.Handle.DangerousGetHandle())) ?? "";
+
+	static string? RowText(Gtk.Widget modelButton) =>
+		Descendants(modelButton).OfType<Gtk.Label>().Select(l => l.GetLabel()).FirstOrDefault(t => !string.IsNullOrEmpty(t));
 
 	static void Click(Gtk.Widget button) => g_signal_emit_by_name(button.Handle.DangerousGetHandle(), "clicked");
 
