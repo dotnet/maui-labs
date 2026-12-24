@@ -23,6 +23,7 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		{
 			[nameof(Shell.CurrentItem)] = MapCurrentItem,
 			[nameof(Shell.FlyoutBackgroundColor)] = MapFlyoutBackground,
+			[nameof(Shell.FlyoutBackground)] = MapFlyoutBackground,
 			[nameof(Shell.FlyoutHeaderTemplate)] = MapFlyoutHeader,
 			[nameof(Shell.FlyoutHeader)] = MapFlyoutHeader,
 			[nameof(Shell.FlyoutFooter)] = MapFlyoutHeader,
@@ -42,6 +43,8 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 	NSSplitViewController? _splitViewController;
 	NSSplitViewItem? _sidebarSplitItem;
 	NSView? _sidebarView;
+	NSView? _sidebarBackground;
+	Brush? _flyoutBrush;
 	NSView? _contentView;
 	NSObject? _contentFrameChangedObserver;
 	NSObject? _sidebarFrameChangedObserver;
@@ -265,6 +268,11 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 		AttachFlyoutPart(ref _flyoutContent, ref _nativeFlyoutContent, null);
 		AttachFlyoutPart(ref _flyoutHeader, ref _nativeFlyoutHeader, null);
 		AttachFlyoutPart(ref _flyoutFooter, ref _nativeFlyoutFooter, null);
+		// A reconnected handler creates a new sidebar, so the background view must be created again in it.
+		ObserveFlyoutBrush(null);
+		_sidebarBackground?.RemoveFromSuperview();
+		_sidebarBackground = null;
+		_sidebarView = null;
 		base.DisconnectHandler(platformView);
 	}
 
@@ -902,12 +910,80 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 
 	public static void MapFlyoutBackground(ShellHandler handler, Shell shell)
 	{
-		if (handler._sidebarView != null)
+		handler.UpdateFlyoutBackground(shell);
+	}
+
+	// As on .NET MAUI's other platforms, a FlyoutBackground brush wins over FlyoutBackgroundColor. The sidebar
+	// material draws over the effect view's own layer, so the background is painted by a view beneath the sidebar's
+	// content that fills the whole column, including the strip under the title bar. Without one the material shows.
+	void UpdateFlyoutBackground(Shell shell)
+	{
+		ObserveFlyoutBrush(shell.FlyoutBackground);
+		if (_sidebarView == null)
+			return;
+
+		Paint? background = !Brush.IsNullOrEmpty(shell.FlyoutBackground)
+			? shell.FlyoutBackground
+			: shell.FlyoutBackgroundColor is { } color ? new SolidPaint(color) : null;
+		if (background == null)
 		{
-			handler._sidebarView.WantsLayer = true;
-			handler._sidebarView.Layer!.BackgroundColor =
-				shell.FlyoutBackgroundColor?.ToPlatformColor().CGColor;
+			if (_sidebarBackground != null)
+				_sidebarBackground.Hidden = true;
+			return;
 		}
+
+		if (_sidebarBackground == null)
+		{
+			_sidebarBackground = new SidebarBackgroundView
+			{
+				Frame = _sidebarView.Bounds,
+				AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable,
+			};
+			_sidebarView.AddSubview(_sidebarBackground, NSWindowOrderingMode.Below, null);
+		}
+		_sidebarBackground.Hidden = false;
+		MacOSViewHandler<IView, NSView>.UpdateBackground(_sidebarBackground, background);
+	}
+
+	// Shell doesn't raise FlyoutBackground when the assigned brush itself changes (a SolidColorBrush's Color, or a
+	// gradient's stops or points), unlike VisualElement.Background, so the handler follows the brush it shows.
+	void ObserveFlyoutBrush(Brush? brush)
+	{
+		if (ReferenceEquals(brush, Brush.Default))
+			brush = null;
+		if (ReferenceEquals(_flyoutBrush, brush))
+			return;
+		if (_flyoutBrush != null)
+		{
+			_flyoutBrush.PropertyChanged -= OnFlyoutBrushChanged;
+			if (_flyoutBrush is GradientBrush oldGradient)
+				oldGradient.InvalidateGradientBrushRequested -= OnFlyoutBrushChanged;
+		}
+		_flyoutBrush = brush;
+		if (brush != null)
+		{
+			brush.PropertyChanged += OnFlyoutBrushChanged;
+			if (brush is GradientBrush gradient)
+				gradient.InvalidateGradientBrushRequested += OnFlyoutBrushChanged;
+		}
+	}
+
+	// A brush can be changed on any thread, so the sidebar is repainted on the main thread, by a handler that is
+	// still connected and still showing that brush. Shell keeps an equal brush assigned in its place without raising
+	// FlyoutBackground (as for VisualElement.Background), so a change to the previous instance repaints from, and
+	// follows, the brush the Shell now holds.
+	void OnFlyoutBrushChanged(object? sender, EventArgs e)
+	{
+		if (NSThread.IsMain)
+			RepaintFlyoutBrush(sender);
+		else
+			NSApplication.SharedApplication.BeginInvokeOnMainThread(() => RepaintFlyoutBrush(sender));
+	}
+
+	void RepaintFlyoutBrush(object? sender)
+	{
+		if (_shell is { } shell && _sidebarView != null && ReferenceEquals(sender, _flyoutBrush))
+			UpdateFlyoutBackground(shell);
 	}
 
 	public static void MapFlyoutHeader(ShellHandler handler, Shell shell)
@@ -1133,6 +1209,12 @@ public partial class ShellHandler : ViewHandler<Shell, NSView>
 			return false;
 		_sidebarSplitItem.Collapsed = false;
 		return true;
+	}
+
+	// Flipped like MAUI's own views, so gradient start and end points follow MAUI's top-left origin.
+	sealed class SidebarBackgroundView : NSView
+	{
+		public override bool IsFlipped => true;
 	}
 
 	sealed class ShellSplitViewController(ShellHandler handler) : NSSplitViewController
