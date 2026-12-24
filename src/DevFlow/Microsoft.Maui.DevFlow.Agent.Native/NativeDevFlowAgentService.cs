@@ -283,9 +283,15 @@ public partial class NativeDevFlowAgentService : DevFlowAgentService
     /// <inheritdoc />
     protected override Task<HttpResponse> HandleTap(HttpRequest request)
     {
+        var body = request.BodyAs<TapRequest>();
+        if (body?.Button == "secondary")
+            return Task.FromResult(NotSupported("ui.actions", "Secondary tap requires a MAUI tap recognizer."));
+        if (body?.Button is not (null or "primary"))
+            return Task.FromResult(HttpResponse.Error("button must be 'primary' or 'secondary'"));
+
         // A tap at a point needs touch injection this agent does not have; tapping the element
         // instead would report success for something other than what was asked.
-        if (request.BodyAs<TapRequest>() is { } body && (body.X.HasValue || body.Y.HasValue))
+        if (body is not null && (body.X.HasValue || body.Y.HasValue))
             return Task.FromResult(HttpResponse.Error("Tap at a point is not supported by this agent"));
 
         return ActOnElement(request, "action.tap", (view, _) => NativeUi.TryTap(view, null, null) ? "ok" : "Tap not handled", "Tapped");

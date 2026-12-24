@@ -118,6 +118,9 @@ public partial class MauiDevFlowAgentService
         switch (request.Path)
         {
             case "/api/v1/ui/actions/tap":
+                // A recorded tap would replay as primary, not as a secondary tap.
+                if (ReadJsonString(body, "button") == "secondary")
+                    return null;
                 action = "tap";
                 targetId = ReadJsonString(body, "elementId");
                 break;

@@ -34,6 +34,19 @@
                 </VerticalStackLayout>
             </Border>
 
+            <Label Text="Secondary-only tap" AutomationId="SecondaryOnlyTapTarget">
+                <Label.GestureRecognizers>
+                    <TapGestureRecognizer Buttons="Secondary" Tapped="OnSecondaryTapped" />
+                </Label.GestureRecognizers>
+            </Label>
+            <Label Text="Both buttons, secondary first" AutomationId="BothButtonsTapTarget">
+                <Label.GestureRecognizers>
+                    <TapGestureRecognizer Buttons="Secondary" Tapped="OnSecondaryTapped" />
+                    <TapGestureRecognizer Buttons="Primary" Tapped="OnPrimaryTapped" />
+                </Label.GestureRecognizers>
+            </Label>
+            <Label x:Name="TapButtonStatusLabel" AutomationId="TapButtonStatusLabel" Text="tap button: none" />
+
             <!-- Pinch: PinchGestureRecognizer, accumulates e.Scale like a real pinch -->
             <Border StrokeShape="RoundRectangle 8" Padding="16">
                 <Border.BackgroundColor>

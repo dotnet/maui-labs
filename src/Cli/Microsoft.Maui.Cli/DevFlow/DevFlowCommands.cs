@@ -489,7 +489,9 @@ public partial class DevFlowCommands
         var tapIdArg = new Argument<string?>("elementId") { Description = "Element ID to tap (optional if --automationId, --type, or --text is used)", DefaultValueFactory = _ => null };
         var tapXOption = WithInvariantParsing(new Option<double?>("--x") { Description = "Tap at this X inside the element (device-independent units from its left edge); use with --y to tap content drawn on a canvas" });
         var tapYOption = WithInvariantParsing(new Option<double?>("--y") { Description = "Tap at this Y inside the element (device-independent units from its top edge); use with --x" });
-        var mauiTapCmd = new Command("tap", "Tap element, or a point inside it with --x/--y") { tapIdArg, resolveAutoIdOption, resolveTypeOption, resolveTextOption, resolveIndexOption, tapXOption, tapYOption, andScreenshotOption, andTreeOption, andTreeDepthOption };
+        var tapButtonOption = new Option<string?>("--button") { Description = "Button: primary (default) or secondary (MAUI tap recognizer only; no coordinates)" };
+        tapButtonOption.AcceptOnlyFromAmong("primary", "secondary");
+        var mauiTapCmd = new Command("tap", "Tap element, or a point inside it with --x/--y") { tapIdArg, resolveAutoIdOption, resolveTypeOption, resolveTextOption, resolveIndexOption, tapXOption, tapYOption, tapButtonOption, andScreenshotOption, andTreeOption, andTreeDepthOption };
         mauiTapCmd.SetAction(async (ctx, ct) =>
         {
             var host = ctx.GetValue(agentHostOption)!;
@@ -506,9 +508,16 @@ public partial class DevFlowCommands
             var andTreeDepth = ctx.GetValue(andTreeDepthOption);
             var tapX = ctx.GetValue(tapXOption);
             var tapY = ctx.GetValue(tapYOption);
+            var secondary = ctx.GetValue(tapButtonOption) == "secondary";
             if (tapX.HasValue != tapY.HasValue)
             {
                 Output.WriteError("--x and --y must be given together", isJson, "InvocationError");
+                _errorOccurred = true;
+                return;
+            }
+            if (secondary && tapX.HasValue)
+            {
+                Output.WriteError("--button secondary cannot be combined with --x and --y", isJson, "InvocationError");
                 _errorOccurred = true;
                 return;
             }
@@ -527,7 +536,7 @@ public partial class DevFlowCommands
             if (tapX is { } x && tapY is { } y)
                 await MauiTapAtAsync(host, port, isJson, target, x, y);
             else
-                await MauiTapAsync(host, port, isJson, target);
+                await MauiTapAsync(host, port, isJson, target, secondary);
             await HandlePostActionFlags(host, port, isJson, hasAndScreenshot, andScreenshot, andTree, andTreeDepth);
         });
         mauiCommand.Add(mauiTapCmd);
@@ -3277,10 +3286,24 @@ public partial class DevFlowCommands
                 PrintMenuNode(child, depth + 1);
     }
 
-    private static async Task MauiTapAsync(string host, int port, bool json, ElementInfo element)
+    private static async Task MauiTapAsync(string host, int port, bool json, ElementInfo element, bool secondary)
     {
         try
         {
+            if (secondary)
+            {
+                var result = await SendNativeUiCommandAsync(host, port, operations => operations.TapAsync(element, "secondary"));
+                if (result.Success)
+                    Output.WriteActionResult(true, "Tapped", element.Id, json, $"Secondary tap: {element.Id}");
+                else
+                {
+                    Output.WriteError($"Failed to secondary tap {element.Id}: {result.Error ?? result.Reason ?? "unknown error"}",
+                        json, retryable: result.Retryable);
+                    _errorOccurred = true;
+                }
+                return;
+            }
+
             var success = await SendNativeUiCommandAsync(host, port, operations => operations.TapAsync(element));
             Output.WriteActionResult(success, "Tapped", element.Id, json,
                 success ? $"Tapped: {element.Id}" : $"Failed to tap: {element.Id}");

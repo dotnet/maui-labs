@@ -65,6 +65,12 @@ internal sealed class NativeUiOperations(AgentClient client)
         return client.TapAsync(element.Id, epoch, generation);
     }
 
+    internal Task<ActionResult> TapAsync(ElementInfo element, string button)
+    {
+        var (epoch, generation) = GetCaptureMetadata(element);
+        return client.TapResultAsync(element.Id, epoch, generation, button);
+    }
+
     internal Task<ActionResult> TapAtAsync(ElementInfo element, double x, double y)
     {
         var (epoch, generation) = GetCaptureMetadata(element);
