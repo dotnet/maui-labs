@@ -73,6 +73,7 @@ public static partial class AppHostBuilderExtensions
         handlersCollection.AddHandler<IndicatorView, IndicatorViewHandler>();
         handlersCollection.AddHandler<GraphicsView, GraphicsViewHandler>();
         handlersCollection.AddHandler<WebView, WebViewHandler>();
+        handlersCollection.AddHandler<HybridWebView, HybridWebViewHandler>();
 
 #pragma warning disable CS0618
         handlersCollection.AddHandler(typeof(Microsoft.Maui.IShapeView), typeof(Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler));
