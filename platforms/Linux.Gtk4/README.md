@@ -485,7 +485,12 @@ by the same build. Essentials is enabled by default: the generated `MauiProgram.
 calls `AddLinuxGtk4Essentials()` to register Linux services and static API defaults,
 including `SemanticScreenReader`. Use `--essentials false` to omit both the package
 and registration, or `--blazor true` to include the BlazorWebView package and its
-`AddMauiBlazorWebView().UsePlatformHandler<BlazorWebViewHandler>()` registration.
+`AddLinuxGtk4BlazorWebView()` registration. With the `Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView`
+package referenced, the standard `builder.Services.AddMauiBlazorWebView()` is enough: `UseMauiAppLinuxGtk4`
+finds the package and selects its handler for `BlazorWebView`, whichever call comes first.
+`AddLinuxGtk4BlazorWebView()` and `AddMauiBlazorWebView().UsePlatformHandler<BlazorWebViewHandler>()` keep working, and a
+handler the app registers itself (`UsePlatformHandler<MyHandler>()`, a factory, or a mapping for `BlazorWebView`) is kept: the
+GTK4 handler is only added after all registrations, when the app chose none.
 
 ### Option 2: Add to an existing project manually
 
