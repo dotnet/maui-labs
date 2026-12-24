@@ -163,13 +163,17 @@ public static class GtkThemeManager
 		if (display == null)
 			return false;
 
-		using var value = new GObject.Value(Gtk.InterfaceColorScheme.Unsupported);
+		using var value = CreateDesktopColorSchemeValue();
 		if (!display.GetSetting("gtk-interface-color-scheme", value))
 			return false;
 
 		scheme = value.GetEnum<Gtk.InterfaceColorScheme>();
 		return true;
 	}
+
+	// Value(Enum) initializes the abstract G_TYPE_ENUM, which GDK cannot populate.
+	internal static GObject.Value CreateDesktopColorSchemeValue() =>
+		new(GObject.Functions.TypeFromName("GtkInterfaceColorScheme"));
 
 	static bool TryGetDesktopThemeName(out string? themeName)
 	{
