@@ -155,6 +155,83 @@ public class SwipeViewHandlerTests
 	}
 
 	[GtkRuntimeFact]
+	public void ExecuteDrag_TwoGesturesEndingBeforeIdle_RunBothActionsInOrder()
+	{
+		var runs = new List<string>();
+		var ended = new List<bool>();
+		var swipe = new SwipeView
+		{
+			Content = new Label(),
+			LeftItems = new SwipeItems([new SwipeItem { Command = new Command(() => runs.Add("left")) }]) { Mode = SwipeMode.Execute },
+			RightItems = new SwipeItems([new SwipeItem { Command = new Command(() => runs.Add("right")) }]) { Mode = SwipeMode.Execute },
+		};
+		swipe.SwipeEnded += (_, e) => ended.Add(e.IsOpen);
+		WithSwipeView(swipe, widget =>
+		{
+			var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", 200, 0);
+			Drag(drag, "drag-end", 200, 0);
+			// The second gesture ends before the first one's idle callback has run.
+			Drag(drag, "drag-begin", 0, 0);
+			Drag(drag, "drag-update", -500, 0);
+			Drag(drag, "drag-end", -500, 0);
+			Assert.Empty(runs);
+			PumpEvents();
+			Assert.Equal(["left", "right"], runs);
+			Assert.Equal([false, false], ended);
+			Assert.False(((ISwipeView)swipe).IsOpen);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ExecuteDrag_RemainOpen_KeepsWhatTheCommandDid()
+	{
+		foreach (var command in new[] { "close", "open-other-side", "nothing" })
+		{
+			SwipeView? swipe = null;
+			var item = new SwipeItem();
+			item.Invoked += (_, _) =>
+			{
+				if (command == "close")
+					swipe!.Close();
+				else if (command == "open-other-side")
+					swipe!.Open(OpenSwipeItem.RightItems);
+			};
+			swipe = new SwipeView
+			{
+				Content = new Label(),
+				LeftItems = new SwipeItems([item]) { Mode = SwipeMode.Execute, SwipeBehaviorOnInvoked = SwipeBehaviorOnInvoked.RemainOpen },
+				RightItems = new SwipeItems([new SwipeItem { Text = "Other" }]),
+			};
+			bool? endedOpen = null;
+			swipe.SwipeEnded += (_, e) => endedOpen = e.IsOpen;
+			var view = swipe;
+			WithSwipeView(view, widget =>
+			{
+				var drag = Assert.Single(Controllers<Gtk.GestureDrag>(widget));
+				Drag(drag, "drag-begin", 0, 0);
+				Drag(drag, "drag-update", 200, 0);
+				Drag(drag, "drag-end", 200, 0);
+				PumpEvents();
+
+				var canvas = Assert.IsAssignableFrom<Gtk.Widget>(((Gtk.Box)widget).GetFirstChild());
+				var leftVisible = canvas.GetFirstChild()!.GetVisible();
+				var rightVisible = canvas.GetFirstChild()!.GetNextSibling()!.GetVisible();
+				var (open, left, right) = command switch
+				{
+					"close" => (false, false, false),
+					"open-other-side" => (true, false, true),
+					_ => (true, true, false),
+				};
+				Assert.Equal(open, ((ISwipeView)view).IsOpen);
+				Assert.Equal(open, endedOpen);
+				Assert.True(left == leftVisible && right == rightVisible, $"{command}: left={leftVisible}, right={rightVisible}");
+			});
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void ExecuteDrag_DisabledFirstItemDoesNotInvokeAnotherItem()
 	{
 		var invoked = 0;
