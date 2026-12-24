@@ -16,7 +16,20 @@ public static class GtkThemeManager
 	static bool _suppressNotify;
 	static bool _hasAppThemeOverride;
 
-	internal static Func<string?>? DesktopThemeNameProviderOverride { get; set; }
+	static Func<string?>? _desktopThemeNameProviderOverride;
+
+	// A new provider changes what the desktop reports, so what was captured from the previous one is stale.
+	internal static Func<string?>? DesktopThemeNameProviderOverride
+	{
+		get => _desktopThemeNameProviderOverride;
+		set
+		{
+			_desktopThemeNameProviderOverride = value;
+			_systemThemeName = null;
+			_systemColorScheme = default;
+			_systemTheme = AppTheme.Unspecified;
+		}
+	}
 
 	static bool SupportsInterfaceColorScheme =>
 		Gtk.Functions.GetMajorVersion() > 4 ||
