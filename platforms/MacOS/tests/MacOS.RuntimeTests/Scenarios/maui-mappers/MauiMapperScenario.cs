@@ -16,7 +16,7 @@ static class Registration
 {
     [ModuleInitializer]
     internal static void Register() => ScenarioRegistry.Register(new("maui-mappers", 1,
-        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 25));
+        context => new MauiMapperScenario().CreateDelegate(context), ExpectedAssertions: 28));
 }
 
 sealed class MauiMapperScenario : MauiRuntimeScenario
@@ -31,6 +31,7 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
     readonly List<(View View, List<IElementHandler> Calls)> _probes = [];
     readonly List<string> _observedText = [];
     NSTextField? _decoratedField;
+    NSTextField? _placeholderField;
     int _decorationCalls;
     int _backendDecorationCalls;
     int _afterHostCalls;
@@ -39,6 +40,7 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
     int _baseCalls;
     int _overlappingCalls;
     int _foregroundCalls;
+    int _colorCalls;
     double _observedValue;
 
     protected override void Prepare(RuntimeTestContext context)
@@ -64,6 +66,11 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
                 _backendDecorationCalls++;
                 handler.PlatformView.ToolTip = "Backend decoration";
             }
+        });
+        AppKitEntryHandler.Mapper.AppendToMapping(nameof(IEntry.Placeholder), (handler, view) =>
+        {
+            if (ReferenceEquals(view, _entry))
+                _placeholderField = handler.PlatformView;
         });
         AppKitCheckBoxHandler.Mapper.AppendToMapping(nameof(ICheckBox.Foreground), (_, view) =>
         {
@@ -97,6 +104,11 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
         {
             if (ReferenceEquals(view, _entry))
                 _afterHostCalls++;
+        });
+        CheckBoxHandler.Mapper.AppendToMapping(nameof(CheckBox.Color), (_, view) =>
+        {
+            if (ReferenceEquals(view, _checkBox))
+                _colorCalls++;
         });
         MauiEntryHandler.CommandMapper.Add(Command, (handler, view, arg) =>
         {
@@ -179,6 +191,9 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
                 && _decorationCalls == decorationCount && _backendDecorationCalls == backendDecorationCount
                 && _observedText.Count == textCount && _observedText[^1] == "changed",
                 $"Swapping IsPassword to {isPassword} reapplies both decorations once on the replacement.");
+            context.Assert(ReferenceEquals(replacement, _placeholderField) && replacement.PlaceholderString == "Backend placeholder"
+                && _baseCalls == 1,
+                $"Swapping IsPassword to {isPassword} reapplies the existing Placeholder key with its backend customization, not shared ViewMapper keys.");
             field = replacement;
         }
         context.Assert(_valueCalls == 1 && _observedValue == 0.25, "The slider callback observes the initial native position.");
@@ -188,8 +203,10 @@ sealed class MauiMapperScenario : MauiRuntimeScenario
             context.Assert(calls.Count == 1 && ReferenceEquals(calls[0], view.Handler) && calls[0].PlatformView is NSView,
                 $"{view.GetType().Name} runs its stock append once with the actual AppKit handler.");
         context.Assert(_foregroundCalls == 1, "The CheckBox.Color redirect does not run Foreground twice on connect.");
+        context.Assert(_colorCalls == 1, "An app callback on the stock CheckBox.Color key runs once on connect.");
         _checkBox.Color = Colors.Red;
-        context.Assert(_foregroundCalls == 2, "Changing CheckBox.Color still redirects to the AppKit Foreground mapping.");
+        context.Assert(_foregroundCalls == 2 && _colorCalls == 2,
+            "Changing CheckBox.Color runs the app callback and redirects to the AppKit Foreground mapping once.");
         context.Pass("standard-maui-mappers");
         return Task.CompletedTask;
     }

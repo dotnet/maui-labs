@@ -41,7 +41,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
         // CheckBox commands require the concrete stock handler. DatePicker commands expect IPicker.
         if (type == typeof(ICheckBox))
             return For<MauiHandler.ICheckBoxHandler>(() => MauiHandler.CheckBoxHandler.Mapper,
-                updateOnlyKey: nameof(Microsoft.Maui.Controls.CheckBox.Color));
+                redirect: (nameof(Microsoft.Maui.Controls.CheckBox.Color), nameof(ICheckBox.Foreground)));
         if (type == typeof(IDatePicker))
             return For<MauiHandler.IDatePickerHandler>(() => MauiHandler.DatePickerHandler.Mapper);
         if (type == typeof(ITimePicker))
@@ -52,17 +52,17 @@ internal static class MauiMapperBridge<TView> where TView : IView
     }
 
     static Sources For<THandler>(Func<IPropertyMapper> properties, Func<CommandMapper>? commands = null,
-        string? standardNoOp = null, string? updateOnlyKey = null)
+        string? standardNoOp = null, (string From, string To)? redirect = null)
         where THandler : IElementHandler =>
-        new(properties, commands, static handler => handler is THandler, standardNoOp, updateOnlyKey);
+        new(properties, commands, static handler => handler is THandler, standardNoOp, redirect);
 
+    // Redirect: Controls maps the From key by updating the To key (CheckBox.Color updates Foreground).
     sealed record Sources(Func<IPropertyMapper> Properties, Func<CommandMapper>? Commands,
-        Func<IElementHandler, bool> Accepts, string? StandardNoOp, string? UpdateOnlyKey)
-    {
-        // Controls' CheckBox.Color redirects to Foreground, which the backend already maps in bulk.
-        public IEnumerable<string> BulkKeys(IPropertyMapper source) =>
-            source.GetKeys().Where(key => key != UpdateOnlyKey);
-    }
+        Func<IElementHandler, bool> Accepts, string? StandardNoOp, (string From, string To)? Redirect);
+
+    // The handler whose bulk pass is running a redirect key; its redirected update is already mapped.
+    [ThreadStatic]
+    static IElementHandler? s_redirecting;
 
     // These audited standard mappings are no-ops on AppKit and GTK. The platform
     // mapping must still run once, even when an app omits the MAUI previous delegate.
@@ -75,13 +75,34 @@ internal static class MauiMapperBridge<TView> where TView : IView
             return;
 
         var source = stock.Properties();
-        foreach (var key in stock.BulkKeys(source).Where(key => CanForward(platform, stock, key)).Distinct().ToArray())
-            source.UpdateProperty(handler, view, key);
+        foreach (var key in source.GetKeys().Where(key => CanForward(platform, stock, key)).Distinct().ToArray())
+        {
+            if (stock.Redirect?.From != key)
+            {
+                source.UpdateProperty(handler, view, key);
+            }
+            else
+            {
+                // App callbacks on the redirect key still run once; the backend has already mapped its target.
+                var previous = s_redirecting;
+                s_redirecting = handler;
+                try
+                {
+                    source.UpdateProperty(handler, view, key);
+                }
+                finally
+                {
+                    s_redirecting = previous;
+                }
+            }
+        }
     }
 
     sealed class PropertyBridge(IPropertyMapper platform, Sources stock) : IPropertyMapper
     {
-        public IEnumerable<string> GetKeys() => platform.GetKeys().Concat(stock.BulkKeys(stock.Properties())).Distinct();
+        // A redirect key is reached through its target, so callers enumerating keys do not map the target twice.
+        public IEnumerable<string> GetKeys() =>
+            platform.GetKeys().Concat(stock.Properties().GetKeys().Where(key => key != stock.Redirect?.From)).Distinct();
 
         public Action<IElementHandler, IElement>? GetProperty(string key)
         {
@@ -104,6 +125,8 @@ internal static class MauiMapperBridge<TView> where TView : IView
 
         public void UpdateProperty(IElementHandler handler, IElement view, string key)
         {
+            if (ReferenceEquals(s_redirecting, handler) && key == stock.Redirect?.To)
+                return;
             if (platform.GetProperty(key) is not null)
                 platform.UpdateProperty(handler, view, key);
             if (CanForward(platform, stock, key))
