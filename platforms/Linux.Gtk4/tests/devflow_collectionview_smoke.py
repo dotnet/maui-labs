@@ -3,6 +3,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import time
 import urllib.error
@@ -44,6 +45,17 @@ class DevFlowHttpError(RuntimeError):
     def reason(self):
         return self.body.get("reason") if isinstance(self.body, dict) else None
 
+    @property
+    def retryable(self):
+        """Whether re-sending the identical request can succeed. A stale capture epoch is
+        excluded: the request itself carries the stale epoch, so only re-querying helps."""
+        if not isinstance(self.body, dict) or self.reason == "stale-capture-epoch":
+            return False
+        details = self.body.get("details")
+        return (self.reason in REQUEST_RETRYABLE_REASONS
+                or self.body.get("retryable") is True
+                or (isinstance(details, dict) and details.get("retryable") is True))
+
 
 ACTION_RETRYABLE_REASONS = {"stale-capture-epoch", "ui-mutation-busy"}
 # Read endpoints (ui/elements, ui/tree, hit-test, ...) report a disjoint pair of transient
@@ -51,9 +63,14 @@ ACTION_RETRYABLE_REASONS = {"stale-capture-epoch", "ui-mutation-busy"}
 # Microsoft.Maui.DevFlow.Client/AgentClient.cs, which retries exactly these for up to 2s before
 # surfacing an error to the caller.
 READ_RETRYABLE_REASONS = {"capture-changed-during-read", "native-probe-busy"}
+# Transient responses every request() retries in place: the UI changed while it was read or
+# captured (ui/screenshot returns 409 capture-changed-during-read too), or a native probe or
+# another mutation held the UI thread. Responses with details.retryable=true are retried as well.
+REQUEST_RETRYABLE_REASONS = READ_RETRYABLE_REASONS | {"ui-mutation-busy"}
+REQUEST_RETRY_DELAYS = (0.1, 0.2, 0.4, 0.8, 1.6)
 
 
-def request(route, body=None, method=None, raw=False):
+def send(route, body, method, raw, timeout):
     req = urllib.request.Request(
         base + route,
         data=json.dumps(body).encode() if body is not None else None,
@@ -61,11 +78,35 @@ def request(route, body=None, method=None, raw=False):
         headers={"Content-Type": "application/json", "X-DevFlow-Lease": lease},
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             data = response.read()
             return data if raw else json.loads(data)
     except urllib.error.HTTPError as error:
         raise DevFlowHttpError(error.code, error.read().decode()) from error
+
+
+def request(route, body=None, method=None, raw=False):
+    # All attempts share the single 10 s budget one request had before, so callers' own
+    # deadlines (with_retry, the final screenshot loop) still bound the total wait.
+    deadline = time.monotonic() + 10
+    read = body is None and method in (None, "GET")
+    last_error = None
+    for attempt, delay in enumerate((*REQUEST_RETRY_DELAYS, None), start=1):
+        try:
+            return send(route, body, method, raw, max(deadline - time.monotonic(), 0.5))
+        except DevFlowHttpError as error:
+            if delay is None or not error.retryable or time.monotonic() + delay >= deadline - 0.5:
+                raise
+            last_error = error
+            print(f"RETRY {route} after HTTP {error.status} {error.reason} (attempt {attempt})", flush=True)
+            time.sleep(delay)
+        except (socket.timeout, urllib.error.URLError) as error:
+            # A retry cut short by the shared budget: surface the transient error a read retried,
+            # so outer read loops keep their own retry window. A mutation that timed out may
+            # already have run, so it keeps the timeout.
+            if read and last_error is not None and isinstance(getattr(error, "reason", error), socket.timeout):
+                raise last_error from error
+            raise
 
 
 def with_retry(perform, retryable_reasons, description):
