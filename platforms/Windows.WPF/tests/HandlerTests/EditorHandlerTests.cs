@@ -18,13 +18,13 @@ public class EditorHandlerTests
 				AcceptsReturn = true,
 				TextWrapping = System.Windows.TextWrapping.Wrap,
 				VerticalScrollBarVisibility = WScrollBarVisibility.Auto,
-				MinHeight = 80,
+				MinHeight = 32,
 			};
 
 			Assert.True(textBox.AcceptsReturn);
 			Assert.Equal(System.Windows.TextWrapping.Wrap, textBox.TextWrapping);
 			Assert.Equal(WScrollBarVisibility.Auto, textBox.VerticalScrollBarVisibility);
-			Assert.Equal(80, textBox.MinHeight);
+			Assert.Equal(32, textBox.MinHeight);
 		});
 	}
 

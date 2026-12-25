@@ -20,7 +20,15 @@ namespace Microsoft.Maui.Handlers.WPF
 		PlaceholderAdorner? _placeholderAdorner;
 		FrameworkElement? _placeholderPending;
 
-		protected override WTextBox CreatePlatformView() => new WTextBox();
+		// WinUI's TextBox theme (TextControlThemeMinHeight) keeps text inputs at least 32px tall;
+		// WPF's TextBox is only as tall as one line of text.
+		internal const double TextControlMinHeight = 32;
+
+		protected override WTextBox CreatePlatformView() => new WTextBox
+		{
+			MinHeight = TextControlMinHeight,
+			VerticalContentAlignment = System.Windows.VerticalAlignment.Center,
+		};
 
 		protected override void ConnectHandler(WTextBox platformView)
 		{
@@ -398,7 +406,11 @@ namespace Microsoft.Maui.Handlers.WPF
 			{
 				if (handler._passwordBox == null)
 				{
-					handler._passwordBox = new WPasswordBox();
+					// The hosting TextBox's MinHeight sizes the PasswordBox; only center its text to match.
+					handler._passwordBox = new WPasswordBox
+					{
+						VerticalContentAlignment = System.Windows.VerticalAlignment.Center,
+					};
 					// KeyUp and GotFocus/LostFocus bubble to the hosting TextBox's handlers.
 					handler._passwordBox.PasswordChanged += handler.OnPasswordChanged;
 					// It lives in the TextBox's template, but register it directly so focus on it
