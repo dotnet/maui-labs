@@ -26,6 +26,9 @@ internal class FlippedNSView : NSView
     /// The MAUI content page hosted in this container, set when MapContent runs.
     internal WeakReference<IView>? ContentView { get; set; }
 
+    /// The inline TitleBar host while this container shows one.
+    internal MacOSTitleBarHost? TitleBarHost { get; set; }
+
     public override void SetFrameSize(CGSize newSize)
     {
         base.SetFrameSize(newSize);
@@ -38,7 +41,7 @@ internal class FlippedNSView : NSView
         RelayoutContent();
     }
 
-    void RelayoutContent()
+    internal void RelayoutContent()
     {
         var size = Bounds.Size;
         if (size.Width <= 0 || size.Height <= 0)
@@ -46,10 +49,15 @@ internal class FlippedNSView : NSView
 
         try
         {
+            // An inline TitleBar spans the full width; the page takes what's left below it.
+            if (TitleBarHost is { } host && host.Superview == this && host.Frame.Width != size.Width)
+                host.Frame = new CGRect(0, 0, size.Width, host.Frame.Height);
+
             if (ContentView != null && ContentView.TryGetTarget(out var content))
             {
-                content.Measure((double)size.Width, (double)size.Height);
-                content.Arrange(new Graphics.Rect(0, 0, (double)size.Width, (double)size.Height));
+                var available = MacOSTitleBarReservation.GetAvailableBounds(this);
+                content.Measure((double)available.Width, (double)available.Height);
+                content.Arrange(new Graphics.Rect(0, (double)available.Y, (double)available.Width, (double)available.Height));
             }
         }
         catch (Exception ex)
@@ -97,6 +105,14 @@ internal class MacOSWindowDelegate : NSWindowDelegate
 
     public override void DidMove(NSNotification notification) => ReportFrame(notification);
 
+    // A sheet attaches below a visible TitleBar; without one AppKit's position is kept.
+    public override CGRect WillPositionSheet(NSWindow window, NSWindow sheet, CGRect usingRect)
+    {
+        if (MacOSTitleBarReservation.GetEdgeInWindow(window) is { } edge && edge < usingRect.Y)
+            return new CGRect(usingRect.X, edge, usingRect.Width, usingRect.Height);
+        return usingRect;
+    }
+
     public override void DidResize(NSNotification notification) => ReportFrame(notification);
 
     void ReportFrame(NSNotification notification)
@@ -135,6 +151,8 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
             [MacOSWindow.TitleVisibilityProperty.PropertyName] = MapTitleVisibility,
             [MacOSWindow.FullSizeContentViewProperty.PropertyName] = MapFullSizeContentView,
             [MacOSWindow.TitlebarSeparatorStyleProperty.PropertyName] = MapTitlebarSeparatorStyle,
+            // IWindow.TitleBar only exists on Windows and Mac Catalyst, so this keys on the Controls property.
+            [nameof(Window.TitleBar)] = MapTitleBar,
         };
 
     FlippedNSView? _contentContainer;
@@ -142,6 +160,7 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
     MacOSModalManager? _modalManager;
     MacOSWindowDelegate? _windowDelegate;
     MacOSFocusTracker? _focusTracker;
+    MacOSTitleBarController? _titleBarController;
     bool _reportFrame;
     readonly WindowCloseCoordinator _closeCoordinator = new();
     static int _windowCascadeOffset;
@@ -151,6 +170,18 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
     }
 
     internal MacOSModalManager? ModalManager => _modalManager;
+
+    internal MacOSTitleBarController? TitleBarController => _titleBarController;
+
+    internal MacOSToolbarManager? TitleBarToolbarManager => _toolbarManager;
+
+    /// The plain root's container while it is the window's content; null for a split (sidebar) root.
+    internal NSView? TitleBarInlineContainer =>
+        PlatformView is { ContentViewController: null } window && _contentContainer != null &&
+        window.ContentView == _contentContainer ? _contentContainer : null;
+
+    internal NSView? RootPageView =>
+        (((IElementHandler)this).VirtualView as IWindow)?.Content?.Handler?.PlatformView as NSView;
 
     internal void StartReportingFrame()
     {
@@ -185,6 +216,7 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         if (!_closeCoordinator.ShouldHandleClose(this, closedNsWindow))
             return;
 
+        DisposeTitleBar();
         DetachToolbar();
         StopReportingFrame(closedNsWindow ?? ((IElementHandler)this).PlatformView as NSWindow);
         var macApp = IPlatformApplication.Current as MacOSMauiApplication;
@@ -210,6 +242,7 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
 
     protected override void DisconnectHandler(NSWindow platformView)
     {
+        DisposeTitleBar();
         DetachToolbar();
         StopReportingFrame(platformView);
         _focusTracker?.Dispose();
@@ -236,6 +269,14 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
             macApp.RemoveWindow(window);
 
         base.DisconnectHandler(platformView);
+    }
+
+    void DisposeTitleBar()
+    {
+        _titleBarController?.Dispose();
+        _titleBarController = null;
+        if (_contentContainer != null)
+            _contentContainer.TitleBarHost = null;
     }
 
     void DetachToolbar()
@@ -373,25 +414,29 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
             handler.SubscribeModalEvents(window);
             handler.ObservePageChanges(page);
             handler.RefreshToolbar();
+            handler._titleBarController?.Update();
             return;
         }
 
         if (handler._contentContainer != null)
         {
+            handler.RestorePlainRoot();
+
             foreach (var subview in handler._contentContainer.Subviews)
                 subview.RemoveFromSuperview();
 
-            pageView.SetLayoutFrame(handler._contentContainer.Bounds);
+            // With a visible TitleBar the page is measured and arranged below it; otherwise at the full bounds.
+            var available = MacOSTitleBarReservation.GetAvailableBounds(handler._contentContainer);
+            pageView.SetLayoutFrame(available);
             pageView.AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable;
             handler._contentContainer.AddSubview(pageView);
             handler._contentContainer.ContentView = new WeakReference<IView>(page);
 
             // Measure and arrange the content so handlers like Shell can set up layout
-            var bounds = handler._contentContainer.Bounds;
-            if (bounds.Width > 0 && bounds.Height > 0)
+            if (available.Width > 0 && available.Height > 0)
             {
-                page.Measure((double)bounds.Width, (double)bounds.Height);
-                page.Arrange(new Graphics.Rect(0, 0, (double)bounds.Width, (double)bounds.Height));
+                page.Measure((double)available.Width, (double)available.Height);
+                page.Arrange(new Graphics.Rect(0, (double)available.Y, (double)available.Width, (double)available.Height));
             }
         }
 
@@ -401,6 +446,84 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         // Subscribe to page-level navigation events so toolbar refreshes on every page change
         handler.ObservePageChanges(page);
         handler.RefreshToolbar();
+        // The plain root's subviews were replaced, so the inline TitleBar host is placed again.
+        handler._titleBarController?.Update();
+    }
+
+    /// <summary>
+    /// A split (sidebar) root replaced the window's content view with its own controller. Switching back to a plain
+    /// root has to install the plain container again, drop the split view's toolbar integration and move the modal
+    /// manager back to the plain container.
+    /// </summary>
+    void RestorePlainRoot()
+    {
+        if (PlatformView is not { } nsWindow || _contentContainer == null ||
+            (nsWindow.ContentViewController == null && nsWindow.ContentView == _contentContainer))
+            return;
+
+        var savedFrame = nsWindow.Frame;
+        _modalManager?.ClearModalStack();
+        // The binding rejects null, but AppKit takes nil to drop the controller.
+        SetContentViewControllerNil(nsWindow.Handle, ObjCRuntime.Selector.GetHandle("setContentViewController:"), IntPtr.Zero);
+        nsWindow.ContentView = _contentContainer;
+        nsWindow.SetFrame(savedFrame, true);
+        _toolbarManager?.SetSplitView(null);
+        _modalManager = new MacOSModalManager(_contentContainer, nsWindow);
+    }
+
+    [System.Runtime.InteropServices.DllImport(ObjCRuntime.Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
+    static extern void SetContentViewControllerNil(IntPtr receiver, IntPtr selector, IntPtr controller);
+
+    public static void MapTitleBar(WindowHandler handler, IWindow window)
+    {
+        if (handler.MauiContext == null || handler.PlatformView == null)
+            return;
+
+        var titleBar = (window as Window)?.TitleBar as IView;
+        // A window that never had a TitleBar keeps no controller, so nothing about it changes.
+        if (titleBar == null && handler._titleBarController == null)
+            return;
+
+        handler._titleBarController ??= new MacOSTitleBarController(handler, handler.PlatformView);
+        handler._titleBarController.SetTitleBar(titleBar, window as Window, handler.MauiContext);
+        if (handler._contentContainer != null)
+            handler._contentContainer.TitleBarHost = handler._titleBarController.Host;
+    }
+
+    bool IsTitleBarInline => _titleBarController?.Placement == MacOSTitleBarPlacement.Inline;
+
+    /// <summary>Applies the chrome an inline TitleBar needs, or restores the window's own settings.</summary>
+    internal void ApplyTitleBarChrome()
+    {
+        if (((IElementHandler)this).VirtualView is not IWindow window)
+            return;
+
+        MapFullSizeContentView(this, window);
+        MapTitlebarTransparent(this, window);
+        MapTitleVisibility(this, window);
+        MapTitlebarSeparatorStyle(this, window);
+    }
+
+    /// <summary>Lays out everything that depends on the strip a TitleBar reserves.</summary>
+    internal void OnTitleBarReservationChanged()
+    {
+        if (_contentContainer != null && PlatformView?.ContentView == _contentContainer)
+            _contentContainer.RelayoutContent();
+
+        switch ((((IElementHandler)this).VirtualView as IWindow)?.Content?.Handler)
+        {
+            case ShellHandler shell:
+                shell.RelayoutForTitleBar();
+                break;
+            case FlyoutPageHandler flyout:
+                flyout.PlatformView.RelayoutDetail();
+                break;
+            case NativeSidebarFlyoutPageHandler nativeFlyout:
+                nativeFlyout.RelayoutDetail();
+                break;
+        }
+
+        _modalManager?.LayoutAllModals();
     }
 
     public static void MapSize(WindowHandler handler, IWindow window)
@@ -573,6 +696,8 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
             return;
 
         handler.PlatformView.ToolbarStyle = (NSWindowToolbarStyle)(int)MacOSWindow.GetTitlebarStyle(bo);
+        // The style sets the native band height and the traffic-light geometry.
+        handler._titleBarController?.Update();
     }
 
     public static void MapTitlebarTransparent(WindowHandler handler, IWindow window)
@@ -580,7 +705,8 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         if (handler.PlatformView == null || window is not BindableObject bo)
             return;
 
-        handler.PlatformView.TitlebarAppearsTransparent = MacOSWindow.GetTitlebarTransparent(bo);
+        // An opaque titlebar takes every hit in its band, so an inline TitleBar needs it transparent.
+        handler.PlatformView.TitlebarAppearsTransparent = handler.IsTitleBarInline || MacOSWindow.GetTitlebarTransparent(bo);
     }
 
     public static void MapTitleVisibility(WindowHandler handler, IWindow window)
@@ -588,7 +714,9 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         if (handler.PlatformView == null || window is not BindableObject bo)
             return;
 
-        handler.PlatformView.TitleVisibility = (NSWindowTitleVisibility)(int)MacOSWindow.GetTitleVisibility(bo);
+        handler.PlatformView.TitleVisibility = handler.IsTitleBarInline
+            ? NSWindowTitleVisibility.Hidden
+            : (NSWindowTitleVisibility)(int)MacOSWindow.GetTitleVisibility(bo);
     }
 
     public static void MapFullSizeContentView(WindowHandler handler, IWindow window)
@@ -597,7 +725,7 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
             return;
 
         var nsWindow = handler.PlatformView;
-        bool fullSize = MacOSWindow.GetFullSizeContentView(bo);
+        bool fullSize = handler.IsTitleBarInline || MacOSWindow.GetFullSizeContentView(bo);
 
         if (fullSize)
             nsWindow.StyleMask |= NSWindowStyle.FullSizeContentView;
@@ -610,7 +738,10 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         if (handler.PlatformView == null || window is not BindableObject bo)
             return;
 
-        var style = MacOSWindow.GetTitlebarSeparatorStyle(bo);
+        // A separator would cut through a tall inline TitleBar, unless the app asked for one.
+        var style = handler.IsTitleBarInline && !bo.IsSet(MacOSWindow.TitlebarSeparatorStyleProperty)
+            ? MacOSTitlebarSeparatorStyle.None
+            : MacOSWindow.GetTitlebarSeparatorStyle(bo);
         handler.PlatformView.TitlebarSeparatorStyle = (NSTitlebarSeparatorStyle)(int)style;
     }
 

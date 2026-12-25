@@ -698,8 +698,11 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         {
             // Default content layout: [flex] [title] [flex] [items...]
             _itemIdentifiers.Add(FlexibleSpaceId);
-            _itemIdentifiers.Add(TitleId);
-            _itemIdentifiers.Add(FlexibleSpaceId);
+            if (!_omitDefaultTitle)
+            {
+                _itemIdentifiers.Add(TitleId);
+                _itemIdentifiers.Add(FlexibleSpaceId);
+            }
 
             int contentIdx = 0;
             foreach (var item in contentItems)
@@ -836,6 +839,30 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         {
             _isRefreshing = false;
             ShellSidebarChromeRefresh.Request(_shell);
+            Refreshed?.Invoke();
+        }
+    }
+
+    /// <summary>Raised after every toolbar rebuild, so a window TitleBar can re-evaluate its placement.</summary>
+    internal event Action? Refreshed;
+
+    bool _omitDefaultTitle;
+
+    /// <summary>
+    /// While a window TitleBar is visible its title is the window's visible title, so the default layout's centred
+    /// page-title item is left out. An explicit <c>TitleLayoutItem</c> is kept, and <c>NSWindow.Title</c> still follows
+    /// the page title.
+    /// </summary>
+    internal bool OmitDefaultTitle
+    {
+        get => _omitDefaultTitle;
+        set
+        {
+            if (_omitDefaultTitle == value)
+                return;
+            _omitDefaultTitle = value;
+            if (_window != null)
+                RefreshToolbar(_currentPage?.ToolbarItems);
         }
     }
 

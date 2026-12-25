@@ -379,7 +379,7 @@ internal class MacOSModalManager
 		}
 
 		var inset = GetOverlayInset();
-		var safeRect = _contentContainer.SafeAreaRect;
+		var safeRect = GetOverlayBounds();
 
 		var pageFrame = new CGRect(
 			safeRect.X + inset,
@@ -424,7 +424,7 @@ internal class MacOSModalManager
 	{
 		var inset = GetOverlayInset();
 		var bounds = _contentContainer.Bounds;
-		var safeRect = _contentContainer.SafeAreaRect;
+		var safeRect = GetOverlayBounds();
 
 		var pageFrame = new CGRect(
 			safeRect.X + inset,
@@ -444,6 +444,18 @@ internal class MacOSModalManager
 	}
 
 	static nfloat GetOverlayInset() => 20;
+
+	// Overlays stay out of a visible window TitleBar; without one they use the safe area as before.
+	CGRect GetOverlayBounds()
+	{
+		var safeRect = _contentContainer.SafeAreaRect;
+		if (MacOSTitleBarReservation.GetTopInset(_contentContainer) <= 0)
+			return safeRect;
+
+		var available = MacOSTitleBarReservation.GetAvailableBounds(_contentContainer);
+		var bounds = CGRect.Intersect(available, safeRect);
+		return bounds.IsEmpty ? available : bounds;
+	}
 
 	#endregion
 }

@@ -39,6 +39,13 @@ public partial class ShellHandler
             _contentContainer.UpdateTabs(_tabCoordinator);
     }
 
+    /// A window TitleBar's reservation changed: the tab strip and the page move below it.
+    internal void RelayoutForTitleBar()
+    {
+        if (_contentContainer != null)
+            _contentContainer.NeedsLayout = true;
+    }
+
     void OnTabActivated(object? sender, EventArgs e)
     {
         // The CurrentItem mapper schedules the page refresh after the model updates.

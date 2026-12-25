@@ -1,0 +1,19 @@
+{
+  "name": "window-titlebar-split",
+  "expectedCases": 7,
+  "expectedAssertions": 15,
+  "timeoutSeconds": 300,
+  "evidence": ["assertions.txt", "activation.jsonl"],
+  "fixedEvidence": ["shell-stacked.png", "shell-collapsed.png", "split-to-plain.png"],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/WindowHandler.cs",
+    "replace": {
+      "old": "            [nameof(Window.TitleBar)] = MapTitleBar,\n",
+      "new": ""
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "window-titlebar.unmapped",
+    "message": "BASELINE_TITLEBAR: Window.TitleBar has no platform view on AppKit."
+  }
+}

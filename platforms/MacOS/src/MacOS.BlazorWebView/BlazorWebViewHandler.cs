@@ -698,6 +698,10 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
 
         public override NSView HitTest(CGPoint point)
         {
+            // A window TitleBar owns the band and its own dragging, and its passthrough controls must get the clicks.
+            if (Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.IsTitleBarVisible(Window))
+                return null!;
+
             // Convert point to our coordinate space
             var localPoint = ConvertPointFromView(point, Superview);
 
