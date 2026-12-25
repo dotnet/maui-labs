@@ -146,6 +146,29 @@ If replacing a scrolled source clamps its nonzero offset back into range, that
 clamp counts as scrolling and can request another page even when the new items
 fit the viewport. A fresh short source at the origin still does not auto-load.
 Item templates retain their own backgrounds and GTK retains its selection styling.
+Observable CollectionView sources update the existing native model for Add,
+Remove, Replace and Move notifications, retaining the native selection model and
+unaffected item views. Group collections and observable items within each group
+are observed; headers, footers and EmptyView share the incremental row updates.
+Reset and replacing ItemsSource may rebuild the model. Refilling immediately
+after a reset does not restore the retired model's offset.
+`ItemsUpdatingScrollMode.KeepItemsInView` preserves the visible item and its
+position within the viewport, including when items before it are removed.
+`KeepScrollOffset` preserves the pixel offset instead, and `KeepLastItemInView`
+follows the end after an update. These modes work with lists and grids on either
+scrolling axis. Deferred adjustments wait for committed GTK layout and are
+cancelled when a caller explicitly requests a scroll or disconnects the handler.
+An explicit `ScrollTo` remains pending until its target has been allocated.
+Collection changes in the same frame re-resolve that target rather than
+capturing the old viewport, so the app's requested position takes priority over
+the update scroll mode, including changes posted from a background thread.
+Replacing the native model or items widget reissues that pending request.
+Hidden or non-view template targets are retired, and allocation retries are
+bounded, so an unrenderable target cannot block later updates or threshold events.
+The same bounded restoration applies when a collection change removes the
+visible anchor and its fallback row is hidden or has no usable allocation.
+Anchors use native row geometry, which remains usable when GTK temporarily
+invalidates a selected template child's allocation.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.
 Horizontal linear CollectionView templates are measured without a width bound
@@ -358,6 +381,14 @@ compiled custom handlers and share a legacy fragment per widget and selector.
 Do not call its native `Free()` method after passing it to `Gsk.Transform.Translate`:
 the handle still owns the allocation and will free it again during finalization.
 This applies to layout-position points as well as anchor points.
+
+### Blazor static web assets
+
+BlazorWebView serves its content from the `wwwroot` folder next to the application, including Blazor's own
+`_framework/blazor.webview.js`. The BlazorWebView package's build targets copy the static web assets of the app's packages
+(and, in a Razor SDK project, of the app and its referenced projects) into `wwwroot` at build and publish, for the Razor SDK
+and the plain SDK alike, so the output runs from any folder or machine. The Razor SDK's own manifest lists absolute paths of
+the build machine and is not relied on. Only an executable (the app head) copies: class libraries leave their assets to the referencing app's own static web assets pipeline (`_content/<library>`). Set `EnableLinuxGtk4BlazorStaticWebAssets` to `false` to opt out.
 
 ### Blazor link navigation
 

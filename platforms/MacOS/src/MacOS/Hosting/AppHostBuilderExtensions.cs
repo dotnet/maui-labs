@@ -10,6 +10,7 @@ using Microsoft.Maui.Controls.Platform;
 #endif
 using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platforms.MacOS.Essentials;
 using Microsoft.Maui.Platforms.MacOS.Platform;
 using Microsoft.Maui.Platforms.MacOS.Handlers;
 
@@ -24,6 +25,7 @@ public static partial class AppHostBuilderExtensions
         MacOSViewMappings.Initialize();
         builder.UseMauiApp<TApp>();
         builder.SetupDefaults();
+        builder.AddMacOSEssentials();
         return builder;
     }
 
