@@ -136,18 +136,37 @@ sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
             Math.Abs(InsetTop() - NativeBand()) < 0.5,
             $"a web view that was off screen when the TitleBar was hidden gets its overlay and inset back (off screen {offscreen}, {Report()})");
 
-        // Hidden and navigated away in the same callback, before the queued reconciliation runs.
+        // The web view detaches (as on a tab switch) right after the hide notification queued its reconciliation and
+        // before that runs: the test subscribes after the handler, so its detach runs inside the same notification.
+        // A transparent titlebar keeps the chrome unchanged when the inline TitleBar hides, so no later notification
+        // reaches the detached web view.
+        Microsoft.Maui.Platforms.MacOS.Platform.MacOSWindow.SetTitlebarTransparent(_window, true);
         titleBar.IsVisible = true;
         await Settle();
+        var container = WebView().Superview!;
+        var frame = WebView().Frame;
+        var detachedBeforeQueue = false;
+        var changed = typeof(Microsoft.Maui.Platforms.MacOS.Platform.MacOSWindow).Assembly
+            .GetType("Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation")!
+            .GetEvent("Changed", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        Action<NSWindow> detach = _ =>
+        {
+            if (WebView().Window == null)
+                return;
+            WebView().RemoveFromSuperview();
+            detachedBeforeQueue = true;
+        };
+        changed.GetAddMethod(nonPublic: true)!.Invoke(null, new object[] { detach });
         titleBar.IsVisible = false;
-        var pushed = _navigation.PushAsync(new ContentPage { Title = "Other again", Content = new Label { Text = "Other again" } }, false);
-        await pushed;
         await Settle();
-        await _navigation.PopAsync(false);
+        changed.GetRemoveMethod(nonPublic: true)!.Invoke(null, new object[] { detach });
+        container.AddSubview(WebView());
+        WebView().Frame = frame;
         await Settle();
-        Check(Overlays().Count == 1 && HitAt(inBand)?.GetType().Name == "TitlebarDragOverlayView" &&
+        Check(detachedBeforeQueue && Overlays().Count == 1 && HitAt(inBand)?.GetType().Name == "TitlebarDragOverlayView" &&
             Math.Abs(InsetTop() - NativeBand()) < 0.5,
-            $"hiding the TitleBar and navigating away in one callback still restores the overlay and inset ({Report()})");
+            $"hiding the TitleBar and detaching the web view in one callback still restores the overlay and inset " +
+            $"(detached before the queue ran {detachedBeforeQueue}, {Report()})");
 
         _window.TitleBar = null;
         await Settle();

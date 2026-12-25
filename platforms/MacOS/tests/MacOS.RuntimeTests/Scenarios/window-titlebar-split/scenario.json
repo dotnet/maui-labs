@@ -1,7 +1,7 @@
 {
   "name": "window-titlebar-split",
   "expectedCases": 7,
-  "expectedAssertions": 15,
+  "expectedAssertions": 16,
   "timeoutSeconds": 300,
   "evidence": ["assertions.txt", "activation.jsonl"],
   "fixedEvidence": ["shell-stacked.png", "shell-collapsed.png", "split-to-plain.png"],

@@ -15,7 +15,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar-split", 7,
-        context => new WindowTitleBarSplitScenario().CreateDelegate(context), ExpectedAssertions: 15, TimeoutSeconds: 240));
+        context => new WindowTitleBarSplitScenario().CreateDelegate(context), ExpectedAssertions: 16, TimeoutSeconds: 240));
 }
 
 sealed class NativeSidebarPage : FlyoutPage;
@@ -60,7 +60,10 @@ sealed class WindowTitleBarSplitScenario : MauiRuntimeScenario
 #pragma warning restore CS0618
         grid.Add(_marker);
         var item = new FlyoutItem { Title = "Main" };
-        item.Items.Add(new ShellSection { Title = "One", Items = { new ShellContent { Title = "One", Content = new ContentPage { Title = "One", Content = grid } } } });
+        var one = new ContentPage { Title = "One", Content = grid };
+        // A toolbar item, so the toolbar is rebuilt by diffing (which reuses unchanged items) rather than from scratch.
+        one.ToolbarItems.Add(new ToolbarItem { Text = "Item" });
+        item.Items.Add(new ShellSection { Title = "One", Items = { new ShellContent { Title = "One", Content = one } } });
         item.Items.Add(new ShellSection { Title = "Two", Items = { new ShellContent { Title = "Two", Content = new ContentPage { Title = "Two" } } } });
         var shell = new Shell { FlyoutBehavior = FlyoutBehavior.Flyout, FlyoutIsPresented = true };
         shell.Items.Add(item);
@@ -95,7 +98,9 @@ sealed class WindowTitleBarSplitScenario : MauiRuntimeScenario
             "a Shell root shows the TitleBar as a bottom titlebar accessory");
         Check(host.X >= sidebarEdge - 1, $"AppKit places the accessory over the detail column (host {host}, sidebar to {sidebarEdge})");
         var itemsAfter = ToolbarIds();
-        Check(itemsAfter.SequenceEqual(itemsBefore.Where(id => id != "MauiTitle")) && itemsAfter.FirstOrDefault() == ToggleSidebarId,
+        static IEnumerable<string> Items(IEnumerable<string> ids) => ids.Where(id => id is not ("MauiTitle" or "NSToolbarFlexibleSpaceItem"));
+        Check(itemsBefore.Contains("MauiTitle") && !itemsAfter.Contains("MauiTitle") &&
+            Items(itemsAfter).SequenceEqual(Items(itemsBefore)) && itemsAfter.FirstOrDefault() == ToggleSidebarId,
             $"the toolbar is unchanged apart from the omitted page title; the system toggle leads it ([{string.Join(", ", itemsBefore)}] → [{string.Join(", ", itemsAfter)}])");
         var reserve = ReservationFromTop();
         var tabs = FindTabs();
@@ -166,6 +171,10 @@ sealed class WindowTitleBarSplitScenario : MauiRuntimeScenario
         _window.Page = CreateShell();
         await Settle();
         await WaitFor(() => _nsWindow.ContentViewController is NSSplitViewController);
+        var separator = _nsWindow.Toolbar?.Items.OfType<NSTrackingSeparatorToolbarItem>().SingleOrDefault();
+        Check(separator != null && _nsWindow.ContentViewController is NSSplitViewController current &&
+            separator.SplitView == current.SplitView,
+            "the toolbar's tracking separator tracks the new Shell's split view, not the one before the plain root");
         Check(_nsWindow.ContentViewController is NSSplitViewController && Mode() == "stacked" && OverlayCount() == 0 &&
             ToolbarIds().FirstOrDefault() == ToggleSidebarId,
             $"plain → split with an open overlay: the overlay is cleared, the TitleBar is stacked and the toggle is back ({Mode()}, overlays {OverlayCount()})");

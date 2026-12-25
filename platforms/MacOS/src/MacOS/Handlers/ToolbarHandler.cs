@@ -89,7 +89,20 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     /// </summary>
     public void SetSplitView(NSSplitView? splitView)
     {
+        if (ReferenceEquals(_splitView, splitView))
+            return;
+
         _splitView = splitView;
+        // The tracking separator holds the split view it was created for; a toolbar rebuild that keeps the same
+        // identifiers would otherwise reuse it for another (or no) split view.
+        if (_toolbar != null)
+        {
+            for (var i = _toolbar.Items.Length - 1; i >= 0; i--)
+            {
+                if (_toolbar.Items[i].Identifier == TrackingSeparatorId)
+                    _toolbar.RemoveItem(i);
+            }
+        }
     }
 
     public void SetPage(Page? page)

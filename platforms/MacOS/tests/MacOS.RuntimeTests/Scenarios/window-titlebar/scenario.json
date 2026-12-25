@@ -5,7 +5,7 @@
   "timeoutSeconds": 360,
   "evidence": ["assertions.txt", "activation.jsonl"],
   "fixedEvidence": ["hit-tests.jsonl", "collisions.jsonl", "pixels.json", "inline-light.png", "inline-dark.png",
-    "stacked-light.png", "inline-rtl.png", "fullscreen-inline.png", "fullscreen-inline.json", "fullscreen-stacked.json", "sheets.json"],
+    "stacked-light.png", "inline-rtl.png", "sheets.json"],
   "baseline": {
     "source": "platforms/MacOS/src/MacOS/Handlers/WindowHandler.cs",
     "replace": {
