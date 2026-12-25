@@ -18,7 +18,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar-blazor", 3,
-        context => new WindowTitleBarBlazorScenario().CreateDelegate(context), ExpectedAssertions: 11, TimeoutSeconds: 150));
+        context => new WindowTitleBarBlazorScenario().CreateDelegate(context), ExpectedAssertions: 12, TimeoutSeconds: 150));
 }
 
 /// <summary>
@@ -177,6 +177,16 @@ sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
             HitAt(inBand)?.GetType().Name == "TitlebarDragOverlayView" && HitAt(belowBand)?.GetType().Name != "TitlebarDragOverlayView",
             $"without the TitleBar the overlay drags in the band and the page below it gets its clicks " +
             $"({Report()}, below {HitAt(belowBand)?.GetType().Name})");
+
+        // Without full-size content a stacked TitleBar leaves nothing under the chrome: no inset from before.
+        _page.ToolbarItems.Add(new ToolbarItem { Text = "Item" });
+        Microsoft.Maui.Platforms.MacOS.Platform.MacOSWindow.SetFullSizeContentView(_window, false);
+        await Settle();
+        titleBar.IsVisible = true;
+        _window.TitleBar = titleBar;
+        await Settle();
+        Check(FindHost() is { Superview: not null } && InsetTop() == 0,
+            $"a stacked TitleBar without full-size content clears the automatic inset ({Report()})");
         context.Pass("offscreen-restore");
     }
 

@@ -543,7 +543,12 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
     internal CGRect PositionSheet(NSWindow window, NSWindow sheet, CGRect usingRect)
     {
         if (MacOSTitleBarReservation.GetEdgeInWindow(window) is not { } edge)
+        {
+            // AppKit's own position (e.g. after a resize) is the sheet's natural one from now on.
+            if (sheet == _positionedSheet)
+                _sheetNaturalTop = -1;
             return usingRect;
+        }
 
         _positionedSheet = sheet;
         if (edge >= usingRect.Y)

@@ -43,7 +43,6 @@ internal sealed class MacOSTitleBarController : IDisposable
 	MacOSToolbarManager? _toolbar;
 	TitleBarTemplateAdapter? _adapter;
 	object? _templateRoot;
-	List<IView>? _outgoingTemplateParts;
 	nfloat _measuredWidth = -1;
 	nfloat? _publishedEdge;
 	nfloat _publishedChrome = -1;
@@ -155,7 +154,6 @@ internal sealed class MacOSTitleBarController : IDisposable
 			return;
 
 		_templateRoot = root;
-		RemoveOutgoingTemplateParts(titleBar);
 		CreateAdapter(titleBar);
 		ApplySlotStates(titleBar);
 		ApplyFlowDirectionState();
@@ -188,16 +186,6 @@ internal sealed class MacOSTitleBarController : IDisposable
 			}
 		}
 		return parts;
-	}
-
-	// OnApplyTemplate appends the new root's presenters without removing the old root's; the app's own entries stay.
-	void RemoveOutgoingTemplateParts(Microsoft.Maui.Controls.TitleBar titleBar)
-	{
-		if (_outgoingTemplateParts is not { } outgoing)
-			return;
-		_outgoingTemplateParts = null;
-		foreach (var part in outgoing)
-			titleBar.PassthroughElements.Remove(part);
 	}
 
 	// A new template root starts with every slot collapsed, and TitleBar only updates a slot when its property
@@ -557,8 +545,13 @@ internal sealed class MacOSTitleBarController : IDisposable
 			// The outgoing root is about to be replaced; restore it, then adapt the new one once it is installed.
 			_adapter?.Restore();
 			_adapter = null;
+			// TitleBar.OnApplyTemplate appends the new root's presenters without removing the old root's, which is
+			// still the presented content here; the app's own entries stay.
 			if (_titleBar is Microsoft.Maui.Controls.TitleBar titleBar)
-				_outgoingTemplateParts = TemplateParts(titleBar);
+			{
+				foreach (var part in TemplateParts(titleBar))
+					titleBar.PassthroughElements.Remove(part);
+			}
 			ScheduleUpdate();
 		}
 	}

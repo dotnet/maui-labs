@@ -13,7 +13,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar", 11,
-        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 66, TimeoutSeconds: 300));
+        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 67, TimeoutSeconds: 300));
 }
 
 /// <summary>
@@ -273,6 +273,18 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
             $"a sheet attaches below a 300 pt TitleBar and leaves its strip when it is removed ({string.Join(" → ", clampedSheet)}); " +
             $"an open sheet moves below one that grows and back when it shrinks or is removed ({string.Join(" → ", openSheet)})");
         var grownSheetTop = openSheet.ElementAtOrDefault(1);
+        // AppKit repositions an open sheet when the window resizes; that becomes its own position.
+        _titleBar.HeightRequest = 300;
+        await Settle();
+        var resizedSheet = await SheetTopsAsync(
+            async () => { _titleBar.IsVisible = false; await Settle(); },
+            async () => { _window.Height = 640; await Settle(); await Task.Delay(300); await Settle(); },
+            async () => { _titleBar.HeightRequest = -1; _titleBar.IsVisible = true; await Settle(); });
+        Check(resizedSheet.Count == 4 && Math.Abs(resizedSheet[0] - 300) < 1.5 &&
+            Math.Abs(resizedSheet[3] - resizedSheet[2]) < 1.5,
+            $"after AppKit repositions an open sheet for a resize, a short TitleBar coming back leaves it there ({string.Join(" → ", resizedSheet)})");
+        _window.Height = 560;
+        await Settle();
         await _navigation.PushAsync(details, false);
         await Settle();
         var stackedSheetTop = await SheetTopAsync();
@@ -330,15 +342,24 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
             $"a re-added TitleBar still follows FlowDirection (state {FlowState(_titleBar)}, margin {Fmt(root.Margin)})");
         _titleBar.FlowDirection = FlowDirection.MatchParent;
         await Settle();
+        // An entry the app added itself survives template changes.
+        var appPassthrough = new BoxView();
+        ((ITitleBar)_titleBar).PassthroughElements.Add(appPassthrough);
         var passthroughBefore = ((ITitleBar)_titleBar).PassthroughElements.Count;
-        _titleBar.ControlTemplate = new ControlTemplate(() =>
+        var customTemplate = new ControlTemplate(() =>
         {
             var custom = new Grid { BackgroundColor = Colors.Orange };
             Microsoft.Maui.Controls.Internals.NameScope.SetNameScope(custom, new Microsoft.Maui.Controls.Internals.NameScope());
             return custom;
         });
+        _titleBar.ControlTemplate = customTemplate;
         await Settle();
         var customMargin = TemplateRoot(_titleBar).Margin;
+        _titleBar.ControlTemplate = TitleBar.DefaultTemplate;
+        // Two more round trips in one callback.
+        _titleBar.ControlTemplate = customTemplate;
+        _titleBar.ControlTemplate = TitleBar.DefaultTemplate;
+        _titleBar.ControlTemplate = customTemplate;
         _titleBar.ControlTemplate = TitleBar.DefaultTemplate;
         await Settle();
         await Settle();
@@ -346,9 +367,11 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         var titleAgain = FindLabel(FindHost()!, TitleText);
         var leadAgain = (NSView)((View)_titleBar.LeadingContent!).Handler!.PlatformView!;
         var passthroughAfter = ((ITitleBar)_titleBar).PassthroughElements.Count;
+        var appEntryKept = ((ITitleBar)_titleBar).PassthroughElements.Contains(appPassthrough);
+        ((ITitleBar)_titleBar).PassthroughElements.Remove(appPassthrough);
         Check(titleAgain is { IsHiddenOrHasHiddenAncestor: false } && titleAgain.Frame.Width > 0 &&
             IsWithin(HitAt(Center(WindowRect(leadAgain))), leadAgain) && FindHost()!.Frame.Height >= 24 &&
-            passthroughAfter == passthroughBefore,
+            passthroughAfter == passthroughBefore && appEntryKept,
             $"back on the default template the title shows, the leading button gets the click and the old template's " +
             $"passthrough presenters are gone (host {FindHost()!.Frame}, passthrough {passthroughBefore} → {passthroughAfter})");
         Check(customMargin == Thickness.Zero && defaultAgain != root && defaultAgain.Margin == inlineMargin &&

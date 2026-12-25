@@ -423,7 +423,12 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
         RemoveContentInsetsWindowObserver(wkWebView);
 
         if (!window.StyleMask.HasFlag(NSWindowStyle.FullSizeContentView))
+        {
+            // Nothing sits under the chrome; clear an inset from before, in a window that has had a TitleBar.
+            if (Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.GetController(window) != null)
+                ApplyContentInsets(wkWebView, new Thickness(0));
             return;
+        }
 
         if (Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.IsTitleBarVisible(window))
         {
