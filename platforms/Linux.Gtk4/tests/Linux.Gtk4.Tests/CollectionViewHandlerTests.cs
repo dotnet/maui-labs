@@ -13,8 +13,28 @@ using static Microsoft.Maui.Platforms.Linux.Gtk4.Tests.GtkSignalAssertions;
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 
 [Collection("GTK runtime")]
-public class CollectionViewHandlerTests(ITestOutputHelper output)
+public class CollectionViewHandlerTests(ITestOutputHelper output) : IDisposable
 {
+	// While the test thread owns the default context, GirCore defers finalizer-thread toggle-ref
+	// removal to an idle on this thread, so released rows never run factory signals on the finalizer
+	// thread concurrently with a handler. That thread can briefly hold the context itself.
+	readonly GLib.MainContext _context = OwnDefaultContext();
+
+	public void Dispose() => _context.Release();
+
+	static GLib.MainContext OwnDefaultContext()
+	{
+		Gtk.Module.Initialize();
+		var context = GLib.MainContext.Default();
+		var acquiring = Stopwatch.StartNew();
+		while (!context.Acquire())
+		{
+			Assert.True(acquiring.Elapsed < TimeSpan.FromSeconds(10), "Could not own the default GLib main context.");
+			Thread.Sleep(1);
+		}
+		return context;
+	}
+
 	[GtkRuntimeFact]
 	public void ScrollTo_SelectionModeChangeInSameFrame_ReissuesTarget() =>
 		VerifyScrollToAfterRebuild(0);
@@ -357,21 +377,11 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 	{
 		WithUpdatingCollections(fixture =>
 		{
-			var first = new System.Collections.ObjectModel.ObservableCollection<string>(
-				Enumerable.Range(0, 40).Select(i => $"First {i:000}"));
-			var second = new System.Collections.ObjectModel.ObservableCollection<string>(
-				Enumerable.Range(0, 40).Select(i => $"Second {i:000}"));
-			var groups = new System.Collections.ObjectModel.ObservableCollection<
-				System.Collections.ObjectModel.ObservableCollection<string>> { first, second };
-			fixture.Collection.ItemsSource = null;
-			fixture.Collection.IsGrouped = true;
-			fixture.Collection.GroupHeaderTemplate = new DataTemplate(() => new Label { Text = "Group", HeightRequest = 36 });
-			fixture.Collection.ItemsSource = groups;
-			fixture.Pump();
+			var groups = fixture.ShowTwoGroups();
 			fixture.ScrollMiddle();
 			var before = fixture.FirstVisible();
 			var model = fixture.Selection;
-			first.Insert(0, "Inserted in first group");
+			groups[0].Insert(0, "Inserted in first group");
 			fixture.Pump();
 			Assert.InRange(Math.Abs(fixture.FirstVisible(before.Item).Offset - before.Offset), 0, 1);
 			Assert.Same(model, fixture.Selection);
@@ -386,6 +396,94 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 			fixture.Pump();
 			Assert.Contains("Restored item", NativeLabelTexts(fixture.Handler.PlatformView));
 			Assert.DoesNotContain("No items", NativeLabelTexts(fixture.Handler.PlatformView));
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChange_GroupedMoveRestoresAnchorWhenSlowFramesDelayIdle()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			var groups = fixture.ShowTwoGroups();
+			fixture.ScrollMiddle();
+			var before = fixture.FirstVisible();
+			groups[0].Insert(0, "Inserted in first group");
+			fixture.Pump();
+			// Frames that overrun their interval starve idle sources, as on a loaded CI runner, so
+			// the anchor restore gets fewer idle passes than there are frames.
+			var slowFrames = 8;
+			fixture.Handler.PlatformView.AddTickCallback((_, _) =>
+			{
+				Thread.Sleep(25);
+				return --slowFrames > 0;
+			});
+			groups.Move(0, 1);
+			fixture.Pump();
+			fixture.FirstVisible(before.Item);
+			Assert.False(fixture.Handler.IsScrollRestorationPending);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ItemsUpdatingScrollModeChange_CancellingQueuedReset_RequeuesIt()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			fixture.Collection.Header = null;
+			fixture.Collection.Footer = null;
+			fixture.Collection.EmptyView = null;
+			fixture.Collection.ItemsSource = new List<string>();
+			fixture.Pump();
+			fixture.Collection.ItemsSource = new List<string>();
+			// An unresolvable ScrollTo clears the pending threshold check that would otherwise
+			// requeue the reset restore.
+			fixture.Collection.ScrollTo("missing", position: ScrollToPosition.Start, animate: false);
+			// Tick callbacks run newest first: this idle is queued before the viewport observer
+			// queues the reset restore, and runs before it.
+			fixture.Handler.PlatformView.AddTickCallback((_, _) =>
+			{
+				GLib.Functions.IdleAdd(GLib.Constants.PRIORITY_HIGH, () =>
+				{
+					fixture.Collection.ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepScrollOffset;
+					return false;
+				});
+				return false;
+			});
+			fixture.Pump();
+			Assert.False(fixture.Handler.IsScrollRestorationPending);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void CollectionChange_RestorePassBeforeLayoutDoesNotSettleOnUnsizedAnchor()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			var groups = fixture.ShowTwoGroups();
+			fixture.ScrollMiddle();
+			var before = fixture.FirstVisible();
+			fixture.RunRestorePassBeforeLayout(() => groups[0].Insert(0, "Inserted in first group"));
+			fixture.Pump();
+			Assert.InRange(Math.Abs(fixture.FirstVisible(before.Item).Offset - before.Offset), 0, 1);
+		});
+	}
+
+	[GtkRuntimeFact]
+	public void ScrollTo_RestorePassBeforeLayoutStillAlignsReboundTarget()
+	{
+		WithUpdatingCollections(fixture =>
+		{
+			fixture.ScrollMiddle();
+			var index = fixture.Source.IndexOf(fixture.FirstVisible().Item) + 2;
+			var target = fixture.Source[index];
+			Assert.NotEqual(0, fixture.FirstVisible(target, nativeRow: true).Offset);
+			fixture.RunRestorePassBeforeLayout(() =>
+			{
+				fixture.Collection.ScrollTo(target, position: ScrollToPosition.Start, animate: false);
+				fixture.Source[index] = "Replacement target";
+			});
+			fixture.Pump();
+			Assert.InRange(Math.Abs(fixture.FirstVisible("Replacement target", nativeRow: true).Offset), 0, 1);
 		});
 	}
 
@@ -552,11 +650,64 @@ public class CollectionViewHandlerTests(ITestOutputHelper output)
 			return visible.OrderBy(item => item.Offset).ThenBy(item => item.Item).First();
 		}
 
+		public System.Collections.ObjectModel.ObservableCollection<
+			System.Collections.ObjectModel.ObservableCollection<string>> ShowTwoGroups()
+		{
+			var groups = new System.Collections.ObjectModel.ObservableCollection<
+				System.Collections.ObjectModel.ObservableCollection<string>>
+			{
+				new(Enumerable.Range(0, 40).Select(i => $"First {i:000}")),
+				new(Enumerable.Range(0, 40).Select(i => $"Second {i:000}")),
+			};
+			Collection.ItemsSource = null;
+			Collection.IsGrouped = true;
+			Collection.GroupHeaderTemplate = new DataTemplate(() => new Label { Text = "Group", HeightRequest = 36 });
+			Collection.ItemsSource = groups;
+			Pump();
+			return groups;
+		}
+
+		// Applies a change from a frame's after-paint, where the next frame is not due yet, and runs
+		// the restore pass that change queues before GTK lays out the rows it rebound.
+		public void RunRestorePassBeforeLayout(Action change)
+		{
+			var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+			var queueRestore = typeof(CollectionViewHandler).GetMethod("OnViewportAllocated", flags)!;
+			var restoring = typeof(CollectionViewHandler).GetField("_scrollUpdateSource", flags)!;
+			var clock = Handler.PlatformView.GetFrameClock()!;
+			bool? ranBeforeLayout = null;
+			System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+			void Run(Gdk.FrameClock sender, EventArgs args)
+			{
+				clock.OnAfterPaint -= Run;
+				// GirCore exits the process for an exception that escapes a signal handler.
+				try
+				{
+					change();
+					queueRestore.Invoke(Handler, [Handler.PlatformView.GetAllocatedWidth(), Handler.PlatformView.GetAllocatedHeight()]);
+					var queued = (uint)restoring.GetValue(Handler)! != 0;
+					for (var i = 0; i < 100 && (uint)restoring.GetValue(Handler)! != 0; i++)
+						GLib.MainContext.Default().Iteration(false);
+					ranBeforeLayout = queued && (uint)restoring.GetValue(Handler)! == 0;
+				}
+				catch (Exception ex)
+				{
+					failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+					ranBeforeLayout = false;
+				}
+			}
+			clock.OnAfterPaint += Run;
+			PumpUntil(() => ranBeforeLayout != null);
+			failure?.Throw();
+			Assert.True(ranBeforeLayout, "The restore pass did not run before the next layout.");
+		}
+
 		public void Pump()
 		{
 			var frames = 0;
 			Handler.PlatformView.AddTickCallback((_, _) => ++frames < 6);
-			WaitUntil(() => frames >= 6);
+			// Restoration runs in idle passes between frames; a fixed frame count can end first.
+			PumpUntil(() => frames >= 6 && (!Handler.IsScrollRestorationPending || !Handler.PlatformView.GetMapped()));
 			PumpThroughSentinel();
 		}
 
