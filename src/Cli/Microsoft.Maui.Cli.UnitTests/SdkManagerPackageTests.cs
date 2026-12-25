@@ -212,7 +212,7 @@ public class SdkManagerPackageTests : IDisposable
 
         var startInfo = SdkManager.CreatePackageListStartInfo(toolPath, sdkPath, null, isWindows: true);
 
-        Assert.Equal("cmd.exe", startInfo.FileName);
+        Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"), startInfo.FileName);
         Assert.Empty(startInfo.ArgumentList);
         Assert.Equal("/d /s /v:off /c \"\"%MAUI_SDK_MANAGER_PATH%\" --list \"--sdk_root=%ANDROID_HOME%\"\"", startInfo.Arguments);
         Assert.Equal(toolPath, startInfo.Environment["MAUI_SDK_MANAGER_PATH"]);
@@ -310,6 +310,16 @@ public class SdkManagerPackageTests : IDisposable
 
         var javaHome = File.ReadAllText(Path.Combine(_sdkPath, "cmdline-tools", "latest", "bin", "java-home.txt")).Trim();
         Assert.Equal(Path.Combine(_sdkPath, "jdk"), javaHome);
+    }
+
+    [Fact]
+    public async Task InstallPackagesAsync_JavaAccessDeniedException_ReportsPermissionDenied()
+    {
+        // Command-line Tools 24 reports a protected folder as a Java stack trace without any of the other permission phrases.
+        using var manager = CreateManager("", "java.nio.file.AccessDeniedException: C:\\sdk\\.sdk", exitCode: 1);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => manager.InstallPackagesAsync(["platform-tools"], acceptLicenses: false, _ => { }));
     }
 
     SdkManager CreateManager(string output, string error = "", int exitCode = 0, string? jdkPath = null)

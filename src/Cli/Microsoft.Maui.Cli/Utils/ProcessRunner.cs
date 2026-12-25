@@ -508,9 +508,6 @@ public static class ProcessRunner
 		if (string.IsNullOrEmpty(processPath))
 			return false;
 
-		// Reconstruct command line args (skip the first which is the exe path)
-		var args = Environment.GetCommandLineArgs().Skip(1);
-
 		var psi = new ProcessStartInfo
 		{
 			FileName = processPath,
@@ -518,7 +515,7 @@ public static class ProcessRunner
 			UseShellExecute = true,
 		};
 
-		foreach (var arg in args)
+		foreach (var arg in GetRelaunchArguments(processPath, Environment.GetCommandLineArgs()))
 			psi.ArgumentList.Add(arg);
 
 		try
@@ -533,6 +530,17 @@ public static class ProcessRunner
 			return false;
 		}
 	}
+
+	/// <summary>
+	/// Arguments to pass to <paramref name="processPath"/> to relaunch the current command.
+	/// Under the dotnet host (<c>dotnet maui.dll ...</c>) the first command-line token is the managed
+	/// entry assembly and must be kept. An apphost (<c>maui.exe</c>) is the process itself, so its first
+	/// token is dropped; the runtime reports it as <c>maui.dll</c> on .NET 8/10, so it can't be told apart by extension.
+	/// </summary>
+	internal static IEnumerable<string> GetRelaunchArguments(string processPath, string[] commandLineArgs) =>
+		Path.GetFileNameWithoutExtension(processPath).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+			? commandLineArgs
+			: commandLineArgs.Skip(1);
 
 	/// <summary>
 	/// Checks whether the current process is running with administrator privileges.

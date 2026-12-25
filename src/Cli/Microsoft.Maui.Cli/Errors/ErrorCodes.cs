@@ -71,4 +71,10 @@ public static class ErrorCodes
 	public const string DotNetNotFound = "E2401";
 	public const string MauiWorkloadMissing = "E2402";
 	public const string DiagnosticsToolNotFound = "E2403";
+
+	// Network errors (E4xxx)
+	public const string NetworkRequestFailed = "E4001";
+
+	// Permission errors (E5xxx)
+	public const string AdministratorAccessRequired = "E5001";
 }

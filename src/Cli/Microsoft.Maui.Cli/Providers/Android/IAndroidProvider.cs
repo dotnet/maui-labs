@@ -133,6 +133,12 @@ public interface IAndroidProvider : IDisposable
 	Task<List<SdkPackage>> GetAvailablePackagesAsync(CancellationToken cancellationToken = default);
 
 	/// <summary>
+	/// Adds each package's license id and dependency package paths from the Android manifest feed.
+	/// The feed covers a subset of the packages sdkmanager lists; the others are returned unchanged.
+	/// </summary>
+	Task<List<SdkPackage>> AddLicenseInfoAsync(IEnumerable<SdkPackage> packages, CancellationToken cancellationToken = default);
+
+	/// <summary>
 	/// Gets the most recent installed system image for AVD creation.
 	/// Returns the system image path (e.g., "system-images;android-35;google_apis;arm64-v8a") or null if none found.
 	/// </summary>
@@ -168,6 +174,18 @@ public interface IAndroidProvider : IDisposable
 	/// Accepts all SDK licenses with progress reporting.
 	/// </summary>
 	Task AcceptLicensesAsync(Action<string>? onProgress, CancellationToken cancellationToken = default);
+
+	/// <summary>
+	/// Lists SDK licenses with their text and whether they are already accepted. Scoped to the licenses
+	/// the given packages (and their dependencies) need, or every known license when <paramref name="packages"/> is null.
+	/// </summary>
+	Task<List<AndroidLicense>> GetLicensesAsync(IEnumerable<string>? packages = null, CancellationToken cancellationToken = default);
+
+	/// <summary>
+	/// Accepts SDK licenses by id without prompting (all of them when <paramref name="licenseIds"/> is null)
+	/// and returns the accepted ids.
+	/// </summary>
+	Task<List<string>> AcceptLicensesByIdAsync(IEnumerable<string>? licenseIds, CancellationToken cancellationToken = default);
 
 	/// <summary>
 	/// Checks if SDK licenses have been accepted.
@@ -256,6 +274,17 @@ public record SdkPackage
 	public string? Description { get; init; }
 	public string? Location { get; init; }
 	public bool IsInstalled { get; init; }
+
+	/// <summary>
+	/// Id of the license that must be accepted to install this package, or <see langword="null"/> when
+	/// there is none or the Android manifest feed does not describe the package.
+	/// </summary>
+	public string? License { get; init; }
+
+	/// <summary>
+	/// Paths of the packages this one depends on, when the Android manifest feed lists them.
+	/// </summary>
+	public string[]? Dependencies { get; init; }
 }
 
 /// <summary>
@@ -265,7 +294,7 @@ public record SdkPackage
 /// <param name="Package">The package being installed (e.g. <c>system-images;android-37.0;google_apis_ps16k;arm64-v8a</c>).</param>
 /// <param name="PackageIndex">1-based index of this package within the overall batch.</param>
 /// <param name="PackageTotal">Total number of packages in the batch.</param>
-/// <param name="Phase">Human-readable phase parsed from sdkmanager output (e.g. <c>Downloading</c>, <c>Unzipping</c>), or empty when unknown.</param>
+/// <param name="Phase">Human-readable phase parsed from sdkmanager output (e.g. <c>Downloading</c>, <c>Unzipping</c>), <c>Installed</c> once the package finished, or empty when unknown.</param>
 /// <param name="Percent">Percent (0-100) for the current package, or -1 when sdkmanager has not reported a percentage yet.</param>
 public record AndroidPackageInstallProgress(
 	string Package,

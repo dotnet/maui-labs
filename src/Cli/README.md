@@ -233,6 +233,11 @@ maui android install
 maui android sdk list
 maui android sdk install "platforms;android-35"
 
+# Review and accept SDK licenses without prompts (IDEs, CI)
+maui android sdk licenses "platforms;android-35" --json
+maui android sdk accept-licenses --id android-sdk-license --json
+maui android sdk install "platforms;android-35" --json --ci
+
 # Ensure the latest Android command-line tools are installed
 maui android sdk update-tools
 maui android sdk update-tools --json
@@ -280,6 +285,47 @@ current or were installed; it does not claim an update occurred.
 The resolver prefers `cmdline-tools/latest`, then the highest installed
 command-line tools revision. Legacy `tools/bin` installations are no longer
 supported; run `maui android sdk update-tools` to install modern tools.
+
+#### Licenses, dependencies and progress for IDEs and automation
+
+A host that shows the Android SDK license text itself (an IDE, a CI script) can
+drive the whole flow through `--json` without a prompt:
+
+- `sdk list --json` adds `license` (the license id) and `dependencies` (package
+  paths) to each package that Google's Android SDK manifest feed describes, as
+  listed for the newest revision in the feed. Both are omitted for other
+  packages and when the feed is unreachable.
+- `sdk licenses [packages...] [--pending]` lists `{ "id", "text", "accepted" }`
+  for the licenses the packages and their dependencies require (all licenses
+  when no package is given). `--pending` drops the accepted ones.
+- `sdk accept-licenses --id <id> [--id <id>...]` or `--all` accepts licenses
+  without prompting by writing the standard `<sdk>/licenses/<id>` hash files and
+  reports `{ "success": true, "status": "accepted", "accepted": ["<id>"] }`.
+  An unknown id fails with `E1004`. Without either option the command stays
+  interactive.
+- `sdk install --ci` never prompts and never accepts a license for you. If a
+  license the packages need is not accepted it fails with `E2103`, whose
+  `context.licenses` lists the ids, before anything is installed (for the
+  packages the feed describes, see below). The check covers the requested
+  packages and their dependencies whether or not they are already installed, so
+  pass only what you need. Pass `--accept-licenses` to accept them as part of
+  the install. Without `--ci`, `sdk install` accepts the licenses it needs, as
+  before.
+- `sdk install --json` streams `{ "status": "progress", "message": "...",
+  "percentage": 40, "package": "platform-tools" }` records before the result.
+  `percentage` is the one `sdkmanager` reports for the current phase and is
+  omitted when it reports none.
+- `--no-elevate` makes `sdk install`, `sdk accept-licenses` and `android install`
+  fail with `E5001` instead of relaunching elevated when administrator access is
+  needed (Windows), so the host can elevate on its own terms.
+
+The manifest feed covers only part of what `sdkmanager` lists, so `--ci` checks
+licenses up front only for packages the feed knows, and skips the check when the
+feed is unreachable. For other packages, `sdkmanager` before Command-line Tools
+24 stops with `E2103` (without `context.licenses`) when it declines a license,
+after the packages listed before it have been installed; Command-line Tools 24
+and later do not ask about the common SDK license at all, so `--ci` cannot gate
+them.
 
 ### 6. Set up Apple development (macOS only)
 
@@ -335,7 +381,8 @@ VS Code, GitHub Copilot desktop, and Copilot CLI setup.
 | `maui android sdk install` | Install Android SDK packages |
 | `maui android sdk check` | Check Android SDK installation status |
 | `maui android sdk uninstall` | Uninstall Android SDK packages |
-| `maui android sdk accept-licenses` | Accept Android SDK licenses interactively |
+| `maui android sdk licenses` | List Android SDK licenses and whether they are accepted (`--json` includes the text) |
+| `maui android sdk accept-licenses` | Accept Android SDK licenses, interactively or with `--id`/`--all` |
 | `maui android sdk update-tools` | Ensure the latest Android SDK command-line tools are installed |
 | `maui android jdk install` | Install and manage JDK versions |
 | `maui android jdk check` | Check JDK installation status |
@@ -536,8 +583,8 @@ For non-DevFlow `maui` commands, when a command throws an exception that is hand
 | `E23xx` | `platform` | `E2301` WindowsSdkNotFound |
 | `E24xx` | `platform` | `E2401` DotNetNotFound, `E2402` MauiWorkloadMissing, `E2403` DiagnosticsToolNotFound |
 | `E3xxx` | `user` | User action required (wrong arguments, missing inputs) |
-| `E4xxx` | `network` | Download / connectivity failures |
-| `E5xxx` | `permission` | Privacy / OS permission issues |
+| `E4xxx` | `network` | `E4001` NetworkRequestFailed: download / connectivity failures |
+| `E5xxx` | `permission` | `E5001` AdministratorAccessRequired; privacy / OS permission issues |
 
 A `maui errors list` command is planned (issue [#197](https://github.com/dotnet/maui-labs/issues/197)) to expose this catalogue at runtime. The table above is the authoritative list until then.
 

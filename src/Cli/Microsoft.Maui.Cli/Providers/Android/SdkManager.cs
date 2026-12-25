@@ -20,6 +20,7 @@ public partial class SdkManager : IDisposable
 	readonly Func<string?> _getSdkPath;
 	readonly Func<string?> _getJdkPath;
 	readonly XatSdkManager _sdkManager;
+	readonly Func<string, CancellationToken, Task<AndroidSdkManifest>> _loadManifest;
 
 	/// <summary>
 	/// Creates a logger that forwards android-tools diagnostics when verbose mode is active.
@@ -43,11 +44,13 @@ public partial class SdkManager : IDisposable
 	{
 	}
 
-	internal SdkManager(Func<string?> getSdkPath, Func<string?> getJdkPath, XatSdkManager sdkManager)
+	internal SdkManager(Func<string?> getSdkPath, Func<string?> getJdkPath, XatSdkManager sdkManager,
+		Func<string, CancellationToken, Task<AndroidSdkManifest>>? loadManifest = null)
 	{
 		_getSdkPath = getSdkPath;
 		_getJdkPath = getJdkPath;
 		_sdkManager = sdkManager;
+		_loadManifest = loadManifest ?? AndroidSdkManifest.LoadAsync;
 	}
 
 	(string? SdkPath, string? JdkPath) SyncPaths()
@@ -102,8 +105,8 @@ public partial class SdkManager : IDisposable
 
 		try
 		{
-			// No progress requested: install everything in one buffered upstream call.
-			if (onProgress is null)
+			// Licenses are auto-accepted and no progress is wanted: install everything in one buffered upstream call.
+			if (onProgress is null && acceptLicenses)
 			{
 				await _sdkManager.InstallAsync(packageList, acceptLicenses, cancellationToken);
 				return;
@@ -124,27 +127,22 @@ public partial class SdkManager : IDisposable
 
 				// Seed an initial update so the UI immediately reflects which package is starting,
 				// before sdkmanager prints its first progress line.
-				onProgress(new AndroidPackageInstallProgress(package, index, packageList.Count, string.Empty, -1));
+				onProgress?.Invoke(new AndroidPackageInstallProgress(package, index, packageList.Count, string.Empty, -1));
 
-				// Live streaming needs stdin to auto-accept per-package license prompts; without
-				// auto-accept a prompt would deadlock behind the redirected stdout. When we can't
-				// auto-accept, fall back to the buffered upstream install for this package — the
-				// seed callback above still gives coarse per-package progress.
-				if (acceptLicenses)
-				{
-					await RunSdkManagerInstallAsync(
-						sdkManagerPath, package, acceptLicenses, sdkPath, jdkPath,
-						(phase, percent) => onProgress(
-							new AndroidPackageInstallProgress(package, index, packageList.Count, phase, percent)),
-						cancellationToken);
-				}
-				else
-				{
-					await _sdkManager.InstallAsync(new[] { package }, acceptLicenses, cancellationToken);
-				}
+				// The upstream wrapper leaves stdin inherited when not accepting licenses, so a license
+				// prompt would block on the caller's terminal. Run sdkmanager ourselves so stdin is always
+				// controlled: answered with "y" when accepting, closed (an implicit "no") otherwise.
+				await RunSdkManagerInstallAsync(
+					sdkManagerPath, package, acceptLicenses, sdkPath, jdkPath,
+					(phase, percent) => onProgress?.Invoke(
+						new AndroidPackageInstallProgress(package, index, packageList.Count, phase, percent)),
+					cancellationToken);
+
+				// sdkmanager's last printed percentage is not always 100, so mark the package as done explicitly.
+				onProgress?.Invoke(new AndroidPackageInstallProgress(package, index, packageList.Count, "Installed", 100));
 			}
 		}
-		catch (Exception ex) when (ex is not OperationCanceledException)
+		catch (Exception ex) when (ex is not (OperationCanceledException or MauiToolException))
 		{
 			if (IsPermissionError(ex))
 				throw new UnauthorizedAccessException($"Failed to install packages (permission denied): {ex.Message}", ex);
@@ -159,8 +157,9 @@ public partial class SdkManager : IDisposable
 	/// <summary>
 	/// Runs <c>sdkmanager &lt;package&gt;</c> directly (instead of going through the upstream wrapper,
 	/// which buffers stdout) so we can stream live download/extraction progress to <paramref name="onProgress"/>.
-	/// When <paramref name="acceptLicenses"/> is true, writes <c>y</c> to stdin every 500ms to mirror
-	/// the upstream auto-accept loop and keep the install non-interactive.
+	/// stdin is always redirected so a license prompt can never wait on a terminal: when
+	/// <paramref name="acceptLicenses"/> is true, writes <c>y</c> every 500ms to mirror the upstream
+	/// auto-accept loop; otherwise stdin is closed, which sdkmanager treats as declining the license.
 	/// </summary>
 	async Task RunSdkManagerInstallAsync(string sdkManagerPath, string package, bool acceptLicenses,
 		string? sdkPath, string? jdkPath, Action<string, int> onProgress, CancellationToken cancellationToken)
@@ -169,7 +168,7 @@ public partial class SdkManager : IDisposable
 		psi.CreateNoWindow = true;
 		psi.RedirectStandardOutput = true;
 		psi.RedirectStandardError = true;
-		psi.RedirectStandardInput = acceptLicenses;
+		psi.RedirectStandardInput = true;
 
 		// On Windows, sdkmanager resolves to a .bat wrapper. The start-info helper invokes it
 		// through cmd.exe while keeping paths and the package ID out of the command text.
@@ -178,6 +177,9 @@ public partial class SdkManager : IDisposable
 
 		if (!process.Start())
 			throw new InvalidOperationException($"Failed to start sdkmanager for package '{package}'.");
+
+		if (!acceptLicenses)
+			process.StandardInput.Close();
 
 		// Stops the auto-accept loop deterministically once the process exits or the caller cancels.
 		// Linked to the caller's token so cancellation also tears the loop down.
@@ -208,7 +210,12 @@ public partial class SdkManager : IDisposable
 			}, stopAccept.Token);
 		}
 
-		var stdoutTask = ReadProgressStreamAsync(process.StandardOutput, onProgress, cancellationToken);
+		var licenseDeclined = false;
+		var stdoutTask = ReadProgressStreamAsync(process.StandardOutput, onProgress, line =>
+		{
+			if (!acceptLicenses && LicenseNotAccepted().IsMatch(line))
+				licenseDeclined = true;
+		}, cancellationToken);
 		var stderrTask = ReadIntoBufferAsync(process.StandardError, stderr, cancellationToken);
 
 		try
@@ -249,6 +256,11 @@ public partial class SdkManager : IDisposable
 				ExceptionDispatchInfo.Capture(fault).Throw();
 		}
 
+		// sdkmanager skips a package whose license was declined and still exits 0, so its output (stdout or
+		// stderr) is the only signal that nothing was installed.
+		if (licenseDeclined || (!acceptLicenses && LicenseNotAccepted().IsMatch(stderr.ToString())))
+			throw LicensesNotAccepted([package]);
+
 		if (process.ExitCode != 0)
 		{
 			throw new InvalidOperationException(
@@ -268,15 +280,17 @@ public partial class SdkManager : IDisposable
 	}
 
 	/// <summary>
-	/// Reads sdkmanager stdout line by line and reports parsed progress. <see cref="TextReader.ReadLineAsync()"/>
-	/// treats a lone carriage return as a line terminator, so the in-place <c>[====] NN%</c> updates
-	/// sdkmanager emits each surface as their own line.
+	/// Reads sdkmanager stdout line by line, passing each raw line to <paramref name="onLine"/> and reporting
+	/// parsed progress. <see cref="TextReader.ReadLineAsync()"/> treats a lone carriage return as a line
+	/// terminator, so the in-place <c>[====] NN%</c> updates sdkmanager emits each surface as their own line.
 	/// </summary>
-	static async Task ReadProgressStreamAsync(StreamReader reader, Action<string, int> onProgress, CancellationToken cancellationToken)
+	static async Task ReadProgressStreamAsync(StreamReader reader, Action<string, int> onProgress,
+		Action<string> onLine, CancellationToken cancellationToken)
 	{
 		string? line;
 		while ((line = await reader.ReadLineAsync(cancellationToken)) != null)
 		{
+			onLine(line);
 			if (TryParseInstallProgressLine(line, out var phase, out var percent))
 				onProgress(phase, percent);
 		}
@@ -350,6 +364,10 @@ public partial class SdkManager : IDisposable
 
 	[GeneratedRegex(@"(\d{1,3})\s*%")]
 	private static partial Regex PercentRegex();
+
+	// Matches both "...the license is not accepted" and "...their licenses ... were not accepted".
+	[GeneratedRegex(@"licenses?\b.*\bnot accepted", RegexOptions.IgnoreCase)]
+	private static partial Regex LicenseNotAccepted();
 
 	static string ExtractPhase(string text)
 	{
@@ -484,7 +502,9 @@ public partial class SdkManager : IDisposable
 		return message.Contains("Failed to read or create install properties file", StringComparison.OrdinalIgnoreCase)
 			|| message.Contains("access is denied", StringComparison.OrdinalIgnoreCase)
 			|| message.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
-			|| message.Contains("Access to the path", StringComparison.OrdinalIgnoreCase);
+			|| message.Contains("Access to the path", StringComparison.OrdinalIgnoreCase)
+			// Command-line Tools 24 prints the Java exception, e.g. "java.nio.file.AccessDeniedException: C:\sdk\.sdk".
+			|| message.Contains("AccessDeniedException", StringComparison.Ordinal);
 	}
 
 	/// <summary>
