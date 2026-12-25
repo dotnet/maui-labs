@@ -562,6 +562,10 @@ try {
     }
 
     if ($Backend -in @('all', 'appkit')) {
+        $appKitEssentialsProject = Join-Path $repo 'platforms\MacOS\src\MacOS.Essentials\MacOS.Essentials.csproj'
+        Invoke-DotNet @('pack', $appKitEssentialsProject, '-c', 'Release', '-o', $packages.FullName,
+            "-p:PackageVersion=$version", "-p:TargetFrameworks=$AppKitTargetFramework", '-v:minimal')
+
         Invoke-BackendAcceptance `
             -Name 'appkit' `
             -PackageId 'Microsoft.Maui.Platforms.MacOS' `
