@@ -539,6 +539,8 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
     // The attached sheet's own position, as a distance from the window top, before any TitleBar moved it; -1 when
     // it hasn't been moved yet.
     nfloat _sheetNaturalTop = -1;
+    // The attached sheet's own height, kept while a TitleBar shortens it to fit below the reservation.
+    nfloat _sheetNaturalHeight = -1;
 
     internal CGRect PositionSheet(NSWindow window, NSWindow sheet, CGRect usingRect)
     {
@@ -550,6 +552,8 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
             return usingRect;
         }
 
+        if (sheet != _positionedSheet)
+            _sheetNaturalHeight = -1;
         _positionedSheet = sheet;
         if (edge >= usingRect.Y)
         {
@@ -558,6 +562,8 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         }
 
         _sheetNaturalTop = window.Frame.Height - usingRect.Y;
+        // Fit a sheet taller than the space below the TitleBar once AppKit has placed it.
+        NSApplication.SharedApplication.BeginInvokeOnMainThread(KeepAttachedSheetBelowTitleBar);
         return new CGRect(usingRect.X, edge, usingRect.Width, usingRect.Height);
     }
 
@@ -576,15 +582,23 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         {
             _positionedSheet = sheet;
             _sheetNaturalTop = -1;
+            _sheetNaturalHeight = -1;
         }
         // Not moved yet, so where it is now is where AppKit put it.
         if (_sheetNaturalTop < 0)
             _sheetNaturalTop = currentTop;
+        if (_sheetNaturalHeight < 0)
+            _sheetNaturalHeight = sheet.Frame.Height;
 
         var reservedTop = MacOSTitleBarReservation.GetEdgeInWindow(window) is { } edge ? window.Frame.Height - edge : 0;
         var desiredTop = (nfloat)Math.Max((double)_sheetNaturalTop, (double)reservedTop);
-        if (Math.Abs((double)(desiredTop - currentTop)) > 0.5)
-            sheet.SetFrameOrigin(new CGPoint(sheet.Frame.X, window.Frame.GetMaxY() - desiredTop - sheet.Frame.Height));
+        // Below the TitleBar the sheet keeps to the window, giving height back as the TitleBar shrinks.
+        var desiredHeight = (nfloat)Math.Max(1, Math.Min((double)_sheetNaturalHeight, (double)(window.Frame.Height - desiredTop)));
+        if (Math.Abs((double)(desiredTop - currentTop)) > 0.5 || Math.Abs((double)(desiredHeight - sheet.Frame.Height)) > 0.5)
+        {
+            sheet.SetFrame(new CGRect(sheet.Frame.X, window.Frame.GetMaxY() - desiredTop - desiredHeight,
+                sheet.Frame.Width, desiredHeight), true);
+        }
     }
 
     public static void MapSize(WindowHandler handler, IWindow window)

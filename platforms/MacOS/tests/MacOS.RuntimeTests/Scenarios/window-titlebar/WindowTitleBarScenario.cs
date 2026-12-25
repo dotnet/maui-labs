@@ -13,7 +13,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar", 11,
-        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 67, TimeoutSeconds: 300));
+        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 68, TimeoutSeconds: 300));
 }
 
 /// <summary>
@@ -285,6 +285,14 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
             $"after AppKit repositions an open sheet for a resize, a short TitleBar coming back leaves it there ({string.Join(" → ", resizedSheet)})");
         _window.Height = 560;
         await Settle();
+        // A sheet taller than the space below a growing TitleBar is shortened to fit, and gets its height back.
+        var tallSheet = await SheetFramesAsync(400,
+            async () => { _titleBar.HeightRequest = 260; await Settle(); },
+            async () => { _titleBar.HeightRequest = -1; await Settle(); });
+        Check(tallSheet.Count == 3 && tallSheet[1].Top >= 259.5 && tallSheet[1].Top + tallSheet[1].Height <= 560.5 &&
+            Math.Abs(tallSheet[2].Height - tallSheet[0].Height) < 0.5 && Math.Abs(tallSheet[2].Top - tallSheet[0].Top) < 1.5,
+            $"a tall open sheet fits below a 260 pt TitleBar inside the window and is restored afterwards " +
+            $"({string.Join(" → ", tallSheet.Select(f => $"{f.Top}+{f.Height}"))})");
         await _navigation.PushAsync(details, false);
         await Settle();
         var stackedSheetTop = await SheetTopAsync();
@@ -732,14 +740,17 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
 
     async Task<double> SheetTopAsync() => (await SheetTopsAsync())[0];
 
-    // The sheet's top edge, in points from the top of the parent window, when it opens and after each step.
-    async Task<List<double>> SheetTopsAsync(params Func<Task>[] steps)
+    async Task<List<double>> SheetTopsAsync(params Func<Task>[] steps) =>
+        (await SheetFramesAsync(160, steps)).Select(frame => frame.Top).ToList();
+
+    // The sheet's top edge (in points from the top of the parent window) and height, when it opens and after each step.
+    async Task<List<(double Top, double Height)>> SheetFramesAsync(double height, params Func<Task>[] steps)
     {
-        var tops = new List<double>();
+        var tops = new List<(double Top, double Height)>();
         var modal = new ContentPage { Content = new Label { Text = "Sheet" } };
         MacOSPage.SetModalPresentationStyle(modal, MacOSModalPresentationStyle.Sheet);
         MacOSPage.SetModalSheetWidth(modal, 300);
-        MacOSPage.SetModalSheetHeight(modal, 160);
+        MacOSPage.SetModalSheetHeight(modal, height);
         await _window.Navigation.PushModalAsync(modal, false);
         var sheet = await WaitForAsync(() => _nsWindow.AttachedSheet, 3000);
         if (sheet != null)
@@ -754,18 +765,18 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
                     break;
                 last = sheet.Frame;
             }
-            tops.Add((double)(_nsWindow.Frame.GetMaxY() - sheet.Frame.GetMaxY()));
+            tops.Add(((double)(_nsWindow.Frame.GetMaxY() - sheet.Frame.GetMaxY()), (double)sheet.Frame.Height));
             foreach (var step in steps)
             {
                 await step();
-                tops.Add((double)(_nsWindow.Frame.GetMaxY() - sheet.Frame.GetMaxY()));
+                tops.Add(((double)(_nsWindow.Frame.GetMaxY() - sheet.Frame.GetMaxY()), (double)sheet.Frame.Height));
             }
         }
         await _window.Navigation.PopModalAsync(false);
         await WaitForAsync(() => _nsWindow.AttachedSheet == null ? _nsWindow : null, 3000);
         await Settle();
         if (tops.Count == 0)
-            tops.Add(-1);
+            tops.Add((-1, -1));
         return tops;
     }
 

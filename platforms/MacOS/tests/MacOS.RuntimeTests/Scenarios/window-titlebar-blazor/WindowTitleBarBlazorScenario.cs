@@ -180,13 +180,17 @@ sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
 
         // Without full-size content a stacked TitleBar leaves nothing under the chrome: no inset from before.
         _page.ToolbarItems.Add(new ToolbarItem { Text = "Item" });
+        await Settle();
+        var insetBeforeToggle = InsetTop();
         Microsoft.Maui.Platforms.MacOS.Platform.MacOSWindow.SetFullSizeContentView(_window, false);
         await Settle();
+        var insetAfterToggle = InsetTop();
         titleBar.IsVisible = true;
         _window.TitleBar = titleBar;
         await Settle();
-        Check(FindHost() is { Superview: not null } && InsetTop() == 0,
-            $"a stacked TitleBar without full-size content clears the automatic inset ({Report()})");
+        Check(insetBeforeToggle > 0 && insetAfterToggle == 0 && FindHost() is { Superview: not null } && InsetTop() == 0,
+            $"turning full-size content off clears the automatic inset, and a stacked TitleBar keeps it clear " +
+            $"(inset {insetBeforeToggle} → {insetAfterToggle}, {Report()})");
         context.Pass("offscreen-restore");
     }
 

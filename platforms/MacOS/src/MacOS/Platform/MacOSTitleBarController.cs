@@ -46,6 +46,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 	nfloat _measuredWidth = -1;
 	nfloat? _publishedEdge;
 	nfloat _publishedChrome = -1;
+	bool? _publishedFullSize;
 	bool _updating;
 	bool _updateAgain;
 	bool _updateQueued;
@@ -311,16 +312,19 @@ internal sealed class MacOSTitleBarController : IDisposable
 		// The native chrome (toolbar) can change while the TitleBar is hidden; content that sizes itself to the
 		// chrome (the BlazorWebView overlay and insets) follows it through the same notification.
 		var chrome = _window.Frame.Height - _window.ContentLayoutRect.Height;
+		var fullSize = _window.StyleMask.HasFlag(NSWindowStyle.FullSizeContentView);
 		if (edge != _publishedEdge || oldHeight != Height)
 		{
 			_publishedEdge = edge;
 			_publishedChrome = chrome;
+			_publishedFullSize = fullSize;
 			handler.OnTitleBarReservationChanged();
 			MacOSTitleBarReservation.RaiseChanged(_window);
 		}
-		else if (chrome != _publishedChrome)
+		else if (chrome != _publishedChrome || fullSize != _publishedFullSize)
 		{
 			_publishedChrome = chrome;
+			_publishedFullSize = fullSize;
 			MacOSTitleBarReservation.RaiseChanged(_window);
 		}
 	}
