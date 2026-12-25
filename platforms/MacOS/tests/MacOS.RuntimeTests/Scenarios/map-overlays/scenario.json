@@ -1,0 +1,27 @@
+{
+  "name": "map-overlays",
+  "expectedCases": 8,
+  "expectedAssertions": 31,
+  "timeoutSeconds": 240,
+  "evidence": [
+    "assertions.txt"
+  ],
+  "fixedEvidence": [
+    "elements.png",
+    "live-fill.png",
+    "callout.png",
+    "callout.json",
+    "clicks.jsonl"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/MapHandler.cs",
+    "replace": {
+      "old": "            [nameof(IMap.Elements)] = MapElements,\n",
+      "new": ""
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "map-overlays.no-overlays",
+    "message": "BASELINE_MAP_ELEMENTS: the Map's MapElements were not drawn."
+  }
+}
