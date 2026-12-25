@@ -664,8 +664,11 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
             case NavigationPage nav:
                 nav.Pushed += OnNavigationChanged;
                 nav.Popped += OnNavigationChanged;
+                // PopToRootAsync raises PoppedToRoot, not Popped.
+                nav.PoppedToRoot += OnNavigationChanged;
                 _subscriptions.Add((nav, "Pushed"));
                 _subscriptions.Add((nav, "Popped"));
+                _subscriptions.Add((nav, "PoppedToRoot"));
                 SubscribePageChanges((IView?)nav.CurrentPage);
                 break;
 
@@ -692,6 +695,7 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
                 case NavigationPage nav:
                     nav.Pushed -= OnNavigationChanged;
                     nav.Popped -= OnNavigationChanged;
+                    nav.PoppedToRoot -= OnNavigationChanged;
                     break;
                 case FlyoutPage flyout:
                     flyout.PropertyChanged -= OnFlyoutPropertyChanged;
