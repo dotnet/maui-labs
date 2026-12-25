@@ -101,3 +101,4 @@ If the tool calls a new agent endpoint, add the client method in `Microsoft.Maui
 | `SensorTools.cs` | `maui_sensors_list`, `maui_sensors_start`, `maui_sensors_stop` | Device sensors |
 | `ThemeTools.cs` | `maui_get_theme`, `maui_set_theme` | Theme switching |
 | `TreeTool.cs` | `maui_tree` | Visual tree inspection |
+| `WebViewTools.cs` | `maui_webview_navigate`, `maui_webview_click`, `maui_webview_fill`, `maui_webview_type`, `maui_webview_dom_query`, `maui_webview_screenshot` | Blazor WebView interaction |
