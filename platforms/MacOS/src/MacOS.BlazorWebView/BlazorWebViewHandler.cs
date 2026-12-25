@@ -222,6 +222,7 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
     }
 
     Action<NSWindow>? _windowTitleBarRelay;
+    WeakReference<NSWindow>? _lastWindow;
 
     // A window TitleBar owns the titlebar band while it is visible: the drag overlay is removed and automatic insets
     // cover only chrome that still overlaps the web view. Both are recomputed once its layout has settled.
@@ -232,7 +233,9 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
 
         if (webView.Window == null)
         {
-            // Off screen (e.g. under a pushed page): both reconcile when the web view is back in a window.
+            // Off screen (e.g. under a pushed page): both reconcile when the web view is back in the window it was in.
+            if (_lastWindow is null || !_lastWindow.TryGetTarget(out var last) || last != window)
+                return;
             InstallTitlebarDragOverlay(webView);
             if (VirtualView is MacOSBlazorWebView offscreen)
                 MapContentInsets(this, offscreen);
@@ -241,6 +244,7 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
 
         if (webView.Window != window)
             return;
+        _lastWindow = new WeakReference<NSWindow>(window);
 
         NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
         {
@@ -664,6 +668,8 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
         void TryInstall()
         {
             var window = webView.Window;
+            if (window != null)
+                _lastWindow = new WeakReference<NSWindow>(window);
             if (window == null)
             {
                 // View isn't in a window yet — observe via viewDidMoveToWindow

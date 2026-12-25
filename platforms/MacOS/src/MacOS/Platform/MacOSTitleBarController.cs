@@ -43,6 +43,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 	MacOSToolbarManager? _toolbar;
 	TitleBarTemplateAdapter? _adapter;
 	object? _templateRoot;
+	List<IView>? _outgoingTemplateParts;
 	nfloat _measuredWidth = -1;
 	nfloat? _publishedEdge;
 	nfloat _publishedChrome = -1;
@@ -154,10 +155,49 @@ internal sealed class MacOSTitleBarController : IDisposable
 			return;
 
 		_templateRoot = root;
+		RemoveOutgoingTemplateParts(titleBar);
 		CreateAdapter(titleBar);
 		ApplySlotStates(titleBar);
 		ApplyFlowDirectionState();
 		ApplyActiveState();
+	}
+
+	static readonly string[] PassthroughPartNames =
+	{
+		Microsoft.Maui.Controls.TitleBar.TitleBarLeading,
+		Microsoft.Maui.Controls.TitleBar.TitleBarContent,
+		Microsoft.Maui.Controls.TitleBar.TitleBarTrailing,
+	};
+
+	// The presenters TitleBar.OnApplyTemplate adds to PassthroughElements for the current root.
+	static List<IView> TemplateParts(Microsoft.Maui.Controls.TitleBar titleBar)
+	{
+		var parts = new List<IView>();
+		if (((IContentView)titleBar).PresentedContent is not Element root)
+			return parts;
+		foreach (var name in PassthroughPartNames)
+		{
+			try
+			{
+				if (root.FindByName(name) is IView part)
+					parts.Add(part);
+			}
+			catch (InvalidOperationException)
+			{
+				// A custom template root without a name scope has no named parts.
+			}
+		}
+		return parts;
+	}
+
+	// OnApplyTemplate appends the new root's presenters without removing the old root's; the app's own entries stay.
+	void RemoveOutgoingTemplateParts(Microsoft.Maui.Controls.TitleBar titleBar)
+	{
+		if (_outgoingTemplateParts is not { } outgoing)
+			return;
+		_outgoingTemplateParts = null;
+		foreach (var part in outgoing)
+			titleBar.PassthroughElements.Remove(part);
 	}
 
 	// A new template root starts with every slot collapsed, and TitleBar only updates a slot when its property
@@ -404,15 +444,14 @@ internal sealed class MacOSTitleBarController : IDisposable
 			UpdateTemplateMargin();
 		}
 
-		_titleBar.Arrange(new Graphics.Rect(0, 0, (double)bounds.Width, (double)bounds.Height));
+		var rect = new Graphics.Rect(0, 0, (double)bounds.Width, (double)bounds.Height);
+		_titleBar.Arrange(rect);
 
 		// An explicit height below the native band keeps the TitleBar's frame short; the band it reserves is still
-		// the TitleBar's, so its view (and background) fills the host.
-		if (_host.Content is { } content && content.Frame != bounds)
-		{
-			content.Frame = bounds;
-			content.NeedsLayout = true;
-		}
+		// the TitleBar's, so its view (and background) is placed over the whole band through the handler, which
+		// keeps its transforms.
+		if (Placement == MacOSTitleBarPlacement.Inline && _titleBar.Frame.Height < rect.Height - 0.5)
+			_titleBar.Handler?.PlatformArrange(rect);
 	}
 
 	internal bool IsPassthrough(NSView hit)
@@ -518,6 +557,8 @@ internal sealed class MacOSTitleBarController : IDisposable
 			// The outgoing root is about to be replaced; restore it, then adapt the new one once it is installed.
 			_adapter?.Restore();
 			_adapter = null;
+			if (_titleBar is Microsoft.Maui.Controls.TitleBar titleBar)
+				_outgoingTemplateParts = TemplateParts(titleBar);
 			ScheduleUpdate();
 		}
 	}

@@ -13,7 +13,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar", 11,
-        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 65, TimeoutSeconds: 300));
+        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 66, TimeoutSeconds: 300));
 }
 
 /// <summary>
@@ -135,6 +135,13 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         Check(shortHost.Height == height && Near(shortBitmap, (int)((shortHost.GetMaxX() - 20) * shortScale), (int)((shortHost.GetMaxY() - 2) * shortScale), LightBand) &&
             Near(shortBitmap, (int)((shortHost.GetMaxX() - 20) * shortScale), (int)((shortHost.Y + 2) * shortScale), LightBand),
             $"a 20 pt TitleBar fills the {height} pt band it reserves, top to bottom (host {shortHost})");
+        // Filling the band keeps the TitleBar's own transforms.
+        _titleBar.TranslationX = 10;
+        await Settle();
+        var translated = ((NSView)_titleBar.Handler!.PlatformView!).Frame;
+        Check(Math.Abs(translated.X - 10) < 0.5 && translated.Height == height,
+            $"a translated 20 pt TitleBar keeps its translation while filling the band ({translated})");
+        _titleBar.TranslationX = 0;
         _titleBar.HeightRequest = -1;
         await Settle();
         context.Pass("inline");
@@ -323,6 +330,7 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
             $"a re-added TitleBar still follows FlowDirection (state {FlowState(_titleBar)}, margin {Fmt(root.Margin)})");
         _titleBar.FlowDirection = FlowDirection.MatchParent;
         await Settle();
+        var passthroughBefore = ((ITitleBar)_titleBar).PassthroughElements.Count;
         _titleBar.ControlTemplate = new ControlTemplate(() =>
         {
             var custom = new Grid { BackgroundColor = Colors.Orange };
@@ -337,9 +345,12 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         var defaultAgain = TemplateRoot(_titleBar);
         var titleAgain = FindLabel(FindHost()!, TitleText);
         var leadAgain = (NSView)((View)_titleBar.LeadingContent!).Handler!.PlatformView!;
+        var passthroughAfter = ((ITitleBar)_titleBar).PassthroughElements.Count;
         Check(titleAgain is { IsHiddenOrHasHiddenAncestor: false } && titleAgain.Frame.Width > 0 &&
-            IsWithin(HitAt(Center(WindowRect(leadAgain))), leadAgain) && FindHost()!.Frame.Height >= 24,
-            $"back on the default template the title shows and the leading button gets the click (host {FindHost()!.Frame})");
+            IsWithin(HitAt(Center(WindowRect(leadAgain))), leadAgain) && FindHost()!.Frame.Height >= 24 &&
+            passthroughAfter == passthroughBefore,
+            $"back on the default template the title shows, the leading button gets the click and the old template's " +
+            $"passthrough presenters are gone (host {FindHost()!.Frame}, passthrough {passthroughBefore} → {passthroughAfter})");
         Check(customMargin == Thickness.Zero && defaultAgain != root && defaultAgain.Margin == inlineMargin &&
             ActiveState(_titleBar) == (_nsWindow.IsKeyWindow ? "TitleBarTitleActive" : "TitleBarTitleInactive"),
             $"a custom template gets no inset, and switching back to the default template adapts the new root " +
