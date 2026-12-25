@@ -13,7 +13,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar", 11,
-        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 68, TimeoutSeconds: 300));
+        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 69, TimeoutSeconds: 300));
 }
 
 /// <summary>
@@ -289,10 +289,19 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         var tallSheet = await SheetFramesAsync(400,
             async () => { _titleBar.HeightRequest = 260; await Settle(); },
             async () => { _titleBar.HeightRequest = -1; await Settle(); });
+        // A full-height sheet opened under a tall TitleBar gets its own height back when the TitleBar goes.
+        _titleBar.HeightRequest = 180;
+        await Settle();
+        var fullSheet = await SheetFramesAsync(560, async () => { _titleBar.IsVisible = false; await Settle(); });
+        _titleBar.IsVisible = true;
+        _titleBar.HeightRequest = -1;
+        await Settle();
         Check(tallSheet.Count == 3 && tallSheet[1].Top >= 259.5 && tallSheet[1].Top + tallSheet[1].Height <= 560.5 &&
-            Math.Abs(tallSheet[2].Height - tallSheet[0].Height) < 0.5 && Math.Abs(tallSheet[2].Top - tallSheet[0].Top) < 1.5,
+            Math.Abs(tallSheet[2].Height - tallSheet[0].Height) < 0.5 && Math.Abs(tallSheet[2].Top - tallSheet[0].Top) < 1.5 &&
+            fullSheet.Count == 2 && fullSheet[0].Top >= 179.5 && fullSheet[1].Height > fullSheet[0].Height,
             $"a tall open sheet fits below a 260 pt TitleBar inside the window and is restored afterwards " +
-            $"({string.Join(" → ", tallSheet.Select(f => $"{f.Top}+{f.Height}"))})");
+            $"({string.Join(" → ", tallSheet.Select(f => $"{f.Top}+{f.Height}"))}); a full-height sheet under a 180 pt " +
+            $"TitleBar gets its height back when it is hidden ({string.Join(" → ", fullSheet.Select(f => $"{f.Top}+{f.Height}"))})");
         await _navigation.PushAsync(details, false);
         await Settle();
         var stackedSheetTop = await SheetTopAsync();
@@ -303,6 +312,20 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         await Settle();
         Check(Mode() == "stacked" && ReservationFromTop() == 0 && RootPageView().Frame == Container().Bounds,
             $"stacked with FullSizeContentView=false reserves nothing (reservation {ReservationFromTop()}, page {RootPageView().Frame})");
+        // Mode switches with FullSizeContentView=false toggle the style mask, but never move or resize the window.
+        var configuredFrame = _nsWindow.Frame;
+        var frames = new List<CGRect>();
+        for (var i = 0; i < 2; i++)
+        {
+            await _navigation.PopAsync(false);
+            await Settle();
+            frames.Add(_nsWindow.Frame);
+            await _navigation.PushAsync(details, false);
+            await Settle();
+            frames.Add(_nsWindow.Frame);
+        }
+        Check(frames.All(frame => frame == configuredFrame),
+            $"inline ↔ stacked with FullSizeContentView=false keeps the window frame ({configuredFrame} → {string.Join(", ", frames)})");
         MacOSWindow.SetFullSizeContentView(_window, true);
         await _navigation.PopAsync(false);
         await Settle();

@@ -47,6 +47,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 	nfloat? _publishedEdge;
 	nfloat _publishedChrome = -1;
 	bool? _publishedFullSize;
+	CGRect? _frameBeforeToolbarChange;
 	bool _updating;
 	bool _updateAgain;
 	bool _updateQueued;
@@ -291,9 +292,18 @@ internal sealed class MacOSTitleBarController : IDisposable
 
 		var wasInline = Placement == MacOSTitleBarPlacement.Inline;
 		var oldHeight = Height;
+		var oldPlacement = Placement;
 		Move(placement, container, handler);
 		if (wasInline != (placement == MacOSTitleBarPlacement.Inline))
 			handler.ApplyTitleBarChrome();
+
+		// Without full-size content AppKit keeps the content size when the toolbar comes or goes, so a toolbar
+		// change that switches the mode would move the window; the frame from before the toolbar change is kept.
+		if (placement != oldPlacement && oldPlacement != MacOSTitleBarPlacement.None &&
+			placement != MacOSTitleBarPlacement.None && _frameBeforeToolbarChange is { } frame &&
+			_window.Frame != frame && !_window.StyleMask.HasFlag(NSWindowStyle.FullScreenWindow))
+			_window.SetFrame(frame, true);
+		_frameBeforeToolbarChange = null;
 
 		if (placement == MacOSTitleBarPlacement.None)
 		{
@@ -591,12 +601,22 @@ internal sealed class MacOSTitleBarController : IDisposable
 			return;
 		if (_toolbar != null)
 		{
+			_toolbar.Refreshing -= OnToolbarRefreshing;
 			_toolbar.Refreshed -= OnToolbarRefreshed;
 			_toolbar.OmitDefaultTitle = false;
 		}
 		_toolbar = toolbar;
 		if (_toolbar != null)
+		{
+			_toolbar.Refreshing += OnToolbarRefreshing;
 			_toolbar.Refreshed += OnToolbarRefreshed;
+		}
+	}
+
+	void OnToolbarRefreshing()
+	{
+		if (IsVisible && !_updating)
+			_frameBeforeToolbarChange = _window.Frame;
 	}
 
 	void OnToolbarRefreshed() => Update();

@@ -503,13 +503,18 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
     /// <summary>Applies the chrome an inline TitleBar needs, or restores the window's own settings.</summary>
     internal void ApplyTitleBarChrome()
     {
-        if (((IElementHandler)this).VirtualView is not IWindow window)
+        if (((IElementHandler)this).VirtualView is not IWindow window || PlatformView is not { } nsWindow)
             return;
 
+        // Changing FullSizeContentView makes AppKit keep the content size, not the window frame; a mode switch
+        // must not move or resize the window.
+        var frame = nsWindow.Frame;
         MapFullSizeContentView(this, window);
         MapTitlebarTransparent(this, window);
         MapTitleVisibility(this, window);
         MapTitlebarSeparatorStyle(this, window);
+        if (nsWindow.Frame != frame && !nsWindow.StyleMask.HasFlag(NSWindowStyle.FullScreenWindow))
+            nsWindow.SetFrame(frame, true);
     }
 
     /// <summary>Lays out everything that depends on the strip a TitleBar reserves.</summary>
@@ -592,8 +597,10 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
 
         var reservedTop = MacOSTitleBarReservation.GetEdgeInWindow(window) is { } edge ? window.Frame.Height - edge : 0;
         var desiredTop = (nfloat)Math.Max((double)_sheetNaturalTop, (double)reservedTop);
-        // Below the TitleBar the sheet keeps to the window, giving height back as the TitleBar shrinks.
-        var desiredHeight = (nfloat)Math.Max(1, Math.Min((double)_sheetNaturalHeight, (double)(window.Frame.Height - desiredTop)));
+        // While the TitleBar pushes it down the sheet keeps to the window; otherwise it has its own height again.
+        var desiredHeight = reservedTop > _sheetNaturalTop
+            ? (nfloat)Math.Max(1, Math.Min((double)_sheetNaturalHeight, (double)(window.Frame.Height - desiredTop)))
+            : _sheetNaturalHeight;
         if (Math.Abs((double)(desiredTop - currentTop)) > 0.5 || Math.Abs((double)(desiredHeight - sheet.Frame.Height)) > 0.5)
         {
             sheet.SetFrame(new CGRect(sheet.Frame.X, window.Frame.GetMaxY() - desiredTop - desiredHeight,

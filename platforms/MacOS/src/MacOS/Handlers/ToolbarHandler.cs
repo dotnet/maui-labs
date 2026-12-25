@@ -311,6 +311,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     void RefreshToolbar(IList<ToolbarItem>? toolbarItems)
     {
         if (_isRefreshing) return;
+        Refreshing?.Invoke();
         _isRefreshing = true;
         try
         {
@@ -855,6 +856,9 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
             Refreshed?.Invoke();
         }
     }
+
+    /// <summary>Raised before a toolbar rebuild, which can attach or detach the toolbar.</summary>
+    internal event Action? Refreshing;
 
     /// <summary>Raised after every toolbar rebuild, so a window TitleBar can re-evaluate its placement.</summary>
     internal event Action? Refreshed;
