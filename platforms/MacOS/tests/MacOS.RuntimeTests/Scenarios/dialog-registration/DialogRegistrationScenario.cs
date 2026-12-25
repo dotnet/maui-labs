@@ -73,9 +73,8 @@ static class DialogRegistrationScenario
 
         var overrideScreenshot = new OverrideScreenshot();
         var builder = MauiApp.CreateBuilder();
-        builder.UseMauiAppMacOS<OverrideApplication>();
         builder.Services.AddSingleton<IScreenshot>(overrideScreenshot);
-        builder.AddMacOSEssentials();
+        builder.UseMauiAppMacOS<OverrideApplication>();
         var fileSystemRegistration = builder.Services.Last(descriptor =>
             descriptor.ServiceType == typeof(IFileSystem));
 #if NET11_0_OR_GREATER

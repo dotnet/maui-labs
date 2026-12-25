@@ -16,7 +16,7 @@ public class LinuxAppInfo : IAppInfo
 	public string BuildString => _entry.Value.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
 		?.InformationalVersion ?? VersionString;
 
-	public AppTheme RequestedTheme => Platform.GtkThemeManager.GetCurrentTheme();
+	public AppTheme RequestedTheme => GtkSystemTheme.GetCurrentTheme();
 
 	public AppPackagingModel PackagingModel => AppPackagingModel.Unpackaged;
 	public LayoutDirection RequestedLayoutDirection => LayoutDirection.LeftToRight;

@@ -71,6 +71,7 @@ public sealed class WebViewPackageTests
 		var navigated = new List<WebNavigatedEventArgs>();
 		web.Navigated += (_, e) => navigated.Add(e);
 		using var native = (WebKit.WebView)web.ToPlatform(new GtkMauiContext(app.Services));
+		using var load = NativeLoadEvents.Watch(native);
 		using var window = Gtk.Window.New();
 		window.SetDefaultSize(400, 300);
 		window.SetChild(native);
@@ -101,17 +102,25 @@ public sealed class WebViewPackageTests
 			Assert.Equal(WebNavigationResult.Success, navigated[^1].Result);
 			Assert.EndsWith("/web/second.html#next", native.GetUri());
 			Assert.EndsWith("/web/second.html#next", navigated[^1].Url);
+			var finished = load.Finished;
 			var missing = native.EvaluateJavaScriptToStringAsync("location.href = 'missing.html'");
 			WaitUntil(() => missing.IsCompleted);
 			WaitUntil(() => navigated.Count > 2);
+			// The failed load finishes, then WebKit loads its error page for the URL, which is not a navigation of its own.
+			WaitUntil(() => load.Finished >= finished + 2);
+			Assert.Equal(3, navigated.Count);
 			Assert.Equal(WebNavigationResult.Failure, navigated[^1].Result);
 			Assert.EndsWith("/web/missing.html", navigated[^1].Url);
+			var errorPage = native.EvaluateJavaScriptToStringAsync("document.body.textContent");
+			WaitUntil(() => errorPage.IsCompleted);
+			Assert.Contains("File not found in app package", errorPage.GetAwaiter().GetResult());
 		}
 		finally
 		{
 			window.SetChild(null);
 			web.Handler?.DisconnectHandler();
 			window.Destroy();
+			ReleaseNativeObjects();
 		}
 	}
 
@@ -537,7 +546,7 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	static void PumpFor(TimeSpan duration)
+	internal static void PumpFor(TimeSpan duration)
 	{
 		var elapsed = Stopwatch.StartNew();
 		while (elapsed.Elapsed < duration)
@@ -548,7 +557,16 @@ public sealed class WebViewPackageTests
 		}
 	}
 
-	static void WaitUntil(Func<bool> done)
+	// Finalizers of released WebKit wrappers must not run at exit, where they abort the testhost: collect them while the
+	// main loop is still pumped.
+	internal static void ReleaseNativeObjects()
+	{
+		GC.Collect();
+		GC.WaitForPendingFinalizers();
+		PumpFor(TimeSpan.FromMilliseconds(500));
+	}
+
+	internal static void WaitUntil(Func<bool> done)
 	{
 		var timeout = Stopwatch.StartNew();
 		while (!done() && timeout.Elapsed < TimeSpan.FromSeconds(15))
