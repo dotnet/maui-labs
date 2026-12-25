@@ -83,7 +83,8 @@ public static class McpServerHost
 			.WithTools<ExtensionTools>()
 			.WithTools<MutationLeaseTools>()
 			.WithTools<Flows.FlowTools>()
-			.WithTools<Flows.FlowRecordTools>();
+			.WithTools<Flows.FlowRecordTools>()
+			.WithTools<ProfilerTools>();
 
 		await builder.Build().RunAsync();
 	}
