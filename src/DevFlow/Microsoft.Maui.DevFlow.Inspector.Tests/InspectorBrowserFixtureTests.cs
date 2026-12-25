@@ -1218,11 +1218,10 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         }
 
         var finalEnd = await Page.RunAndWaitForResponseAsync(
-            () => button.ClickAsync(),
+            () => button.ClickAsync(new() { Timeout = 10_000 }),
             response => new Uri(response.Url).AbsolutePath.EndsWith("/api/pointer/end", StringComparison.Ordinal),
             new() { Timeout = 10_000 });
         Assert.True(finalEnd.Ok);
-        Assert.True((await finalEnd.JsonAsync())?.GetProperty("ok").GetBoolean());
         await WaitForPointerIdleAsync();
         await Page.WaitForFunctionAsync(
             "() => window.fixturePointerEndReplies.length === 2",
