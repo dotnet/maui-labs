@@ -1,11 +1,12 @@
 # Design proposal: `Window.TitleBar` on the AppKit backend
 
-> **Status: design proposal, revision 2. Nothing here is implemented.** Revision 2 adds spike
-> results for `NSTitlebarAccessoryViewController` `.top` and a fixed-height `.bottom`. It also defines
-> the toolbar collision policy, the page and modal rectangles (§8), and the
-> template adapter against the MAUI versions the backend actually pins. Three decisions (§4) are needed
-> from @Redth and @aritchie before implementation starts. Backend paths are relative to
-> `platforms/MacOS/src/` at `16875a70`. Upstream links point to dotnet/maui `main` at `ad1c87ea` ([`U`][u]).
+> **Status: accepted design, revision 3 (2026-12-25).** The decisions in §4 are recorded as accepted:
+> @aritchie approved the design on 2026-12-24, and the repository owner took the recommendations for D1–D3
+> and Q1–Q4. Implementation follows in phased PRs, stacked on `main`. Revision 2 added spike results for
+> `NSTitlebarAccessoryViewController` `.top` and a fixed-height `.bottom`, the toolbar collision policy,
+> the page and modal rectangles (§8), and the template adapter against the MAUI versions the backend
+> pins. Backend paths are relative to `platforms/MacOS/src/` at `16875a70`. Upstream links point to
+> dotnet/maui `main` at `ad1c87ea` ([`U`][u]).
 
 ## 1. Problem
 
@@ -47,16 +48,26 @@ sample off on macOS. The AppKit head consumes the generic Controls/Core assets a
 | Native title | n/a | `UITitlebar.TitleVisibility = Hidden` (`:141-151`). |
 | Page title / toolbar | A separate row **below** the TitleBar. | `UINavigationBar` **below** the TitleBar. |
 
-## 4. Decisions requested
+## 4. Decisions (accepted)
 
-* **D1. Placement mechanism (§5).** We recommend a hybrid: **inline**, a content-hosted band, when
-  nothing native can collide with it; otherwise **stacked**, a fixed-height `.bottom` titlebar accessory.
-  `.top` is rejected on evidence: it covers the toolbar and caps the height.
-* **D2. Toolbar collision policy (§6).** **The TitleBar wins the title** (the toolbar's page-title item is
-  omitted while it is visible), and the window is **inline only when no toolbar item can land in its
-  span**; otherwise stacked, which can't overlap. Measuring item frames to stay inline is a later option.
-* **D3. The default template's 150 pt space (§11).** File the upstream fix first, ideally with a
-  platform inset hook. Should the backend ship a shape-checked, reversible adapter in the meantime?
+* **D1. Placement mechanism (§5): hybrid.** **Inline**, a content-hosted band, when nothing native can
+  collide with it; otherwise **stacked**, a fixed-height `.bottom` titlebar accessory. `.top` is rejected
+  on evidence: it covers the toolbar and caps the height.
+* **D2. Toolbar collision policy (§6).**
+  * **The TitleBar wins the title.** The toolbar's default centred page-title item is omitted while the
+    TitleBar is visible. An explicit `TitleLayoutItem` is kept, and `NSWindow.title` keeps following the
+    page title for the Window menu and VoiceOver.
+  * **Plain root:** inline only when the toolbar is empty; otherwise stacked.
+  * **Split roots:** always stacked in v1, so the mode never flips on a sidebar collapse or a push.
+  * **Mode switches are not animated.**
+  * **Measured-inline** (staying inline by measuring toolbar item frames) is a later follow-up.
+* **D3. The default template's 150 pt space (§11): both.**
+  * **Upstream:** a dotnet/maui PR on net11 that makes the reservation Windows-only (`#if WINDOWS`, or a
+    platform inset hook), clears `PassthroughElements` on re-template, and keeps `Cleanup()` from
+    removing the TitleBar's own listener.
+  * **Interim backend adapter**, exactly as specified in §11: default template only; shape-checked, with
+    a no-op plus a diagnostic on any mismatch; reversible; tested against 10.0.110 and 11.0.10. It is
+    marked for removal once the upstream fix ships in the pinned MAUI versions.
 
 ## 5. Placement: evidence and choice
 
@@ -103,32 +114,26 @@ with its own `NSTextField` (`:1123-1146`), so hiding `NSWindow.title` does not h
   * an app's explicit `TitleLayoutItem` is kept, because the app placed it, and counts as toolbar content;
   * `NSWindow.title` keeps following the page title (`:113-115`) for the Window menu, Mission Control
     and VoiceOver.
-* **Mode rule.** It is re-evaluated after every toolbar refresh **and** on every native sidebar collapse
-  or expand. The toolbar does not refresh in the second case: the system toggle, View ▸ Hide Sidebar or a
-  divider drag changes the split item's `collapsed` state. `ShellHandler.OnSidebarCollapsedChanged`
-  (`ShellHandler.cs:1164-1177`) and `MapIsPresented` (`:982-998`) only sync `FlyoutIsPresented`. So the
-  window handler observes the sidebar split item's `collapsed` key directly. It also observes the split
-  view's `didResizeSubviews` notification, which covers `FlyoutPageHandler.SetFlyoutVisible`
-  (`FlyoutPageHandler.cs:198`) and a hidden native-sidebar effect view (`NativeSidebarFlyoutPageHandler.cs:684`).
-  A window is inline only if no toolbar item can appear inside the host's span:
-  * **Plain root.** The toolbar is empty: no Back, search, `ToolbarItems`, More, explicit layout,
-    `MacOSToolbar` items or explicit title. The backend already detaches an empty toolbar
-    (`ToolbarHandler.cs:468-481`).
-  * **Split root.** No content-area items **and** the sidebar is open. **A split root whose sidebar is
-    collapsed is always stacked.** The backend inserts only AppKit's system toggle,
-    `NSToolbarToggleSidebarItemIdentifier` (`:494-495, 506-507`), whose frame isn't public. Its
-    view-based `SidebarToggleId` (`:1054-1073`) is allowed (`:1300`) but never inserted. The system toggle
-    is not swapped, so it is unchanged for every split window.
+* **Mode rule (accepted, D2).** It is re-evaluated after every toolbar refresh and on every root change.
+  * **Split roots** (Shell, FlyoutPage, native-sidebar FlyoutPage) are **always stacked** in v1. The mode
+    therefore never flips on a native sidebar collapse or expand, so the window handler doesn't have to
+    observe the split item's `collapsed` key or `didResizeSubviews`. The backend inserts only AppKit's
+    system toggle, `NSToolbarToggleSidebarItemIdentifier` (`:494-495, 506-507`), whose frame isn't public.
+    Its view-based `SidebarToggleId` (`:1054-1073`) is allowed (`:1300`) but never inserted, and the
+    system toggle is not swapped, so it is unchanged for every split window.
+  * **Plain root:** inline only when the toolbar is empty: no Back, search, `ToolbarItems`, More,
+    explicit layout, `MacOSToolbar` items or explicit title. The backend already detaches an empty
+    toolbar (`ToolbarHandler.cs:468-481`). Otherwise stacked.
 
-  Otherwise the window is **stacked**. Nothing is ever placed over an item whose bounds can't be measured,
-  and this rule needs no measurement at all.
-* **Consequence.** Pushing a page with a Back button, or collapsing the sidebar, moves the TitleBar from
-  inline to stacked. We propose an animated switch for phase 1, and a later **measured-inline** mode for
-  plain roots: reserve the union of measurable views, such as Back (`:1082-1118`), search (`:1401-1405`)
-  and text items (`:1263-1278`). That mode would stay stacked whenever an image item (`:1255-1260`), More
-  (`:1035-1040`) or a system item is in the span. Measured-inline for a collapsed split root is a separate,
-  later option. It would require replacing the system toggle with the custom view-based one, which changes
-  behaviour for every split window, so it is not part of this proposal. → D2/Q1.
+  Nothing is ever placed over an item whose bounds can't be measured, and this rule needs no measurement
+  at all.
+* **Consequence.** On a plain root, pushing a page with a Back button, or adding `ToolbarItems`, moves the
+  TitleBar from inline to stacked. The switch is **not animated** (D2). A later **measured-inline** mode for
+  plain roots would reserve the union of measurable views, such as Back (`:1082-1118`), search
+  (`:1401-1405`) and text items (`:1263-1278`), and stay stacked whenever an image item (`:1255-1260`),
+  More (`:1035-1040`) or a system item is in the span. Inline for split roots is a separate, later option.
+  It would require replacing the system toggle with the custom view-based one, which changes behaviour
+  for every split window.
 * Toolbar items, Back, search and the system toggle always keep their native position and hit priority.
   The policy never hides them.
 
@@ -386,11 +391,12 @@ view.
    * no TitleBar passthrough frame intersects any toolbar item view, or the lights;
    * every item centre hits its item;
    * the TitleBar title is the only visible title;
-   * a split root with a collapsed sidebar is stacked, and the system toggle item is unchanged.
+   * a split root is stacked, with the sidebar open or collapsed, and the system toggle item is unchanged.
 4. Mode switching: push and pop with Back, and add and remove `ToolbarItems`. **Collapse and expand with no
    navigation and no toolbar change**, through the system toggle, View ▸ Hide Sidebar, a divider drag and
    `FlyoutIsPresented`/`IsPresented`. Run this for Shell, FlyoutPage and the native-sidebar FlyoutPage, and
-   assert that the mode follows.
+   assert that the mode stays stacked and doesn't flip. On a plain root, assert that the mode follows the
+   toolbar without animation.
 5. Hit testing: a passthrough `LeadingContent` button, the title label and empty area (drag), the lights.
 6. Template adapter: no 150 pt space, insets per mode, MAUI RTL × system RTL; custom templates untouched;
    the original setters restored after removal.
@@ -447,16 +453,14 @@ of which must pass before shipping:
   * Handler resolution of `TitleBar` (`TemplatedView`) → `ContentViewHandler` isn't confirmed
     (`MacOS/Hosting/AppHostBuilderExtensions.cs:36-37`).
 
-## 18. Open questions
+## 18. Answered questions
 
-* **Q1:** Animate the inline ↔ stacked switch, or keep a window stacked once it has needed it ("sticky")?
-  Should split roots always be stacked (simplest, fully native)? Either way, a split root with a
-  collapsed sidebar is stacked, and the system toggle isn't replaced (§6).
-* **Q2:** Is omitting the default-layout page-title item while a TitleBar is visible acceptable, given
-  that Windows and Catalyst show both titles in separate rows?
-* **Q3:** Insets for custom templates: none, as on the other platforms (recommended), `TitleBar.Padding`,
-  or a future upstream inset hook (§11)?
-* **Q4:** Is `H = max(measured, nativeBand)` for inline acceptable?
+* **Q1:** Not animated. Split roots are always stacked in v1. A plain root is inline exactly while its
+  toolbar is empty; no "sticky" mode.
+* **Q2:** Yes. The default-layout page-title item is omitted while a TitleBar is visible (D2).
+* **Q3:** No insets for custom templates, as on the other platforms. The upstream inset hook (D3) covers
+  the default template.
+* **Q4:** Yes. Inline height is `H = max(measured, nativeBand)`.
 
 ## Appendix A: native spike (macOS 27.3 (26C62), Xcode 27.2; not committed)
 
