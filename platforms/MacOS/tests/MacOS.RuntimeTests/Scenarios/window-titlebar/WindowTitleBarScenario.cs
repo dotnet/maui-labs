@@ -296,7 +296,12 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         var tallSheet = await SheetFramesAsync(400,
             async () => { _titleBar.HeightRequest = 260; await Settle(); },
             async () => { _titleBar.HeightRequest = -1; await Settle(); });
-        // A full-height sheet opened under a tall TitleBar gets its own height back when the TitleBar goes.
+        // A full-height sheet opened under a tall TitleBar gets back the frame AppKit gives it without one (macOS
+        // versions differ in how far they let a sheet that tall extend).
+        _titleBar.IsVisible = false;
+        await Settle();
+        var fullSheetReference = (await SheetFramesAsync(560))[0];
+        _titleBar.IsVisible = true;
         _titleBar.HeightRequest = 180;
         await Settle();
         var fullSheet = await SheetFramesAsync(560, async () => { _titleBar.IsVisible = false; await Settle(); });
@@ -306,10 +311,12 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         Check(tallSheet.Count == 3 && tallSheet[1].Top >= 259.5 && tallSheet[1].Top + tallSheet[1].Height <= 560.5 &&
             Math.Abs(tallSheet[2].Height - tallSheet[0].Height) < 0.5 && Math.Abs(tallSheet[2].Top - tallSheet[0].Top) < 1.5 &&
             fullSheet.Count == 2 && fullSheet[0].Top >= 179.5 && fullSheet[0].Top + fullSheet[0].Height <= 560.5 &&
-            Math.Abs(fullSheet[1].Height - 560) < 0.5,
+            fullSheetReference.Height > 0 && Math.Abs(fullSheet[1].Height - fullSheetReference.Height) < 0.5 &&
+            Math.Abs(fullSheet[1].Top - fullSheetReference.Top) < 1.5,
             $"a tall open sheet fits below a 260 pt TitleBar inside the window and is restored afterwards " +
             $"({string.Join(" → ", tallSheet.Select(f => $"{f.Top}+{f.Height}"))}); a full-height sheet under a 180 pt " +
-            $"TitleBar gets its height back when it is hidden ({string.Join(" → ", fullSheet.Select(f => $"{f.Top}+{f.Height}"))})");
+            $"TitleBar gets back the frame it has without one when it is hidden ({string.Join(" → ", fullSheet.Select(f => $"{f.Top}+{f.Height}"))}; " +
+            $"without a TitleBar {fullSheetReference.Top}+{fullSheetReference.Height})");
         await _navigation.PushAsync(details, false);
         await Settle();
         var stackedSheetTop = await SheetTopAsync();
