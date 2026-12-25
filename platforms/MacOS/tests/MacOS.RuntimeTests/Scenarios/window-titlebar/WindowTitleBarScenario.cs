@@ -13,7 +13,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar", 11,
-        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 63, TimeoutSeconds: 300));
+        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 64, TimeoutSeconds: 300));
 }
 
 /// <summary>
@@ -230,23 +230,30 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         // AppKit attaches a sheet below the titlebar (or, since macOS 26, centres it); either way it starts below the TitleBar.
         Check(sheetTop >= FindHost()!.Frame.Height - 0.5,
             $"a sheet starts below the inline TitleBar (sheet top {sheetTop}, TitleBar bottom {FindHost()!.Frame.Height})");
-        // A TitleBar taller than AppKit's sheet position: the sheet attaches below it, also when it grows while open.
+        // A TitleBar taller than AppKit's sheet position: the sheet attaches below it; removed while that sheet is
+        // open, the sheet moves back up out of its strip.
         _titleBar.HeightRequest = 300;
         await Settle();
-        var tallSheetTop = await SheetTopAsync();
+        var clampedSheet = await SheetTopsAsync(async () => { _window.TitleBar = null; await Settle(); });
+        _window.TitleBar = _titleBar;
         _titleBar.HeightRequest = -1;
         await Settle();
-        // One open sheet: the TitleBar grows past it, shrinks back, is removed and re-added.
+        var tallSheetTop = clampedSheet[0];
+        // One open sheet in its own position: the TitleBar grows past it, shrinks back, grows again and is removed.
         var openSheet = await SheetTopsAsync(
             async () => { _titleBar.HeightRequest = 300; await Settle(); },
             async () => { _titleBar.HeightRequest = -1; await Settle(); },
-            async () => { _window.TitleBar = null; await Settle(); },
-            async () => { _window.TitleBar = _titleBar; await Settle(); });
+            async () => { _titleBar.HeightRequest = 300; await Settle(); },
+            async () => { _window.TitleBar = null; await Settle(); });
+        _window.TitleBar = _titleBar;
+        _titleBar.HeightRequest = -1;
+        await Settle();
         var sheetNatural = openSheet[0];
-        Check(Math.Abs(tallSheetTop - 300) < 1.5 && openSheet.Count == 5 && openSheet[1] >= 299.5 &&
-            openSheet.Skip(2).All(top => Math.Abs(top - sheetNatural) < 1.5),
-            $"a sheet attaches below a 300 pt TitleBar, and an open sheet moves below one that grows and back when it " +
-            $"shrinks or is removed (attach {tallSheetTop}; open sheet {string.Join(" → ", openSheet)})");
+        Check(Math.Abs(tallSheetTop - 300) < 1.5 && clampedSheet.Count == 2 && clampedSheet[1] < 299 && clampedSheet[1] >= 0 &&
+            openSheet.Count == 5 && openSheet[1] >= 299.5 && Math.Abs(openSheet[2] - sheetNatural) < 1.5 &&
+            openSheet[3] >= 299.5 && Math.Abs(openSheet[4] - sheetNatural) < 1.5,
+            $"a sheet attaches below a 300 pt TitleBar and leaves its strip when it is removed ({string.Join(" → ", clampedSheet)}); " +
+            $"an open sheet moves below one that grows and back when it shrinks or is removed ({string.Join(" → ", openSheet)})");
         var grownSheetTop = openSheet.ElementAtOrDefault(1);
         await _navigation.PushAsync(details, false);
         await Settle();
@@ -317,6 +324,11 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         await Settle();
         await Settle();
         var defaultAgain = TemplateRoot(_titleBar);
+        var titleAgain = FindLabel(FindHost()!, TitleText);
+        var leadAgain = (NSView)((View)_titleBar.LeadingContent!).Handler!.PlatformView!;
+        Check(titleAgain is { IsHiddenOrHasHiddenAncestor: false } && titleAgain.Frame.Width > 0 &&
+            IsWithin(HitAt(Center(WindowRect(leadAgain))), leadAgain) && FindHost()!.Frame.Height >= 24,
+            $"back on the default template the title shows and the leading button gets the click (host {FindHost()!.Frame})");
         Check(customMargin == Thickness.Zero && defaultAgain != root && defaultAgain.Margin == inlineMargin &&
             ActiveState(_titleBar) == (_nsWindow.IsKeyWindow ? "TitleBarTitleActive" : "TitleBarTitleInactive"),
             $"a custom template gets no inset, and switching back to the default template adapts the new root " +
@@ -786,7 +798,7 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         var entered = await ToggleFullScreenAsync(true);
         Check(entered, $"the window enters full screen ({KeyState()})");
         var host = FindHost()!;
-        var fullScreenInline = Mode() == "inline" && host.Frame.Y == 0 &&
+        var fullScreenInline = Mode() == "inline" && host.Frame.Y == 0 && host.Frame.Height >= 20 &&
             TemplateRoot(_titleBar).Margin == Thickness.Zero &&
             Math.Abs(RootPageView().Frame.Y - host.Frame.GetMaxY()) < 0.5;
         _context.Capture(_nsWindow, "fullscreen-inline.png");
@@ -801,7 +813,7 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         await Settle();
         var accessory = FindAccessory();
         host = FindHost()!;
-        var fullScreenStacked = Mode() == "stacked" && accessory != null &&
+        var fullScreenStacked = Mode() == "stacked" && accessory != null && host.Frame.Height >= 20 &&
             accessory.FullScreenMinHeight == host.Frame.Height && host.Window != null &&
             host.VisibleRect().Height == host.Frame.Height;
         _context.WriteJson("fullscreen-stacked.json", new

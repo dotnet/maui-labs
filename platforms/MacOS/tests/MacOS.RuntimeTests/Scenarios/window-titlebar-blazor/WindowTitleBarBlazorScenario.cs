@@ -1,15 +1,15 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using AppKit;
 using CoreGraphics;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platforms.MacOS.Controls;
+using Microsoft.Maui.Platforms.MacOS.Hosting;
 #if NET11_0_OR_GREATER
 using Microsoft.AspNetCore.Components.WebView.Maui;
-using MauiBlazorWebView = Microsoft.AspNetCore.Components.WebView.Maui.BlazorWebView;
-#else
-using MauiBlazorWebView = Microsoft.Maui.Platforms.MacOS.Controls.MacOSBlazorWebView;
 #endif
 
 namespace MacOS.RuntimeTests.Scenarios.WindowTitleBarBlazor;
@@ -17,34 +17,40 @@ namespace MacOS.RuntimeTests.Scenarios.WindowTitleBarBlazor;
 static class Registration
 {
     [ModuleInitializer]
-    public static void Register() => ScenarioRegistry.Register(new("window-titlebar-blazor", 2,
-        context => new WindowTitleBarBlazorScenario().CreateDelegate(context), ExpectedAssertions: 7, TimeoutSeconds: 150));
+    public static void Register() => ScenarioRegistry.Register(new("window-titlebar-blazor", 3,
+        context => new WindowTitleBarBlazorScenario().CreateDelegate(context), ExpectedAssertions: 9, TimeoutSeconds: 150));
 }
 
 /// <summary>
-/// A BlazorWebView adds a drag overlay over the titlebar band. While a window TitleBar is visible it owns the band, so
-/// the overlay is removed and its passthrough controls get the clicks; hiding or removing the TitleBar reinstalls the
-/// overlay at the current chrome height, not the height it had with a stacked TitleBar.
+/// A BlazorWebView adds a drag overlay over the titlebar band and, with automatic insets, insets its content by the
+/// chrome. While a window TitleBar is visible it owns the band: the overlay is removed, its passthrough controls get the
+/// clicks and the web view gets no inset. Hiding or removing the TitleBar, toolbar changes afterwards, and a web view
+/// that was off screen meanwhile, all end up with the overlay and inset of the current chrome.
 /// </summary>
 sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
 {
     RuntimeTestContext _context = null!;
     Window _window = null!;
     NSWindow _nsWindow = null!;
+    NavigationPage _navigation = null!;
     ContentPage _page = null!;
-    MauiBlazorWebView _webView = null!;
-    Button _lead = null!;
+    MacOSBlazorWebView _webView = null!;
     int _assertion;
 
+    public override void Configure(MauiAppBuilder builder)
+    {
 #if NET11_0_OR_GREATER
-    public override void Configure(MauiAppBuilder builder) => builder.Services.AddMauiBlazorWebView();
+        builder.Services.AddMauiBlazorWebView();
 #endif
+        builder.AddMacOSBlazorWebView();
+    }
 
     public override Window CreateWindow(IActivationState? activationState)
     {
-        _webView = new MauiBlazorWebView();
+        _webView = new MacOSBlazorWebView();
         _page = new ContentPage { Title = "Blazor", Content = _webView };
-        _window = new Window(_page) { Width = 800, Height = 500 };
+        _navigation = new NavigationPage(_page);
+        _window = new Window(_navigation) { Width = 800, Height = 500 };
         return _window;
     }
 
@@ -61,8 +67,8 @@ sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
         Check(Overlays().Count == 1 && Overlays()[0].Frame.Height >= band - 0.5,
             $"a BlazorWebView installs its titlebar drag overlay over the titlebar band ({Report()})");
 
-        _lead = new Button { Text = "Lead" };
-        var titleBar = new TitleBar { Title = "Blazor TitleBar", LeadingContent = _lead, BackgroundColor = Colors.Teal };
+        var lead = new Button { Text = "Lead" };
+        var titleBar = new TitleBar { Title = "Blazor TitleBar", LeadingContent = lead, BackgroundColor = Colors.Teal };
         _window.TitleBar = titleBar;
         await Settle();
         if (titleBar.Handler?.PlatformView is not NSView { Window: not null })
@@ -73,40 +79,59 @@ sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
             return;
         }
 
-        var lead = (NSView)_lead.Handler!.PlatformView!;
-        var leadCenter = Center(WindowRect(lead));
-        Check(Overlays().Count == 0 && IsWithin(HitAt(leadCenter), lead),
+        var leadView = (NSView)lead.Handler!.PlatformView!;
+        Check(Overlays().Count == 0 && IsWithin(HitAt(Center(WindowRect(leadView))), leadView),
             $"an inline TitleBar removes the overlay and its passthrough button gets the click ({Report()})");
-        Check(WebViewTop() >= FindHost()!.Frame.GetMaxY() - 0.5,
-            $"the web view starts below the inline TitleBar ({Report()})");
+        Check(WebViewTop() >= FindHost()!.Frame.GetMaxY() - 0.5 && InsetTop() == 0,
+            $"the web view starts below the inline TitleBar with no inset of its own ({Report()})");
 
         var item = new ToolbarItem { Text = "Item" };
         _page.ToolbarItems.Add(item);
         await Settle();
         var stackedReserve = (double)(_nsWindow.Frame.Height - _nsWindow.ContentLayoutRect.GetMaxY());
-        Check(Overlays().Count == 0 && WebViewTop() >= stackedReserve - 0.5,
-            $"stacked: still no overlay, and the web view starts below the accessory ({Report()}, reservation {stackedReserve})");
+        Check(Overlays().Count == 0 && WebViewTop() >= stackedReserve - 0.5 && InsetTop() == 0,
+            $"stacked: no overlay, and the web view starts below the accessory with no inset ({Report()}, reservation {stackedReserve})");
         context.Pass("titlebar-owns-band");
 
         titleBar.IsVisible = false;
         await Settle();
         var toolbarBand = NativeBand();
-        Check(Overlays().Count == 1 && Math.Abs(Overlays()[0].Frame.Height - toolbarBand) < 0.5 && toolbarBand < stackedReserve,
-            $"hiding a stacked TitleBar reinstalls the overlay at the current chrome height ({Report()}, band {toolbarBand}, was {stackedReserve})");
+        Check(Overlays().Count == 1 && Math.Abs(Overlays()[0].Frame.Height - toolbarBand) < 0.5 &&
+            Math.Abs(InsetTop() - toolbarBand) < 0.5 && toolbarBand < stackedReserve,
+            $"hiding a stacked TitleBar reinstalls the overlay and the inset at the current chrome height ({Report()}, was {stackedReserve})");
         var below = new CGPoint(_nsWindow.Frame.Width / 2, toolbarBand + 6);
         Check(HitAt(below) is { } hit && hit.GetType().Name != "TitlebarDragOverlayView",
             $"the page below the current chrome gets its own clicks ({HitAt(below)?.GetType().Name})");
-
         _page.ToolbarItems.Remove(item);
+        await Settle();
+        Check(Overlays().Count == 1 && Math.Abs(Overlays()[0].Frame.Height - NativeBand()) < 0.5 &&
+            Math.Abs(InsetTop() - NativeBand()) < 0.5 && NativeBand() < toolbarBand,
+            $"removing the toolbar while the TitleBar is hidden shrinks the overlay and the inset with the chrome ({Report()})");
+        context.Pass("chrome-follows");
+
+        // Off screen while the TitleBar is hidden: back on screen, the web view drags the window again.
+        titleBar.IsVisible = true;
+        await Settle();
+        await _navigation.PushAsync(new ContentPage { Title = "Other", Content = new Label { Text = "Other" } }, false);
+        await Settle();
+        var offscreen = ((NSView)_webView.Handler!.PlatformView!).Window == null;
+        titleBar.IsVisible = false;
+        await Settle();
+        await _navigation.PopAsync(false);
+        await Settle();
+        var inBand = new CGPoint(_nsWindow.Frame.Width / 2, NativeBand() / 2);
+        Check(Overlays().Count == 1 && HitAt(inBand)?.GetType().Name == "TitlebarDragOverlayView" &&
+            Math.Abs(InsetTop() - NativeBand()) < 0.5,
+            $"a web view that was off screen when the TitleBar was hidden gets its overlay and inset back (off screen {offscreen}, {Report()})");
+
         _window.TitleBar = null;
         await Settle();
         var belowBand = new CGPoint(_nsWindow.Frame.Width / 2, NativeBand() + 6);
-        var inBand = new CGPoint(_nsWindow.Frame.Width / 2, NativeBand() / 2);
         Check(Overlays().Count == 1 && Math.Abs(NativeBand() - band) < 0.5 &&
             HitAt(inBand)?.GetType().Name == "TitlebarDragOverlayView" && HitAt(belowBand)?.GetType().Name != "TitlebarDragOverlayView",
-            $"without the TitleBar the overlay drags in the band again and the page below it gets its clicks " +
-            $"({Report()}, band hit {HitAt(inBand)?.GetType().Name}, below {HitAt(belowBand)?.GetType().Name})");
-        context.Pass("overlay-restored");
+            $"without the TitleBar the overlay drags in the band and the page below it gets its clicks " +
+            $"({Report()}, below {HitAt(belowBand)?.GetType().Name})");
+        context.Pass("offscreen-restore");
     }
 
     double NativeBand() => (double)(_nsWindow.Frame.Height - _nsWindow.ContentLayoutRect.Height);
@@ -114,12 +139,20 @@ sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
     List<NSView> Overlays() => _nsWindow.ContentView!.Superview!.Subviews
         .Where(view => view.GetType().Name == "TitlebarDragOverlayView").ToList();
 
-    double WebViewTop() => WindowRect((NSView)_webView.Handler!.PlatformView!).Y;
+    NSView WebView() => (NSView)_webView.Handler!.PlatformView!;
+
+    double WebViewTop() => WindowRect(WebView()).Y;
+
+    [DllImport(ObjCRuntime.Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
+    static extern NSEdgeInsets GetEdgeInsets(IntPtr receiver, IntPtr selector);
+
+    // WKWebView.obscuredContentInsets, which the handler sets for automatic insets.
+    double InsetTop() => (double)GetEdgeInsets(WebView().Handle, ObjCRuntime.Selector.GetHandle("obscuredContentInsets")).Top;
 
     string Report()
     {
         var overlays = string.Join(", ", Overlays().Select(view => view.Frame.ToString()));
-        var line = $"overlays [{overlays}], web view top {WebViewTop()}, band {NativeBand()}";
+        var line = $"overlays [{overlays}], web view top {WebViewTop()}, inset {InsetTop()}, band {NativeBand()}";
         _context.AppendJson("overlay.jsonl", new { line });
         return line;
     }

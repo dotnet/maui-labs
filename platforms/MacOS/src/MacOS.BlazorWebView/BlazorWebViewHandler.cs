@@ -227,7 +227,19 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
     // cover only chrome that still overlaps the web view. Both are recomputed once its layout has settled.
     void OnWindowTitleBarChanged(NSWindow window)
     {
-        if (PlatformView is not { } webView || webView.Window != window)
+        if (PlatformView is not { } webView)
+            return;
+
+        if (webView.Window == null)
+        {
+            // Off screen (e.g. under a pushed page): both reconcile when the web view is back in a window.
+            InstallTitlebarDragOverlay(webView);
+            if (VirtualView is MacOSBlazorWebView offscreen)
+                MapContentInsets(this, offscreen);
+            return;
+        }
+
+        if (webView.Window != window)
             return;
 
         NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>

@@ -113,8 +113,9 @@ sealed class WindowTitleBarSplitScenario : MauiRuntimeScenario
         Check(collapsed && FindAccessory() == accessory && FindHost()!.Frame.Height == height && ReservationFromTop() == reserve,
             $"FlyoutIsPresented=false collapses the sidebar and the TitleBar stays stacked (collapsed {collapsed}, reservation {ReservationFromTop()})");
         context.Capture(_nsWindow, "shell-collapsed.png");
-        await MakeKeyAsync();
-        NSApplication.SharedApplication.SendAction(new Selector("toggleSidebar:"), null, _nsWindow);
+        // The toolbar toggle's action, sent to the split view controller it reaches through the responder chain
+        // (so the test doesn't depend on the window being key).
+        NSApplication.SharedApplication.SendAction(new Selector("toggleSidebar:"), _nsWindow.ContentViewController, _nsWindow);
         var expanded = await WaitFor(SidebarOpen);
         Check(expanded && FindAccessory() == accessory && FindHost()!.Frame.Height == height,
             $"the system toggle expands it again, still stacked (expanded {expanded})");

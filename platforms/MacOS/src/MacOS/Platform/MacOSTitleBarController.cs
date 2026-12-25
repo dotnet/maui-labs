@@ -44,6 +44,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 	object? _templateRoot;
 	nfloat _measuredWidth = -1;
 	nfloat? _publishedEdge;
+	nfloat _publishedChrome = -1;
 	bool _updating;
 	bool _updateAgain;
 	bool _updateQueued;
@@ -151,8 +152,27 @@ internal sealed class MacOSTitleBarController : IDisposable
 
 		_templateRoot = root;
 		CreateAdapter(titleBar);
+		ApplySlotStates(titleBar);
 		ApplyFlowDirectionState();
 		ApplyActiveState();
+	}
+
+	// A new template root starts with every slot collapsed, and TitleBar only updates a slot when its property
+	// changes, so a re-templated TitleBar replays them from its current values.
+	static void ApplySlotStates(Microsoft.Maui.Controls.TitleBar titleBar)
+	{
+		GoToState(titleBar, titleBar.LeadingContent is null
+			? Microsoft.Maui.Controls.TitleBar.LeadingHiddenState : Microsoft.Maui.Controls.TitleBar.LeadingVisibleState);
+		GoToState(titleBar, titleBar.Icon is null || titleBar.Icon.IsEmpty
+			? Microsoft.Maui.Controls.TitleBar.IconHiddenState : Microsoft.Maui.Controls.TitleBar.IconVisibleState);
+		GoToState(titleBar, titleBar.Title is null
+			? Microsoft.Maui.Controls.TitleBar.TitleHiddenState : Microsoft.Maui.Controls.TitleBar.TitleVisibleState);
+		GoToState(titleBar, titleBar.Subtitle is null
+			? Microsoft.Maui.Controls.TitleBar.SubtitleHiddenState : Microsoft.Maui.Controls.TitleBar.SubtitleVisibleState);
+		GoToState(titleBar, titleBar.Content is null
+			? Microsoft.Maui.Controls.TitleBar.ContentHiddenState : Microsoft.Maui.Controls.TitleBar.ContentVisibleState);
+		GoToState(titleBar, titleBar.TrailingContent is null
+			? Microsoft.Maui.Controls.TitleBar.TrailingHiddenState : Microsoft.Maui.Controls.TitleBar.TrailingVisibleState);
 	}
 
 	void DetachTitleBar()
@@ -257,10 +277,19 @@ internal sealed class MacOSTitleBarController : IDisposable
 		}
 
 		var edge = ReservationEdge;
+		// The native chrome (toolbar) can change while the TitleBar is hidden; content that sizes itself to the
+		// chrome (the BlazorWebView overlay and insets) follows it through the same notification.
+		var chrome = _window.Frame.Height - _window.ContentLayoutRect.Height;
 		if (edge != _publishedEdge || oldHeight != Height)
 		{
 			_publishedEdge = edge;
+			_publishedChrome = chrome;
 			handler.OnTitleBarReservationChanged();
+			MacOSTitleBarReservation.RaiseChanged(_window);
+		}
+		else if (chrome != _publishedChrome)
+		{
+			_publishedChrome = chrome;
 			MacOSTitleBarReservation.RaiseChanged(_window);
 		}
 	}

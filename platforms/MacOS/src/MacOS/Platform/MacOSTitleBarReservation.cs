@@ -17,7 +17,10 @@ internal static class MacOSTitleBarReservation
 
 	internal static bool HasControllers => Volatile.Read(ref _controllerCount) > 0;
 
-	/// <summary>Raised on the main thread after a window's TitleBar reservation (or visibility) changed.</summary>
+	/// <summary>
+	/// Raised on the main thread after the TitleBar reservation of a window that has had a TitleBar changed, or its
+	/// native chrome did.
+	/// </summary>
 	internal static event Action<NSWindow>? Changed;
 
 	internal static void RaiseChanged(NSWindow window) => Changed?.Invoke(window);
