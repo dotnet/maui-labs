@@ -66,6 +66,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	bool _modelResetPending;
 	uint _scrollUpdateSource;
 	int _scrollUpdateAttempts;
+	int _scrollUpdateUnsizedIndex = -1;
+	int _scrollRequestUnsizedIndex = -1;
 	double _scrollUpdateUpper = double.NaN;
 	ScrollRequest? _pendingScrollTo;
 
@@ -888,9 +890,15 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			GLib.Functions.SourceRemove(_scrollUpdateSource);
 		_scrollUpdateSource = 0;
 		_scrollUpdate = null;
-		if (_pendingScrollTo != null)
+		// A pending ScrollTo or model reset needs another allocation report to requeue its restore.
+		if (_pendingScrollTo != null || _modelResetPending)
 			_viewportObserver?.Invalidate();
 	}
+
+	// Scroll restoration for collection changes, model resets and ScrollTo runs over several
+	// idle passes after GTK allocates the new rows, and settles only when the geometry is stable.
+	internal bool IsScrollRestorationPending =>
+		_scrollUpdate != null || _pendingScrollTo != null || _modelResetPending || _scrollUpdateSource != 0;
 
 	void QueueScrollUpdate()
 	{
@@ -940,10 +948,11 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 				.DefaultIfEmpty(Math.Min(update.Index, _items.Count - 1)).First();
 			var bound = _boundItems.Values.Where(item => item.GetPosition() == (uint)index).ToArray();
 			if (bound.Length > 0 && bound.All(item => item.GetChild() is not { } widget || !widget.GetVisible()))
-				return true;
+				return ConfirmUnsized(ref _scrollUpdateUnsizedIndex, index);
 			var child = BoundChild(index);
 			if (child != null && (child.GetAllocatedWidth() <= 0 || child.GetAllocatedHeight() <= 0))
-				return true;
+				return ConfirmUnsized(ref _scrollUpdateUnsizedIndex, index);
+			_scrollUpdateUnsizedIndex = -1;
 			var row = child?.GetParent() ?? child;
 			using var point = Graphene.Point.Alloc();
 			point.Init(0, 0);
@@ -960,6 +969,16 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		bool settled = upper == _scrollUpdateUpper && Math.Abs(adjustment.GetValue() - target) <= 1;
 		_scrollUpdateUpper = upper;
 		return settled;
+	}
+
+	// A pass can run before GTK lays out the rows a change rebound, whose new template views are
+	// still unallocated. Treat a hidden or zero-size target as final only when the next pass, with no
+	// change in between, still sees it.
+	static bool ConfirmUnsized(ref int unsizedIndex, int index)
+	{
+		bool confirmed = unsizedIndex == index;
+		unsizedIndex = index;
+		return confirmed;
 	}
 
 	int ResolveScrollRequest(ScrollRequest request)
@@ -987,6 +1006,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (index < 0)
 			return;
 		_pendingScrollTo = request with { IssuedIndex = index, LastUpper = double.NaN };
+		_scrollRequestUnsizedIndex = -1;
 		_listView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
 		_gridView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
 		_viewportObserver?.Invalidate();
@@ -1010,11 +1030,12 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		}
 		var bound = _boundItems.Values.Where(item => item.GetPosition() == (uint)index).ToArray();
 		if (bound.Length > 0 && bound.All(item => item.GetChild() is not { } widget || !widget.GetVisible()))
-			return true;
+			return ConfirmUnsized(ref _scrollRequestUnsizedIndex, index);
 		var child = BoundChild(index);
 		var row = child?.GetParent() ?? child;
 		if (child != null && (child.GetAllocatedWidth() <= 0 || child.GetAllocatedHeight() <= 0))
-			return true;
+			return ConfirmUnsized(ref _scrollRequestUnsizedIndex, index);
+		_scrollRequestUnsizedIndex = -1;
 		using var point = Graphene.Point.Alloc();
 		point.Init(0, 0);
 		if (row == null || !row.GetMapped() || row.GetAllocatedWidth() <= 0 || row.GetAllocatedHeight() <= 0 ||
@@ -1575,6 +1596,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void PopulateRows(CollectionView collectionView)
 	{
+		// The change can rebind rows, so an earlier unsized observation no longer applies.
+		_scrollUpdateUnsizedIndex = _scrollRequestUnsizedIndex = -1;
 		bool incremental = _collectionChange is { Action: not NotifyCollectionChangedAction.Reset } &&
 			_model != null && _selectionModel != null;
 		var oldRows = incremental ? SnapshotRows() : [];
