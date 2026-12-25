@@ -90,16 +90,14 @@ dotnet new maui-macos -n MyApp.MacOS
 dotnet run --project MyApp.MacOS
 ```
 
-Manual projects target `net10.0-macos`, reference the AppKit backend packages,
+Manual projects target `net10.0-macos`, reference the AppKit backend package,
 and call:
 
 ```csharp
-builder
-    .UseMauiAppMacOS<App>()
-    .AddMacOSEssentials();
+builder.UseMauiAppMacOS<App>();
 ```
 
-AppKit has different UI conventions and APIs than Mac Catalyst. Do not reuse
+The builder call also registers AppKit Essentials. AppKit has different UI conventions and APIs than Mac Catalyst. Do not reuse
 UIKit-specific `IOS || MACCATALYST` code for AppKit without a separate `MACOS`
 path.
 

@@ -1,0 +1,5 @@
+{
+  "name": "essentials-registration",
+  "expectedCases": 4,
+  "evidence": ["assertions.txt"]
+}

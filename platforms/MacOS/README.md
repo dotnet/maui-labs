@@ -30,9 +30,18 @@ Native scrolling and swipe offsets remain in physical coordinates in RTL layouts
 
 | Package | Description |
 | --- | --- |
-| `Microsoft.Maui.Platforms.MacOS` | Core handlers, hosting, platform services |
-| `Microsoft.Maui.Platforms.MacOS.Essentials` | MAUI Essentials implementations (clipboard, preferences, sensors, …) |
+| `Microsoft.Maui.Platforms.MacOS` | Core handlers, hosting, platform services, and the AppKit Essentials dependency |
+| `Microsoft.Maui.Platforms.MacOS.Essentials` | MAUI Essentials implementations (clipboard, preferences, sensors, …); included by the core package |
 | `Microsoft.Maui.Platforms.MacOS.BlazorWebView` | Blazor Hybrid (`BlazorWebView`) support |
+
+### Upgrade note
+
+Older projects and templates may reference AppKit and AppKit Essentials separately.
+Upgrade both references together, or remove the explicit
+`Microsoft.Maui.Platforms.MacOS.Essentials` reference (and its central version pin
+if unused) so the core package selects its Essentials dependency. If upgrading
+the core package alone produces `NU1605`, align the versions rather than suppressing
+the downgrade warning. Existing `AddMacOSEssentials()` calls remain safe.
 
 ## Permissions
 
@@ -350,7 +359,6 @@ dotnet run
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     <PackageReference Include="Microsoft.Maui.Platforms.MacOS" Version="*" />
-    <PackageReference Include="Microsoft.Maui.Platforms.MacOS.Essentials" Version="*" />
   </ItemGroup>
 
   <ItemGroup>
@@ -405,7 +413,6 @@ public class MauiMacOSApp : MacOSMauiApplication
 
 ```csharp
 using Microsoft.Maui.Platforms.MacOS.Hosting;
-using Microsoft.Maui.Platforms.MacOS.Essentials;
 
 public static class MauiProgram
 {
@@ -414,7 +421,6 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder();
         builder
             .UseMauiAppMacOS<App>()
-            .AddMacOSEssentials()
             .ConfigureFonts(fonts =>
             {
                 fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
@@ -424,6 +430,11 @@ public static class MauiProgram
     }
 }
 ```
+
+`UseMauiAppMacOS<App>()` registers AppKit Essentials. Existing calls to
+`AddMacOSEssentials()` are safe to keep, but are no longer needed. Register app-specific
+services before the backend to keep them in place, or register replacements after it
+using the usual MAUI dependency injection APIs.
 
 #### 5. `App.cs`
 
