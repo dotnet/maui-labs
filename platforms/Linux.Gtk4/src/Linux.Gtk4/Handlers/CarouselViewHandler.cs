@@ -45,7 +45,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	double _slideAnchorOffset;
 	double _slideEased;
 	int _slideDirection;
-	int _arrangeDepth;
+	View? _arrangingView;
 	bool _layoutPosted;
 	bool _placing;
 	// Bumped whenever the realized pages are replaced, so a layout pass that was suspended in app code knows.
@@ -478,7 +478,17 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		handler.LayoutPages();
 	}
 
-	public static void MapLoop(CarouselViewHandler handler, IView view) => handler.LayoutPages();
+	public static void MapLoop(CarouselViewHandler handler, IView view)
+	{
+		// A slide that wraps travels outside the strip, which only a loop can lay out: settle it on the page.
+		if (handler.IsSliding)
+		{
+			handler.ScrollToCurrentPage(animate: false);
+			handler.SettleFocus();
+		}
+		else
+			handler.LayoutPages();
+	}
 
 	public static void MapFlowDirection(CarouselViewHandler handler, IView view)
 	{
@@ -502,6 +512,11 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		double width = !double.IsNaN(iview.Width) ? iview.Width
 			: !double.IsInfinity(widthConstraint) ? widthConstraint
 			: 0;
+		// The width the carousel ends up with: its request within its minimum and maximum, and no more than the parent
+		// offers. Text wraps at that width, so the height is measured there.
+		if (!double.IsInfinity(widthConstraint))
+			width = Microsoft.Maui.Layouts.LayoutManager.ResolveConstraints(
+				widthConstraint, iview.Width, width, iview.MinimumWidth, iview.MaximumWidth);
 		double height = !double.IsNaN(iview.Height) ? iview.Height : 0;
 
 		if ((double.IsNaN(iview.Width) && double.IsInfinity(widthConstraint)) || double.IsNaN(iview.Height))
@@ -518,6 +533,18 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 					width = measured.Width + peekWidth;
 				if (double.IsNaN(iview.Height))
 					height = measured.Height + peekHeight;
+			}
+			else if (_pages.Count > 0)
+			{
+				// Without an item template the pages are text widgets, whose size the strip doesn't report.
+				var content = _pages[Math.Clamp(_currentPosition, 0, _pages.Count - 1)].Content;
+				content.MeasureNative(Gtk.Orientation.Horizontal, -1, out _, out var naturalWidth, out _, out _);
+				var pageWidth = width > 0 ? (int)Math.Max(0, width - peekWidth) : naturalWidth;
+				content.MeasureNative(Gtk.Orientation.Vertical, pageWidth, out _, out var naturalHeight, out _, out _);
+				if (double.IsNaN(iview.Width) && double.IsInfinity(widthConstraint))
+					width = naturalWidth + peekWidth;
+				if (double.IsNaN(iview.Height))
+					height = naturalHeight + peekHeight;
 			}
 			else
 			{
@@ -832,7 +859,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	/// </summary>
 	void OnPageInvalidated(RealizedPage page)
 	{
-		if (_arrangeDepth > 0)
+		// Arranging a page invalidates its own view on purpose; another page's invalidation is a real change.
+		if (ReferenceEquals(_arrangingView, page.View))
 			return;
 
 		page.Stale = true;
@@ -1024,7 +1052,8 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		if (width <= 0 || height <= 0)
 			return false;
 		var generation = LayoutGeneration;
-		_arrangeDepth++;
+		var previousArranging = _arrangingView;
+		_arrangingView = mauiView;
 		try
 		{
 			mauiView.InvalidateMeasure();
@@ -1042,7 +1071,7 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 		}
 		finally
 		{
-			_arrangeDepth--;
+			_arrangingView = previousArranging;
 		}
 	}
 
@@ -1205,6 +1234,10 @@ public class CarouselViewHandler : GtkViewHandler<IView, Gtk.Box>
 	/// <param name="tieDirection">The way to go when both ways around a loop are equally short.</param>
 	void ScrollToCurrentPage(bool animate, int direction = 0, int tieDirection = 1)
 	{
+		// An auto-sized carousel is as large as its shown page, which has just changed.
+		if (VirtualView is IView { } view && (double.IsNaN(view.Width) || double.IsNaN(view.Height)))
+			view.InvalidateMeasure();
+
 		StopSliding();
 		if (_pages.Count == 0)
 		{
