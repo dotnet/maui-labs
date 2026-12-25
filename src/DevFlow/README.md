@@ -241,9 +241,9 @@ Use `Microsoft.Maui.DevFlow.Agent.Gtk` instead of the standard agent package wit
 `Microsoft.Maui.DevFlow.Blazor.Gtk` alongside `Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView`.
 These packages use the in-repo GTK backend; remove superseded `Platform.Maui.Linux.Gtk4*`
 package references when migrating. Mixing the two backends is not supported.
-For Essentials diagnostics, reference `Microsoft.Maui.Platforms.Linux.Gtk4.Essentials`
-and call `builder.AddLinuxGtk4Essentials()`; a package reference alone does not initialize
-MAUI's static Preferences and FileSystem facades.
+`UseMauiAppLinuxGtk4()` registers the Linux services used by DevFlow's
+Essentials diagnostics. Older versions of the GTK backend require the
+separate Essentials reference and `AddLinuxGtk4Essentials()` call.
 
 ```csharp
 using Microsoft.Maui.DevFlow.Agent.Gtk;

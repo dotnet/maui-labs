@@ -465,20 +465,19 @@ speech fallback and does not guarantee delivery by an assistive technology.
 #### Use your own ISecureStorage implementation
 
 An app can supply its own `Microsoft.Maui.Storage.ISecureStorage` implementation.
-In the Linux app's `MauiProgram.cs`, register it before calling
-`AddLinuxGtk4Essentials()` and before `builder.Build()`:
+In the Linux app's `MauiProgram.cs`, register it before configuring the backend:
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.Hosting;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Hosting;
 using Microsoft.Maui.Storage;
 
 // MySecureStorage is an ISecureStorage implementation supplied by your app.
 builder.Services.AddSingleton<ISecureStorage, MySecureStorage>();
-builder.AddLinuxGtk4Essentials();
+builder.UseMauiAppLinuxGtk4<App>();
 ```
 
-`AddLinuxGtk4Essentials()` keeps an existing `ISecureStorage` registration.
+`UseMauiAppLinuxGtk4()` keeps an existing `ISecureStorage` registration.
 When the app is built, it also sets `SecureStorage.Default` to that service.
 Both injected `ISecureStorage` instances and calls such as
 `SecureStorage.GetAsync("api_token")` then use your implementation.
@@ -560,10 +559,10 @@ dotnet run
 ```
 
 The packaged template pins its GTK4 package references to the package version produced
-by the same build. Essentials is enabled by default: the generated `MauiProgram.cs`
-calls `AddLinuxGtk4Essentials()` to register Linux services and static API defaults,
-including `SemanticScreenReader`. Use `--essentials false` to omit both the package
-and registration, or `--blazor true` to include the BlazorWebView package and its
+by the same build. `UseMauiAppLinuxGtk4()` registers Linux Essentials, including
+`SemanticScreenReader`, without a separate reference or registration. The legacy
+`--essentials true` option emits the redundant explicit wiring for compatibility;
+`--essentials false` does not disable Essentials. Use `--blazor true` to include the BlazorWebView package and its
 `AddLinuxGtk4BlazorWebView()` registration. With the `Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView`
 package referenced, the standard `builder.Services.AddMauiBlazorWebView()` is enough: `UseMauiAppLinuxGtk4`
 finds the package and selects its handler for `BlazorWebView`, whichever call comes first.
@@ -577,7 +576,6 @@ Add the NuGet package:
 
 ```bash
 dotnet add package Microsoft.Maui.Platforms.Linux.Gtk4 --prerelease
-dotnet add package Microsoft.Maui.Platforms.Linux.Gtk4.Essentials --prerelease   # optional
 ```
 
 Then set up your entry point:
@@ -619,14 +617,27 @@ public static class MauiProgram
 }
 ```
 
-If you added the optional Essentials package, also import
-`Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.Hosting` and call
-`builder.AddLinuxGtk4Essentials()` before `builder.Build()`. Adding the package
-alone does not replace MAUI's portable Essentials implementations.
+The core GTK package depends on the Linux Essentials package.
+`UseMauiAppLinuxGtk4()` registers the platform implementations before returning.
+Existing `AddLinuxGtk4Essentials()` calls are safe to keep but are no longer required.
+
+#### Breaking/upgrade note
+
+Older templates generated explicit references to both GTK4 and GTK4 Essentials.
+When both packages are present, they must resolve to the same version. If you keep
+both references, configure your dependency updater to upgrade them together.
+Otherwise, remove the explicit `Microsoft.Maui.Platforms.Linux.Gtk4.Essentials`
+reference (and its central version pin if unused); the core package brings in the
+matching Essentials version. No change to your explicit registration call is required.
+
+Upgrading only GTK4 can produce NuGet error `NU1605`. Do not suppress it: the two
+packages share internal contracts, and mixing versions can break package file access or
+stop AppInfo from following desktop theme changes. The newer packages also report
+`MAUIGTK001` for mismatched versions that get past restore.
 
 When `Build()` returns, all registered static Essentials facades use the same
 instances as dependency injection, including application overrides registered
-before or after `AddLinuxGtk4Essentials()`. Call statics after `Build()`, not while
+before or after `UseMauiAppLinuxGtk4()`. Call statics after `Build()`, not while
 configuring the builder. Unsupported desktop capabilities retain their existing
 stub behavior. Facades are process-wide: the most recently built app sets their
 instances, and callers must not use them after disposing that app.
@@ -982,8 +993,8 @@ Linux.Gtk4.slnx                                            # Platform-local solu
 
 | Package | Purpose |
 |---|---|
-| `Microsoft.Maui.Platforms.Linux.Gtk4` | Core GTK4 backend — handlers, hosting, platform services |
-| `Microsoft.Maui.Platforms.Linux.Gtk4.Essentials` | MAUI Essentials (clipboard, preferences, device info, etc.) |
+| `Microsoft.Maui.Platforms.Linux.Gtk4` | Core GTK4 backend — handlers, hosting, platform services, and the Linux Essentials dependency |
+| `Microsoft.Maui.Platforms.Linux.Gtk4.Essentials` | MAUI Essentials (clipboard, preferences, device info, etc.); included by the core package |
 | `Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView` | Blazor Hybrid support via WebKitGTK |
 | `Microsoft.Maui.Platforms.Linux.Gtk4.Templates` | `dotnet new` project templates |
 
