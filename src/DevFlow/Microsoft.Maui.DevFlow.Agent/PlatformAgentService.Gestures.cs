@@ -78,6 +78,41 @@ public partial class PlatformAgentService
 #endif
     }
 
+#if IOS || MACCATALYST
+    internal override async Task<(bool Moved, string Message)?> TryNativePagingDrag(
+        VisualElement element, double deltaX, double deltaY, int durationMs, int steps)
+        => FindTrackingPager(element, Math.Abs(deltaX), Math.Abs(deltaY)) is { } pager
+            ? await AppleScrollViewPaging.DragAsync(pager, deltaX, deltaY, durationMs, steps)
+            : null;
+
+    /// <summary>
+    /// The paging scroll view whose built-in pan a finger dragged from the element's centre would
+    /// start: the first scroll view up from the touched view that tracks the drag, if it pages.
+    /// A nearer scroll view that is not paging takes the drag itself, so there is no pager then.
+    /// </summary>
+    private static UIScrollView? FindTrackingPager(VisualElement element, double dx, double dy)
+    {
+        if (GetAppleView(element) is not { Window: { } window } view)
+            return null;
+
+        var start = ToWindow(view, view.Bounds.Width / 2, view.Bounds.Height / 2);
+        var hit = window.HitTest(start, null);
+        var touched = hit != null && (ReferenceEquals(hit, view) || hit.IsDescendantOfView(view)) ? hit : view;
+        // Only scroll views the finger actually lands in; a pager beside the hit would not see it.
+        for (var current = touched; current != null && current is not UIWindow; current = current.Superview)
+        {
+            if (current is UIScrollView scroller && GetTrackingScrollPan(scroller, dx, dy) != null)
+                return IsTrackingPager(scroller, dx, dy) ? scroller : null;
+        }
+
+        return null;
+    }
+
+    private static bool IsTrackingPager(UIScrollView scrollView, double dx, double dy)
+        => scrollView.PagingEnabled
+            && GetTrackingScrollPan(scrollView, dx, dy, includeBounce: false) != null;
+#endif
+
     protected override async Task<string?> TryNativeSwipe(VisualElement element, string direction, double distance, int durationMs)
     {
 #if ANDROID
@@ -1339,14 +1374,36 @@ public partial class PlatformAgentService
                     $"End point ({to.X:0.#}, {to.Y:0.#}) on {targetName} is hidden or covered by {endHit?.GetType().Name ?? "nothing"}");
         }
 
+        // A finger dragged across a pager is taken by the pager's own pan, which pages it.
+        var dragX = Math.Abs((double)end.X - (double)start.X);
+        var dragY = Math.Abs((double)end.Y - (double)start.Y);
+        UIGestureRecognizer? competitor = hit is UIScrollView hitPager && IsTrackingPager(hitPager, dragX, dragY)
+            ? hitPager.PanGestureRecognizer
+            : null;
+
         // Controls and scroll views track touches themselves and are not handed synthetic ones;
         // see AppleRawTouchPolicy.
-        if (hit is UIControl or UIScrollView)
+        if (competitor == null && hit is UIControl or UIScrollView)
             return PointTouchResult.Failed(
                 $"Start point ({from.X:0.#}, {from.Y:0.#}) lands on a {hit.GetType().Name}, which tracks its own touches; " +
                 "drag it with set-property, or a pan on its container");
 
-        if (FindCompetingRecognizer(hit, view, start, end, holdMs) is { } competitor)
+        competitor ??= FindCompetingRecognizer(hit, view, start, end, holdMs);
+
+        if (competitor?.View is UIScrollView pager
+            && ReferenceEquals(competitor, pager.PanGestureRecognizer)
+            && IsTrackingPager(pager, dragX, dragY))
+        {
+            var (moved, message) = await AppleScrollViewPaging.DragAsync(
+                pager,
+                (double)(end.X - start.X),
+                (double)(end.Y - start.Y),
+                durationMs > 0 ? durationMs : 200,
+                steps);
+            return moved ? PointTouchResult.Delivered(message) : PointTouchResult.Failed(message);
+        }
+
+        if (competitor != null)
             return PointTouchResult.Failed(
                 $"A drag from ({from.X:0.#}, {from.Y:0.#}) to ({to.X:0.#}, {to.Y:0.#}) would also reach "
                 + $"{competitor.GetType().Name} on the enclosing {competitor.View?.GetType().Name ?? "view"}, which can "
@@ -1432,6 +1489,20 @@ public partial class PlatformAgentService
     // UIScrollView's pan begins once the touch has moved this far along an axis it scrolls.
     private const double ScrollPanHysteresis = 10;
 
+    private static UIPanGestureRecognizer? GetTrackingScrollPan(
+        UIScrollView scroller, double dx, double dy, bool includeBounce = true)
+    {
+        if (!scroller.ScrollEnabled || scroller.PanGestureRecognizer is not { Enabled: true } pan)
+            return null;
+
+        var insets = scroller.AdjustedContentInset;
+        var scrollsX = (includeBounce && scroller.AlwaysBounceHorizontal)
+            || scroller.ContentSize.Width + insets.Left + insets.Right > scroller.Bounds.Width;
+        var scrollsY = (includeBounce && scroller.AlwaysBounceVertical)
+            || scroller.ContentSize.Height + insets.Top + insets.Bottom > scroller.Bounds.Height;
+        return (scrollsX && dx > ScrollPanHysteresis) || (scrollsY && dy > ScrollPanHysteresis) ? pan : null;
+    }
+
     /// <summary>
     /// A recognizer outside the element's own set that a finger dragged from
     /// <paramref name="start"/> to <paramref name="end"/> would also feed, and that could take the
@@ -1454,18 +1525,8 @@ public partial class PlatformAgentService
         // The window's own recognizers are the system's gesture gates, not the app's.
         for (var current = hit; current != null && current is not UIWindow; current = current.Superview)
         {
-            if (current is UIScrollView scroller)
-            {
-                var insets = scroller.AdjustedContentInset;
-                var scrollsX = scroller.AlwaysBounceHorizontal
-                    || scroller.ContentSize.Width + insets.Left + insets.Right > scroller.Bounds.Width;
-                var scrollsY = scroller.AlwaysBounceVertical
-                    || scroller.ContentSize.Height + insets.Top + insets.Bottom > scroller.Bounds.Height;
-                if (scroller.ScrollEnabled
-                    && ((scrollsX && dx > ScrollPanHysteresis) || (scrollsY && dy > ScrollPanHysteresis))
-                    && scroller.PanGestureRecognizer is { Enabled: true } scrollPan)
-                    candidates.Add(scrollPan);
-            }
+            if (current is UIScrollView scroller && GetTrackingScrollPan(scroller, dx, dy) is { } scrollPan)
+                candidates.Add(scrollPan);
 
             if (aboveElement && current.GestureRecognizers is { } recognizers)
             {

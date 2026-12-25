@@ -75,7 +75,7 @@ public partial class MauiDevFlowAgentService
             };
         }
 
-        if (!outcome.Success && gestureType == "swipe")
+        if (!outcome.Success && !outcome.SkipScrollFallback && gestureType == "swipe")
         {
             var durationMs = GestureDurationMs(body);
             var scrolled = await HandleScroll(new HttpRequest
@@ -149,6 +149,8 @@ public partial class MauiDevFlowAgentService
 
     private sealed record GestureOutcome(bool Success, string HandledBy, string? Detail, string? Error)
     {
+        public bool SkipScrollFallback { get; init; }
+
         public static GestureOutcome Recognizer(string detail) => new(true, "recognizer", detail, null);
         public static GestureOutcome Native(string detail) => new(true, "native", detail, null);
         public static GestureOutcome Handled(string handledBy, string detail) => new(true, handledBy, detail, null);
@@ -326,6 +328,9 @@ public partial class MauiDevFlowAgentService
                 return GestureOutcome.Recognizer($"PanGestureRecognizer on {hit.Owner.GetType().Name}");
             }
 
+            if (await TryNativePagingDrag(target, totalX, totalY, durationMs, steps) is { } paged)
+                return paged.Moved ? GestureOutcome.Native(paged.Message) : GestureOutcome.NotHandled(paged.Message);
+
             var native = await TryNativePan(target, totalX, totalY, durationMs, steps);
             return native != null
                 ? GestureOutcome.Native(native)
@@ -363,9 +368,19 @@ public partial class MauiDevFlowAgentService
                     return GestureOutcome.Recognizer($"SwipeGestureRecognizer on {hit.Owner.GetType().Name}");
             }
 
+            var nativeDirection = direction.ToString().ToLowerInvariant();
+            // A swipe is a flick: short and fast, whatever overall duration was asked for.
+            var travel = body.Distance > 0 ? body.Distance : 120;
+            var flickMs = Math.Clamp(GestureDurationMs(body), 1, 150);
+            if (await TryNativePagingDrag(
+                    target, SwipeDeltaX(nativeDirection, travel), SwipeDeltaY(nativeDirection, travel), flickMs, 6) is { } paged)
+                return paged.Moved
+                    ? GestureOutcome.Native($"{paged.Message} (swipe {nativeDirection})")
+                    : GestureOutcome.NotHandled(paged.Message) with { SkipScrollFallback = true };
+
             var native = await TryNativeSwipe(
                 target,
-                direction.ToString().ToLowerInvariant(),
+                nativeDirection,
                 body.Distance,
                 GestureDurationMs(body));
             return native != null
@@ -499,6 +514,15 @@ public partial class MauiDevFlowAgentService
         int durationMs,
         int steps)
         => Task.FromResult<string?>(null);
+
+    /// <summary>
+    /// Pages a native paging scroll view that a finger's pan or swipe over the element would
+    /// drag, rather than handing the gesture to a child the scroll view would have taken it from.
+    /// Null when no such scroll view tracks the gesture; Moved is false when it could not page.
+    /// </summary>
+    internal virtual Task<(bool Moved, string Message)?> TryNativePagingDrag(
+        VisualElement element, double deltaX, double deltaY, int durationMs, int steps)
+        => Task.FromResult<(bool Moved, string Message)?>(null);
 
     protected virtual Task<string?> TryNativePan(
         VisualElement element,

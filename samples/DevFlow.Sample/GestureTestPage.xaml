@@ -31,6 +31,26 @@
                     <Label x:Name="InputTapStatusLabel"
                            Text="input tap: 0"
                            AutomationId="InputTapStatusLabel" />
+                    <ScrollView AutomationId="NativePagingScroll"
+                                Orientation="Horizontal"
+                                HorizontalOptions="Center"
+                                WidthRequest="240"
+                                HeightRequest="100"
+                                HandlerChanged="OnNativePagingScrollHandlerChanged">
+                        <HorizontalStackLayout>
+                            <GraphicsView x:Name="PagingCanvas"
+                                          AutomationId="NativePagingCanvas"
+                                          WidthRequest="240"
+                                          StartInteraction="OnPagingTouchStarted" />
+                            <BoxView WidthRequest="240" Color="Teal" />
+                        </HorizontalStackLayout>
+                    </ScrollView>
+                    <Label x:Name="PagingTouchStatus"
+                           AutomationId="NativePagingTouchStatus"
+                           Text="paging canvas: touches=0" />
+                    <Label x:Name="PagingStatus"
+                           AutomationId="NativePagingStatus"
+                           Text="pager: page=0 drags=0 settles=0 animations=0" />
                 </VerticalStackLayout>
             </Border>
 

@@ -607,6 +607,60 @@ public class UiActionTests : IntegrationTestBase
 
     [Trait(TestFramework.Trait, TestFramework.Maui)]
     [Fact]
+    public async Task SwipePanAndDrag_OnNativePager_TurnThePageThroughUserDragCallbacks()
+    {
+        if (!SupportsSyntheticTouch)
+            return;
+
+        await NavigateToGesturePageAsync();
+        Assert.True(await Client.ScrollAsync("NativePagingScroll", animated: false, scrollToPosition: "center"));
+        await SettleAsync();
+        var pager = await FindElementAsync("NativePagingScroll");
+        var canvas = await FindElementAsync("NativePagingCanvas");
+        async Task<string?> PagerStatus() => (await FindElementAsync("NativePagingStatus")).Text;
+
+        // A swipe across the pager is taken by its own pan, not by the canvas under the finger.
+        var swipe = await Client.GestureDetailedAsync("swipe", pager.Id, " LEFT ");
+        Assert.True(swipe.Success, swipe.Error);
+        Assert.Equal("native", swipe.HandledBy);
+        await SettleAsync();
+        Assert.Equal("pager: page=1 drags=1 settles=1 animations=0", await PagerStatus());
+
+        // Already on the last page: nothing to page to, and the result says so.
+        var past = await Client.GestureDetailedAsync("swipe", pager.Id, "left");
+        Assert.False(past.Success);
+        Assert.Contains("last page", past.Error);
+        await SettleAsync();
+        Assert.Equal("pager: page=1 drags=1 settles=1 animations=0", await PagerStatus());
+
+        // A pan over the second page drags the pager back.
+        var pan = await Client.PanAsync(pager.Id, deltaX: 200, deltaY: 0);
+        Assert.True(pan.Success, pan.Error);
+        await SettleAsync();
+        Assert.Equal("pager: page=0 drags=2 settles=2 animations=0", await PagerStatus());
+
+        // A drag from a point on the canvas is the same finger, and the canvas never sees it.
+        var bounds = canvas.Bounds!;
+        var drag = await Client.DragAsync(
+            canvas.Id, bounds.Width - 20, bounds.Height / 2, toX: 20, toY: bounds.Height / 2,
+            durationMs: 300, steps: 12);
+        Assert.True(drag.Success, drag.Error);
+        await SettleAsync();
+        Assert.Equal("pager: page=1 drags=3 settles=3 animations=0", await PagerStatus());
+        Assert.Equal("paging canvas: touches=0", (await FindElementAsync("NativePagingTouchStatus")).Text);
+
+        // Across the paging axis the pager does not track the finger, so the canvas gets it.
+        var back = await Client.PanAsync(pager.Id, deltaX: 200, deltaY: 0);
+        Assert.True(back.Success, back.Error);
+        await SettleAsync();
+        Assert.Equal("pager: page=0 drags=4 settles=4 animations=0", await PagerStatus());
+        var across = await Client.PanAsync(canvas.Id, deltaX: 0, deltaY: -50);
+        Assert.True(across.Success, across.Error);
+        Assert.Equal("paging canvas: touches=1", (await FindElementAsync("NativePagingTouchStatus")).Text);
+    }
+
+    [Trait(TestFramework.Trait, TestFramework.Maui)]
+    [Fact]
     public async Task Swipe_OnRawTouchView_WithNativeAncestorSwipe_PrefersTheChild()
     {
         if (!SupportsSyntheticTouch)
