@@ -244,7 +244,8 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
 
         NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
         {
-            if (PlatformView != webView || webView.Window != window)
+            // A web view detached meanwhile (e.g. a tab switch in the same callback) reconciles when it returns.
+            if (PlatformView != webView || (webView.Window != null && webView.Window != window))
                 return;
             if (VirtualView is MacOSBlazorWebView macView)
                 MapContentInsets(this, macView);

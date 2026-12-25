@@ -1,7 +1,7 @@
 {
   "name": "window-titlebar-blazor",
   "expectedCases": 3,
-  "expectedAssertions": 9,
+  "expectedAssertions": 11,
   "timeoutSeconds": 180,
   "evidence": ["assertions.txt"],
   "fixedEvidence": ["overlay.jsonl"],

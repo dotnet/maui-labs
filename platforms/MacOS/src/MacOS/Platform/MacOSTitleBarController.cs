@@ -34,6 +34,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 	readonly WeakReference<WindowHandler> _handler;
 	readonly NSWindow _window;
 	readonly List<NSObject> _observers = new();
+	readonly IDisposable _contentLayoutObserver;
 	readonly MacOSTitleBarHost _host;
 	IView? _titleBar;
 	Window? _mauiWindow;
@@ -62,6 +63,8 @@ internal sealed class MacOSTitleBarController : IDisposable
 		_observers.Add(center.AddObserver(NSWindow.DidExitFullScreenNotification, OnFullScreenChanged, window));
 		_observers.Add(center.AddObserver(NSWindow.DidBecomeKeyNotification, _ => ApplyActiveState(), window));
 		_observers.Add(center.AddObserver(NSWindow.DidResignKeyNotification, _ => ApplyActiveState(), window));
+		// The native chrome also changes without a MAUI toolbar rebuild (View > Hide Toolbar, full screen).
+		_contentLayoutObserver = window.AddObserver("contentLayoutRect", NSKeyValueObservingOptions.New, _ => ScheduleUpdate());
 	}
 
 	internal MacOSTitleBarPlacement Placement { get; private set; }
@@ -561,6 +564,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 		foreach (var observer in _observers)
 			NSNotificationCenter.DefaultCenter.RemoveObserver(observer);
 		_observers.Clear();
+		_contentLayoutObserver.Dispose();
 
 		if (_mauiWindow != null)
 		{

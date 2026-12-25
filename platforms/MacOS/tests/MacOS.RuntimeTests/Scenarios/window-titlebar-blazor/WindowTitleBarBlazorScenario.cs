@@ -18,7 +18,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar-blazor", 3,
-        context => new WindowTitleBarBlazorScenario().CreateDelegate(context), ExpectedAssertions: 9, TimeoutSeconds: 150));
+        context => new WindowTitleBarBlazorScenario().CreateDelegate(context), ExpectedAssertions: 11, TimeoutSeconds: 150));
 }
 
 /// <summary>
@@ -102,6 +102,18 @@ sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
         var below = new CGPoint(_nsWindow.Frame.Width / 2, toolbarBand + 6);
         Check(HitAt(below) is { } hit && hit.GetType().Name != "TitlebarDragOverlayView",
             $"the page below the current chrome gets its own clicks ({HitAt(below)?.GetType().Name})");
+        // View > Hide Toolbar changes the chrome without a MAUI toolbar rebuild.
+        var toggleToolbar = new ObjCRuntime.Selector("toggleToolbarShown:");
+        NSApplication.SharedApplication.SendAction(toggleToolbar, _nsWindow, _nsWindow);
+        await Settle();
+        var hiddenToolbar = $"{Report()}";
+        var hiddenOk = Overlays().Count == 1 && Math.Abs(Overlays()[0].Frame.Height - NativeBand()) < 0.5 &&
+            Math.Abs(InsetTop() - NativeBand()) < 0.5 && NativeBand() < toolbarBand;
+        NSApplication.SharedApplication.SendAction(toggleToolbar, _nsWindow, _nsWindow);
+        await Settle();
+        Check(hiddenOk && Overlays().Count == 1 && Math.Abs(Overlays()[0].Frame.Height - toolbarBand) < 0.5 &&
+            Math.Abs(InsetTop() - toolbarBand) < 0.5,
+            $"hiding and showing the native toolbar resizes the overlay and the inset with it (hidden: {hiddenToolbar}; shown: {Report()})");
         _page.ToolbarItems.Remove(item);
         await Settle();
         Check(Overlays().Count == 1 && Math.Abs(Overlays()[0].Frame.Height - NativeBand()) < 0.5 &&
@@ -123,6 +135,19 @@ sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
         Check(Overlays().Count == 1 && HitAt(inBand)?.GetType().Name == "TitlebarDragOverlayView" &&
             Math.Abs(InsetTop() - NativeBand()) < 0.5,
             $"a web view that was off screen when the TitleBar was hidden gets its overlay and inset back (off screen {offscreen}, {Report()})");
+
+        // Hidden and navigated away in the same callback, before the queued reconciliation runs.
+        titleBar.IsVisible = true;
+        await Settle();
+        titleBar.IsVisible = false;
+        var pushed = _navigation.PushAsync(new ContentPage { Title = "Other again", Content = new Label { Text = "Other again" } }, false);
+        await pushed;
+        await Settle();
+        await _navigation.PopAsync(false);
+        await Settle();
+        Check(Overlays().Count == 1 && HitAt(inBand)?.GetType().Name == "TitlebarDragOverlayView" &&
+            Math.Abs(InsetTop() - NativeBand()) < 0.5,
+            $"hiding the TitleBar and navigating away in one callback still restores the overlay and inset ({Report()})");
 
         _window.TitleBar = null;
         await Settle();
