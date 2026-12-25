@@ -212,6 +212,7 @@ public partial class DevFlowAgentService
                 Body = AgentJson.Serialize(new TapRequest
                 {
                     ElementId = action.ElementId,
+                    Button = action.Button,
                     X = action.X,
                     Y = action.Y
                 })

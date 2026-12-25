@@ -936,6 +936,43 @@ public class AgentClient : IDisposable
     }
 
     /// <summary>
+    /// Taps an element using <c>primary</c> or <c>secondary</c>. Secondary invokes a matching
+    /// MAUI tap recognizer, not a native pointer event, and requires agent support.
+    /// </summary>
+    public async Task<ActionResult> TapResultAsync(
+        string elementId,
+        long? captureEpoch,
+        long? registryGeneration,
+        string button)
+    {
+        if (button == "primary")
+            return await TapResultAsync(elementId, captureEpoch, registryGeneration);
+        if (button != "secondary")
+            throw new ArgumentException("button must be 'primary' or 'secondary'", nameof(button));
+
+        // Older agents ignore unrecognized request fields and would perform a primary click.
+        var (json, statusCode) = await GetJsonWithStatusAsync($"{AgentApi}/capabilities");
+        if (statusCode is not (>= 200 and < 300) ||
+            json.ValueKind != JsonValueKind.Object ||
+            !json.TryGetProperty("capabilities", out var capabilities) || capabilities.ValueKind != JsonValueKind.Object ||
+            !capabilities.TryGetProperty("ui.actions", out var actions) || actions.ValueKind != JsonValueKind.Object ||
+            (actions.TryGetProperty("supported", out var supported) && supported.ValueKind != JsonValueKind.True) ||
+            !actions.TryGetProperty("features", out var features) || features.ValueKind != JsonValueKind.Array ||
+            !features.EnumerateArray().Any(feature => feature.ValueKind == JsonValueKind.String &&
+                feature.GetString() == "secondary-tap"))
+        {
+            return new ActionResult(false, null, "not_supported", false, false)
+            {
+                Error = "The agent does not advertise secondary tap support. Update the DevFlow agent in the app."
+            };
+        }
+
+        var payload = new JsonObject { ["elementId"] = elementId, ["button"] = button };
+        AddCaptureMetadata(payload, captureEpoch, registryGeneration);
+        return await PostActionResultAsync($"{UiApi}/actions/tap", payload);
+    }
+
+    /// <summary>
     /// Tap at a point inside an element, delivered as a real touch there. <paramref name="x"/> and
     /// <paramref name="y"/> are device-independent units from the element's top-left corner. This
     /// is how content drawn on a canvas — SkiaSharp, Microsoft.Maui.Graphics, Syncfusion charts —

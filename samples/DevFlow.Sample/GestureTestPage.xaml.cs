@@ -126,6 +126,12 @@ public partial class GestureTestPage : ContentPage
     private void OnInputTapped(object? sender, TappedEventArgs e)
         => InputTapStatusLabel.Text = $"input tap: {++_inputTapCount}";
 
+    private void OnPrimaryTapped(object? sender, TappedEventArgs e)
+        => TapButtonStatusLabel.Text = "tap button: primary";
+
+    private void OnSecondaryTapped(object? sender, TappedEventArgs e)
+        => TapButtonStatusLabel.Text = "tap button: secondary";
+
     private void OnDoubleTapped(object? sender, TappedEventArgs e)
         => TapStatusLabel.Text = "tap: double";
 

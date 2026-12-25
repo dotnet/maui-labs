@@ -104,6 +104,40 @@ public class AgentClientTapTests
         Assert.Null(result.Reason);
     }
 
+    [Theory]
+    [InlineData("""{"capabilities":{"ui.actions":{"supported":true,"features":["tap","secondary-tap"]}}}""", 200, true)]
+    [InlineData("""{"capabilities":{"ui.actions":{"features":["tap"]}}}""", 200, false)]
+    [InlineData("""{"capabilities":{"ui.actions":{"supported":false,"features":["secondary-tap"]}}}""", 200, false)]
+    [InlineData("""{"capabilities":{"ui.actions":{"features":"secondary-tap"}}}""", 200, false)]
+    [InlineData("""{"capabilities":{"ui.actions":{"features":["secondary-tap"]}}}""", 404, false)]
+    public async Task SecondaryTap_OnlyPostsWhenAgentAdvertisesSupport(string capabilities, int status, bool supported)
+    {
+        using var agent = FakeAgent.Start(request => request.Method == "GET"
+            ? FakeAgent.Response.Json(capabilities, statusCode: status)
+            : FakeAgent.Response.Json("""{"success":true}"""));
+        using var client = new AgentClient("localhost", agent.Port) { AutoAcquireMutationLease = false };
+
+        var result = await client.TapResultAsync("el-1", captureEpoch: 3, registryGeneration: 1, button: "secondary");
+
+        Assert.Equal(supported, result.Success);
+        Assert.Contains(agent.Requests, request => request.Path == "/api/v1/agent/capabilities");
+        var posts = agent.Requests.Where(request => request.Method == "POST");
+        if (!supported)
+        {
+            Assert.Equal("not_supported", result.Reason);
+            Assert.Empty(posts);
+            return;
+        }
+
+        var tap = Assert.Single(posts);
+        Assert.Equal("/api/v1/ui/actions/tap", tap.Path);
+        using var body = JsonDocument.Parse(tap.Body);
+        Assert.Equal("el-1", body.RootElement.GetProperty("elementId").GetString());
+        Assert.Equal("secondary", body.RootElement.GetProperty("button").GetString());
+        Assert.Equal(3, body.RootElement.GetProperty("captureEpoch").GetInt64());
+        Assert.Equal(1, body.RootElement.GetProperty("registryGeneration").GetInt64());
+    }
+
     [Fact]
     public async Task TapResultAsync_AtAPoint_PostsTheCoordinatesWithTheElement()
     {
