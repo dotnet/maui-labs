@@ -712,6 +712,15 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
                 return null!;
             }
 
+            // The height was captured at install; if the chrome has shrunk since (e.g. a stacked window TitleBar was
+            // hidden), the strip below the current chrome belongs to the content again.
+            if (Window is { } owner && owner.StyleMask.HasFlag(NSWindowStyle.FullSizeContentView))
+            {
+                var fromTop = IsFlipped ? localPoint.Y : Bounds.Height - localPoint.Y;
+                if (fromTop > owner.Frame.Height - owner.ContentLayoutRect.Height)
+                    return null!;
+            }
+
             // Check if there's a toolbar item under this point — if so, pass through
             // so toolbar buttons remain clickable
             var window = Window;

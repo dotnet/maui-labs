@@ -473,7 +473,14 @@ internal sealed class MacOSTitleBarController : IDisposable
 			UpdateTemplateMargin();
 	}
 
-	void OnWindowActivationChanged(object? sender, EventArgs e) => ApplyActiveState();
+	// A TitleBar's own Window.Activated handler (app-wide on AppKit) can run after this one, so this window's key
+	// state is applied once the event has finished.
+	void OnWindowActivationChanged(object? sender, EventArgs e) =>
+		NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+		{
+			if (!_disposed)
+				ApplyActiveState();
+		});
 
 	void OnTitleBarMeasureInvalidated(object? sender, EventArgs e) => ScheduleUpdate();
 

@@ -142,7 +142,20 @@ public class TitleBarTemplateAdapterTests
 		Assert.Equal(inline, root.Margin);
 	}
 
-	static void StripFlowDirectionMarginSetters(View root)
+	[Fact]
+	public void DefaultTemplateWhoseStatesSetSomethingElse_IsANoOpWithADiagnostic()
+	{
+		// A reservation moved to another property is an unknown shape, not the setter-less one.
+		var titleBar = new TitleBar();
+		var root = Root(titleBar);
+		StripFlowDirectionMarginSetters(root, new Setter { Property = Layout.PaddingProperty, TargetName = TitleBar.TemplateRootName, Value = new Thickness(0, 0, 150, 0) });
+
+		Assert.Null(TitleBarTemplateAdapter.TryCreate(titleBar, out var diagnostic));
+		Assert.NotNull(diagnostic);
+		Assert.False(root.IsSet(View.MarginProperty));
+	}
+
+	static void StripFlowDirectionMarginSetters(View root, Setter? replacement = null)
 	{
 		// Rebuild the groups without the Margin setters. Replacing the list unapplies the old state's setters, as if
 		// the template had never had them.
@@ -155,6 +168,8 @@ public class TitleBarTemplateAdapterTests
 				var stateCopy = new VisualState { Name = state.Name, TargetType = state.TargetType };
 				foreach (var setter in state.Setters.Where(setter => group.Name != TitleBarTemplateAdapter.FlowDirectionGroupName))
 					stateCopy.Setters.Add(new Setter { Property = setter.Property, TargetName = setter.TargetName, Value = setter.Value });
+				if (replacement != null && group.Name == TitleBarTemplateAdapter.FlowDirectionGroupName)
+					stateCopy.Setters.Add(new Setter { Property = replacement.Property, TargetName = replacement.TargetName, Value = replacement.Value });
 				copy.States.Add(stateCopy);
 			}
 			groups.Add(copy);

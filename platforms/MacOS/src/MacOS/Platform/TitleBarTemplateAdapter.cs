@@ -10,8 +10,8 @@ namespace Microsoft.Maui.Platforms.MacOS.Platform;
 /// <list type="bullet">
 /// <item><description>the pinned shape (MAUI 10.0.110 and 11.0.10): both flow-direction states have one
 /// <c>PART_Root</c> Margin setter with the Windows value. Both setters are rewritten;</description></item>
-/// <item><description>the expected upstream fix, where those setters are compiled for Windows only: the states exist
-/// but set no Margin, so <c>PART_Root.Margin</c> is set directly.</description></item>
+/// <item><description>the expected upstream fix, where those setters are compiled for Windows only: both states exist
+/// with no setters, so <c>PART_Root.Margin</c> is set directly.</description></item>
 /// </list>
 /// Any other shape is left alone, with a diagnostic.
 /// </summary>
@@ -99,19 +99,18 @@ internal sealed class TitleBarTemplateAdapter
 			return null;
 		}
 
-		if (!HasMarginSetter(leftToRight) && !HasMarginSetter(rightToLeft))
+		// The expected upstream fix leaves both states empty; states that set something else are unknown.
+		if (leftToRight.Setters.Count == 0 && rightToLeft.Setters.Count == 0)
 			return new TitleBarTemplateAdapter(root);
 
 		if (WindowsMarginSetter(leftToRight, WindowsLeftToRight) is { } ltrSetter &&
 			WindowsMarginSetter(rightToLeft, WindowsRightToLeft) is { } rtlSetter)
 			return new TitleBarTemplateAdapter(root, group, ltrSetter, rtlSetter);
 
-		diagnostic = $"each {FlowDirectionGroupName} state must have either no Margin setter or exactly one " +
+		diagnostic = $"each {FlowDirectionGroupName} state must have either no setters or exactly one " +
 			$"{TitleBar.TemplateRootName} Margin setter with the 150 pt Windows caption-button value";
 		return null;
 	}
-
-	static bool HasMarginSetter(VisualState state) => state.Setters.Any(setter => setter.Property == View.MarginProperty);
 
 	static Setter? WindowsMarginSetter(VisualState state, Thickness expected)
 	{

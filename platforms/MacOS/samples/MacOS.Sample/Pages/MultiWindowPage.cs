@@ -58,6 +58,13 @@ class MultiWindowPage : ContentPage
 			Dispatcher.Dispatch(UpdateWindowCount);
 		};
 
+		var titleBarBtn = new Button { Text = "Open TitleBar Window" };
+		titleBarBtn.Clicked += (s, e) =>
+		{
+			Application.Current?.OpenWindow(TitleBarWindowPage.CreateWindow());
+			Dispatcher.Dispatch(UpdateWindowCount);
+		};
+
 		// Sidebar demo buttons
 		var shellNativeBtn = new Button { Text = "Shell — Native Sidebar" };
 		shellNativeBtn.Clicked += (s, e) =>
@@ -118,6 +125,7 @@ class MultiWindowPage : ContentPage
 					openUnifiedBtn,
 					openCompactBtn,
 					openExpandedBtn,
+					titleBarBtn,
 
 					new Label { Text = "Sidebar Demos", FontSize = 16, FontAttributes = FontAttributes.Bold, Margin = new Thickness(0, 12, 0, 0) },
 					new Label { Text = "Each opens a new window with the specified sidebar style.", FontSize = 13, TextColor = Colors.Gray, HorizontalTextAlignment = TextAlignment.Center },

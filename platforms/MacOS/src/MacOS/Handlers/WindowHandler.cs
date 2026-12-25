@@ -422,14 +422,22 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         {
             handler.RestorePlainRoot();
 
+            // An inline TitleBar stays in place, so the new page is measured below it from the start.
+            var titleBarHost = handler._contentContainer.TitleBarHost;
             foreach (var subview in handler._contentContainer.Subviews)
-                subview.RemoveFromSuperview();
+            {
+                if (subview != titleBarHost)
+                    subview.RemoveFromSuperview();
+            }
 
             // With a visible TitleBar the page is measured and arranged below it; otherwise at the full bounds.
             var available = MacOSTitleBarReservation.GetAvailableBounds(handler._contentContainer);
             pageView.SetLayoutFrame(available);
             pageView.AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable;
-            handler._contentContainer.AddSubview(pageView);
+            if (titleBarHost?.Superview == handler._contentContainer)
+                handler._contentContainer.AddSubview(pageView, NSWindowOrderingMode.Below, titleBarHost);
+            else
+                handler._contentContainer.AddSubview(pageView);
             handler._contentContainer.ContentView = new WeakReference<IView>(page);
 
             // Measure and arrange the content so handlers like Shell can set up layout
@@ -446,8 +454,12 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         // Subscribe to page-level navigation events so toolbar refreshes on every page change
         handler.ObservePageChanges(page);
         handler.RefreshToolbar();
-        // The plain root's subviews were replaced, so the inline TitleBar host is placed again.
-        handler._titleBarController?.Update();
+        if (handler._titleBarController is { } titleBar)
+        {
+            // The toolbar of the new page decides the mode; lay the page out for the resulting reservation.
+            titleBar.Update();
+            handler._contentContainer?.RelayoutContent();
+        }
     }
 
     /// <summary>
@@ -524,6 +536,20 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         }
 
         _modalManager?.LayoutAllModals();
+        KeepAttachedSheetBelowTitleBar();
+    }
+
+    // AppKit asks WillPositionSheet only when a sheet opens or the window resizes, so an open sheet is moved down
+    // when the TitleBar grows under it.
+    void KeepAttachedSheetBelowTitleBar()
+    {
+        if (PlatformView is not { AttachedSheet: { } sheet } window ||
+            MacOSTitleBarReservation.GetEdgeInWindow(window) is not { } edge)
+            return;
+
+        var edgeOnScreen = window.Frame.Y + edge;
+        if (sheet.Frame.GetMaxY() > edgeOnScreen + 0.5)
+            sheet.SetFrameOrigin(new CGPoint(sheet.Frame.X, edgeOnScreen - sheet.Frame.Height));
     }
 
     public static void MapSize(WindowHandler handler, IWindow window)

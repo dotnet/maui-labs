@@ -1,7 +1,7 @@
 {
   "name": "window-titlebar",
   "expectedCases": 11,
-  "expectedAssertions": 59,
+  "expectedAssertions": 62,
   "timeoutSeconds": 360,
   "evidence": ["assertions.txt", "activation.jsonl"],
   "fixedEvidence": ["hit-tests.jsonl", "collisions.jsonl", "pixels.json", "inline-light.png", "inline-dark.png",
