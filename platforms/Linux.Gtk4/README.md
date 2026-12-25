@@ -857,8 +857,20 @@ calls being cancelled on disconnect. CI runs it on MAUI 11 and MAUI 10.
 
 `GtkSignalLifetimeTests` repeatedly connects real MAUI button and layout handlers,
 forces collection, emits native clicks, and verifies that click and visual-state
-controller signals are disconnected before retiring their owners. It pumps GTK
-during finalization to exercise closure/native teardown lifetime boundaries.
+controller signals are disconnected before retiring their owners across 400
+button and 400 layout lifecycles. The test owns the default GLib main context,
+checks that worker dispatch is deferred to the GTK thread, and drains queued
+native toggle-ref removals there after forced finalizers finish. GTK phases,
+including callback draining and teardown, run inside bounded `NoGCRegion`s. If
+the runtime refuses a region or detects a collection or budget overrun at phase
+exit, the test reports the phase and budget in an assertion. This check cannot
+intercept a native fault that occurs before the phase exits.
+
+GirCore can still remove managed instance-cache entries and free boxed GValues
+on the finalizer thread. The test sequences its own forced collections without
+changing those release paths or repairing GirCore's cache synchronization or
+`ToggleNotify` diagnostics. Real applications do not have this test's GC
+boundaries and can still hit the upstream race during automatic collection.
 
 `ContentViewRootLayoutTests` covers child-size changes without window resizing,
 measure invalidation and idle layout convergence.
@@ -907,10 +919,11 @@ CI's `runtime` matrix runs one existing native class per process; retain
 the union of native class entries when integrating other platform changes.
 The runner also keeps `--blame-crash` enabled and uploads mini dumps. GirCore
 0.8.1 includes [gircore/gir.core@70f5465090b0](https://github.com/gircore/gir.core/commit/70f5465090b0),
-which prevents exceptions from escaping the unmanaged `InstanceCache.ToggleNotify`
-callback. Native tests still deterministically dispose GObject wrappers on the GTK
-thread and run target frameworks in separate test hosts to catch future lifetime
-regressions without sharing GTK global state.
+which catches exceptions in the unmanaged `InstanceCache.ToggleNotify` callback.
+Its diagnostic still looks up the native instance's type, which can itself
+crash or throw if the instance is no longer valid. Native tests dispose owned
+GObject wrappers on the GTK thread and run target frameworks in separate test
+hosts without sharing GTK global state.
 
 JavaScript evaluation in the backend and the DevFlow GTK bridge goes through
 `WebViewJavaScriptExtensions.EvaluateJavaScriptToStringAsync`/`RunJavaScriptAsync`
