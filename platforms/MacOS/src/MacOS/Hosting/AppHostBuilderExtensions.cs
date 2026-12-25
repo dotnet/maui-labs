@@ -10,6 +10,7 @@ using Microsoft.Maui.Controls.Platform;
 #endif
 using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platforms.MacOS.Essentials;
 using Microsoft.Maui.Platforms.MacOS.Platform;
 using Microsoft.Maui.Platforms.MacOS.Handlers;
 
@@ -24,7 +25,31 @@ public static partial class AppHostBuilderExtensions
         MacOSViewMappings.Initialize();
         builder.UseMauiApp<TApp>();
         builder.SetupDefaults();
+        builder.AddMacOSEssentials();
+        builder.Services.RegisterLateHandlers();
         return builder;
+    }
+
+    // .NET MAUI's UseMauiMaps registers its own Map handlers, which have no AppKit implementation, and a later
+    // registration replaces an earlier one. So the backend's are added after every ConfigureMauiHandlers delegate has
+    // run, whether the app calls UseMauiMaps before or after UseMauiAppMacOS, or not at all; a handler the app registered
+    // for the control or its interface stays.
+    static void RegisterLateHandlers(this IServiceCollection services)
+    {
+        var descriptor = services.LastOrDefault(d => d.ServiceType == typeof(IMauiHandlersCollection));
+        if (descriptor?.ImplementationFactory is not { } createCollection)
+            return;
+
+        services.Replace(ServiceDescriptor.Singleton<IMauiHandlersCollection>(provider =>
+        {
+            var handlers = (IMauiHandlersCollection)createCollection(provider);
+            var maps = typeof(Microsoft.Maui.Controls.Maps.Map).Assembly;
+            var mapHandlers = typeof(Microsoft.Maui.Maps.Handlers.MapHandler).Assembly;
+            handlers.AddFallbackHandler<Microsoft.Maui.Controls.Maps.Map, Microsoft.Maui.Maps.IMap, MapHandler>(maps, mapHandlers);
+            handlers.AddFallbackHandler<Microsoft.Maui.Controls.Maps.Pin, Microsoft.Maui.Maps.IMapPin, MapPinHandler>(maps, mapHandlers);
+            handlers.AddFallbackHandler<Microsoft.Maui.Controls.Maps.MapElement, Microsoft.Maui.Maps.IMapElement, MapElementHandler>(maps, mapHandlers);
+            return handlers;
+        }));
     }
 
     static IMauiHandlersCollection AddMauiControlsHandlers(this IMauiHandlersCollection handlersCollection)
@@ -73,6 +98,7 @@ public static partial class AppHostBuilderExtensions
         handlersCollection.AddHandler<IndicatorView, IndicatorViewHandler>();
         handlersCollection.AddHandler<GraphicsView, GraphicsViewHandler>();
         handlersCollection.AddHandler<WebView, WebViewHandler>();
+        handlersCollection.AddHandler<HybridWebView, HybridWebViewHandler>();
 
 #pragma warning disable CS0618
         handlersCollection.AddHandler(typeof(Microsoft.Maui.IShapeView), typeof(Microsoft.Maui.Platforms.MacOS.Handlers.ShapeViewHandler));
@@ -132,6 +158,8 @@ public static partial class AppHostBuilderExtensions
         {
             handlers.AddMauiControlsHandlers();
         });
+
+        OptionalPackageExtensions.Apply(builder.Services);
 
         return builder;
     }

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.Storage;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
@@ -11,7 +12,7 @@ internal static class AppPackageFiles
 	[DllImport("libc", EntryPoint = "free")]
 	static extern void Free(IntPtr pointer);
 
-	internal static string AssetRootPath => Path.Combine(AppContext.BaseDirectory, "maui-assets");
+	internal static string AssetRootPath => AppPackageAssets.Root;
 
 	internal static string? Root => Canonical(AssetRootPath);
 

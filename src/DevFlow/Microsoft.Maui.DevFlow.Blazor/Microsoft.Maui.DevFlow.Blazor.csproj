@@ -36,6 +36,9 @@
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'macos'">
     <ProjectReference Include="..\..\..\platforms\MacOS\src\MacOS\MacOS.csproj" />
     <ProjectReference Include="..\..\..\platforms\MacOS\src\MacOS.BlazorWebView\MacOS.BlazorWebView.csproj" />
+    <!-- The backend depends on Controls.Maps at the backend's MAUI version; keep it on DevFlow's MAUI version, like
+         its Controls reference, so central transitive pinning does not report a downgrade. Consumers get it from the backend. -->
+    <PackageReference Include="Microsoft.Maui.Controls.Maps" VersionOverride="$(DevFlowMauiMinVersion)" PrivateAssets="all" />
   </ItemGroup>
 
   <!-- Embed JS/HTML scripts as resources to avoid inline strings in C# -->

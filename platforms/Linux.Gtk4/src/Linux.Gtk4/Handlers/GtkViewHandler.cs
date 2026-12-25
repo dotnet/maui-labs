@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.Maui;
 using Microsoft.Maui.Graphics;
@@ -63,13 +64,16 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		};
 
 	protected GtkViewHandler(IPropertyMapper mapper, CommandMapper? commandMapper = null)
-		: base(mapper, commandMapper ?? ViewCommandMapper)
+		: base(MauiMapperBridge<TVirtualView>.Properties(mapper),
+			MauiMapperBridge<TVirtualView>.Commands(commandMapper ?? ViewCommandMapper))
 	{
 	}
 
 	Gtk.EventControllerMotion? _vsmMotion;
 	Gtk.GestureClick? _vsmClick;
 	Gtk.EventControllerFocus? _vsmFocus;
+	static readonly PropertyInfo? s_isItemSelected = typeof(Microsoft.Maui.Controls.VisualElement)
+		.GetProperty("IsItemSelected", BindingFlags.Instance | BindingFlags.NonPublic);
 	bool _isPointerOver;
 	Rect _lastArrangeRect;
 
@@ -219,10 +223,26 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 
 		if (!ve.IsEnabled)
 			Microsoft.Maui.Controls.VisualStateManager.GoToState(ve, "Disabled");
+		else if (s_isItemSelected?.GetValue(ve) is true || IsNet10SelectedIndicator(ve))
+			Microsoft.Maui.Controls.VisualStateManager.GoToState(ve, "Selected");
 		else if (_isPointerOver)
 			Microsoft.Maui.Controls.VisualStateManager.GoToState(ve, "PointerOver");
 		else
 			Microsoft.Maui.Controls.VisualStateManager.GoToState(ve, "Normal");
+	}
+
+	static bool IsNet10SelectedIndicator(Microsoft.Maui.Controls.VisualElement view)
+	{
+		if (s_isItemSelected != null ||
+			view.Parent is not Microsoft.Maui.Controls.Layout layout ||
+			layout.Parent is not Microsoft.Maui.Controls.IndicatorView indicator ||
+			!ReferenceEquals(indicator.IndicatorLayout, layout))
+			return false;
+
+		// MAUI 10 applies Selected directly to indicator children; unlike MAUI 11 it
+		// does not expose IsItemSelected for the GTK event handlers to preserve it.
+		var index = layout.Children.IndexOf(view);
+		return index >= 0 && index == Math.Min(indicator.Position, indicator.MaximumVisible - 1);
 	}
 
 	static void MapFocus(GtkViewHandler<TVirtualView, TPlatformView> handler, TVirtualView view, object? args)
@@ -386,10 +406,58 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 				width = ve.MaximumWidthRequest;
 		}
 
-		// Measure vertical size with the actual width constraint so wrapping
-		// widgets (e.g. labels with SetWrap) report the correct wrapped height.
-		int forWidth = (int)width;
-		platformView.MeasureNative(Gtk.Orientation.Vertical, forWidth, out var minHeight, out var natHeight, out _, out _);
+		// A wrapping label's rounded natural width can still wrap (for example
+		// with letter spacing). Measure its height at MAUI's available width.
+		var measureWidth = platformView is Gtk.Label ? widthConstraint : width;
+		if (VirtualView is Microsoft.Maui.Controls.VisualElement labelElement && platformView is Gtk.Label)
+		{
+			if (labelElement.WidthRequest >= 0)
+				measureWidth = Math.Min(labelElement.WidthRequest, measureWidth);
+			measureWidth = Math.Min(labelElement.MaximumWidthRequest, measureWidth);
+		}
+		int forWidth = double.IsPositiveInfinity(measureWidth) ? -1 : (int)Math.Clamp(measureWidth, 0, int.MaxValue);
+		using var textLayout = (platformView as Gtk.Label)?.GetLayout().Copy();
+		var natHeight = MeasureHeight(forWidth);
+
+		if (platformView is Gtk.Label && width < measureWidth)
+		{
+			var availableHeight = natHeight;
+			var maximumWidth = forWidth < 0 ? int.MaxValue : forWidth;
+			var measuredWidth = (int)Math.Clamp(width, 0, maximumWidth);
+			var originalWidth = measuredWidth;
+			natHeight = MeasureHeight(measuredWidth);
+
+			// Auto columns and non-Fill alignment allocate the reported width.
+			// Try the next pixel first; bound larger corrections logarithmically.
+			var lowerWidth = measuredWidth;
+			long step = 1;
+			while (natHeight > availableHeight && measuredWidth < maximumWidth)
+			{
+				lowerWidth = measuredWidth;
+				measuredWidth = (int)Math.Min(measuredWidth + step, maximumWidth);
+				natHeight = MeasureHeight(measuredWidth);
+				step = Math.Min(step * 2, int.MaxValue);
+			}
+
+			var correctedWidth = originalWidth;
+			if (natHeight <= availableHeight)
+			{
+				correctedWidth = measuredWidth;
+				while (correctedWidth - lowerWidth > 1)
+				{
+					measuredWidth = lowerWidth + (correctedWidth - lowerWidth) / 2;
+					natHeight = MeasureHeight(measuredWidth);
+					if (natHeight > availableHeight)
+						lowerWidth = measuredWidth;
+					else
+						correctedWidth = measuredWidth;
+				}
+			}
+
+			if (measuredWidth != correctedWidth)
+				natHeight = MeasureHeight(correctedWidth);
+			width = Math.Max(width, correctedWidth);
+		}
 
 		var height = Math.Min(natHeight, heightConstraint);
 
@@ -405,6 +473,24 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		platformView.SetSizeRequest(prevW, prevH);
 
 		return new Size(Math.Max(1, width), Math.Max(1, height));
+
+		int MeasureHeight(int availableWidth)
+		{
+			if (platformView is Gtk.Label nativeLabel && textLayout != null)
+			{
+				// GTK can cache the old height request after MAUI has arranged the
+				// widget. A layout copy measures the text without that request.
+				var horizontalMargin = nativeLabel.GetMarginStart() + nativeLabel.GetMarginEnd();
+				int pangoWidth = availableWidth < 0 || (!nativeLabel.GetWrap() && nativeLabel.GetEllipsize() == Pango.EllipsizeMode.None)
+					? -1 : (int)Math.Clamp(((long)availableWidth - horizontalMargin) * 1024, 0, int.MaxValue);
+				textLayout.SetWidth(pangoWidth);
+				textLayout.GetPixelSize(out _, out var textHeight);
+				return textHeight + nativeLabel.GetMarginTop() + nativeLabel.GetMarginBottom();
+			}
+
+			platformView.MeasureNative(Gtk.Orientation.Vertical, availableWidth, out _, out var height, out _, out _);
+			return height;
+		}
 	}
 
 	static void MapBackground(GtkViewHandler<TVirtualView, TPlatformView> handler, IView view)
@@ -777,7 +863,7 @@ public abstract class GtkViewHandler<TVirtualView, TPlatformView> : ViewHandler<
 		handler._contextFlyout = handler.PlatformView is { } widget &&
 			view is Microsoft.Maui.Controls.BindableObject bindable &&
 			Microsoft.Maui.Controls.FlyoutBase.GetContextFlyout(bindable) is Microsoft.Maui.Controls.MenuFlyout menu
-				? new GtkContextFlyout(widget, menu)
+				? new GtkContextFlyout(widget, menu, handler.MauiContext?.Services.GetService(typeof(IGtkFontManager)) as IGtkFontManager)
 				: null;
 	}
 }

@@ -1,7 +1,7 @@
 # macOS AppKit MAUI Backend — docs
 
 This directory contains design and reference documentation for the
-`Microsoft.Maui.Platforms.MacOS` backend (and its Essentials / BlazorWebView companions).
+`Microsoft.Maui.Platforms.MacOS` backend, its included Essentials package, and its BlazorWebView companion.
 
 ## Layout
 

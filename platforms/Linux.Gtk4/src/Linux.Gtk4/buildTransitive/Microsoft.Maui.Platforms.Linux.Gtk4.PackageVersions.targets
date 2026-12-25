@@ -1,0 +1,16 @@
+<Project>
+  <!-- Both packages ship this check because either one can be upgraded independently. -->
+  <Target Name="_ValidateLinuxGtk4PackageVersions" AfterTargets="ResolvePackageAssets"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_LinuxGtk4ResolvedPackageAsset Include="@(ResolvedCompileFileDefinitions);@(RuntimeCopyLocalItems)" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_LinuxGtk4ResolvedCoreVersion>@(_LinuxGtk4ResolvedPackageAsset->WithMetadataValue('NuGetPackageId', 'Microsoft.Maui.Platforms.Linux.Gtk4')->Metadata('NuGetPackageVersion')->Distinct())</_LinuxGtk4ResolvedCoreVersion>
+      <_LinuxGtk4ResolvedEssentialsVersion>@(_LinuxGtk4ResolvedPackageAsset->WithMetadataValue('NuGetPackageId', 'Microsoft.Maui.Platforms.Linux.Gtk4.Essentials')->Metadata('NuGetPackageVersion')->Distinct())</_LinuxGtk4ResolvedEssentialsVersion>
+    </PropertyGroup>
+    <Error Code="MAUIGTK001"
+           Condition="'$(_LinuxGtk4ResolvedCoreVersion)' != '' and '$(_LinuxGtk4ResolvedEssentialsVersion)' != '' and '$(_LinuxGtk4ResolvedCoreVersion)' != '$(_LinuxGtk4ResolvedEssentialsVersion)'"
+           Text="Microsoft.Maui.Platforms.Linux.Gtk4 ($(_LinuxGtk4ResolvedCoreVersion)) and Microsoft.Maui.Platforms.Linux.Gtk4.Essentials ($(_LinuxGtk4ResolvedEssentialsVersion)) must use the same version. Upgrade both together, or remove the explicit Essentials reference." />
+  </Target>
+</Project>
