@@ -1,0 +1,103 @@
+<Project>
+  <!-- The GTK4 BlazorWebView serves its content from the wwwroot folder next to the application, and Blazor's own
+       script (_framework/blazor.webview.js) is a static web asset of the Microsoft.AspNetCore.Components.WebView package.
+       The Razor SDK lists such assets in a manifest of absolute paths of the build machine and copies them into the
+       publish folder only, and the plain SDK knows nothing of them, so a build output that moves, or an app on the plain
+       SDK, never finds the script. Copy them into wwwroot at build and publish, as MAUI's own targets do for its
+       platforms. An app that already copies its own wwwroot files can keep doing so.
+       Only an executable (the app head) copies: a class library that references the package would otherwise hand its own
+       assets, without their _content/<library> prefix, to every app that references it.
+       Set EnableLinuxGtk4BlazorStaticWebAssets=false to opt out. -->
+
+
+  <!-- Razor SDK: the assets of the app, its packages and projects, framework script included. Publish already puts
+       them in wwwroot. -->
+  <Target Name="_IncludeGtkBlazorStaticWebAssets"
+          BeforeTargets="AssignTargetPaths"
+          DependsOnTargets="ResolveProjectReferences;StaticWebAssetsPrepareForRun"
+          Condition="('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and '$(StaticWebAssetsEnabled)' == 'true' and '$(EnableLinuxGtk4BlazorStaticWebAssets)' != 'false'">
+    <ComputeStaticWebAssetsTargetPaths Assets="@(StaticWebAsset)" PathPrefix="wwwroot">
+      <Output TaskParameter="AssetsWithTargetPath" ItemName="_GtkBlazorStaticWebAsset" />
+    </ComputeStaticWebAssetsTargetPaths>
+    <ItemGroup>
+      <ContentWithTargetPath Include="@(_GtkBlazorStaticWebAsset)" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Plain SDK: only the framework script and modules manifest, found beside the Microsoft.AspNetCore.Components.WebView
+       reference. Runs after AssignTargetPaths so that a file the app already copies to the same path (a common
+       workaround) is kept as it is: two items with one publish path fail the publish with NETSDK1152.
+       The app's item can be a Content or a None item, and copies to the build output, the publish folder or both: the
+       publish copy defaults to the output copy, as in the SDK. Only the copy the app doesn't make is added, and an item
+       that copies nowhere (no metadata, or Never) owns nothing. The publish copy defaults to the output copy only while
+       DefaultCopyToPublishDirectoryMetadata is not false. A destination the app owns is set to Never explicitly, as a blank
+       publish copy would be defaulted from the output copy and publish the package's file as well. -->
+  <Target Name="_IncludeGtkBlazorFrameworkAssets"
+          AfterTargets="AssignTargetPaths"
+          DependsOnTargets="ResolveAssemblyReferences"
+          Condition="('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and '$(StaticWebAssetsEnabled)' != 'true' and '$(EnableLinuxGtk4BlazorStaticWebAssets)' != 'false'">
+    <ItemGroup>
+      <_GtkBlazorWebViewReference Include="@(ReferencePath)" Condition="'%(Filename)' == 'Microsoft.AspNetCore.Components.WebView'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_GtkBlazorPackageRoot>@(_GtkBlazorWebViewReference->'%(RootDir)%(Directory)../../')</_GtkBlazorPackageRoot>
+    </PropertyGroup>
+
+    <!-- What the app already copies, with the target path and the effective copy metadata of each item. Content items
+         that only name a publish copy are not in ContentWithTargetPath yet when this runs, so they are read directly. -->
+    <ItemGroup>
+      <_GtkBlazorExisting Include="@(ContentWithTargetPath)">
+        <NormalPath>$([System.String]::Copy('%(ContentWithTargetPath.TargetPath)').Replace('\', '/'))</NormalPath>
+        <EffectiveOutput>%(ContentWithTargetPath.CopyToOutputDirectory)</EffectiveOutput>
+        <EffectivePublish>%(ContentWithTargetPath.CopyToPublishDirectory)</EffectivePublish>
+      </_GtkBlazorExisting>
+      <_GtkBlazorExisting Include="@(_NoneWithTargetPath)">
+        <NormalPath>$([System.String]::Copy('%(_NoneWithTargetPath.TargetPath)').Replace('\', '/'))</NormalPath>
+        <EffectiveOutput>%(_NoneWithTargetPath.CopyToOutputDirectory)</EffectiveOutput>
+        <EffectivePublish>%(_NoneWithTargetPath.CopyToPublishDirectory)</EffectivePublish>
+      </_GtkBlazorExisting>
+      <_GtkBlazorExisting Include="@(Content)" Condition="'%(Content.CopyToPublishDirectory)' != '' and '%(Content.CopyToOutputDirectory)' == ''">
+        <NormalPath Condition="'%(Content.TargetPath)' != ''">$([System.String]::Copy('%(Content.TargetPath)').Replace('\', '/'))</NormalPath>
+        <NormalPath Condition="'%(Content.TargetPath)' == '' and '%(Content.Link)' != ''">$([System.String]::Copy('%(Content.Link)').Replace('\', '/'))</NormalPath>
+        <NormalPath Condition="'%(Content.TargetPath)' == '' and '%(Content.Link)' == ''">$([System.String]::Copy('%(Content.RelativeDir)%(Content.Filename)%(Content.Extension)').Replace('\', '/'))</NormalPath>
+        <EffectiveOutput></EffectiveOutput>
+        <EffectivePublish>%(Content.CopyToPublishDirectory)</EffectivePublish>
+      </_GtkBlazorExisting>
+      <_GtkBlazorExisting Condition="'%(_GtkBlazorExisting.EffectivePublish)' == '' and '$(DefaultCopyToPublishDirectoryMetadata)' != 'false'">
+        <EffectivePublish>%(_GtkBlazorExisting.EffectiveOutput)</EffectivePublish>
+      </_GtkBlazorExisting>
+
+      <_GtkBlazorOwnsScriptOutput Include="@(_GtkBlazorExisting)" Condition="'%(NormalPath)' == 'wwwroot/_framework/blazor.webview.js' and ('%(EffectiveOutput)' == 'Always' or '%(EffectiveOutput)' == 'PreserveNewest' or '%(EffectiveOutput)' == 'IfDifferent')" />
+      <_GtkBlazorOwnsScriptPublish Include="@(_GtkBlazorExisting)" Condition="'%(NormalPath)' == 'wwwroot/_framework/blazor.webview.js' and ('%(EffectivePublish)' == 'Always' or '%(EffectivePublish)' == 'PreserveNewest' or '%(EffectivePublish)' == 'IfDifferent')" />
+      <_GtkBlazorOwnsModulesOutput Include="@(_GtkBlazorExisting)" Condition="'%(NormalPath)' == 'wwwroot/_framework/blazor.modules.json' and ('%(EffectiveOutput)' == 'Always' or '%(EffectiveOutput)' == 'PreserveNewest' or '%(EffectiveOutput)' == 'IfDifferent')" />
+      <_GtkBlazorOwnsModulesPublish Include="@(_GtkBlazorExisting)" Condition="'%(NormalPath)' == 'wwwroot/_framework/blazor.modules.json' and ('%(EffectivePublish)' == 'Always' or '%(EffectivePublish)' == 'PreserveNewest' or '%(EffectivePublish)' == 'IfDifferent')" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_GtkBlazorScriptCopy Condition="'@(_GtkBlazorOwnsScriptOutput)' == '' or '@(_GtkBlazorOwnsScriptPublish)' == ''">true</_GtkBlazorScriptCopy>
+      <_GtkBlazorScriptOutput>Never</_GtkBlazorScriptOutput>
+      <_GtkBlazorScriptOutput Condition="'@(_GtkBlazorOwnsScriptOutput)' == ''">PreserveNewest</_GtkBlazorScriptOutput>
+      <_GtkBlazorScriptPublish>Never</_GtkBlazorScriptPublish>
+      <_GtkBlazorScriptPublish Condition="'@(_GtkBlazorOwnsScriptPublish)' == ''">PreserveNewest</_GtkBlazorScriptPublish>
+      <_GtkBlazorModulesCopy Condition="'@(_GtkBlazorOwnsModulesOutput)' == '' or '@(_GtkBlazorOwnsModulesPublish)' == ''">true</_GtkBlazorModulesCopy>
+      <_GtkBlazorModulesOutput>Never</_GtkBlazorModulesOutput>
+      <_GtkBlazorModulesOutput Condition="'@(_GtkBlazorOwnsModulesOutput)' == ''">PreserveNewest</_GtkBlazorModulesOutput>
+      <_GtkBlazorModulesPublish>Never</_GtkBlazorModulesPublish>
+      <_GtkBlazorModulesPublish Condition="'@(_GtkBlazorOwnsModulesPublish)' == ''">PreserveNewest</_GtkBlazorModulesPublish>
+    </PropertyGroup>
+
+    <ItemGroup Condition="'$(_GtkBlazorPackageRoot)' != ''">
+      <ContentWithTargetPath Include="$(_GtkBlazorPackageRoot)staticwebassets/blazor.webview.js"
+                             TargetPath="wwwroot/_framework/blazor.webview.js"
+                             CopyToOutputDirectory="$(_GtkBlazorScriptOutput)" CopyToPublishDirectory="$(_GtkBlazorScriptPublish)"
+                             Condition="'$(_GtkBlazorScriptCopy)' == 'true' and Exists('$(_GtkBlazorPackageRoot)staticwebassets/blazor.webview.js')" />
+      <ContentWithTargetPath Include="$(_GtkBlazorPackageRoot)build/blazor.modules.json"
+                             TargetPath="wwwroot/_framework/blazor.modules.json"
+                             CopyToOutputDirectory="$(_GtkBlazorModulesOutput)" CopyToPublishDirectory="$(_GtkBlazorModulesPublish)"
+                             Condition="'$(_GtkBlazorModulesCopy)' == 'true' and Exists('$(_GtkBlazorPackageRoot)build/blazor.modules.json')" />
+      <ContentWithTargetPath Include="$(_GtkBlazorPackageRoot)staticwebassets/blazor.modules.json"
+                             TargetPath="wwwroot/_framework/blazor.modules.json"
+                             CopyToOutputDirectory="$(_GtkBlazorModulesOutput)" CopyToPublishDirectory="$(_GtkBlazorModulesPublish)"
+                             Condition="'$(_GtkBlazorModulesCopy)' == 'true' and Exists('$(_GtkBlazorPackageRoot)staticwebassets/blazor.modules.json')" />
+    </ItemGroup>
+  </Target>
+</Project>
