@@ -13,7 +13,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar", 11,
-        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 62, TimeoutSeconds: 300));
+        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 63, TimeoutSeconds: 300));
 }
 
 /// <summary>
@@ -236,15 +236,18 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         var tallSheetTop = await SheetTopAsync();
         _titleBar.HeightRequest = -1;
         await Settle();
-        var grownSheetTop = await SheetTopAsync(async () =>
-        {
-            _titleBar.HeightRequest = 300;
-            await Settle();
-        });
-        Check(Math.Abs(tallSheetTop - 300) < 1.5 && grownSheetTop >= 299.5,
-            $"a sheet attaches below a 300 pt TitleBar and moves below one that grows while it is open (top {tallSheetTop}, after growing {grownSheetTop})");
-        _titleBar.HeightRequest = -1;
-        await Settle();
+        // One open sheet: the TitleBar grows past it, shrinks back, is removed and re-added.
+        var openSheet = await SheetTopsAsync(
+            async () => { _titleBar.HeightRequest = 300; await Settle(); },
+            async () => { _titleBar.HeightRequest = -1; await Settle(); },
+            async () => { _window.TitleBar = null; await Settle(); },
+            async () => { _window.TitleBar = _titleBar; await Settle(); });
+        var sheetNatural = openSheet[0];
+        Check(Math.Abs(tallSheetTop - 300) < 1.5 && openSheet.Count == 5 && openSheet[1] >= 299.5 &&
+            openSheet.Skip(2).All(top => Math.Abs(top - sheetNatural) < 1.5),
+            $"a sheet attaches below a 300 pt TitleBar, and an open sheet moves below one that grows and back when it " +
+            $"shrinks or is removed (attach {tallSheetTop}; open sheet {string.Join(" → ", openSheet)})");
+        var grownSheetTop = openSheet.ElementAtOrDefault(1);
         await _navigation.PushAsync(details, false);
         await Settle();
         var stackedSheetTop = await SheetTopAsync();
@@ -302,11 +305,26 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
             $"a re-added TitleBar still follows FlowDirection (state {FlowState(_titleBar)}, margin {Fmt(root.Margin)})");
         _titleBar.FlowDirection = FlowDirection.MatchParent;
         await Settle();
+        _titleBar.ControlTemplate = new ControlTemplate(() =>
+        {
+            var custom = new Grid { BackgroundColor = Colors.Orange };
+            Microsoft.Maui.Controls.Internals.NameScope.SetNameScope(custom, new Microsoft.Maui.Controls.Internals.NameScope());
+            return custom;
+        });
+        await Settle();
+        var customMargin = TemplateRoot(_titleBar).Margin;
+        _titleBar.ControlTemplate = TitleBar.DefaultTemplate;
+        await Settle();
+        await Settle();
+        var defaultAgain = TemplateRoot(_titleBar);
+        Check(customMargin == Thickness.Zero && defaultAgain != root && defaultAgain.Margin == inlineMargin &&
+            ActiveState(_titleBar) == (_nsWindow.IsKeyWindow ? "TitleBarTitleActive" : "TitleBarTitleInactive"),
+            $"a custom template gets no inset, and switching back to the default template adapts the new root " +
+            $"(custom {Fmt(customMargin)}, default {Fmt(defaultAgain.Margin)} vs {Fmt(inlineMargin)}, {ActiveState(_titleBar)})");
 
         var otherWindow = new NSWindow(new CGRect(0, 0, 200, 120), NSWindowStyle.Titled, NSBackingStore.Buffered, false)
-        { ReleasedWhenClosed = false };
-        otherWindow.MakeKeyAndOrderFront(null);
-        await Settle();
+        { ReleasedWhenClosed = false, Title = "Other" };
+        var otherKey = await MakeKeyAsync(otherWindow) && !_nsWindow.IsKeyWindow;
         // Window.Activated is app-wide on AppKit; it mustn't mark a window that isn't key as active.
         if (_window.IsActivated)
             ((IWindow)_window).Deactivated();
@@ -321,9 +339,8 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         _window.TitleBar = fresh;
         await Settle();
         var freshOther = new NSWindow(new CGRect(0, 0, 200, 120), NSWindowStyle.Titled, NSBackingStore.Buffered, false)
-        { ReleasedWhenClosed = false };
-        freshOther.MakeKeyAndOrderFront(null);
-        await Settle();
+        { ReleasedWhenClosed = false, Title = "Other" };
+        var freshOtherKey = await MakeKeyAsync(freshOther) && !_nsWindow.IsKeyWindow;
         if (_window.IsActivated)
             ((IWindow)_window).Deactivated();
         ((IWindow)_window).Activated();
@@ -334,9 +351,9 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         _window.TitleBar = _titleBar;
         await Settle();
         await MakeKeyAsync(_nsWindow);
-        Check(freshState == (freshKey ? "TitleBarTitleActive" : "TitleBarTitleInactive"),
-            $"a fresh replacement TitleBar also follows this window's key status after app activation ({freshState}, key {freshKey})");
-        Check(stateWhileOtherKey == (keyWhileOtherKey ? "TitleBarTitleActive" : "TitleBarTitleInactive") &&
+        Check(freshOtherKey && !freshKey && freshState == "TitleBarTitleInactive",
+            $"with another window key, a fresh replacement TitleBar stays inactive after app activation ({freshState}, key {freshKey})");
+        Check(otherKey && !keyWhileOtherKey && stateWhileOtherKey == "TitleBarTitleInactive" &&
             ActiveState(_titleBar) == (_nsWindow.IsKeyWindow ? "TitleBarTitleActive" : "TitleBarTitleInactive"),
             $"the active state follows this window's key status, not app-wide activation ({stateWhileOtherKey} while " +
             $"key={keyWhileOtherKey}; {ActiveState(_titleBar)} while key={_nsWindow.IsKeyWindow})");
@@ -649,16 +666,18 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         return frame;
     }
 
-    // The sheet's top edge, in points from the top of the parent window, after whileOpen when given.
-    async Task<double> SheetTopAsync(Func<Task>? whileOpen = null)
+    async Task<double> SheetTopAsync() => (await SheetTopsAsync())[0];
+
+    // The sheet's top edge, in points from the top of the parent window, when it opens and after each step.
+    async Task<List<double>> SheetTopsAsync(params Func<Task>[] steps)
     {
+        var tops = new List<double>();
         var modal = new ContentPage { Content = new Label { Text = "Sheet" } };
         MacOSPage.SetModalPresentationStyle(modal, MacOSModalPresentationStyle.Sheet);
         MacOSPage.SetModalSheetWidth(modal, 300);
         MacOSPage.SetModalSheetHeight(modal, 160);
         await _window.Navigation.PushModalAsync(modal, false);
         var sheet = await WaitForAsync(() => _nsWindow.AttachedSheet, 3000);
-        double top = -1;
         if (sheet != null)
         {
             // Wait for the attach animation to settle.
@@ -671,14 +690,19 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
                     break;
                 last = sheet.Frame;
             }
-            if (whileOpen != null)
-                await whileOpen();
-            top = (double)(_nsWindow.Frame.GetMaxY() - sheet.Frame.GetMaxY());
+            tops.Add((double)(_nsWindow.Frame.GetMaxY() - sheet.Frame.GetMaxY()));
+            foreach (var step in steps)
+            {
+                await step();
+                tops.Add((double)(_nsWindow.Frame.GetMaxY() - sheet.Frame.GetMaxY()));
+            }
         }
         await _window.Navigation.PopModalAsync(false);
         await WaitForAsync(() => _nsWindow.AttachedSheet == null ? _nsWindow : null, 3000);
         await Settle();
-        return top;
+        if (tops.Count == 0)
+            tops.Add(-1);
+        return tops;
     }
 
     async Task CheckDoubleClickAsync()

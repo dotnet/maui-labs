@@ -106,12 +106,8 @@ internal class MacOSWindowDelegate : NSWindowDelegate
     public override void DidMove(NSNotification notification) => ReportFrame(notification);
 
     // A sheet attaches below a visible TitleBar; without one AppKit's position is kept.
-    public override CGRect WillPositionSheet(NSWindow window, NSWindow sheet, CGRect usingRect)
-    {
-        if (MacOSTitleBarReservation.GetEdgeInWindow(window) is { } edge && edge < usingRect.Y)
-            return new CGRect(usingRect.X, edge, usingRect.Width, usingRect.Height);
-        return usingRect;
-    }
+    public override CGRect WillPositionSheet(NSWindow window, NSWindow sheet, CGRect usingRect) =>
+        _handlerRef.TryGetTarget(out var handler) ? handler.PositionSheet(window, sheet, usingRect) : usingRect;
 
     public override void DidResize(NSNotification notification) => ReportFrame(notification);
 
@@ -539,17 +535,51 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
         KeepAttachedSheetBelowTitleBar();
     }
 
-    // AppKit asks WillPositionSheet only when a sheet opens or the window resizes, so an open sheet is moved down
-    // when the TitleBar grows under it.
+    NSWindow? _positionedSheet;
+    // The attached sheet's own position, as a distance from the window top, before any TitleBar moved it; -1 when
+    // it hasn't been moved yet.
+    nfloat _sheetNaturalTop = -1;
+
+    internal CGRect PositionSheet(NSWindow window, NSWindow sheet, CGRect usingRect)
+    {
+        if (MacOSTitleBarReservation.GetEdgeInWindow(window) is not { } edge)
+            return usingRect;
+
+        _positionedSheet = sheet;
+        if (edge >= usingRect.Y)
+        {
+            _sheetNaturalTop = -1;
+            return usingRect;
+        }
+
+        _sheetNaturalTop = window.Frame.Height - usingRect.Y;
+        return new CGRect(usingRect.X, edge, usingRect.Width, usingRect.Height);
+    }
+
+    // AppKit asks WillPositionSheet only when a sheet opens or the window resizes, so an open sheet follows the
+    // TitleBar here: below it while it is taller than the sheet's own position, back there when it shrinks or goes.
     void KeepAttachedSheetBelowTitleBar()
     {
-        if (PlatformView is not { AttachedSheet: { } sheet } window ||
-            MacOSTitleBarReservation.GetEdgeInWindow(window) is not { } edge)
+        if (PlatformView is not { AttachedSheet: { } sheet } window)
+        {
+            _positionedSheet = null;
             return;
+        }
 
-        var edgeOnScreen = window.Frame.Y + edge;
-        if (sheet.Frame.GetMaxY() > edgeOnScreen + 0.5)
-            sheet.SetFrameOrigin(new CGPoint(sheet.Frame.X, edgeOnScreen - sheet.Frame.Height));
+        var currentTop = window.Frame.GetMaxY() - sheet.Frame.GetMaxY();
+        if (sheet != _positionedSheet)
+        {
+            _positionedSheet = sheet;
+            _sheetNaturalTop = -1;
+        }
+        // Not moved yet, so where it is now is where AppKit put it.
+        if (_sheetNaturalTop < 0)
+            _sheetNaturalTop = currentTop;
+
+        var reservedTop = MacOSTitleBarReservation.GetEdgeInWindow(window) is { } edge ? window.Frame.Height - edge : 0;
+        var desiredTop = (nfloat)Math.Max((double)_sheetNaturalTop, (double)reservedTop);
+        if (Math.Abs((double)(desiredTop - currentTop)) > 0.5)
+            sheet.SetFrameOrigin(new CGPoint(sheet.Frame.X, window.Frame.GetMaxY() - desiredTop - sheet.Frame.Height));
     }
 
     public static void MapSize(WindowHandler handler, IWindow window)

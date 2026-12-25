@@ -41,6 +41,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 	NSView? _inlineContainer;
 	MacOSToolbarManager? _toolbar;
 	TitleBarTemplateAdapter? _adapter;
+	object? _templateRoot;
 	nfloat _measuredWidth = -1;
 	nfloat? _publishedEdge;
 	bool _updating;
@@ -129,14 +130,29 @@ internal sealed class MacOSTitleBarController : IDisposable
 		if (titleBar is VisualElement element)
 			element.MeasureInvalidated += OnTitleBarMeasureInvalidated;
 
-		if (titleBar is Microsoft.Maui.Controls.TitleBar controlsTitleBar)
-		{
-			CreateAdapter(controlsTitleBar);
-			// Removing a TitleBar from a window drops its own FlowDirection and activation listeners
-			// (TitleBar.Cleanup), so a re-added instance is driven from here.
-			ApplyFlowDirectionState();
-			ApplyActiveState();
-		}
+		// Removing a TitleBar from a window drops its own FlowDirection and activation listeners
+		// (TitleBar.Cleanup), so a re-added instance is driven from here.
+		_templateRoot = null;
+		RefreshTemplateRoot();
+	}
+
+	/// <summary>
+	/// Adapts a new template root and applies the flow-direction and key-window states to it. MAUI raises the
+	/// ControlTemplate change before it installs the new root, so this runs again on the next update.
+	/// </summary>
+	void RefreshTemplateRoot()
+	{
+		if (_titleBar is not Microsoft.Maui.Controls.TitleBar titleBar)
+			return;
+
+		var root = ((IContentView)titleBar).PresentedContent;
+		if (ReferenceEquals(root, _templateRoot))
+			return;
+
+		_templateRoot = root;
+		CreateAdapter(titleBar);
+		ApplyFlowDirectionState();
+		ApplyActiveState();
 	}
 
 	void DetachTitleBar()
@@ -151,6 +167,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 
 		_adapter?.Restore();
 		_adapter = null;
+		_templateRoot = null;
 		_host.Content = null;
 		_titleBar = null;
 		titleBar.DisconnectHandlers();
@@ -244,6 +261,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 		{
 			_publishedEdge = edge;
 			handler.OnTitleBarReservationChanged();
+			MacOSTitleBarReservation.RaiseChanged(_window);
 		}
 	}
 
@@ -377,8 +395,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 		if (_titleBar is not Microsoft.Maui.Controls.TitleBar titleBar)
 			return;
 
-		if (_adapter != null && !ReferenceEquals(_adapter.Root, ((IContentView)titleBar).PresentedContent))
-			CreateAdapter(titleBar);
+		RefreshTemplateRoot();
 		if (_adapter == null)
 			return;
 
@@ -456,13 +473,12 @@ internal sealed class MacOSTitleBarController : IDisposable
 			ApplyFlowDirectionState();
 			UpdateTemplateMargin();
 		}
-		else if (e.PropertyName == TemplatedView.ControlTemplateProperty.PropertyName &&
-			_titleBar is Microsoft.Maui.Controls.TitleBar titleBar)
+		else if (e.PropertyName == TemplatedView.ControlTemplateProperty.PropertyName)
 		{
-			CreateAdapter(titleBar);
-			ApplyFlowDirectionState();
-			ApplyActiveState();
-			Update();
+			// The outgoing root is about to be replaced; restore it, then adapt the new one once it is installed.
+			_adapter?.Restore();
+			_adapter = null;
+			ScheduleUpdate();
 		}
 	}
 

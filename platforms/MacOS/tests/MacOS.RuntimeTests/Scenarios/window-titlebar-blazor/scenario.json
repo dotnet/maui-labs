@@ -1,0 +1,19 @@
+{
+  "name": "window-titlebar-blazor",
+  "expectedCases": 2,
+  "expectedAssertions": 7,
+  "timeoutSeconds": 180,
+  "evidence": ["assertions.txt"],
+  "fixedEvidence": ["overlay.jsonl"],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Handlers/WindowHandler.cs",
+    "replace": {
+      "old": "            [nameof(Window.TitleBar)] = MapTitleBar,\n",
+      "new": ""
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "window-titlebar.unmapped",
+    "message": "BASELINE_TITLEBAR: Window.TitleBar has no platform view on AppKit."
+  }
+}
