@@ -305,7 +305,8 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         await Settle();
         Check(tallSheet.Count == 3 && tallSheet[1].Top >= 259.5 && tallSheet[1].Top + tallSheet[1].Height <= 560.5 &&
             Math.Abs(tallSheet[2].Height - tallSheet[0].Height) < 0.5 && Math.Abs(tallSheet[2].Top - tallSheet[0].Top) < 1.5 &&
-            fullSheet.Count == 2 && fullSheet[0].Top >= 179.5 && Math.Abs(fullSheet[1].Height - 560) < 0.5,
+            fullSheet.Count == 2 && fullSheet[0].Top >= 179.5 && fullSheet[0].Top + fullSheet[0].Height <= 560.5 &&
+            Math.Abs(fullSheet[1].Height - 560) < 0.5,
             $"a tall open sheet fits below a 260 pt TitleBar inside the window and is restored afterwards " +
             $"({string.Join(" → ", tallSheet.Select(f => $"{f.Top}+{f.Height}"))}); a full-height sheet under a 180 pt " +
             $"TitleBar gets its height back when it is hidden ({string.Join(" → ", fullSheet.Select(f => $"{f.Top}+{f.Height}"))})");
