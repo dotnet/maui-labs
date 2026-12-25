@@ -405,6 +405,14 @@ internal sealed class MacOSTitleBarController : IDisposable
 		}
 
 		_titleBar.Arrange(new Graphics.Rect(0, 0, (double)bounds.Width, (double)bounds.Height));
+
+		// An explicit height below the native band keeps the TitleBar's frame short; the band it reserves is still
+		// the TitleBar's, so its view (and background) fills the host.
+		if (_host.Content is { } content && content.Frame != bounds)
+		{
+			content.Frame = bounds;
+			content.NeedsLayout = true;
+		}
 	}
 
 	internal bool IsPassthrough(NSView hit)

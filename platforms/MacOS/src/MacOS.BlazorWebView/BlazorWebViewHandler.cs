@@ -235,7 +235,7 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
             // Off screen (e.g. under a pushed page): both reconcile when the web view is back in a window.
             InstallTitlebarDragOverlay(webView);
             if (VirtualView is MacOSBlazorWebView offscreen)
-                ReconcileInsets(offscreen);
+                MapContentInsets(this, offscreen);
             return;
         }
 
@@ -248,19 +248,8 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
             if (PlatformView != webView || (webView.Window != null && webView.Window != window))
                 return;
             if (VirtualView is MacOSBlazorWebView macView)
-                ReconcileInsets(macView);
+                MapContentInsets(this, macView);
             InstallTitlebarDragOverlay(webView);
-        });
-    }
-
-    // Automatic insets re-hide the scroll pocket after WebKit recreates it; keep the view's own setting afterwards.
-    void ReconcileInsets(MacOSBlazorWebView view)
-    {
-        MapContentInsets(this, view);
-        CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
-        {
-            if (VirtualView == view)
-                MapHideScrollPocketOverlay(this, view);
         });
     }
 
@@ -447,9 +436,12 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
 
         ApplyContentInsets(wkWebView, new Thickness(0, toolbarHeight, 0, 0));
 
-        // Re-hide scroll pocket after insets change (WKWebView may recreate them)
+        // Re-hide scroll pocket after insets change (WKWebView may recreate them). In a window that has had a
+        // TitleBar the insets are re-applied as it comes and goes, so the view's own setting is kept there.
+        var hide = Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.GetController(window) == null ||
+            (VirtualView as MacOSBlazorWebView)?.HideScrollPocketOverlay == true;
         CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
-            ApplyScrollPocketVisibility(wkWebView, true));
+            ApplyScrollPocketVisibility(wkWebView, hide));
     }
 
     void RemoveContentInsetsWindowObserver(WKWebView webView)

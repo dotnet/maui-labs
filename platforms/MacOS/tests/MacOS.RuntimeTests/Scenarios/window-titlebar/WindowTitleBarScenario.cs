@@ -13,7 +13,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar", 11,
-        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 64, TimeoutSeconds: 300));
+        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 65, TimeoutSeconds: 300));
 }
 
 /// <summary>
@@ -126,6 +126,17 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         CheckTemplateInset("inline");
         await CheckHitTestsAsync("inline-ltr");
         await CheckPixelsAsync();
+        // A TitleBar shorter than the native band still paints the whole band it reserves.
+        _titleBar.HeightRequest = 20;
+        await Settle();
+        var shortHost = WindowRect(FindHost()!);
+        var shortBitmap = context.CaptureWindowBitmap(_nsWindow, "inline-short.png");
+        var shortScale = shortBitmap.Width / (double)_nsWindow.Frame.Width;
+        Check(shortHost.Height == height && Near(shortBitmap, (int)((shortHost.GetMaxX() - 20) * shortScale), (int)((shortHost.GetMaxY() - 2) * shortScale), LightBand) &&
+            Near(shortBitmap, (int)((shortHost.GetMaxX() - 20) * shortScale), (int)((shortHost.Y + 2) * shortScale), LightBand),
+            $"a 20 pt TitleBar fills the {height} pt band it reserves, top to bottom (host {shortHost})");
+        _titleBar.HeightRequest = -1;
+        await Settle();
         context.Pass("inline");
 
         // 3. Stacked: a pushed page brings Back, items, search and More into the toolbar.
@@ -343,9 +354,17 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         ((IWindow)_window).Activated();
         await Settle();
         var stateWhileOtherKey = ActiveState(_titleBar);
-        var keyWhileOtherKey = _nsWindow.IsKeyWindow;
         otherWindow.Close();
-        await MakeKeyAsync(_nsWindow);
+        // The same TitleBar stays attached: only the key-window notification can make it active again.
+        var regained = await MakeKeyAsync(_nsWindow);
+        var stateAfterRegain = ActiveState(_titleBar);
+        if (!(otherKey && regained) && Blocked("activation", "WindowServer did not switch the key window"))
+            Check(true, "SKIPPED (no key window in this session): the active state follows this window's key status");
+        else
+            Check(otherKey && stateWhileOtherKey == "TitleBarTitleInactive" && regained && stateAfterRegain == "TitleBarTitleActive",
+                $"the active state follows this window's key status, not app-wide activation (other key {otherKey}: " +
+                $"{stateWhileOtherKey}; key again {regained}: {stateAfterRegain})");
+
         // A fresh TitleBar keeps its own Window.Activated handler, which runs after the backend's.
         var fresh = CreateTitleBar();
         _window.TitleBar = fresh;
@@ -368,13 +387,6 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         else
             Check(freshOtherKey && !freshKey && freshState == "TitleBarTitleInactive",
                 $"with another window key, a fresh replacement TitleBar stays inactive after app activation ({freshState}, key {freshKey})");
-        if (!otherKey && Blocked("activation", "WindowServer did not make another window key"))
-            Check(true, "SKIPPED (no key window in this session): the active state follows this window's key status");
-        else
-            Check(otherKey && !keyWhileOtherKey && stateWhileOtherKey == "TitleBarTitleInactive" &&
-                ActiveState(_titleBar) == (_nsWindow.IsKeyWindow ? "TitleBarTitleActive" : "TitleBarTitleInactive"),
-                $"the active state follows this window's key status, not app-wide activation ({stateWhileOtherKey} while " +
-                $"key={keyWhileOtherKey}; {ActiveState(_titleBar)} while key={_nsWindow.IsKeyWindow})");
         context.Pass("lifecycle");
 
         // 9. A TitleBar moves between two windows, and a removed one is collected.
@@ -825,7 +837,7 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         await Settle();
         var accessory = FindAccessory();
         host = FindHost()!;
-        var fullScreenStacked = Mode() == "stacked" && accessory != null && host.Frame.Height >= 20 &&
+        var fullScreenStacked = InFullScreen() && Mode() == "stacked" && accessory != null && host.Frame.Height >= 20 &&
             accessory.FullScreenMinHeight == host.Frame.Height && host.Window != null &&
             host.VisibleRect().Height == host.Frame.Height;
         _context.WriteJson("fullscreen-stacked.json", new
@@ -835,7 +847,8 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
         });
         await _navigation.PopAsync(false);
         await Settle();
-        var exited = await ToggleFullScreenAsync(false);
+        var stillFullScreen = InFullScreen();
+        var exited = stillFullScreen && await ToggleFullScreenAsync(false);
         await Settle();
         Check(fullScreenInline && fullScreenStacked && exited && Mode() == "inline" &&
             TemplateRoot(_titleBar).Margin == inlineMargin,
@@ -844,9 +857,10 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
             $"margin {Fmt(TemplateRoot(_titleBar).Margin)} vs {Fmt(inlineMargin)})");
     }
 
+    bool InFullScreen() => _nsWindow.StyleMask.HasFlag(NSWindowStyle.FullScreenWindow);
+
     async Task<bool> ToggleFullScreenAsync(bool enter)
     {
-        bool InFullScreen() => _nsWindow.StyleMask.HasFlag(NSWindowStyle.FullScreenWindow);
         if (InFullScreen() == enter)
             return true;
         var done = new TaskCompletionSource<bool>();

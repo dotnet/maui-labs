@@ -163,10 +163,12 @@ sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
         container.AddSubview(WebView());
         WebView().Frame = frame;
         await Settle();
+        var pockets = ScrollPockets();
         Check(detachedBeforeQueue && Overlays().Count == 1 && HitAt(inBand)?.GetType().Name == "TitlebarDragOverlayView" &&
-            Math.Abs(InsetTop() - NativeBand()) < 0.5,
+            Math.Abs(InsetTop() - NativeBand()) < 0.5 && pockets.Count > 0 && pockets.All(view => !view.Hidden),
             $"hiding the TitleBar and detaching the web view in one callback still restores the overlay and inset " +
-            $"(detached before the queue ran {detachedBeforeQueue}, {Report()})");
+            $"and keeps HideScrollPocketOverlay=false (detached before the queue ran {detachedBeforeQueue}, scroll pockets " +
+            $"{pockets.Count}, hidden {pockets.Count(view => view.Hidden)}, {Report()})");
 
         _window.TitleBar = null;
         await Settle();
@@ -176,6 +178,26 @@ sealed class WindowTitleBarBlazorScenario : MauiRuntimeScenario
             $"without the TitleBar the overlay drags in the band and the page below it gets its clicks " +
             $"({Report()}, below {HitAt(belowBand)?.GetType().Name})");
         context.Pass("offscreen-restore");
+    }
+
+    // WebKit's scroll-pocket views, which the handler hides only when HideScrollPocketOverlay asks it to.
+    List<NSView> ScrollPockets()
+    {
+        var found = new List<NSView>();
+        void Walk(NSView view)
+        {
+            var name = view.Class?.Name ?? string.Empty;
+            if (name.Contains("ScrollPocket") || name.Contains("BackdropView"))
+            {
+                found.Add(view);
+                return;
+            }
+            foreach (var child in view.Subviews)
+                Walk(child);
+        }
+        foreach (var child in WebView().Subviews)
+            Walk(child);
+        return found;
     }
 
     double NativeBand() => (double)(_nsWindow.Frame.Height - _nsWindow.ContentLayoutRect.Height);
