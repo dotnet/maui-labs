@@ -424,21 +424,11 @@ public partial class NativeSidebarFlyoutPageHandler : MacOSViewHandler<IFlyoutVi
 
 	void OnDetailFrameChanged(Foundation.NSNotification notification)
 	{
-		if (_currentDetailView == null || _detailContainer == null)
+		if (_currentDetailView == null || _detailContainer == null ||
+			_detailContainer.Bounds.Width <= 0 || _detailContainer.Bounds.Height <= 0)
 			return;
 
-		var bounds = _detailContainer.Bounds;
-		if (bounds.Width <= 0 || bounds.Height <= 0)
-			return;
-
-		_currentDetailView.SetLayoutFrame(bounds);
-
-		var detail = VirtualView?.Detail;
-		if (detail != null)
-		{
-			detail.Measure((double)bounds.Width, (double)bounds.Height);
-			detail.Arrange(new Rect(0, 0, (double)bounds.Width, (double)bounds.Height));
-		}
+		LayoutDetail();
 	}
 
 	void LoadSidebarItems()
@@ -635,27 +625,28 @@ public partial class NativeSidebarFlyoutPageHandler : MacOSViewHandler<IFlyoutVi
 		_currentDetailView?.RemoveFromSuperview();
 		_currentDetailView = view;
 
-		view.SetLayoutFrame(_detailContainer.Bounds);
+		view.SetLayoutFrame(MacOSTitleBarReservation.GetAvailableBounds(_detailContainer));
 		view.AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable;
 		_detailContainer.AddSubview(view);
 	}
+
+	/// A window TitleBar's reservation changed: the detail page moves below it.
+	internal void RelayoutDetail() => LayoutDetail();
 
 	void LayoutDetail()
 	{
 		if (_detailContainer == null || _currentDetailView == null)
 			return;
 
-		_currentDetailView.SetLayoutFrame(_detailContainer.Bounds);
+		// The detail column's part of a window TitleBar's strip; the full bounds without one.
+		var bounds = MacOSTitleBarReservation.GetAvailableBounds(_detailContainer);
+		_currentDetailView.SetLayoutFrame(bounds);
 
 		var detail = VirtualView?.Detail;
-		if (detail != null)
+		if (detail != null && bounds.Width > 0 && bounds.Height > 0)
 		{
-			var bounds = _detailContainer.Bounds;
-			if (bounds.Width > 0 && bounds.Height > 0)
-			{
-				detail.Measure((double)bounds.Width, (double)bounds.Height);
-				detail.Arrange(new Rect(0, 0, (double)bounds.Width, (double)bounds.Height));
-			}
+			detail.Measure((double)bounds.Width, (double)bounds.Height);
+			detail.Arrange(new Rect((double)bounds.X, (double)bounds.Y, (double)bounds.Width, (double)bounds.Height));
 		}
 	}
 

@@ -206,12 +206,63 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
         // Install titlebar drag overlay so the window is draggable
         // even when WKWebView covers the titlebar area (FullSizeContentView)
         InstallTitlebarDragOverlay(platformView);
+
+        // A weak relay: the static event mustn't keep a handler alive that is never disconnected.
+        var handler = new WeakReference<BlazorWebViewHandler>(this);
+        Action<NSWindow>? relay = null;
+        relay = window =>
+        {
+            if (handler.TryGetTarget(out var target))
+                target.OnWindowTitleBarChanged(window);
+            else
+                Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.Changed -= relay;
+        };
+        _windowTitleBarRelay = relay;
+        Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.Changed += relay;
+    }
+
+    Action<NSWindow>? _windowTitleBarRelay;
+    WeakReference<NSWindow>? _lastWindow;
+
+    // A window TitleBar owns the titlebar band while it is visible: the drag overlay is removed and automatic insets
+    // cover only chrome that still overlaps the web view. Both are recomputed once its layout has settled.
+    void OnWindowTitleBarChanged(NSWindow window)
+    {
+        if (PlatformView is not { } webView)
+            return;
+
+        if (webView.Window == null)
+        {
+            // Off screen (e.g. under a pushed page): both reconcile when the web view is back in the window it was in.
+            if (_lastWindow is null || !_lastWindow.TryGetTarget(out var last) || last != window)
+                return;
+            InstallTitlebarDragOverlay(webView);
+            if (VirtualView is MacOSBlazorWebView offscreen)
+                MapContentInsets(this, offscreen);
+            return;
+        }
+
+        if (webView.Window != window)
+            return;
+        _lastWindow = new WeakReference<NSWindow>(window);
+
+        NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+        {
+            // A web view detached meanwhile (e.g. a tab switch in the same callback) reconciles when it returns.
+            if (PlatformView != webView || (webView.Window != null && webView.Window != window))
+                return;
+            if (VirtualView is MacOSBlazorWebView macView)
+                MapContentInsets(this, macView);
+            InstallTitlebarDragOverlay(webView);
+        });
     }
 
     protected override void DisconnectHandler(WKWebView platformView)
     {
         PlatformViewDisconnected?.Invoke(platformView);
 
+        Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.Changed -= _windowTitleBarRelay;
+        _windowTitleBarRelay = null;
         RemoveContentInsetsWindowObserver(platformView);
         RemoveTitlebarWindowObserver(platformView);
 
@@ -372,7 +423,21 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
         RemoveContentInsetsWindowObserver(wkWebView);
 
         if (!window.StyleMask.HasFlag(NSWindowStyle.FullSizeContentView))
+        {
+            // Nothing sits under the chrome; clear an inset from before, in a window that has had a TitleBar.
+            if (Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.GetController(window) != null)
+                ApplyContentInsets(wkWebView, new Thickness(0));
             return;
+        }
+
+        if (Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.IsTitleBarVisible(window))
+        {
+            // The page is laid out below a window TitleBar; inset only chrome that still overlaps the web view.
+            var frame = wkWebView.ConvertRectToView(wkWebView.Bounds, null);
+            var overlap = Math.Max(0, (double)(frame.GetMaxY() - window.ContentLayoutRect.GetMaxY()));
+            ApplyContentInsets(wkWebView, new Thickness(0, overlap, 0, 0));
+            return;
+        }
 
         var toolbarHeight = window.Frame.Height - window.ContentLayoutRect.Height;
         if (toolbarHeight <= 0)
@@ -380,9 +445,12 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
 
         ApplyContentInsets(wkWebView, new Thickness(0, toolbarHeight, 0, 0));
 
-        // Re-hide scroll pocket after insets change (WKWebView may recreate them)
+        // Re-hide scroll pocket after insets change (WKWebView may recreate them). In a window that has had a
+        // TitleBar the insets are re-applied as it comes and goes, so the view's own setting is kept there.
+        var hide = Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.GetController(window) == null ||
+            (VirtualView as MacOSBlazorWebView)?.HideScrollPocketOverlay == true;
         CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() =>
-            ApplyScrollPocketVisibility(wkWebView, true));
+            ApplyScrollPocketVisibility(wkWebView, hide));
     }
 
     void RemoveContentInsetsWindowObserver(WKWebView webView)
@@ -605,6 +673,8 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
         void TryInstall()
         {
             var window = webView.Window;
+            if (window != null)
+                _lastWindow = new WeakReference<NSWindow>(window);
             if (window == null)
             {
                 // View isn't in a window yet — observe via viewDidMoveToWindow
@@ -619,7 +689,10 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
 
             RemoveTitlebarWindowObserver(webView);
 
-            if (!window.StyleMask.HasFlag(NSWindowStyle.FullSizeContentView))
+            _titlebarDragOverlay?.RemoveFromSuperview();
+            _titlebarDragOverlay = null;
+            if (!window.StyleMask.HasFlag(NSWindowStyle.FullSizeContentView) ||
+                Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.IsTitleBarVisible(window))
                 return;
 
             // The draggable zone covers the titlebar + toolbar area.
@@ -636,7 +709,6 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
             if (themeFrame == null)
                 return;
 
-            _titlebarDragOverlay?.RemoveFromSuperview();
             _titlebarDragOverlay = new TitlebarDragOverlayView(overlayHeight);
             _titlebarDragOverlay.TranslatesAutoresizingMaskIntoConstraints = false;
             themeFrame.AddSubview(_titlebarDragOverlay, NSWindowOrderingMode.Above, null);
@@ -698,6 +770,10 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
 
         public override NSView HitTest(CGPoint point)
         {
+            // A window TitleBar owns the band and its own dragging, and its passthrough controls must get the clicks.
+            if (Microsoft.Maui.Platforms.MacOS.Platform.MacOSTitleBarReservation.IsTitleBarVisible(Window))
+                return null!;
+
             // Convert point to our coordinate space
             var localPoint = ConvertPointFromView(point, Superview);
 
@@ -706,6 +782,17 @@ public partial class BlazorWebViewHandler : MacOSViewHandler<
                 || localPoint.X < 0 || localPoint.X > Frame.Width)
             {
                 return null!;
+            }
+
+            // Without full-size content nothing sits under the titlebar, and a strip below the current chrome (if it
+            // has shrunk since the overlay was installed) belongs to the content.
+            if (Window is { } owner)
+            {
+                if (!owner.StyleMask.HasFlag(NSWindowStyle.FullSizeContentView))
+                    return null!;
+                var fromTop = IsFlipped ? localPoint.Y : Bounds.Height - localPoint.Y;
+                if (fromTop > owner.Frame.Height - owner.ContentLayoutRect.Height)
+                    return null!;
             }
 
             // Check if there's a toolbar item under this point — if so, pass through

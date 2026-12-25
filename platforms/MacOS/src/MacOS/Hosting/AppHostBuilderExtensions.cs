@@ -60,6 +60,8 @@ public static partial class AppHostBuilderExtensions
         handlersCollection.AddHandler<Layout, LayoutHandler>();
         handlersCollection.AddHandler<ContentView, ContentViewHandler>();
         handlersCollection.AddHandler<ContentPresenter, ContentViewHandler>();
+        // Window.TitleBar is a TemplatedView; the window handler hosts it (MacOSTitleBarController).
+        handlersCollection.AddHandler<TitleBar, ContentViewHandler>();
         handlersCollection.AddHandler<Label, LabelHandler>();
         handlersCollection.AddHandler<Button, ButtonHandler>();
         handlersCollection.AddHandler<Entry, EntryHandler>();

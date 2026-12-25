@@ -55,6 +55,7 @@ Attached properties on `MacOSWindow` for native titlebar configuration:
 | [x] **TitleVisibility** | ✅ | `Visible` / `Hidden` (default) → `NSWindowTitleVisibility` |
 | [x] **FullSizeContentView** | ✅ | Content extends behind titlebar for edge-to-edge appearance (default: `true`) |
 | [x] **TitlebarSeparatorStyle** | ✅ | `Automatic` (default) / `None` / `Line` → `NSTitlebarSeparatorStyle` |
+| [x] **Window.TitleBar** | ✅ | Inline band while a plain root's toolbar is empty, otherwise (and for Shell/sidebar FlyoutPage roots) a fixed-height bottom titlebar accessory; passthrough hit testing, window drag and double-click action, page/modal/sheet rectangles below it, full screen, RTL; see [the design record](design/window-titlebar.md) |
 
 ---
 

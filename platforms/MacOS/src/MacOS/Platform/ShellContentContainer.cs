@@ -57,11 +57,13 @@ internal sealed class ShellContentContainer : NSView
             base.Layout();
             var width = Math.Max(0, (double)Bounds.Width);
             var height = Math.Max(0, (double)Bounds.Height);
-            var top = 0d;
+            // A window TitleBar reserves the top strip: the tabs and the page both stay below it.
+            var reserved = (double)MacOSTitleBarReservation.GetTopInset(this);
+            var top = Math.Min(height, reserved);
             if (!_tabScroll.Hidden)
             {
                 // The split item extends under the titlebar. Keep tabs inside the safe area.
-                var safeTop = Math.Max(0, (double)SafeAreaInsets.Top);
+                var safeTop = Math.Max(Math.Max(0, (double)SafeAreaInsets.Top), reserved);
                 var size = Tabs.FittingSize;
                 var tabWidth = Math.Max(0, (double)size.Width);
                 var tabHeight = Math.Max(24, (double)size.Height);

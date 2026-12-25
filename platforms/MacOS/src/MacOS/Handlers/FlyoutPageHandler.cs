@@ -181,7 +181,7 @@ public class FlyoutContainerView : MacOSContainerView, INSSplitViewDelegate
         _currentDetailView?.RemoveFromSuperview();
         _currentDetailView = view;
 
-        var bounds = _detailContainer.Bounds;
+        var bounds = MacOSTitleBarReservation.GetAvailableBounds(_detailContainer);
         view.SetLayoutFrame(bounds);
         view.AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable;
         _detailContainer.AddSubview(view);
@@ -210,12 +210,15 @@ public class FlyoutContainerView : MacOSContainerView, INSSplitViewDelegate
         }
     }
 
-    void OnDetailFrameChanged(Foundation.NSNotification notification)
+    void OnDetailFrameChanged(Foundation.NSNotification notification) => RelayoutDetail();
+
+    /// Lays out the detail page in the detail column, below a window TitleBar's strip when one is visible.
+    internal void RelayoutDetail()
     {
         if (_currentDetailView == null)
             return;
 
-        var bounds = _detailContainer.Bounds;
+        var bounds = MacOSTitleBarReservation.GetAvailableBounds(_detailContainer);
         if (bounds.Width <= 0 || bounds.Height <= 0)
             return;
 
@@ -254,8 +257,9 @@ public class FlyoutContainerView : MacOSContainerView, INSSplitViewDelegate
 
         if (_currentDetailView != null)
         {
-            _currentDetailView.SetLayoutFrame(_detailContainer.Bounds);
-            OnDetailLayout?.Invoke(_detailContainer.Bounds);
+            var detailBounds = MacOSTitleBarReservation.GetAvailableBounds(_detailContainer);
+            _currentDetailView.SetLayoutFrame(detailBounds);
+            OnDetailLayout?.Invoke(detailBounds);
         }
     }
 
@@ -331,7 +335,7 @@ public partial class FlyoutPageHandler : MacOSViewHandler<IFlyoutView, FlyoutCon
         if (detail != null)
         {
             detail.Measure((double)bounds.Width, (double)bounds.Height);
-            detail.Arrange(new Rect(0, 0, (double)bounds.Width, (double)bounds.Height));
+            detail.Arrange(new Rect((double)bounds.X, (double)bounds.Y, (double)bounds.Width, (double)bounds.Height));
         }
     }
 
