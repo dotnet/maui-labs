@@ -4,6 +4,7 @@
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Maui.Cli.Commands;
+using Microsoft.Maui.Cli.Errors;
 using Microsoft.Maui.Cli.Models;
 using Microsoft.Maui.Cli.Providers.Android;
 using Microsoft.Maui.Cli.Providers.Apple;
@@ -82,4 +83,7 @@ namespace Microsoft.Maui.Cli.Output;
 [JsonSerializable(typeof(AndroidPortMapping))]
 [JsonSerializable(typeof(AndroidPortListResult))]
 [JsonSerializable(typeof(AndroidPortActionResult))]
+[JsonSerializable(typeof(ErrorCodeDescriptor))]
+[JsonSerializable(typeof(List<ErrorCodeDescriptor>))]
+[JsonSerializable(typeof(ErrorCodeCatalogueResult))]
 internal sealed partial class MauiCliJsonContext : JsonSerializerContext;

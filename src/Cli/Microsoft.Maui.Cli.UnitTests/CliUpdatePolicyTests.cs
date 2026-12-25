@@ -41,7 +41,7 @@ public class CliUpdatePolicyTests
 	[Fact]
 	public void ShouldCheck_EveryRegisteredCommandHasAnExplicitPolicy()
 	{
-		string[] ordinary = ["doctor", "device", "android", "apple", "project", "version", "port", "profile"];
+		string[] ordinary = ["doctor", "device", "android", "apple", "project", "version", "port", "profile", "errors"];
 		string[] excluded = ["update", "devflow", "go", "ai"];
 		foreach (var command in Program.BuildRootCommand().Subcommands)
 		{
