@@ -311,7 +311,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     void RefreshToolbar(IList<ToolbarItem>? toolbarItems)
     {
         if (_isRefreshing) return;
-        Refreshing?.Invoke();
+        MacOSToolbarTitleBarHooks.RaiseRefreshing(this);
         _isRefreshing = true;
         try
         {
@@ -712,7 +712,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         {
             // Default content layout: [flex] [title] [flex] [items...]
             _itemIdentifiers.Add(FlexibleSpaceId);
-            if (!_omitDefaultTitle)
+            if (!MacOSToolbarTitleBarHooks.OmitsDefaultTitle(this))
             {
                 _itemIdentifiers.Add(TitleId);
                 _itemIdentifiers.Add(FlexibleSpaceId);
@@ -853,34 +853,17 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         {
             _isRefreshing = false;
             ShellSidebarChromeRefresh.Request(_shell);
-            Refreshed?.Invoke();
+            MacOSToolbarTitleBarHooks.RaiseRefreshed(this);
         }
     }
 
-    /// <summary>Raised before a toolbar rebuild, which can attach or detach the toolbar.</summary>
-    internal event Action? Refreshing;
-
-    /// <summary>Raised after every toolbar rebuild, so a window TitleBar can re-evaluate its placement.</summary>
-    internal event Action? Refreshed;
-
-    bool _omitDefaultTitle;
-
-    /// <summary>
-    /// While a window TitleBar is visible its title is the window's visible title, so the default layout's centred
-    /// page-title item is left out. An explicit <c>TitleLayoutItem</c> is kept, and <c>NSWindow.Title</c> still follows
-    /// the page title.
-    /// </summary>
-    internal bool OmitDefaultTitle
+    static MacOSToolbarManager()
     {
-        get => _omitDefaultTitle;
-        set
+        MacOSToolbarTitleBarHooks.Refresh = manager =>
         {
-            if (_omitDefaultTitle == value)
-                return;
-            _omitDefaultTitle = value;
-            if (_window != null)
-                RefreshToolbar(_currentPage?.ToolbarItems);
-        }
+            if (manager._window != null)
+                manager.RefreshToolbar(manager._currentPage?.ToolbarItems);
+        };
     }
 
     /// <summary>

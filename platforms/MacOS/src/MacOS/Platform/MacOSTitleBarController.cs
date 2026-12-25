@@ -282,7 +282,7 @@ internal sealed class MacOSTitleBarController : IDisposable
 		SubscribeToolbar(handler.TitleBarToolbarManager);
 		var visible = _titleBar is { Visibility: Visibility.Visible } && _host.Content != null;
 		if (_toolbar != null)
-			_toolbar.OmitDefaultTitle = visible;
+			MacOSToolbarTitleBarHooks.SetOmitDefaultTitle(_toolbar, visible);
 
 		var container = handler.TitleBarInlineContainer;
 		var toolbarEmpty = _window.Toolbar is not { } toolbar || toolbar.Items.Length == 0;
@@ -601,15 +601,13 @@ internal sealed class MacOSTitleBarController : IDisposable
 			return;
 		if (_toolbar != null)
 		{
-			_toolbar.Refreshing -= OnToolbarRefreshing;
-			_toolbar.Refreshed -= OnToolbarRefreshed;
-			_toolbar.OmitDefaultTitle = false;
+			MacOSToolbarTitleBarHooks.Unsubscribe(_toolbar, OnToolbarRefreshing, OnToolbarRefreshed);
+			MacOSToolbarTitleBarHooks.SetOmitDefaultTitle(_toolbar, false);
 		}
 		_toolbar = toolbar;
 		if (_toolbar != null)
 		{
-			_toolbar.Refreshing += OnToolbarRefreshing;
-			_toolbar.Refreshed += OnToolbarRefreshed;
+			MacOSToolbarTitleBarHooks.Subscribe(_toolbar, OnToolbarRefreshing, OnToolbarRefreshed);
 		}
 	}
 
