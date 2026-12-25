@@ -557,8 +557,10 @@ public partial class WindowHandler : ElementHandler<IWindow, NSWindow>
             return usingRect;
         }
 
+        // Read the sheet's own height before it attaches: some macOS versions (27.0) shorten a sheet that is moved
+        // down to fit the screen, and that height must not become the one it gets back.
         if (sheet != _positionedSheet)
-            _sheetNaturalHeight = -1;
+            _sheetNaturalHeight = sheet.Frame.Height > 0 ? sheet.Frame.Height : -1;
         _positionedSheet = sheet;
         if (edge >= usingRect.Y)
         {
