@@ -1,0 +1,68 @@
+scenarios:
+  - name: "TestFlight Mac Catalyst build quits at launch"
+    prompt: |
+      Our .NET 11 MAUI Mac Catalyst app passes App Store processing, but when
+      installed from TestFlight it quits immediately. The crash report says:
+      Library not loaded: @executable_path/../../Contents/MonoBundle/libSystem.Globalization.Native.dylib
+      ... (security policy does not allow @ path expansion).
+      Local Release builds run fine. What is wrong?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)provisioning profile"
+      - type: "output_matches"
+        pattern: "MAC_APP_STORE|Mac (platform|configuration)|for the Mac|Mac App Store|macOS"
+    rubric:
+      - "Identifies a provisioning profile created with the Mac Catalyst configuration (MAC_CATALYST_APP_STORE) as a known cause to check first"
+      - "Recommends recreating the App Store profile for the Mac platform (MAC_APP_STORE) and re-signing"
+      - "Explains that the runtime libraries are loaded via @executable_path, which the Mac Catalyst-type profile's security policy rejects"
+      - "Does not recommend switching to the Mono runtime or NativeAOT as the primary fix"
+    timeout: 240
+
+  - name: "ITMS-90331 bundle name starts with a dot"
+    prompt: |
+      Uploading our Mac Catalyst .pkg fails with ITMS-90331: Invalid bundle
+      directory name '.NET Toolbox.app'. Starts with a dot. Our csproj has
+      <ApplicationTitle>.NET Toolbox</ApplicationTitle>. We want to keep the
+      display name. How do we fix the upload?
+    assertions:
+      - type: "output_contains"
+        value: "_AppBundleName"
+    rubric:
+      - "Explains that since .NET 10 desktop apps name the .app folder after ApplicationTitle"
+      - "Sets _AppBundleName for the Mac Catalyst target only, keeping ApplicationTitle unchanged"
+    timeout: 180
+
+  - name: "Mac App Store pkg signing"
+    prompt: |
+      What dotnet publish properties do I need to produce a signed .pkg of my
+      .NET 11 MAUI Mac Catalyst app for Mac App Store upload, and what
+      entitlements must be present?
+    assertions:
+      - type: "output_contains"
+        value: "PackageSigningKey"
+      - type: "output_contains"
+        value: "EnablePackageSigning"
+      - type: "output_contains"
+        value: "com.apple.security.app-sandbox"
+    rubric:
+      - "Separates the app signing identity (CodesignKey) from the installer signing identity (PackageSigningKey)"
+      - "Requires the App Sandbox entitlement and keeps the Debug-only network.server entitlement out"
+      - "Mentions the profile must be created for the Mac platform"
+    timeout: 240
+
+  - name: "Signed Android App Bundle without leaking passwords"
+    prompt: |
+      Our GitHub Actions job publishes a .NET MAUI 11 Android app for Google
+      Play. The keystore passwords end up visible in the binlog we upload as an
+      artifact. How should the dotnet publish command pass the signing
+      settings, and what output should we upload to Play?
+    assertions:
+      - type: "output_matches"
+        pattern: "env:|file:"
+      - type: "output_matches"
+        pattern: "(?i)\\.aab|AndroidPackageFormat"
+    rubric:
+      - "Uses AndroidKeyStore, AndroidSigningKeyStore, AndroidSigningKeyAlias, AndroidSigningKeyPass and AndroidSigningStorePass"
+      - "Passes passwords with the file: (or env:) prefix and notes that a binlog can still capture environment variables, so file: secrets are preferred when binlogs are collected"
+      - "Uploads the .aab and mentions Play App Signing / keeping the upload key safe"
+    timeout: 240

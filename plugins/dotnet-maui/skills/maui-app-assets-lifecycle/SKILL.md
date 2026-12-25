@@ -36,6 +36,27 @@ state handling across start, stop, resume, and multi-window lifecycle events.
 <MauiAsset Include="Resources/Raw/**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
 ```
 
+Optional metadata that is easy to miss:
+
+```xml
+<!-- Android 13+ themed (monochrome) launcher icon -->
+<MauiIcon Include="Resources/AppIcon/appicon.svg"
+          ForegroundFile="Resources/AppIcon/appiconfg.svg"
+          MonochromeFile="Resources/AppIcon/appicon_mono.svg"
+          Color="#512BD4" />
+
+<!-- Dark-mode splash: DarkColor, DarkFile and DarkTintColor -->
+<MauiSplashScreen Include="Resources/Splash/splash.svg"
+                  Color="#F5F4FA" DarkColor="#0E0C14"
+                  DarkFile="Resources/Splash/splash_dark.svg"
+                  BaseSize="128,128" />
+```
+
+Check the launch screen in both light and dark appearance on each platform.
+Dark iOS launch screens have been reported to show only the background color
+with no image. If that happens, ship the light splash for both appearances on
+iOS.
+
 Use vector SVG sources when possible and let MAUI generate platform-specific
 sizes. Avoid manually adding resized copies unless a platform requires a custom
 override.

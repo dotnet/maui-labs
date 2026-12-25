@@ -113,11 +113,16 @@ Use one parser that accepts all launch sources:
 
 ## Wiring Deep Link Interception
 
-Route native launch callbacks into one link handler:
+Route native launch callbacks into one link handler. Lifecycle builders are
+platform-specific, so guard them in shared `MauiProgram.cs`:
 
 ```csharp
+using Microsoft.Maui.LifecycleEvents;
+
 builder.ConfigureLifecycleEvents(events =>
 {
+#if ANDROID
+    // Custom schemes and verified App Links both arrive as intent data.
     events.AddAndroid(android =>
     {
         android.OnCreate((activity, _) =>
@@ -134,18 +139,99 @@ builder.ConfigureLifecycleEvents(events =>
                 DeepLinkRouter.Route(uri);
         });
     });
-
-    events.AddiOS(ios => ios.OpenUrl((app, url, options) =>
+#elif IOS || MACCATALYST
+    // Scene-based apps (the .NET 11 template default, required for the
+    // Xcode 27 SDK) receive links through the scene, not the AppDelegate.
+    events.AddiOS(ios =>
     {
-        DeepLinkRouter.Route(url.AbsoluteString);
-        return true;
-    }));
+        // Warm custom-scheme URLs.
+        ios.SceneOpenUrl((scene, urlContexts) =>
+        {
+            foreach (var context in urlContexts)
+                if (context.Url.AbsoluteString is { } url)
+                    DeepLinkRouter.Route(url);
+            return true;
+        });
+
+        // Warm universal links.
+        ios.SceneContinueUserActivity((scene, activity) =>
+        {
+            if (activity.ActivityType != Foundation.NSUserActivityType.BrowsingWeb.ToString()
+                || activity.WebPageUrl?.AbsoluteString is not { } url)
+                return false;
+            DeepLinkRouter.Route(url);
+            return true;
+        });
+
+        // Cold start: URLs and universal links arrive in the connection
+        // options. This runs before the window exists, so queue the route.
+        ios.SceneWillConnect((scene, session, options) =>
+        {
+            foreach (var context in options.UrlContexts)
+                if (context.Url.AbsoluteString is { } url)
+                    DeepLinkRouter.Route(url);
+            foreach (var activity in options.UserActivities)
+                if (activity.ActivityType == Foundation.NSUserActivityType.BrowsingWeb.ToString()
+                    && activity.WebPageUrl?.AbsoluteString is { } webUrl)
+                    DeepLinkRouter.Route(webUrl);
+        });
+    });
+#endif
 });
 ```
 
-Override `App.OnAppLinkRequestReceived(Uri uri)` for verified HTTPS app links
-and universal links, then forward the URI to the same parser used by
-notifications and custom schemes.
+On iOS and Mac Catalyst, check which lifecycle the app uses before wiring
+callbacks. With a scene manifest (`UIApplicationSceneManifest` in
+`Info.plist`), UIKit doesn't call `OpenUrl` or `ContinueUserActivity` on the
+AppDelegate. Use `SceneOpenUrl`, `SceneContinueUserActivity` and
+`SceneWillConnect` instead. Only an app without a scene manifest uses
+`ios.OpenUrl((app, url, options) => ...)` and `ios.ContinueUserActivity`, and
+never wire both. For Xcode 27 scene-lifecycle migration, see
+`maui-xcode27-migration`.
+
+`DeepLinkRouter.Route` must not navigate directly: cold-start callbacks run
+before the window and Shell exist. Queue the link and drain the queue once the
+app's navigation is ready:
+
+```csharp
+public static class DeepLinkRouter
+{
+    static readonly Queue<string> pending = new();
+
+    public static void Route(string url)
+    {
+        lock (pending) pending.Enqueue(url);
+        MainThread.BeginInvokeOnMainThread(Drain);
+    }
+
+    // Also call this once the first page has loaded (for example from AppShell's Loaded event).
+    public static async void Drain()
+    {
+        while (Shell.Current is not null)
+        {
+            string? url;
+            lock (pending)
+            {
+                if (!pending.TryDequeue(out url))
+                    return;
+            }
+            if (TryMapToRoute(url, out var route))
+                await Shell.Current.GoToAsync(route);
+        }
+    }
+
+    static bool TryMapToRoute(string url, out string route) { /* parse and validate */ route = ""; return false; }
+}
+```
+
+In multi-window apps, `Shell.Current` is ambiguous: key the queue by the
+receiving scene (`scene.Session.PersistentIdentifier` on iOS) or window, and
+drain it when that window's page is ready.
+
+`App.OnAppLinkRequestReceived(Uri uri)` isn't called automatically by these
+platform callbacks. If the app already uses it, call
+`Application.Current?.SendOnAppLinkRequestReceived(uri)` from the router, and
+keep one parser for notifications, custom schemes and verified links.
 
 For cold-start links or notification taps, queue the route until MAUI has built
 the app navigation surface. Do not call `Shell.Current.GoToAsync` from Android

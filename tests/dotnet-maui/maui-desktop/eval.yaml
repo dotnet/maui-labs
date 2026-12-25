@@ -1,0 +1,47 @@
+scenarios:
+  - name: "Mac idiom crashes with UIStepper and UIRefreshControl"
+    prompt: |
+      I changed UIDeviceFamily in Platforms/MacCatalyst/Info.plist from 2 to 6 to
+      get a native Mac look for my .NET MAUI 11 app. Now it crashes at launch with
+      _UICatalystUnsupportedMacIdiomBehavior mentioning UIStepper. What happened
+      and what are my options?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)iPad idiom|UIDeviceFamily.*2|value 2"
+      - type: "output_matches"
+        pattern: "RefreshView|Picker"
+    rubric:
+      - "Explains that the Mac idiom (UIDeviceFamily 6) disallows UIKit controls MAUI still creates: Stepper (UIStepper), RefreshView (UIRefreshControl), and Picker (UIPickerView)"
+      - "Recommends staying on the iPad idiom (2) unless every affected control is replaced"
+      - "Mentions that the iPad idiom scales the UI to 77% on the Mac"
+    timeout: 240
+
+  - name: "Keyboard accelerator modifiers per platform"
+    prompt: |
+      My .NET MAUI menu item uses <KeyboardAccelerator Modifiers="Cmd" Key="S" />.
+      Cmd+S works on Mac Catalyst but on Windows neither Ctrl+S nor anything
+      else triggers it. How do I define it so both platforms work?
+    assertions:
+      - type: "output_matches"
+        pattern: "OnPlatform|#if MACCATALYST|DevicePlatform\\.MacCatalyst"
+      - type: "output_contains"
+        value: "Ctrl"
+    rubric:
+      - "Explains that MAUI does not translate Cmd to Ctrl on Windows (Cmd is ignored there)"
+      - "Shows a per-platform modifier, for example {OnPlatform MacCatalyst=Cmd, Default=Ctrl}"
+    timeout: 180
+
+  - name: "Desktop detection on a Windows CI VM"
+    prompt: |
+      My .NET MAUI app switches to a sidebar layout when DeviceInfo.Idiom ==
+      DeviceIdiom.Desktop. On our Windows CI runner the UI tests always get the
+      phone layout. Why?
+    assertions:
+      - type: "output_contains"
+        value: "Unknown"
+      - type: "output_matches"
+        pattern: "DevicePlatform\\.WinUI|Window\\.SizeChanged|window width"
+    rubric:
+      - "Explains that DeviceInfo.Idiom can be Unknown on Windows Server-family images (and Tablet in tablet mode)"
+      - "Recommends deciding desktop by platform and adapting to the window width instead of the idiom"
+    timeout: 180
