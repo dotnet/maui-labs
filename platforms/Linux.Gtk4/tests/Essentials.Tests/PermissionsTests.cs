@@ -9,6 +9,19 @@ namespace Essentials.Tests;
 public class PermissionsTests
 {
 	[Fact]
+	public async Task NetworkStateAndMaps_AreUngated()
+	{
+		using var app = MauiApp.CreateBuilder().AddLinuxGtk4Essentials().Build();
+
+		Assert.Equal(PermissionStatus.Granted, await Permissions.CheckStatusAsync<Permissions.NetworkState>());
+		Assert.Equal(PermissionStatus.Granted, await Permissions.RequestAsync<Permissions.NetworkState>());
+		Assert.False(Permissions.ShouldShowRationale<Permissions.NetworkState>());
+		Assert.Equal(PermissionStatus.Granted, await Permissions.CheckStatusAsync<Permissions.Maps>());
+		Assert.Equal(PermissionStatus.Granted, await Permissions.RequestAsync<Permissions.Maps>());
+		Assert.False(Permissions.ShouldShowRationale<Permissions.Maps>());
+	}
+
+	[Fact]
 	public async Task StaticPermissions_UseLinuxProvider_AndPreserveCustomPermissions()
 	{
 		using var app = MauiApp.CreateBuilder().AddLinuxGtk4Essentials().Build();
