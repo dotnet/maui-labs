@@ -79,6 +79,10 @@ public class WpfAgentService : MauiDevFlowAgentService
         return base.GetNativeWindowSize(window);
     }
 
+    // The WPF ScrollView handler completes a scroll request at once and never copies the native
+    // offsets into ScrollView.ScrollX/ScrollY, so a ScrollView delta scroll cannot be measured there.
+    protected override bool CanMeasureScrollViewOffsets => false;
+
     protected override Task<bool> TryNativeScroll(VisualElement element, double deltaX, double deltaY)
     {
         var target = element;
@@ -90,10 +94,16 @@ public class WpfAgentService : MauiDevFlowAgentService
                 scroll ??= FindAncestor<ScrollViewer>(d);
                 if (scroll != null)
                 {
+                    var beforeX = scroll.HorizontalOffset;
+                    var beforeY = scroll.VerticalOffset;
                     if (deltaX != 0)
-                        scroll.ScrollToHorizontalOffset(Math.Max(0, scroll.HorizontalOffset + deltaX));
+                        scroll.ScrollToHorizontalOffset(ScrollMovement.ClampOffset(beforeX, deltaX, 0, scroll.ScrollableWidth));
                     if (deltaY != 0)
-                        scroll.ScrollToVerticalOffset(Math.Max(0, scroll.VerticalOffset - deltaY));
+                        scroll.ScrollToVerticalOffset(ScrollMovement.ClampOffset(beforeY, -deltaY, 0, scroll.ScrollableHeight));
+                    // The ScrollViewer applies the offset on its next layout pass; run it now and
+                    // measure the offset it really reached.
+                    scroll.UpdateLayout();
+                    ReportScrollMovement(new ScrollMovement(scroll.HorizontalOffset - beforeX, beforeY - scroll.VerticalOffset));
                     return Task.FromResult(true);
                 }
             }
