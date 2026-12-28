@@ -19,7 +19,6 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 [xml] $versions = Get-Content (Join-Path $repo 'eng/Versions.props') -Raw
 $net10Version = $versions.SelectSingleNode('//MicrosoftMauiControlsNet10Version').InnerText
 $net11Version = $versions.SelectSingleNode('//PropertyGroup[@Label="Dotnet MAUI"]/MicrosoftMauiControlsVersion').InnerText
-$jsonVersion = $versions.SelectSingleNode('//PropertyGroup[@Label="Dotnet Runtime / Extensions"]/SystemTextJsonVersion').InnerText
 $extensionsVersion = $versions.SelectSingleNode('//MicrosoftExtensionsCompatibilityVersion').InnerText
 $packageVersions = @{}
 
@@ -103,11 +102,10 @@ foreach ($id in $PackageIds) {
             } else {
                 '11.0.0'
             }
-            # net10 restore prunes 10.0.x copies, so only 11.x ships patched JSON to older runtimes (#1006).
+            # net10 assets must rely on the .NET 10 shared framework for System.Text.Json rather than shipping 11.x out of band.
             $json = $group.SelectSingleNode("*[local-name()='dependency' and @id='System.Text.Json']")
-            if ($framework -eq 'net10.0' -and $id -in @('Microsoft.Maui.DevFlow.Agent', 'Microsoft.Maui.DevFlow.Agent.Core') -and
-                (-not $json -or $json.version -ne $jsonVersion)) {
-                throw "$id has an incorrect System.Text.Json dependency for $($group.targetFramework); expected $jsonVersion."
+            if ($framework -eq 'net10.0' -and $json) {
+                throw "$id must not declare a System.Text.Json dependency ($($json.version)) for $($group.targetFramework); net10 should use the shared framework."
             }
             foreach ($dependencyId in $dependencies) {
                 $dependency = $group.SelectSingleNode("*[local-name()='dependency' and @id='$dependencyId']")
@@ -137,9 +135,12 @@ foreach ($package in Get-ChildItem -LiteralPath $PackageDirectory -Filter 'Micro
         if ($dependency.id.StartsWith('Microsoft.Extensions.') -and $dependency.version -ne $extensionsVersion) {
             throw "$($package.Name) declares $($dependency.id) $($dependency.version) for $($dependency.ParentNode.targetFramework); expected $extensionsVersion."
         }
+        if ($dependency.id -eq 'System.Text.Json') {
+            throw "$($package.Name) declares System.Text.Json $($dependency.version) for $($dependency.ParentNode.targetFramework); net10 should use the shared framework."
+        }
     }
 }
-Write-Host 'PASS: DevFlow net10 dependency groups use the .NET 10 Extensions versions.'
+Write-Host 'PASS: DevFlow net10 dependency groups use the .NET 10 Extensions versions and shared-framework System.Text.Json.'
 
 $packageSource = (Resolve-Path -LiteralPath $PackageDirectory).Path
 function Assert-LocalDevFlowPackages($assets) {
@@ -190,17 +191,18 @@ if (HttpResponse.Json("devflow").Body != "\"devflow\"")
     throw new InvalidOperationException("The DevFlow agent did not serialize the response.");
 
 var json = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "System.Text.Json");
-var version = json.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-if (version?.Split('+')[0] != args[0])
-    throw new InvalidOperationException($"Expected System.Text.Json {args[0]}; loaded {version} from {json.Location}.");
+var jsonVersion = json.GetName().Version;
+var infoVersion = json.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+if (jsonVersion?.Major != 10)
+    throw new InvalidOperationException($"Expected in-box .NET 10 System.Text.Json; loaded {infoVersion} ({jsonVersion}) from {json.Location}.");
 
-Console.WriteLine($"PASS: packaged DevFlow loaded System.Text.Json {version} on .NET {Environment.Version}.");
+Console.WriteLine($"PASS: packaged DevFlow loaded shared-framework System.Text.Json {infoVersion} on .NET {Environment.Version}.");
 '@
         dotnet restore $project --disable-build-servers --configfile (Join-Path $repo 'NuGet.config') `
             --packages (Join-Path $work 'packages') "-p:RestoreAdditionalProjectSources=$packageSource"
         $assets = Get-Content (Join-Path $app 'obj/project.assets.json') -Raw | ConvertFrom-Json -AsHashtable
         Assert-LocalDevFlowPackages $assets
-        dotnet run --project $project --no-restore --disable-build-servers -- $jsonVersion
+        dotnet run --project $project --no-restore --disable-build-servers
     } finally {
         if (Test-Path -LiteralPath $work) {
             Remove-Item -LiteralPath $work -Recurse -Force
