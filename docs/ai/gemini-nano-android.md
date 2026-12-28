@@ -142,7 +142,7 @@ On a Pixel 10 with beta5:
 | Profile | Native model | Finding |
 |---|---|---|
 | Stable/full (default) | `nano-v3` | Ready, but no native function-calling capability; registration rejects explicitly |
-| Stable/fast | No model available | Native feature resolution rejects with ML Kit error 606 |
+| Stable/fast | No model available | AICore rejects the profile with error 606; `GetModelStatusAsync` reports it as `Unavailable` |
 | Preview/fast | `nano-v4-fast` | Native calls, real execution, result continuation, and tool-enabled streaming work |
 | Preview/full | Previously resolved as `nano-v4-full` | Not downloaded or tool-validated in this investigation |
 
@@ -171,6 +171,27 @@ provider fallback or production fix. It must not be enabled by the library.
 
 These findings do not establish native support for Nano V3 or successful
 inference on the full V4 model.
+
+In December 2026 an AICore update on the same Pixel 10 changed the mapping.
+ML Kit cannot request a specific model version; `ModelConfig` only selects the
+release stage and preference, and AICore decides which model serves it:
+
+| Profile | Native model | Capabilities beyond text, images, and usage |
+|---|---|---|
+| Stable/full (default) | `nano-v4-full` | Tools, thinking, structured output |
+| Stable/fast | Not offered (606) | Reported as `Unavailable` |
+| Preview/full | `nano-v4-full` | Tools, thinking, structured output |
+| Preview/fast | `nano-v4-fast` | Tools, thinking, structured output |
+
+When a turn precedes a second System message, Nano V4 answers only from the
+first instruction, although both reach the combined `SystemInstruction`; Nano V3
+answered from both. The device tests check that both instructions reach the
+native request and report the model's answer as a model-quality observation.
+
+Because the mapping changes with AICore updates, the device tests pick their
+live tool, reasoning, and structured-output profiles from what
+`GetModelStatusAsync` advertises (probed once per run and logged with the
+resolved native model) rather than fixed profile names.
 
 References: [Google function calling](https://developers.google.com/ml-kit/genai/prompt/android/function-calling),
 [model selection](https://developers.google.com/ml-kit/genai/prompt/android/select-model),
@@ -213,7 +234,8 @@ Use the same ID with `GetModelStatusAsync(modelId, cancellationToken)`,
 `DownloadModelAsync(modelId, cancellationToken)`. Unknown IDs are rejected.
 Responses report the actual SDK model name, such as `nano-v4-fast`, rather than
 the selection alias. Preview support depends on the device and AICore enrollment.
-Status queries propagate errors if ML Kit cannot resolve the selected model.
+A profile AICore doesn't offer on the device (AICore error 606) reports
+`Unavailable`; other status errors propagate.
 
 ## Structured output
 

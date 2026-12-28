@@ -54,16 +54,18 @@ public sealed class GeminiNanoToolCallingTests(ITestOutputHelper output)
 		Assert.Contains("ORCHARD_SECRET_7291", response.Text, StringComparison.Ordinal);
 	}
 
-	// The shared tool round trips assume the configured profile advertises native tool calling.
+	// The shared tool round trips need a downloaded profile that advertises native tool calling; when none does,
+	// they fail as "not ready" and this test says why.
 	[Fact]
 	[Trait(TestTraits.RequiresModel, TestTraits.True)]
 	public async Task ToolProfile_AdvertisesNativeToolCalling()
 	{
-		const string modelId = GeminiNanoNativeFunctionCallingTests.ToolModelId;
+		var modelId = GeminiNanoTestProfiles.ToolModelId;
+		output.WriteLine($"TOOL_PROFILE {modelId}; {GeminiNanoTestProfiles.Describe()}");
 		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
 		var status = await GeminiNanoChatClient.GetModelStatusAsync(modelId, timeout.Token);
 		Assert.True(status.Capabilities?.Contains(ChatModelCapability.ToolCalling) == true,
-			$"{modelId} must be downloaded and advertise native tool calling: {status.Availability}.");
+			$"No Gemini Nano profile on this device is downloaded and advertises native tool calling: {GeminiNanoTestProfiles.Describe()}");
 	}
 
 	private async IAsyncEnumerable<ChatResponseUpdate> CaptureStream(IAsyncEnumerable<ChatResponseUpdate> updates)

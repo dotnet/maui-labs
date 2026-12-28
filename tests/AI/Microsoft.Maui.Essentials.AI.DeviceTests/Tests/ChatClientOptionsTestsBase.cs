@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Microsoft.Maui.Essentials.AI.DeviceTests;
 
@@ -11,9 +12,24 @@ namespace Microsoft.Maui.Essentials.AI.DeviceTests;
 public abstract class ChatClientOptionsTestsBase<T>
 	where T : class, IChatClient, new()
 {
+	protected ChatClientOptionsTestsBase()
+	{
+	}
+
+	protected ChatClientOptionsTestsBase(ITestOutputHelper output) => Output = output;
+
+	protected ITestOutputHelper? Output { get; }
+
 	protected virtual bool RejectsStatefulConversationOptions => false;
 	protected virtual bool RequiresExplicitJsonSchema => false;
 	protected virtual bool SupportsReasoningEffortNone => false;
+
+	/// <summary>
+	/// The system instruction text the provider sends to its native API for these inputs, or null when tests can't
+	/// observe the native request. Supplying it adds a model-free check that every instruction reaches the native
+	/// request in order, and reports (rather than asserts) whether the live model then follows them.
+	/// </summary>
+	protected virtual string? GetNativeSystemInstruction(IReadOnlyList<ChatMessage> messages, ChatOptions options) => null;
 
 	private void ConfigureSamplingOptions(ChatOptions options)
 	{
@@ -91,6 +107,50 @@ public abstract class ChatClientOptionsTestsBase<T>
 		Assert.NotEmpty(response.Messages);
 	}
 
+	private const string FirstInstruction = "Store ALPHA as the value of slot-one.";
+	private const string SecondInstruction = "Store BETA as the value of slot-two.";
+
+	private static (List<ChatMessage> Messages, ChatOptions Options) CreateComplementaryInstructionRequest(
+		bool useOptionsInstructions, bool systemInMiddle)
+	{
+		var options = new ChatOptions
+		{
+			Instructions = useOptionsInstructions ? FirstInstruction : null
+		};
+		var messages = new List<ChatMessage>();
+		if (!useOptionsInstructions)
+			messages.Add(new(ChatRole.System, FirstInstruction));
+		if (systemInMiddle)
+		{
+			messages.Add(new(ChatRole.User, "Acknowledge receipt of the instructions."));
+			messages.Add(new(ChatRole.Assistant, "Acknowledged."));
+		}
+		messages.Add(new(ChatRole.System, SecondInstruction));
+		messages.Add(new(ChatRole.User,
+			"Reply with the value of slot-one followed by the value of slot-two, in that order, and no other text."));
+		return (messages, options);
+	}
+
+	// The contract half of GetResponseAsync_WithComplementarySystemInstructions_PreservesBoth: what the provider sends.
+	[Theory]
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	[InlineData(true, true)]
+	public void ComplementarySystemInstructions_ReachNativeRequestInOrder(bool useOptionsInstructions, bool systemInMiddle)
+	{
+		var (messages, options) = CreateComplementaryInstructionRequest(useOptionsInstructions, systemInMiddle);
+		var native = GetNativeSystemInstruction(messages, options);
+		// Without an observable native request, the live test keeps asserting the model's answer instead.
+		if (native is null)
+			return;
+
+		var first = native.IndexOf(FirstInstruction, StringComparison.Ordinal);
+		var second = native.IndexOf(SecondInstruction, StringComparison.Ordinal);
+		Assert.True(first >= 0, $"The first instruction is missing from the native system instruction: {native}");
+		Assert.True(second > first, $"The second instruction is missing or out of order in the native system instruction: {native}");
+	}
+
 	[Theory]
 	[InlineData(false, false)]
 	[InlineData(true, false)]
@@ -101,29 +161,18 @@ public abstract class ChatClientOptionsTestsBase<T>
 		bool useOptionsInstructions, bool systemInMiddle)
 	{
 		using var client = new T();
-		const string firstInstruction = "Store ALPHA as the value of slot-one.";
-		var options = new ChatOptions
-		{
-			Instructions = useOptionsInstructions ? firstInstruction : null
-		};
-		var messages = new List<ChatMessage>();
-		if (!useOptionsInstructions)
-			messages.Add(new(ChatRole.System, firstInstruction));
-		if (systemInMiddle)
-		{
-			messages.Add(new(ChatRole.User, "Acknowledge receipt of the instructions."));
-			messages.Add(new(ChatRole.Assistant, "Acknowledged."));
-		}
-		messages.Add(new(ChatRole.System, "Store BETA as the value of slot-two."));
-		messages.Add(new(ChatRole.User,
-			"Reply with the value of slot-one followed by the value of slot-two, in that order, and no other text."));
+		var (messages, options) = CreateComplementaryInstructionRequest(useOptionsInstructions, systemInMiddle);
+		var contractCovered = GetNativeSystemInstruction(messages, options) is not null;
 
 		var response = await client.GetResponseAsync(messages, options);
 
 		Assert.NotNull(response);
 		Assert.NotEmpty(response.Messages);
-		Assert.Contains("ALPHA", response.Text, StringComparison.OrdinalIgnoreCase);
-		Assert.Contains("BETA", response.Text, StringComparison.OrdinalIgnoreCase);
+		var scenario = $"options={useOptionsInstructions}, systemInMiddle={systemInMiddle}, model={response.ModelId}, text={response.Text}";
+		ModelQuality.Check(response.Text.Contains("ALPHA", StringComparison.OrdinalIgnoreCase), contractCovered, Output,
+			$"Answer uses the first system instruction ({scenario}).");
+		ModelQuality.Check(response.Text.Contains("BETA", StringComparison.OrdinalIgnoreCase), contractCovered, Output,
+			$"Answer uses the second system instruction ({scenario}).");
 	}
 
 	[Fact]
