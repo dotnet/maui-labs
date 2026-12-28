@@ -2,11 +2,12 @@ package com.microsoft.maui.essentials.ai
 
 import kotlinx.coroutines.Job
 
-internal const val CONTENT_TEXT = 0
-internal const val CONTENT_IMAGE = 1
-internal const val CONTENT_FUNCTION_CALL = 2
-internal const val CONTENT_FUNCTION_RESULT = 3
-internal const val FINISH_UNSPECIFIED = Int.MIN_VALUE
+// Public so other Essentials.AI bridges (such as LiteRT-LM) can share these JNI types.
+const val CONTENT_TEXT = 0
+const val CONTENT_IMAGE = 1
+const val CONTENT_FUNCTION_CALL = 2
+const val CONTENT_FUNCTION_RESULT = 3
+const val FINISH_UNSPECIFIED = Int.MIN_VALUE
 
 class NativeContentPart(
     val kind: Int,
@@ -53,6 +54,9 @@ class NativeChatResponse(
     val inputTokens: Int,
 ) {
     var functionCalls: Array<NativeFunctionCall> = emptyArray()
+
+    /** Output tokens when the runtime reports them; -1 when unknown. */
+    var outputTokens: Int = -1
 }
 
 class NativeFunctionCall(
@@ -74,6 +78,7 @@ class NativeModelStatus(
 ) {
     var toolCallingAvailable: Boolean = false
     var structuredOutputAvailable: Boolean = false
+    var imageInputAvailable: Boolean = false
 }
 
 interface NativeCheckStatusCallback {
@@ -95,6 +100,6 @@ interface NativeChatCallback {
     fun onError(error: NativeChatError)
 }
 
-class NativeCancellation internal constructor(private val job: Job?) {
+class NativeCancellation(private val job: Job?) {
     fun cancel() = job?.cancel()
 }

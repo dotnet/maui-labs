@@ -8,3 +8,5 @@ using Microsoft.Maui.Essentials.AI;
 [assembly: Experimental(DiagnosticIds.Experiments.EssentialsAI)]
 [assembly: InternalsVisibleTo("Microsoft.Maui.Essentials.AI.UnitTests")]
 [assembly: InternalsVisibleTo("Microsoft.Maui.Essentials.AI.DeviceTests")]
+// Opt-in provider packages share the internal Android bridge bindings and status types.
+[assembly: InternalsVisibleTo("Microsoft.Maui.Essentials.AI.LiteRtLm")]

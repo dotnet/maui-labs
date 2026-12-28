@@ -8,6 +8,8 @@ using OpenAI;
 using System.Runtime.Versioning;
 using Microsoft.Maui.Essentials.AI;
 using NaturalLanguage;
+#elif ANDROID
+using System.Runtime.Versioning;
 #endif
 
 namespace AIExtensions.Sample.ChatPlayground;
@@ -32,6 +34,9 @@ internal static class EmbeddingServiceCollectionExtensions
             if (embedding is not null)
                 services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(CreateAppleEmbeddingGenerator);
         }
+#elif ANDROID
+        if (OperatingSystem.IsAndroidVersionAtLeast(26))
+            services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(CreateLiteRtLmEmbeddingGenerator);
 #endif
         if (!string.IsNullOrWhiteSpace(settings.EmbeddingDeploymentName))
             services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(provider => CreateAzureEmbeddingGenerator(provider, settings));
@@ -52,6 +57,20 @@ internal static class EmbeddingServiceCollectionExtensions
                 "apple-natural-language",
                 "Apple NaturalLanguage",
                 "On-device English sentence embeddings from Apple's NaturalLanguage framework."));
+#endif
+
+#if ANDROID
+    [SupportedOSPlatform("android26.0")]
+    private static IEmbeddingGenerator<string, Embedding<float>> CreateLiteRtLmEmbeddingGenerator(IServiceProvider provider) =>
+        new DescribedEmbeddingGenerator(
+            new LiteRtLmDownloadingEmbeddingGenerator().AsBuilder()
+                .UsePlaygroundTelemetry()
+                .UseLogging(provider.GetRequiredService<ILoggerFactory>())
+                .Build(),
+            new EmbeddingGeneratorDescriptor(
+                "litert-lm-embeddings",
+                "LiteRT-LM (EmbeddingGemma)",
+                $"On-device embeddings from {LiteRtLmModels.Embedding.DisplayName}, downloaded from Hugging Face on first use."));
 #endif
 
     private static IEmbeddingGenerator<string, Embedding<float>> CreateAzureEmbeddingGenerator(IServiceProvider provider, AISettings settings) =>

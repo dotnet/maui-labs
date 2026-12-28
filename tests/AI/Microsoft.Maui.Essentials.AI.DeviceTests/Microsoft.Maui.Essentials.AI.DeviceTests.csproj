@@ -78,6 +78,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI\Microsoft.Maui.Essentials.AI.csproj" />
+    <ProjectReference Include="..\..\..\src\AI\Microsoft.Maui.Essentials.AI.LiteRtLm\Microsoft.Maui.Essentials.AI.LiteRtLm.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(EnableOpenAIClient)' == 'true' or '$(EnableOpenAITests)' == 'true'">

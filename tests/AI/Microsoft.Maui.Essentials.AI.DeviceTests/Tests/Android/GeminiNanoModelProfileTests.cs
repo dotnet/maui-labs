@@ -54,20 +54,8 @@ public sealed class GeminiNanoModelProfileTests(ITestOutputHelper output)
 	public async Task CheckAndRunProfile_ReportsActualNativeModel(string modelId)
 	{
 		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
-		ChatModelStatus status;
-		try
-		{
-			status = await GeminiNanoChatClient.GetModelStatusAsync(modelId, timeout.Token);
-		}
-		catch (InvalidOperationException exception) when (exception.Data["MLKitErrorCode"] is 606)
-		{
-			output.WriteLine("PROFILE_UNAVAILABLE " + JsonSerializer.Serialize(new
-			{
-				RequestedModelId = modelId,
-				Error = exception.Message,
-			}));
-			return;
-		}
+		// A profile AICore doesn't offer on this device reports Unavailable rather than failing.
+		var status = await GeminiNanoChatClient.GetModelStatusAsync(modelId, timeout.Token);
 		output.WriteLine("PROFILE_STATUS " + JsonSerializer.Serialize(new
 		{
 			RequestedModelId = modelId,
