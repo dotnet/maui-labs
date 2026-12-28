@@ -455,21 +455,29 @@ public class CollectionViewHandlerTests(ITestOutputHelper output) : IDisposable
 	}
 
 	[GtkRuntimeFact]
-	public void CollectionChange_RestorePassBeforeLayoutDoesNotSettleOnUnsizedAnchor()
+	public void CollectionChange_AnchorWithoutGeometryForSeveralPassesIsStillRestored()
 	{
 		WithUpdatingCollections(fixture =>
 		{
-			var groups = fixture.ShowTwoGroups();
 			fixture.ScrollMiddle();
-			var before = fixture.FirstVisible();
-			fixture.RunRestorePassBeforeLayout(() => groups[0].Insert(0, "Inserted in first group"));
+			string? anchor = null;
+			double anchorOffset = 0;
+			fixture.RunRestorePassesBeforeLayout(() =>
+			{
+				fixture.Source.Insert(0, "Inserted before the anchor");
+				(anchor, anchorOffset) = fixture.CapturedAnchor();
+				// Replacing the anchor with itself rebinds its row to a new template view, which has
+				// no allocation until GTK's next layout.
+				fixture.Source[fixture.Source.IndexOf(anchor)] = anchor;
+			}, 3, () => fixture.IsUnallocated(anchor!));
+			Assert.True(fixture.Handler.IsScrollRestorationPending);
 			fixture.Pump();
-			Assert.InRange(Math.Abs(fixture.FirstVisible(before.Item).Offset - before.Offset), 0, 1);
+			Assert.InRange(Math.Abs(fixture.FirstVisible(anchor, nativeRow: true).Offset - anchorOffset), 0, 1);
 		});
 	}
 
 	[GtkRuntimeFact]
-	public void ScrollTo_RestorePassBeforeLayoutStillAlignsReboundTarget()
+	public void ScrollTo_TargetWithoutGeometryForSeveralPassesIsStillAligned()
 	{
 		WithUpdatingCollections(fixture =>
 		{
@@ -477,11 +485,12 @@ public class CollectionViewHandlerTests(ITestOutputHelper output) : IDisposable
 			var index = fixture.Source.IndexOf(fixture.FirstVisible().Item) + 2;
 			var target = fixture.Source[index];
 			Assert.NotEqual(0, fixture.FirstVisible(target, nativeRow: true).Offset);
-			fixture.RunRestorePassBeforeLayout(() =>
+			fixture.RunRestorePassesBeforeLayout(() =>
 			{
 				fixture.Collection.ScrollTo(target, position: ScrollToPosition.Start, animate: false);
 				fixture.Source[index] = "Replacement target";
-			});
+			}, 3, () => fixture.IsUnallocated("Replacement target"));
+			Assert.True(fixture.Handler.IsScrollRestorationPending);
 			fixture.Pump();
 			Assert.InRange(Math.Abs(fixture.FirstVisible("Replacement target", nativeRow: true).Offset), 0, 1);
 		});
@@ -668,39 +677,61 @@ public class CollectionViewHandlerTests(ITestOutputHelper output) : IDisposable
 		}
 
 		// Applies a change from a frame's after-paint, where the next frame is not due yet, and runs
-		// the restore pass that change queues before GTK lays out the rows it rebound.
-		public void RunRestorePassBeforeLayout(Action change)
+		// the given number of restore passes before GTK lays out the rows the change rebound.
+		public void RunRestorePassesBeforeLayout(Action change, int passes, Func<bool> targetUnallocated)
 		{
 			var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
 			var queueRestore = typeof(CollectionViewHandler).GetMethod("OnViewportAllocated", flags)!;
 			var restoring = typeof(CollectionViewHandler).GetField("_scrollUpdateSource", flags)!;
 			var clock = Handler.PlatformView.GetFrameClock()!;
-			bool? ranBeforeLayout = null;
+			int? ranBeforeLayout = null;
+			var unallocated = false;
 			System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
 			void Run(Gdk.FrameClock sender, EventArgs args)
 			{
 				clock.OnAfterPaint -= Run;
+				var ran = 0;
 				// GirCore exits the process for an exception that escapes a signal handler.
 				try
 				{
 					change();
-					queueRestore.Invoke(Handler, [Handler.PlatformView.GetAllocatedWidth(), Handler.PlatformView.GetAllocatedHeight()]);
-					var queued = (uint)restoring.GetValue(Handler)! != 0;
-					for (var i = 0; i < 100 && (uint)restoring.GetValue(Handler)! != 0; i++)
-						GLib.MainContext.Default().Iteration(false);
-					ranBeforeLayout = queued && (uint)restoring.GetValue(Handler)! == 0;
+					unallocated = targetUnallocated();
+					for (var pass = 0; pass < passes; pass++)
+					{
+						queueRestore.Invoke(Handler, [Handler.PlatformView.GetAllocatedWidth(), Handler.PlatformView.GetAllocatedHeight()]);
+						if ((uint)restoring.GetValue(Handler)! == 0)
+							break;
+						for (var i = 0; i < 100 && (uint)restoring.GetValue(Handler)! != 0; i++)
+							GLib.MainContext.Default().Iteration(false);
+						if ((uint)restoring.GetValue(Handler)! != 0)
+							break;
+						ran++;
+					}
 				}
 				catch (Exception ex)
 				{
 					failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
-					ranBeforeLayout = false;
 				}
+				ranBeforeLayout = ran;
 			}
 			clock.OnAfterPaint += Run;
 			PumpUntil(() => ranBeforeLayout != null);
 			failure?.Throw();
-			Assert.True(ranBeforeLayout, "The restore pass did not run before the next layout.");
+			Assert.True(unallocated, "The change did not leave the target's row unallocated.");
+			Assert.True(ranBeforeLayout == passes, $"Only {ranBeforeLayout} of {passes} restore passes ran before the next layout.");
 		}
+
+		public (string Item, double Offset) CapturedAnchor()
+		{
+			var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+			var update = typeof(CollectionViewHandler).GetField("_scrollUpdate", flags)!.GetValue(Handler)!;
+			return ((string)update.GetType().GetProperty("Item")!.GetValue(update)!,
+				(double)update.GetType().GetProperty("ItemOffset")!.GetValue(update)!);
+		}
+
+		public bool IsUnallocated(string item) => ((IVisualTreeElement)Collection).GetVisualChildren().OfType<Label>()
+			.Any(label => Equals(label.BindingContext, item) && label.Handler?.PlatformView is Gtk.Widget widget &&
+				widget.GetVisible() && widget.GetMapped() && (widget.GetAllocatedWidth() <= 0 || widget.GetAllocatedHeight() <= 0));
 
 		public void Pump()
 		{
