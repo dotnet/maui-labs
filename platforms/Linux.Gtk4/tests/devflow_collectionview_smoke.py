@@ -66,8 +66,11 @@ READ_RETRYABLE_REASONS = {"capture-changed-during-read", "native-probe-busy"}
 # Transient responses every request() retries in place: the UI changed while it was read or
 # captured (ui/screenshot returns 409 capture-changed-during-read too), or a native probe or
 # another mutation held the UI thread. Responses with details.retryable=true are retried as well.
+# A mutation's ui-mutation-busy isn't retried in place: the agent already spent its admission wait,
+# so the outer with_capture_retry handles it.
 REQUEST_RETRYABLE_REASONS = READ_RETRYABLE_REASONS | {"ui-mutation-busy"}
-REQUEST_RETRY_DELAYS = (0.1, 0.2, 0.4, 0.8, 1.6)
+REQUEST_RETRY_FIRST_DELAY = 0.1
+REQUEST_RETRY_MAX_DELAY = 1.0
 
 
 def send(route, body, method, raw, timeout):
@@ -86,16 +89,23 @@ def send(route, body, method, raw, timeout):
 
 
 def request(route, body=None, method=None, raw=False):
-    # All attempts share the single 10 s budget one request had before, so callers' own
-    # deadlines (with_retry, the final screenshot loop) still bound the total wait.
-    deadline = time.monotonic() + 10
+    # All attempts share one budget, so callers' own deadlines (with_retry, the final screenshot
+    # loop) still bound the total wait. A mutation gets headroom over the agent's 10 s mutation
+    # admission wait (AgentHttpServer.MutationAdmissionTimeout), so its retryable busy response
+    # arrives before the client times out.
     read = body is None and method in (None, "GET")
+    deadline = time.monotonic() + (10 if read else 15)
     last_error = None
-    for attempt, delay in enumerate((*REQUEST_RETRY_DELAYS, None), start=1):
+    attempt = 0
+    while True:
+        attempt += 1
         try:
             return send(route, body, method, raw, max(deadline - time.monotonic(), 0.5))
         except DevFlowHttpError as error:
-            if delay is None or not error.retryable or time.monotonic() + delay >= deadline - 0.5:
+            # Shorten the last backoff so one more attempt still gets at least 0.5 s.
+            remaining = deadline - time.monotonic()
+            delay = min(REQUEST_RETRY_FIRST_DELAY * 2 ** (attempt - 1), REQUEST_RETRY_MAX_DELAY, remaining - 0.5)
+            if (not error.retryable or (not read and error.reason == "ui-mutation-busy") or delay < 0):
                 raise
             last_error = error
             print(f"RETRY {route} after HTTP {error.status} {error.reason} (attempt {attempt})", flush=True)
