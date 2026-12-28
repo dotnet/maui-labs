@@ -193,8 +193,11 @@ if (HttpResponse.Json("devflow").Body != "\"devflow\"")
 var json = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "System.Text.Json");
 var jsonVersion = json.GetName().Version;
 var infoVersion = json.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-if (jsonVersion?.Major != 10)
-    throw new InvalidOperationException($"Expected in-box .NET 10 System.Text.Json; loaded {infoVersion} ({jsonVersion}) from {json.Location}.");
+var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+if (jsonVersion?.Major != 10 ||
+    !string.Equals(System.IO.Path.GetDirectoryName(json.Location),
+        System.IO.Path.GetDirectoryName(typeof(object).Assembly.Location), pathComparison))
+    throw new InvalidOperationException($"Expected shared-framework .NET 10 System.Text.Json; loaded {infoVersion} ({jsonVersion}) from {json.Location}.");
 
 Console.WriteLine($"PASS: packaged DevFlow loaded shared-framework System.Text.Json {infoVersion} on .NET {Environment.Version}.");
 '@
