@@ -7,20 +7,28 @@ using Xunit.Abstractions;
 
 namespace Microsoft.Maui.Essentials.AI.DeviceTests;
 
+// These classes share the device's single on-device model; competing suites can exhaust generation timeouts.
+[CollectionDefinition(nameof(WindowsAICollection), DisableParallelization = true)]
+public class WindowsAICollection;
+
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIChatClientCancellationTests : ChatClientCancellationTestsBase<WindowsAIChatClient>
 {
 }
 
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIChatClientGetServiceTests : ChatClientGetServiceTestsBase<WindowsAIChatClient>
 {
 	protected override string ExpectedProviderName => "windows";
 	protected override string ExpectedDefaultModelId => "windows-ai-language-model";
 }
 
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIChatClientInstantiationTests : ChatClientInstantiationTestsBase<WindowsAIChatClient>
 {
 }
 
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIChatClientMessagesTests : ChatClientMessagesTestsBase<WindowsAIChatClient>
 {
 	protected override bool RequiresPrompt => true;
@@ -124,6 +132,7 @@ public class WindowsAIChatClientMessagesTests : ChatClientMessagesTestsBase<Wind
 	}
 }
 
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIChatClientOptionsTests : ChatClientOptionsTestsBase<WindowsAIChatClient>
 {
 	protected override bool RejectsStatefulConversationOptions => true;
@@ -139,14 +148,17 @@ public class WindowsAIChatClientOptionsTests : ChatClientOptionsTestsBase<Window
 	}
 }
 
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIChatClientResponseTests : ChatClientResponseTestsBase<WindowsAIChatClient>
 {
 }
 
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIChatClientStreamingTests : ChatClientStreamingTestsBase<WindowsAIChatClient>
 {
 }
 
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIChatClientUsageTests(ITestOutputHelper output) : ChatClientUsageTestsBase<WindowsAIChatClient>(output)
 {
 	protected override bool IsUsageAvailable => false;
@@ -154,6 +166,7 @@ public class WindowsAIChatClientUsageTests(ITestOutputHelper output) : ChatClien
 
 // Structured output is handled natively by WindowsAIChatClient via
 // LanguageModel.GenerateStructuredJsonResponseAsync, so no wrapper is needed.
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIChatClientJsonSchemaTests : ChatClientJsonSchemaTestsBase<WindowsAIChatClient>
 {
 	protected override bool? RequiresExplicitJsonSchema => true;
@@ -230,6 +243,7 @@ public class WindowsAIChatClientJsonSchemaTests : ChatClientJsonSchemaTestsBase<
 	}
 }
 
+[Collection(nameof(WindowsAICollection))]
 public class WindowsAIChatClientValidationTests
 {
 	// LanguageModel ignores optional definitions, including tools it cannot register, without executing them.
