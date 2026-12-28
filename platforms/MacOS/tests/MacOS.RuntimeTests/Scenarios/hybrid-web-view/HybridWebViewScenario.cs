@@ -11,7 +11,7 @@ static class Registration
     [ModuleInitializer]
     public static void Register() =>
         ScenarioRegistry.Register(new("hybrid-web-view", 1, context => new HybridWebViewScenario().CreateDelegate(context),
-            ExpectedAssertions: 30));
+            ExpectedAssertions: 31));
 }
 
 sealed class HybridWebViewScenario : MauiRuntimeScenario
@@ -26,6 +26,7 @@ sealed class HybridWebViewScenario : MauiRuntimeScenario
         var ready = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var pendingStarted = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var frameRaw = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var foreignRaw = false;
         view.RawMessageReceived += (_, args) =>
         {
@@ -35,6 +36,8 @@ sealed class HybridWebViewScenario : MauiRuntimeScenario
                 reply.TrySetResult(args.Message);
             if (args.Message == "pending:2")
                 pendingStarted.TrySetResult(args.Message);
+            if (args.Message == "frame:same-origin")
+                frameRaw.TrySetResult(args.Message);
             foreignRaw |= args.Message == "foreign";
         };
         var target = new BridgeTarget();
@@ -135,6 +138,9 @@ sealed class HybridWebViewScenario : MauiRuntimeScenario
             "A cross-origin iframe cannot invoke the .NET target.");
         evidence.Assert(target.ForeignCalls == 0, "The foreign iframe did not execute managed code.");
         evidence.Assert(!foreignRaw, "The foreign iframe cannot deliver a raw message.");
+        await view.EvaluateJavaScriptAsync("loadSameOriginFrame()");
+        evidence.Assert(await Task.WhenAny(frameRaw.Task, Task.Delay(TimeSpan.FromSeconds(10))) == frameRaw.Task,
+            "A same-origin app iframe delivers a raw message, as on iOS and Mac Catalyst.");
         evidence.Assert(await Invoke(view, "probeInvokeRoute", "ignored") == "405|403",
             "The invoke endpoint rejects non-POST requests and POSTs without the MAUI marker.");
 

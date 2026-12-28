@@ -2,5 +2,6 @@
   <ItemGroup>
     <BundleResource Include="$(MSBuildThisFileDirectory)Resources\start.html" LogicalName="hybrid-test/start.html" />
     <BundleResource Include="$(MSBuildThisFileDirectory)Resources\style.css" LogicalName="hybrid-test/style.css" />
+    <BundleResource Include="$(MSBuildThisFileDirectory)Resources\frame.html" LogicalName="hybrid-test/frame.html" />
   </ItemGroup>
 </Project>
