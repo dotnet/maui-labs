@@ -13,7 +13,7 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() => ScenarioRegistry.Register(new("window-titlebar", 11,
-        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 70, TimeoutSeconds: 300));
+        context => new WindowTitleBarScenario().CreateDelegate(context), ExpectedAssertions: 71, TimeoutSeconds: 300));
 }
 
 /// <summary>
@@ -317,6 +317,45 @@ sealed class WindowTitleBarScenario : MauiRuntimeScenario
             $"({string.Join(" → ", tallSheet.Select(f => $"{f.Top}+{f.Height}"))}); a full-height sheet under a 180 pt " +
             $"TitleBar gets back the frame it has without one when it is hidden ({string.Join(" → ", fullSheet.Select(f => $"{f.Top}+{f.Height}"))}; " +
             $"without a TitleBar {fullSheetReference.Top}+{fullSheetReference.Height})");
+        // AppKit passes and takes the sheet's attachment point in window coordinates, so a window away from the
+        // screen origin attaches it at the same window-relative position below the TitleBar.
+        var homeFrame = _nsWindow.Frame;
+        var screenFrame = _nsWindow.Screen?.VisibleFrame ?? NSScreen.MainScreen!.VisibleFrame;
+        // 100 pt in from the visible frame's corner, sized to the rest of it so AppKit doesn't clamp the window; a sheet
+        // under a 300 pt TitleBar needs 460 pt of window.
+        var offsetTarget = new CGRect(screenFrame.X + 100, screenFrame.Y + 100,
+            Math.Min((double)homeFrame.Width, (double)screenFrame.Width - 100),
+            Math.Min((double)homeFrame.Height, (double)screenFrame.Height - 100));
+        if (offsetTarget.Width < 400 || offsetTarget.Height < 480 || Math.Abs((double)offsetTarget.X) < 100 ||
+            Math.Abs((double)offsetTarget.Y) < 100)
+        {
+            _context.WriteJson("blocked-sheet-offset.json", new { reason = "the display can't fit the offset window", screenFrame = screenFrame.ToString() });
+            Check(true, $"SKIPPED (visible frame {screenFrame} too small): a sheet in a window away from the screen origin");
+        }
+        else
+        {
+            _nsWindow.SetFrame(offsetTarget, true);
+            _titleBar.HeightRequest = 300;
+            await Settle();
+            var offsetFrame = _nsWindow.Frame;
+            nfloat offsetSheetMidX = -1;
+            var offsetSheet = await SheetTopsAsync(async () =>
+            {
+                offsetSheetMidX = _nsWindow.AttachedSheet?.Frame.GetMidX() ?? -1;
+                await Task.CompletedTask;
+            });
+            var offsetWindowMidX = _nsWindow.Frame.GetMidX();
+            _titleBar.HeightRequest = -1;
+            _nsWindow.SetFrame(homeFrame, true);
+            await Settle();
+            static bool SameFrame(CGRect a, CGRect b) => Math.Abs((double)(a.X - b.X)) < 1 && Math.Abs((double)(a.Y - b.Y)) < 1 &&
+                Math.Abs((double)(a.Width - b.Width)) < 1 && Math.Abs((double)(a.Height - b.Height)) < 1;
+            Check(SameFrame(offsetFrame, offsetTarget) && offsetSheet.Count == 2 &&
+                Math.Abs(offsetSheet[0] - 300) < 1.5 && Math.Abs((double)(offsetSheetMidX - offsetWindowMidX)) < 1.5,
+                $"with the window away from the screen origin ({homeFrame} → {offsetFrame}, target {offsetTarget}, screen {screenFrame}) " +
+                $"a sheet still attaches just below a 300 pt TitleBar, centred on the window (sheet top {string.Join(" → ", offsetSheet)}, " +
+                $"sheet mid-x {offsetSheetMidX}, window mid-x {offsetWindowMidX})");
+        }
         await _navigation.PushAsync(details, false);
         await Settle();
         var stackedSheetTop = await SheetTopAsync();

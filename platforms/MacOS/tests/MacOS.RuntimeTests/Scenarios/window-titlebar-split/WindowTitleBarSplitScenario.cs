@@ -14,8 +14,8 @@ namespace MacOS.RuntimeTests.Scenarios.WindowTitleBarSplit;
 static class Registration
 {
     [ModuleInitializer]
-    public static void Register() => ScenarioRegistry.Register(new("window-titlebar-split", 7,
-        context => new WindowTitleBarSplitScenario().CreateDelegate(context), ExpectedAssertions: 16, TimeoutSeconds: 240));
+    public static void Register() => ScenarioRegistry.Register(new("window-titlebar-split", 8,
+        context => new WindowTitleBarSplitScenario().CreateDelegate(context), ExpectedAssertions: 19, TimeoutSeconds: 240));
 }
 
 sealed class NativeSidebarPage : FlyoutPage;
@@ -126,7 +126,12 @@ sealed class WindowTitleBarSplitScenario : MauiRuntimeScenario
             $"the system toggle expands it again, still stacked (expanded {expanded})");
         context.Pass("shell-collapse-no-flip");
 
-        // 3. A native-sidebar FlyoutPage (FlyoutPageHandler) is stacked; the detail page starts below it.
+        // 3. A non-native FlyoutPage (FlyoutPageHandler's NSSplitView inside the plain container) is a plain root:
+        // with no toolbar items it is inline, and the whole page, flyout pane included, is arranged below the band.
+        await CheckNonNativeFlyoutPageAsync();
+        context.Pass("non-native-flyoutpage-inline");
+
+        // 4. A native-sidebar FlyoutPage (FlyoutPageHandler) is stacked; the detail page starts below it.
         var detail = new ContentPage { Title = "Detail", Content = new Label { Text = "Detail" } };
         var flyoutPage = new FlyoutPage { Flyout = new ContentPage { Title = "Menu" }, Detail = new NavigationPage(detail), FlyoutLayoutBehavior = FlyoutLayoutBehavior.Popover, IsPresented = true };
         MacOSFlyoutPage.SetUseNativeSidebar(flyoutPage, true);
@@ -142,7 +147,7 @@ sealed class WindowTitleBarSplitScenario : MauiRuntimeScenario
         Check(Mode() == "stacked", "hiding its sidebar keeps it stacked");
         context.Pass("flyoutpage-stacked");
 
-        // 4. NativeSidebarFlyoutPageHandler.
+        // 5. NativeSidebarFlyoutPageHandler.
         var nativeDetail = new ContentPage { Title = "Native detail", Content = new Label { Text = "Native detail" } };
         var nativePage = new NativeSidebarPage { Flyout = new ContentPage { Title = "Native menu" }, Detail = nativeDetail };
         MacOSFlyoutPage.SetUseNativeSidebar(nativePage, true);
@@ -155,7 +160,7 @@ sealed class WindowTitleBarSplitScenario : MauiRuntimeScenario
             $"{WindowRect((NSView)nativeDetail.Handler!.PlatformView!)}, reservation {ReservationFromTop()})");
         context.Pass("native-sidebar-stacked");
 
-        // 5. Split → plain: the plain container is installed again and the TitleBar goes inline.
+        // 6. Split → plain: the plain container is installed again and the TitleBar goes inline.
         var plain = new ContentPage { Title = "Plain", Content = new Label { Text = "Plain" } };
         _window.Page = plain;
         await Settle();
@@ -167,7 +172,7 @@ sealed class WindowTitleBarSplitScenario : MauiRuntimeScenario
         context.Capture(_nsWindow, "split-to-plain.png");
         context.Pass("split-to-plain");
 
-        // 6. Plain → split with an open overlay modal.
+        // 7. Plain → split with an open overlay modal.
         _window.Page = CreateShell();
         await Settle();
         await WaitFor(() => _nsWindow.ContentViewController is NSSplitViewController);
@@ -180,7 +185,7 @@ sealed class WindowTitleBarSplitScenario : MauiRuntimeScenario
             $"plain → split with an open overlay: the overlay is cleared, the TitleBar is stacked and the toggle is back ({Mode()}, overlays {OverlayCount()})");
         context.Pass("plain-to-split-with-modal");
 
-        // 7. Split → plain with an open overlay modal.
+        // 8. Split → plain with an open overlay modal.
         await PushOverlayAsync();
         Check(OverlayCount() == 1, "an overlay modal opens on the split root");
         var plainAgain = new ContentPage { Title = "Plain again", Content = new Label { Text = "Plain again" } };
@@ -192,6 +197,65 @@ sealed class WindowTitleBarSplitScenario : MauiRuntimeScenario
             $"the split root's overlay is cleared (overlays {OverlayCount()}, modal stack {_window.Navigation.ModalStack.Count})");
         context.Pass("split-to-plain-with-modal");
     }
+
+    async Task CheckNonNativeFlyoutPageAsync()
+    {
+        var flyout = new ContentPage { Title = "Menu", Content = new BoxView { Color = Colors.Orange } };
+        var detail = new ContentPage { Title = "Detail", Content = new BoxView { Color = Colors.SteelBlue } };
+        var flyoutPage = new FlyoutPage
+        {
+            Flyout = flyout, Detail = detail, FlyoutLayoutBehavior = FlyoutLayoutBehavior.Split, IsPresented = true,
+        };
+        _window.Page = flyoutPage;
+        await Settle();
+        await Settle();
+
+        var host = FindHost();
+        var pageView = (NSView)flyoutPage.Handler!.PlatformView!;
+        var ids = ToolbarIds();
+        var reserve = ReservationFromTop();
+        var container = WindowRect(pageView);
+        Check(flyoutPage.Handler is FlyoutPageHandler && pageView is FlyoutContainerView && !MacOSFlyoutPage.GetUseNativeSidebar(flyoutPage) &&
+            _nsWindow.ContentViewController == null && pageView.Superview == _nsWindow.ContentView && Mode() == "inline" &&
+            _nsWindow.Toolbar == null && host != null && Math.Abs(container.Y - host.Frame.GetMaxY()) < 0.5 &&
+            Math.Abs(container.GetMaxY() - _nsWindow.ContentView!.Frame.Height) < 0.5,
+            $"a non-native FlyoutPage with no toolbar items is a plain root, its toolbar detached, with an inline TitleBar, arranged from the band's " +
+            $"bottom to the window's ({Mode()}, controller {_nsWindow.ContentViewController?.GetType().Name ?? "none"}, " +
+            $"toolbar {(_nsWindow.Toolbar == null ? "detached" : $"[{string.Join(", ", ids)}]")}, page {container}, band bottom {host?.Frame.GetMaxY()})");
+
+        var pane = WindowRect((NSView)flyout.Handler!.PlatformView!);
+        var detailRect = WindowRect((NSView)detail.Handler!.PlatformView!);
+        Check(pane.Width > 1 && detailRect.Width > 1 && Math.Abs(pane.Y - reserve) < 0.5 && Math.Abs(detailRect.Y - reserve) < 0.5 &&
+            pane.GetMaxX() <= detailRect.X + 1.5,
+            $"the flyout pane and the detail both start at the band's bottom, side by side (pane {pane}, detail {detailRect}, " +
+            $"reservation {reserve})");
+
+        var passthrough = PassthroughViews().Select(WindowRect).ToList();
+        var overlaps = passthrough.Count(rect => rect.IntersectsWith(pane) || rect.IntersectsWith(detailRect));
+        var paneTop = new CGPoint(pane.GetMidX(), pane.Y + 2);
+        var detailTop = new CGPoint(detailRect.GetMidX(), detailRect.Y + 2);
+        Check(passthrough.Count > 0 && overlaps == 0 && IsWithin(HitAt(paneTop), (NSView)flyout.Handler!.PlatformView!) &&
+            IsWithin(HitAt(detailTop), (NSView)detail.Handler!.PlatformView!),
+            $"no TitleBar passthrough frame overlaps the flyout pane or the detail, and their top rows get their own clicks " +
+            $"(passthrough [{string.Join(", ", passthrough)}], overlaps {overlaps}, pane hit {HitAt(paneTop)?.GetType().Name}, " +
+            $"detail hit {HitAt(detailTop)?.GetType().Name})");
+        _context.Capture(_nsWindow, "flyoutpage-inline.png");
+    }
+
+    IEnumerable<NSView> PassthroughViews() => ((ITitleBar)_titleBar).PassthroughElements
+        .Select(element => element is IContentView { PresentedContent: IView presented } ? presented : element)
+        .Select(view => view.Handler?.PlatformView as NSView)
+        .OfType<NSView>()
+        .Where(view => view.Window == _nsWindow && !view.IsHiddenOrHasHiddenAncestor && view.Frame.Width > 0);
+
+    // The hit view at a point in top-left window coordinates, as the window delivers a click there.
+    NSView? HitAt(CGPoint topLeft)
+    {
+        var frameView = _nsWindow.ContentView!.Superview!;
+        return frameView.HitTest(new CGPoint(topLeft.X, _nsWindow.Frame.Height - topLeft.Y));
+    }
+
+    static bool IsWithin(NSView? hit, NSView target) => hit != null && (hit == target || hit.IsDescendantOf(target));
 
     void CheckPlain(string name, ContentPage page)
     {
