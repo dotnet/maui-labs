@@ -1,0 +1,23 @@
+{
+  "name": "maps",
+  "expectedCases": 4,
+  "expectedAssertions": 22,
+  "evidence": [
+    "assertions.txt"
+  ],
+  "fixedEvidence": [
+    "map-window.png",
+    "maps.json"
+  ],
+  "baseline": {
+    "source": "platforms/MacOS/src/MacOS/Hosting/AppHostBuilderExtensions.cs",
+    "replace": {
+      "old": "        builder.Services.RegisterLateHandlers();\n",
+      "new": ""
+    },
+    "exitCode": 42,
+    "outcome": "regression",
+    "failureId": "maps.maui-handler-registered",
+    "message": "BASELINE_MAPS: UseMauiMaps left .NET MAUI's Map handler, which has no AppKit implementation."
+  }
+}

@@ -78,7 +78,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **MenuBar** — `MenuBarItem` / `MenuFlyoutItem` via `Gtk.PopoverMenuBar`, integrated into Window and NavigationPage handlers via `GtkMenuBarManager` (not a standalone handler). Item text, enabled state, and menu collections refresh on the next GTK main-loop turn; commands execute once per activation. In a `Shell`, the Shell's own `MenuBarItems` and the current page's are shown together (ordered by `Priority`) and follow navigation. `KeyboardAccelerators` on `MenuFlyoutItem` become GTK shortcuts that run the item once and show as accelerator labels in menu bar and `ContextFlyout` menus; accelerators using `Cmd` (Mac only) are ignored.
 - **Tooltips & Context Menus** — `ToolTipProperties.Text` and native right-click `MenuFlyout` menus via `Gtk.PopoverMenu`, with disabled items, separators, and submenus.
 - **Shell flyout** — Follows `FlyoutBehavior` for any number of items: `Locked` docks the flyout beside the content, `Flyout` adds a menu button (`FlyoutIcon`, or the theme's menu icon) to the navigation bar and shows the flyout over the content while `FlyoutIsPresented` is true, dimmed by `FlyoutBackdrop` (it takes the keyboard focus; a click outside or Escape closes it and gives the focus back; a binding on `FlyoutIsPresented` keeps working), and `Disabled` hides it. The flyout uses the theme background unless `FlyoutBackground`/`FlyoutBackgroundColor` is set. The item list follows Shell's flyout items (`FlyoutDisplayOptions`, `FlyoutItemIsVisible`, menu items; live titles; disabled items are insensitive), scrolls per `FlyoutVerticalScrollMode`, marks the current destination and lets Up/Down move the selection; `FlyoutContent`/`FlyoutContentTemplate` replace it. `FlyoutHeader`, `FlyoutFooter`, `FlyoutWidth` and a right-to-left `FlowDirection` apply.
-- **Theming** — Automatic light/dark theme detection via `GtkThemeManager`.
+- **Theming** — Automatic light/dark theme detection via `GtkThemeManager`. `Application.UserAppTheme` also updates the WebKitGTK color scheme in WebView and BlazorWebView, including live changes; web pages can use `prefers-color-scheme` to respond. On GTK 4.20+ the backend sets `gtk-interface-color-scheme` only for explicit app overrides and observes `Gdk.Display` setting changes to keep the system theme live; older GTK uses `gtk-application-prefer-dark-theme`. Returning to `Unspecified` restores the desktop's current GTK theme name (including non-default themes such as Yaru), and later desktop theme changes remain observable.
 - **Lifecycle Events** — `ConfigureLifecycleEvents().AddGtk()` hooks for `OnWindowCreated` and `OnMauiApplicationCreated`.
 - **Desktop integration** — App icons via hicolor icon theme, `.desktop` file generation, `MauiImage`/`MauiFont`/`MauiAsset` resource processing.
 
@@ -146,6 +146,29 @@ If replacing a scrolled source clamps its nonzero offset back into range, that
 clamp counts as scrolling and can request another page even when the new items
 fit the viewport. A fresh short source at the origin still does not auto-load.
 Item templates retain their own backgrounds and GTK retains its selection styling.
+Observable CollectionView sources update the existing native model for Add,
+Remove, Replace and Move notifications, retaining the native selection model and
+unaffected item views. Group collections and observable items within each group
+are observed; headers, footers and EmptyView share the incremental row updates.
+Reset and replacing ItemsSource may rebuild the model. Refilling immediately
+after a reset does not restore the retired model's offset.
+`ItemsUpdatingScrollMode.KeepItemsInView` preserves the visible item and its
+position within the viewport, including when items before it are removed.
+`KeepScrollOffset` preserves the pixel offset instead, and `KeepLastItemInView`
+follows the end after an update. These modes work with lists and grids on either
+scrolling axis. Deferred adjustments wait for committed GTK layout and are
+cancelled when a caller explicitly requests a scroll or disconnects the handler.
+An explicit `ScrollTo` remains pending until its target has been allocated.
+Collection changes in the same frame re-resolve that target rather than
+capturing the old viewport, so the app's requested position takes priority over
+the update scroll mode, including changes posted from a background thread.
+Replacing the native model or items widget reissues that pending request.
+Hidden or non-view template targets are retired, and allocation retries are
+bounded, so an unrenderable target cannot block later updates or threshold events.
+The same bounded restoration applies when a collection change removes the
+visible anchor and its fallback row is hidden or has no usable allocation.
+Anchors use native row geometry, which remains usable when GTK temporarily
+invalidates a selected template child's allocation.
 The surface rule uses one shared display-level CSS provider, so rebuilding a
 CollectionView does not retain retired widget style contexts.
 Horizontal linear CollectionView templates are measured without a width bound
@@ -359,6 +382,14 @@ Do not call its native `Free()` method after passing it to `Gsk.Transform.Transl
 the handle still owns the allocation and will free it again during finalization.
 This applies to layout-position points as well as anchor points.
 
+### Blazor static web assets
+
+BlazorWebView serves its content from the `wwwroot` folder next to the application, including Blazor's own
+`_framework/blazor.webview.js`. The BlazorWebView package's build targets copy the static web assets of the app's packages
+(and, in a Razor SDK project, of the app and its referenced projects) into `wwwroot` at build and publish, for the Razor SDK
+and the plain SDK alike, so the output runs from any folder or machine. The Razor SDK's own manifest lists absolute paths of
+the build machine and is not relied on. Only an executable (the app head) copies: class libraries leave their assets to the referencing app's own static web assets pipeline (`_content/<library>`). Set `EnableLinuxGtk4BlazorStaticWebAssets` to `false` to opt out.
+
 ### Blazor link navigation
 
 BlazorWebView keeps `app://localhost/` navigation inside the app and opens external
@@ -434,20 +465,19 @@ speech fallback and does not guarantee delivery by an assistive technology.
 #### Use your own ISecureStorage implementation
 
 An app can supply its own `Microsoft.Maui.Storage.ISecureStorage` implementation.
-In the Linux app's `MauiProgram.cs`, register it before calling
-`AddLinuxGtk4Essentials()` and before `builder.Build()`:
+In the Linux app's `MauiProgram.cs`, register it before configuring the backend:
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.Hosting;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Hosting;
 using Microsoft.Maui.Storage;
 
 // MySecureStorage is an ISecureStorage implementation supplied by your app.
 builder.Services.AddSingleton<ISecureStorage, MySecureStorage>();
-builder.AddLinuxGtk4Essentials();
+builder.UseMauiAppLinuxGtk4<App>();
 ```
 
-`AddLinuxGtk4Essentials()` keeps an existing `ISecureStorage` registration.
+`UseMauiAppLinuxGtk4()` keeps an existing `ISecureStorage` registration.
 When the app is built, it also sets `SecureStorage.Default` to that service.
 Both injected `ISecureStorage` instances and calls such as
 `SecureStorage.GetAsync("api_token")` then use your implementation.
@@ -529,10 +559,10 @@ dotnet run
 ```
 
 The packaged template pins its GTK4 package references to the package version produced
-by the same build. Essentials is enabled by default: the generated `MauiProgram.cs`
-calls `AddLinuxGtk4Essentials()` to register Linux services and static API defaults,
-including `SemanticScreenReader`. Use `--essentials false` to omit both the package
-and registration, or `--blazor true` to include the BlazorWebView package and its
+by the same build. `UseMauiAppLinuxGtk4()` registers Linux Essentials, including
+`SemanticScreenReader`, without a separate reference or registration. The legacy
+`--essentials true` option emits the redundant explicit wiring for compatibility;
+`--essentials false` does not disable Essentials. Use `--blazor true` to include the BlazorWebView package and its
 `AddLinuxGtk4BlazorWebView()` registration. With the `Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView`
 package referenced, the standard `builder.Services.AddMauiBlazorWebView()` is enough: `UseMauiAppLinuxGtk4`
 finds the package and selects its handler for `BlazorWebView`, whichever call comes first.
@@ -546,7 +576,6 @@ Add the NuGet package:
 
 ```bash
 dotnet add package Microsoft.Maui.Platforms.Linux.Gtk4 --prerelease
-dotnet add package Microsoft.Maui.Platforms.Linux.Gtk4.Essentials --prerelease   # optional
 ```
 
 Then set up your entry point:
@@ -588,14 +617,27 @@ public static class MauiProgram
 }
 ```
 
-If you added the optional Essentials package, also import
-`Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.Hosting` and call
-`builder.AddLinuxGtk4Essentials()` before `builder.Build()`. Adding the package
-alone does not replace MAUI's portable Essentials implementations.
+The core GTK package depends on the Linux Essentials package.
+`UseMauiAppLinuxGtk4()` registers the platform implementations before returning.
+Existing `AddLinuxGtk4Essentials()` calls are safe to keep but are no longer required.
+
+#### Breaking/upgrade note
+
+Older templates generated explicit references to both GTK4 and GTK4 Essentials.
+When both packages are present, they must resolve to the same version. If you keep
+both references, configure your dependency updater to upgrade them together.
+Otherwise, remove the explicit `Microsoft.Maui.Platforms.Linux.Gtk4.Essentials`
+reference (and its central version pin if unused); the core package brings in the
+matching Essentials version. No change to your explicit registration call is required.
+
+Upgrading only GTK4 can produce NuGet error `NU1605`. Do not suppress it: the two
+packages share internal contracts, and mixing versions can break package file access or
+stop AppInfo from following desktop theme changes. The newer packages also report
+`MAUIGTK001` for mismatched versions that get past restore.
 
 When `Build()` returns, all registered static Essentials facades use the same
 instances as dependency injection, including application overrides registered
-before or after `AddLinuxGtk4Essentials()`. Call statics after `Build()`, not while
+before or after `UseMauiAppLinuxGtk4()`. Call statics after `Build()`, not while
 configuring the builder. Unsupported desktop capabilities retain their existing
 stub behavior. Facades are process-wide: the most recently built app sets their
 instances, and callers must not use them after disposing that app.
@@ -951,8 +993,8 @@ Linux.Gtk4.slnx                                            # Platform-local solu
 
 | Package | Purpose |
 |---|---|
-| `Microsoft.Maui.Platforms.Linux.Gtk4` | Core GTK4 backend — handlers, hosting, platform services |
-| `Microsoft.Maui.Platforms.Linux.Gtk4.Essentials` | MAUI Essentials (clipboard, preferences, device info, etc.) |
+| `Microsoft.Maui.Platforms.Linux.Gtk4` | Core GTK4 backend — handlers, hosting, platform services, and the Linux Essentials dependency |
+| `Microsoft.Maui.Platforms.Linux.Gtk4.Essentials` | MAUI Essentials (clipboard, preferences, device info, etc.); included by the core package |
 | `Microsoft.Maui.Platforms.Linux.Gtk4.BlazorWebView` | Blazor Hybrid support via WebKitGTK |
 | `Microsoft.Maui.Platforms.Linux.Gtk4.Templates` | `dotnet new` project templates |
 

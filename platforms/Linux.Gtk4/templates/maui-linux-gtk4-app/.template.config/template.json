@@ -26,8 +26,8 @@
     "essentials": {
       "type": "parameter",
       "datatype": "bool",
-      "description": "Include Microsoft.Maui.Platforms.Linux.Gtk4.Essentials (clipboard, device info, preferences, etc.).",
-      "defaultValue": "true"
+      "description": "Include an explicit Essentials reference and registration for compatibility. Linux Essentials is already included by default.",
+      "defaultValue": "false"
     },
     "blazor": {
       "type": "parameter",

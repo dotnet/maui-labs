@@ -2,10 +2,17 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 
 internal sealed class GtkRuntimeFactAttribute : FactAttribute
 {
-	public GtkRuntimeFactAttribute()
+	public GtkRuntimeFactAttribute(bool requiresGtk420 = false)
 	{
 		if (!OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("RUN_GTK_RUNTIME_TESTS") != "1")
 			Skip = "Requires Linux, GTK 4.12+, a display, and RUN_GTK_RUNTIME_TESTS=1.";
+		else if (requiresGtk420)
+		{
+			Gtk.Module.Initialize();
+			if (Gtk.Functions.GetMajorVersion() < 4 ||
+				(Gtk.Functions.GetMajorVersion() == 4 && Gtk.Functions.GetMinorVersion() < 20))
+				Skip = "WebKitGTK color-scheme regression requires GTK 4.20+; Ubuntu 24.04's GTK 4.14 cannot exercise the fix.";
+		}
 	}
 }
 

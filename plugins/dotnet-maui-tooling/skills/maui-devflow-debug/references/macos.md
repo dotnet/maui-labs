@@ -1,6 +1,6 @@
 # macOS (AppKit) Platform Guide
 
-Platform-specific setup and usage for .NET MAUI apps running on macOS via Platform.Maui.MacOS (AppKit).
+Platform-specific setup for .NET MAUI apps using the macOS AppKit backend.
 
 ## Table of Contents
 - [Overview](#overview)
@@ -14,7 +14,7 @@ Platform-specific setup and usage for .NET MAUI apps running on macOS via Platfo
 
 ## Overview
 
-macOS (AppKit) apps use the community `Platform.Maui.MacOS` packages to run MAUI on native
+macOS (AppKit) apps use `Microsoft.Maui.Platforms.MacOS` to run MAUI on native
 AppKit (not Mac Catalyst). The TFM is `net11.0-macos`. Like Linux/GTK, macOS apps typically
 use a **separate app head project** rather than adding `-macos` to the standard MAUI project's
 TargetFrameworks.
@@ -33,22 +33,21 @@ src/
 ├── MyApp/                    # Standard MAUI project (iOS, Android, Mac Catalyst, Windows)
 ├── MyApp.MacOS/              # macOS AppKit app head
 │   ├── Program.cs            # Entry point: MacOSMauiApplication
-│   ├── MauiProgram.cs        # macOS-specific builder (UseMauiAppMacOS, AddMacOSEssentials)
-│   └── MyApp.MacOS.csproj    # References Platform.Maui.MacOS packages
+│   ├── MauiProgram.cs        # macOS-specific builder (UseMauiAppMacOS)
+│   └── MyApp.MacOS.csproj    # References Microsoft.Maui.Platforms.MacOS
 ```
 
 Shared source files (pages, view models, services) are typically linked from the main project.
 
 ## NuGet Packages
 
-The app project needs the Platform.Maui.MacOS packages plus the standard MAUI DevFlow packages:
+The app project needs the AppKit backend plus the standard MAUI DevFlow packages:
 
 ```xml
 <ItemGroup>
   <!-- macOS platform -->
-  <PackageReference Include="Platform.Maui.MacOS" Version="*" />
-  <PackageReference Include="Platform.Maui.MacOS.BlazorWebView" Version="*" />  <!-- Blazor only -->
-  <PackageReference Include="Platform.Maui.Essentials.MacOS" Version="*" />
+  <PackageReference Include="Microsoft.Maui.Platforms.MacOS" Version="*" />
+  <PackageReference Include="Microsoft.Maui.Platforms.MacOS.BlazorWebView" Version="*" />  <!-- Blazor only -->
 
   <!-- MAUI DevFlow (standard packages — they include net11.0-macos support) -->
   <PackageReference Include="Microsoft.Maui.DevFlow.Agent" Version="*" />
@@ -65,7 +64,7 @@ The standard `Microsoft.Maui.DevFlow.Agent` and `Microsoft.Maui.DevFlow.Blazor` 
 
 ```csharp
 using AppKit;
-using Microsoft.Maui.Platform.MacOS;
+using Microsoft.Maui.Platforms.MacOS.Platform;
 using ObjCRuntime;
 
 namespace MyApp.MacOS;
@@ -88,8 +87,7 @@ The `[Register]` attribute is required.
 ### MauiProgram.cs
 
 ```csharp
-using Microsoft.Maui.Platform.MacOS;
-using Microsoft.Maui.Platform.MacOS.Controls;
+using Microsoft.Maui.Platforms.MacOS.Hosting;
 
 #if DEBUG
 using Microsoft.Maui.DevFlow.Agent;
@@ -103,7 +101,6 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder();
         builder
             .UseMauiAppMacOS<App>()    // NOT UseMauiApp — macOS-specific
-            .AddMacOSEssentials()       // REQUIRED — without this, no window appears
             .AddMacOSBlazorWebView()    // Blazor only
             .ConfigureFonts(fonts => { /* ... */ });
 
@@ -117,7 +114,7 @@ public static class MauiProgram
 }
 ```
 
-**Critical:** `AddMacOSEssentials()` is required — without it the app runs but no window appears.
+`UseMauiAppMacOS()` registers Essentials automatically on current backend packages.
 
 ## Building and Running
 
@@ -166,12 +163,12 @@ Chobitsu.js is auto-injected via the Blazor JS module initializer — no manual 
 |---------|-------------|----------------|
 | TFM | `net11.0-maccatalyst` | `net11.0-macos` |
 | Base framework | UIKit via Catalyst | AppKit |
-| Packages | Standard MAUI | Platform.Maui.MacOS |
+| Packages | Standard MAUI | Microsoft.Maui.Platforms.MacOS |
 | Project structure | Standard MAUI single-project | Separate app head project |
 | Build + Run | `dotnet build -t:Run` | `dotnet build` then `open App.app` |
 | Entry point | Standard MAUI | `MacOSMauiApplication` with `[Register]` |
 | Builder | `UseMauiApp<App>()` | `UseMauiAppMacOS<App>()` |
-| Essentials | Built-in | `AddMacOSEssentials()` (required) |
+| Essentials | Built-in | Registered by `UseMauiAppMacOS()` |
 | BlazorWebView | Standard `BlazorWebView` | `MacOSBlazorWebView` |
 | Entitlements | Required (`network.server`) | Not needed |
 | Native sidebar | N/A | `MacOSShell.SetUseNativeSidebar(shell, true)` |
@@ -179,8 +176,8 @@ Chobitsu.js is auto-injected via the Blazor JS module initializer — no manual 
 ## Troubleshooting
 
 ### App Launches But No Window Appears
-**Cause:** Missing `AddMacOSEssentials()` call in MauiProgram.cs.
-**Fix:** Add `.AddMacOSEssentials()` to the builder chain.
+If startup throws `NotImplementedInReferenceAssemblyException`, check the backend
+version. Older AppKit packages require an explicit `.AddMacOSEssentials()` call.
 
 ### SIGKILL on Launch (Code Signature Invalid)
 **Cause:** Manually re-signing the app bundle or corrupted build artifacts.

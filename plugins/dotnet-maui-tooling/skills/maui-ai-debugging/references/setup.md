@@ -274,7 +274,7 @@ If status commands fail:
 - **Broker not running?** `maui devflow broker status` — CLI auto-starts the broker, but check if it's healthy
 - **Agent not registered?** `maui devflow list` — wait a few seconds for the agent to register
 - **Mac Catalyst:** Check entitlements (Step 5)
-- **macOS (AppKit):** Ensure `AddMacOSEssentials()` is called — see [references/macos.md](macos.md)
+- **macOS (AppKit):** `UseMauiAppMacOS()` registers Essentials — see [references/macos.md](macos.md)
 - **Android:** Check port forwarding (Step 6) — need both `adb reverse tcp:19223` and `adb forward tcp:<port>`
 - **iOS Simulator:** Should work without extra config
 - **Linux/GTK:** Should work without extra config — runs directly on localhost
@@ -294,7 +294,7 @@ For an AI agent setting up MauiDevFlow in a new project:
 6. [ ] Mac Catalyst entitlements include `network.server` (Mac Catalyst only)
 7. [ ] `adb reverse tcp:19223` for broker + `adb forward tcp:<port>` for agent (Android only)
 8. [ ] Linux/GTK: current `Microsoft.Maui.Platforms.Linux.Gtk4` backend and GTK agent registered
-9. [ ] macOS (AppKit): `UseMauiAppMacOS()`, `AddMacOSEssentials()`, `MacOSBlazorWebView` — see [macos.md](macos.md)
+9. [ ] macOS (AppKit): `UseMauiAppMacOS()`, `MacOSBlazorWebView` for Blazor apps — see [macos.md](macos.md)
 10. [ ] Verify with `maui devflow list` and `maui devflow ui status`
 
 ## Checking for Updates

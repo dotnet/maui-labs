@@ -269,18 +269,11 @@ builder.ConfigureMauiHandlers(handlers =>
 
 See [Blazor Hybrid](blazor-hybrid.md) for adding BlazorWebView support.
 
-## Optional: Essentials Support
+## Essentials Support
 
-Add the Essentials package for macOS implementations of device APIs:
-
-```xml
-<PackageReference Include="Microsoft.Maui.Platforms.MacOS.Essentials" Version="0.1.0-alpha-0001" />
-```
-
-```csharp
-// In MauiProgram.cs
-builder.AddMacOSEssentials();
-```
+The AppKit backend package includes the macOS Essentials package as a dependency.
+`UseMauiAppMacOS<App>()` registers these implementations; no separate package reference
+or `AddMacOSEssentials()` call is required.
 
 ## Tips
 

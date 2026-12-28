@@ -11,6 +11,7 @@ using Microsoft.Maui.Controls.Platform;
 using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.Hosting;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Graphics;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 using Microsoft.Maui.Platforms.Linux.Gtk4.Platform;
@@ -25,6 +26,7 @@ public static partial class AppHostBuilderExtensions
 	{
 		builder.UseMauiApp<TApp>();
 		builder.SetupDefaults();
+		builder.AddLinuxGtk4Essentials();
 		return builder;
 	}
 

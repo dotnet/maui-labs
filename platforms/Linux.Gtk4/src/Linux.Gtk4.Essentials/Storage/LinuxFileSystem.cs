@@ -1,5 +1,4 @@
 using Microsoft.Maui.Storage;
-using Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
 namespace Microsoft.Maui.Platforms.Linux.Gtk4.Essentials.Storage;
 
@@ -48,7 +47,7 @@ public class LinuxFileSystem : IFileSystem
 
 	static string ResolvePackagePath(string filename)
 	{
-		var assetPath = Path.Combine(AppPackageFiles.AssetRootPath, filename);
+		var assetPath = Path.Combine(AppPackageAssets.Root, filename);
 		return File.Exists(assetPath) ? assetPath : Path.Combine(AppContext.BaseDirectory, filename);
 	}
 }

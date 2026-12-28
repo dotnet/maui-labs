@@ -23,7 +23,7 @@ If `maui devflow ui status` fails with connection refused:
 5. **Android?** Did you run `adb reverse tcp:19223 tcp:19223` (for broker) and
    `adb forward tcp:<port> tcp:<port>` (for agent)? Re-run after each deploy.
 6. **Mac Catalyst?** Check entitlements include `network.server` (see setup.md step 5).
-7. **macOS (AppKit)?** Ensure `AddMacOSEssentials()` is called and the app window appeared.
+7. **macOS (AppKit)?** Ensure the app uses `UseMauiAppMacOS()` and the app window appeared.
    See [references/macos.md](macos.md) for troubleshooting.
 8. **Linux/GTK?** No special network setup needed — runs directly on localhost. Check if the app started successfully.
 9. **Broker issues?** `maui devflow broker status` to check. `maui devflow broker stop` then
@@ -87,7 +87,7 @@ so the code signature stays consistent across rebuilds.
 For detailed macOS (AppKit) troubleshooting, see [references/macos.md](macos.md#troubleshooting).
 
 Common issues:
-- **No window appears** → Missing `AddMacOSEssentials()` in builder
+- **No window appears** → Check the startup log and [AppKit setup](macos.md)
 - **SIGKILL on launch** → Don't re-sign manually; clean rebuild instead
 - **Blazor stuck on "Loading..."** → Use `MacOSBlazorWebView`, not standard `BlazorWebView`
 - **No sidebar content** → Add `MacOSShell.SetUseNativeSidebar(shell, true)` + `FlyoutBehavior.Locked`
