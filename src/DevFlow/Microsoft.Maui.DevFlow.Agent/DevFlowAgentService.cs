@@ -1071,17 +1071,10 @@ public partial class PlatformAgentService : MauiDevFlowAgentService
             if (platformView == null) return false;
 
 #if IOS || MACCATALYST || TVOS
+            // Only a control, or the private control inside it (UIColorWell's button), that
+            // acts on a tap counts; anything else would report a tap nothing received.
             if (platformView is UIKit.UIControl control)
-            {
-#if TVOS
-                // A Siri Remote select press raises PrimaryActionTriggered, which is what tvOS
-                // controls listen for; TouchUpInside comes from touchscreens only.
-                control.SendActionForControlEvents(UIKit.UIControlEvent.PrimaryActionTriggered);
-#else
-                control.SendActionForControlEvents(UIKit.UIControlEvent.TouchUpInside);
-#endif
-                return true;
-            }
+                return UIKitControlTap.Send(control) is not null;
 #elif ANDROID
             if (platformView is global::Android.Views.View androidView && androidView.Clickable)
                 return androidView.PerformClick();

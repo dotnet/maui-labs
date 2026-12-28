@@ -217,10 +217,13 @@ the element tap; platforms override `TryNativePointTapAsync`.
      framework base they use, no MAUI gesture recognizer is attached to it, and it has no touch
      listener (read from the private `View.mListenerInfo`; unreadable counts as having one).
      Anything else over the point refuses the touch.
-   - **iOS / Mac Catalyst** — requires `EnableSyntheticTouch`. The element is scrolled into view
-     through its enclosing scroll views, then the window hit-tests the point,
-     which must land on the element or inside it (controls and scroll views are refused — tap them
-     by ID). The synthesised `UITouch` is then fed straight to the gesture recognizers on the hit
+   - **iOS / Mac Catalyst** — the element is scrolled into view through its enclosing scroll
+     views, then the window hit-tests the point, which must land on the element or inside it.
+     A hit `UIControl` with an action for a tap (TouchUpInside or PrimaryActionTriggered) gets
+     those events directly, with no synthetic touch: that is how a control's private subview
+     with no element ID is reached, such as the `UIButton` inside `UIColorWell`. Other controls
+     and scroll views are refused (they track their own touches — tap them by ID). Anything
+     else requires `EnableSyntheticTouch`: the synthesised `UITouch` is fed straight to the gesture recognizers on the hit
      view and its ancestors up to the element (`AppleTouchInjector.DriveRecognizersAsync`), after
      asking each delegate's `gestureRecognizer:shouldReceiveTouch:`; a recognizer-less view the
      raw-touch policy accepts gets it through `touchesBegan:` as for gestures. Recognizers a lone

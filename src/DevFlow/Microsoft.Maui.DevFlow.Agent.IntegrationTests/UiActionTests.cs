@@ -290,6 +290,79 @@ public class UiActionTests : IntegrationTestBase
         await NavigateToMainPageAsync();
     }
 
+    // UIColorWell takes a tap on a private UIButton inside it and registers nothing for a tap on
+    // itself. The sample's CompositeTapControl is built the same way, with one inner button per
+    // segment; the status label records which one fired, so these assert what the app received.
+    private bool HasCompositeTapControls =>
+        Platform.Equals("ios", StringComparison.OrdinalIgnoreCase)
+        || Platform.Equals("maccatalyst", StringComparison.OrdinalIgnoreCase);
+
+    [Trait(TestFramework.Trait, TestFramework.Maui)]
+    [Fact]
+    public async Task Tap_ControlWhoseTapTargetIsAPrivateSubview_FiresThatSubview()
+    {
+        if (!HasCompositeTapControls)
+        {
+            Output.WriteLine($"The {Platform} sample has no composite UIKit control.");
+            return;
+        }
+
+        await NavigateToPageAsync("//interactions", "CompositeTapControl");
+        var control = await FindElementAsync("CompositeTapControl");
+
+        var result = await Client.TapResultAsync(control.Id, control.CaptureEpoch, control.RegistryGeneration);
+
+        Assert.True(result.Success, result.Error);
+        await SettleAsync();
+        Assert.Equal("last action: composite: Well", (await FindElementAsync("StatusLabel")).Text);
+        await NavigateToMainPageAsync();
+    }
+
+    [Trait(TestFramework.Trait, TestFramework.Maui)]
+    [Fact]
+    public async Task Tap_ControlWithSeveralInnerTapTargets_FailsWithoutTapping()
+    {
+        if (!HasCompositeTapControls)
+        {
+            Output.WriteLine($"The {Platform} sample has no composite UIKit control.");
+            return;
+        }
+
+        await NavigateToPageAsync("//interactions", "CompositeTapPair");
+        var before = (await FindElementAsync("StatusLabel")).Text;
+        var pair = await FindElementAsync("CompositeTapPair");
+
+        var result = await Client.TapResultAsync(pair.Id, pair.CaptureEpoch, pair.RegistryGeneration);
+
+        Assert.False(result.Success);
+        await SettleAsync();
+        Assert.Equal(before, (await FindElementAsync("StatusLabel")).Text);
+        await NavigateToMainPageAsync();
+    }
+
+    [Trait(TestFramework.Trait, TestFramework.Maui)]
+    [Theory]
+    [InlineData(0.25, "Left")]
+    [InlineData(0.75, "Right")]
+    public async Task TapAtPoint_OnAPrivateSubviewControl_FiresTheOneAtThatPoint(double fx, string expected)
+    {
+        if (!HasCompositeTapControls)
+        {
+            Output.WriteLine($"The {Platform} sample has no composite UIKit control.");
+            return;
+        }
+
+        await NavigateToPageAsync("//interactions", "CompositeTapPair");
+        var pair = await FindElementAsync("CompositeTapPair");
+
+        var result = await TapAtFractionAsync(pair, fx, 0.5);
+
+        Assert.True(result.Success, result.Error);
+        await SettleAsync();
+        Assert.Equal($"last action: composite: {expected}", (await FindElementAsync("StatusLabel")).Text);
+        await NavigateToMainPageAsync();
+    }
+
     [Fact]
     public async Task Batch_MultipleActions_ExecutesAll()
     {
