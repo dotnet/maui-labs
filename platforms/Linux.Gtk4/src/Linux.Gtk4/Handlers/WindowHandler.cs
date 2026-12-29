@@ -68,7 +68,9 @@ public class WindowHandler : ElementHandler<IWindow, Gtk.Window>
 			platformView.SetChild(WindowRootViewContainer.NewWithProperties([]));
 		}
 
-		platformView.OnCloseRequest += OnCloseRequest;
+		// "After" runs behind the app's own handlers and GTK's default one, and only when none of them kept the window
+		// open. So an app can cancel the close, or hide the window instead, and the MAUI window stays alive.
+		Gtk.Window.CloseRequestSignal.Connect(platformView, OnCloseRequest, after: true);
 		platformView.OnNotify += OnWindowNotify;
 		_allocationObserver = new GtkAllocationObserver(platformView.GetChild()!, (width, height) =>
 		{
@@ -105,7 +107,7 @@ public class WindowHandler : ElementHandler<IWindow, Gtk.Window>
 		_modalDialogs.Clear();
 #endif
 
-		platformView.OnCloseRequest -= OnCloseRequest;
+		Gtk.Window.CloseRequestSignal.Disconnect(platformView, OnCloseRequest);
 		platformView.OnNotify -= OnWindowNotify;
 		base.DisconnectHandler(platformView);
 	}

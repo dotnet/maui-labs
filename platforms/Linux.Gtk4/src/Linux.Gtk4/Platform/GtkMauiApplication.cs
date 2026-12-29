@@ -208,7 +208,8 @@ public abstract class GtkMauiApplication : IPlatformApplication
 
 		_windows.Remove(virtualWindow);
 		virtualWindow.Destroying();
-		gtkWindow.Close();
+		// Not Close(): that asks the app's close-request handlers, and the MAUI window is gone already.
+		gtkWindow.Destroy();
 	}
 
 	/// <summary>
