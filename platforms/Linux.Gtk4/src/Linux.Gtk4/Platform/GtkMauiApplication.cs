@@ -49,6 +49,13 @@ public abstract class GtkMauiApplication : IPlatformApplication
 
 	private void OnActivate(Gio.Application sender, EventArgs args)
 	{
+		// GApplication is single-instance: starting the program again activates this process a second time.
+		if (_mauiApp != null)
+		{
+			OnReactivate(sender);
+			return;
+		}
+
 		IPlatformApplication.Current = this;
 
 		var mauiApp = CreateMauiApp();
@@ -81,6 +88,20 @@ public abstract class GtkMauiApplication : IPlatformApplication
 
 		// Notify subclasses the app is fully started
 		OnStarted();
+	}
+
+	/// <summary>
+	/// Brings the most recently used window to the front, also when it is hidden or minimized. When every window has
+	/// been closed, a new one is created through <see cref="IApplication.CreateWindow"/>.
+	/// </summary>
+	private void OnReactivate(Gio.Application sender)
+	{
+		InvokeLifecycleEvents<GtkApplicationActivated>(del => del(sender));
+
+		if (_gtkApp.GetActiveWindow() is { } window)
+			window.Present();
+		else
+			CreatePlatformWindow(_applicationContext);
 	}
 
 	private string? ResolveApplicationId()

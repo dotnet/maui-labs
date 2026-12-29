@@ -81,6 +81,7 @@ https://github.com/user-attachments/assets/70f2a910-94b3-437c-945a-6b71223c5cd3
 - **Theming** — Automatic light/dark theme detection via `GtkThemeManager`. `Application.UserAppTheme` also updates the WebKitGTK color scheme in WebView and BlazorWebView, including live changes; web pages can use `prefers-color-scheme` to respond. On GTK 4.20+ the backend sets `gtk-interface-color-scheme` only for explicit app overrides and observes `Gdk.Display` setting changes to keep the system theme live; older GTK uses `gtk-application-prefer-dark-theme`. Returning to `Unspecified` restores the desktop's current GTK theme name (including non-default themes such as Yaru), and later desktop theme changes remain observable.
 - **Lifecycle Events** — `ConfigureLifecycleEvents().AddGtk()` hooks for `OnWindowCreated` and `OnMauiApplicationCreated`. A `Gtk.Window.OnCloseRequest` handler added in `OnWindowCreated` can return `true` to keep the window, for example to hide it to a tray icon.
 - **Desktop integration** — App icons via hicolor icon theme, `.desktop` file generation, `MauiImage`/`MauiFont`/`MauiAsset` resource processing.
+- **Single instance** — Starting the app again shows the most recently used window of the running one, or creates a new one through `CreateWindow` when all were closed. `OnApplicationActivated` is raised for each start.
 
 WebView resolves relative `UrlWebViewSource` paths and explicit relative
 `HtmlWebViewSource.BaseUrl` against the published `maui-assets/` folder beside the executable.
