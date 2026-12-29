@@ -118,7 +118,8 @@ public partial class DevFlowAgentService
 			.ThenByDescending(a => IsAssemblyInAppBaseDirectory(a.Method.DeclaringType!.Assembly))
 			.ThenBy(a => a.Method.DeclaringType!.Assembly.FullName, StringComparer.Ordinal)
 			.ThenBy(a => a.DeclaringType, StringComparer.Ordinal)
-			.ThenBy(a => a.Method.MetadataToken)
+			// The signature, not MetadataToken: NativeAOT has no metadata tokens and throws.
+			.ThenBy(a => a.Method.ToString(), StringComparer.Ordinal)
 			.First();
 
 	private static bool IsAssemblyInAppBaseDirectory(Assembly assembly)
