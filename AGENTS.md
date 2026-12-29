@@ -432,7 +432,7 @@ Each product requires source setup **and** CI/CD configuration across two system
 
 ## DevFlow MCP Tools
 
-DevFlow exposes 78 MCP tools for AI agent integration (in `src/Cli/Microsoft.Maui.Cli/DevFlow/Mcp/Tools/`):
+DevFlow exposes 84 MCP tools for AI agent integration (in `src/Cli/Microsoft.Maui.Cli/DevFlow/Mcp/Tools/`):
 
 | Tool | Purpose |
 |------|---------|
@@ -446,6 +446,12 @@ DevFlow exposes 78 MCP tools for AI agent integration (in `src/Cli/Microsoft.Mau
 | `maui_cdp_screenshot` | WebView screenshot via CDP |
 | `maui_cdp_source` | Get WebView page source |
 | `maui_cdp_webviews` | List available WebViews |
+| `maui_webview_navigate` | Navigate a Blazor WebView to a URL |
+| `maui_webview_click` | Click a WebView element by CSS selector |
+| `maui_webview_fill` | Fill a WebView input by CSS selector |
+| `maui_webview_type` | Type text into the focused WebView element |
+| `maui_webview_dom_query` | Query WebView DOM elements by CSS selector |
+| `maui_webview_screenshot` | Capture only the WebView content |
 | `maui_clear` | Clear text from an element |
 | `maui_connectivity` | Network access and connection profiles |
 | `maui_control_status` | Inspect the current app-wide mutation lease holder |
