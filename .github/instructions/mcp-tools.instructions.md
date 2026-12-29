@@ -94,6 +94,7 @@ If the tool calls a new agent endpoint, add the client method in `Microsoft.Maui
 | `NetworkTool.cs` | `maui_network`, `maui_network_detail`, `maui_network_clear` | Network inspection |
 | `PlatformTools.cs` | `maui_app_info`, `maui_device_info`, `maui_display_info`, `maui_battery_info`, `maui_connectivity`, `maui_geolocation` | Device/app info |
 | `PreferencesTools.cs` | `maui_preferences_list`, `maui_preferences_get`, `maui_preferences_set`, `maui_preferences_delete`, `maui_preferences_clear`, `maui_secure_storage_get`, `maui_secure_storage_set`, `maui_secure_storage_delete`, `maui_secure_storage_clear` | Storage |
+| `ProfilerTools.cs` | `maui_profiler_capabilities`, `maui_profiler_start`, `maui_profiler_stop`, `maui_profiler_samples`, `maui_profiler_hotspots`, `maui_profiler_marker` | Performance profiling |
 | `PropertyTools.cs` | `maui_get_property`, `maui_set_property` | Property read/write |
 | `QueryTools.cs` | `maui_query`, `maui_query_css`, `maui_element`, `maui_hittest` | Element search |
 | `RecordingTools.cs` | `maui_recording_start`, `maui_recording_stop`, `maui_recording_status` | Screen recording |
