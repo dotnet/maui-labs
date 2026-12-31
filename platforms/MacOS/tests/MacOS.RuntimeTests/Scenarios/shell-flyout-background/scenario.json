@@ -1,7 +1,7 @@
 {
   "name": "shell-flyout-background",
-  "expectedCases": 8,
-  "expectedAssertions": 18,
+  "expectedCases": 10,
+  "expectedAssertions": 21,
   "evidence": [
     "states.jsonl",
     "assertions.txt",
@@ -15,7 +15,9 @@
     "gradient-emptied.png",
     "solid-brush-recolored.png",
     "equal-brush-recolored.png",
-    "gradient-emptied-off-main.png"
+    "gradient-emptied-off-main.png",
+    "default-light.png",
+    "default-dark.png"
   ],
   "baseline": {
     "source": "platforms/MacOS/src/MacOS/Handlers/ShellHandler.cs",
