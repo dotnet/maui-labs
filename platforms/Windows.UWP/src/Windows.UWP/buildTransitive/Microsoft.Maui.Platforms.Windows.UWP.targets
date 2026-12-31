@@ -1,0 +1,7 @@
+<Project>
+
+  <PropertyGroup Condition="'$(IgnoreXboxWarnings)' == 'true'">
+    <NoWarn>$(NoWarn);MAUIXBOX001;MAUIXBOX002;MAUIXBOX003;MAUIXBOX004;MAUIXBOX005;MAUIXBOX006;MAUIXBOX007;MAUIXBOX008;MAUIXBOX009</NoWarn>
+  </PropertyGroup>
+
+</Project>

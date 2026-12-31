@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0-windows10.0.26100.0;net11.0-windows10.0.26100.0</TargetFrameworks>
+    <!-- Below 10.0.19041 so NuGet picks MAUI's platform-neutral assets, not the WinUI 3 ones. -->
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseUwp>true</UseUwp>
+    <MauiVersion Condition="$([System.String]::Copy('$(TargetFramework)').StartsWith('net10.0-'))">$(Maui10Version)</MauiVersion>
+    <MauiVersion Condition="$([System.String]::Copy('$(TargetFramework)').StartsWith('net11.0-'))">$(Maui11Version)</MauiVersion>
+    <RootNamespace>Microsoft.Maui.Platforms.Windows.UWP</RootNamespace>
+    <AssemblyName>Microsoft.Maui.Platforms.Windows.UWP</AssemblyName>
+    <PackageId>Microsoft.Maui.Platforms.Windows.UWP</PackageId>
+    <Version>$(PlatformMauiWindowsUwpVersion)</Version>
+    <Description>Experimental .NET MAUI backend for UWP, including Xbox compatibility warnings.</Description>
+    <PackageTags>maui;windows;uwp;xbox</PackageTags>
+    <!-- Not shippable until the backend is functional. -->
+    <IsPackable>false</IsPackable>
+    <IsShipping>false</IsShipping>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+    <ProjectReference Include="..\Windows.UWP.Analyzers\Windows.UWP.Analyzers.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework" />
+    <None Include="buildTransitive\Microsoft.Maui.Platforms.Windows.UWP.targets" Pack="true" PackagePath="buildTransitive\" />
+    <None Include="..\..\README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <Target Name="_PackXboxAnalyzer" BeforeTargets="_GetPackageFiles">
+    <MSBuild Projects="..\Windows.UWP.Analyzers\Windows.UWP.Analyzers.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="_XboxAnalyzerAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(_XboxAnalyzerAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" />
+    </ItemGroup>
+  </Target>
+
+</Project>

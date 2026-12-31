@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Windows.UWP/Windows.UWP.csproj" />
+    <Project Path="src/Windows.UWP.Analyzers/Windows.UWP.Analyzers.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Analyzers.Tests/Windows.UWP.Analyzers.Tests.csproj" />
+  </Folder>
+</Solution>
