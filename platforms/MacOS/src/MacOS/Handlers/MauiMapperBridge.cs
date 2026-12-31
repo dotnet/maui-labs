@@ -1,3 +1,5 @@
+using BindableObject = Microsoft.Maui.Controls.BindableObject;
+using PropertyChangingEventArgs = Microsoft.Maui.Controls.PropertyChangingEventArgs;
 using MauiHandler = Microsoft.Maui.Handlers;
 
 namespace Microsoft.Maui.Platforms.MacOS.Handlers;
@@ -41,7 +43,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
         // CheckBox commands require the concrete stock handler. DatePicker commands expect IPicker.
         if (type == typeof(ICheckBox))
             return For<MauiHandler.ICheckBoxHandler>(() => MauiHandler.CheckBoxHandler.Mapper,
-                updateOnlyKey: nameof(Microsoft.Maui.Controls.CheckBox.Color));
+                redirectKey: nameof(Microsoft.Maui.Controls.CheckBox.Color));
         if (type == typeof(IDatePicker))
             return For<MauiHandler.IDatePickerHandler>(() => MauiHandler.DatePickerHandler.Mapper);
         if (type == typeof(ITimePicker))
@@ -52,17 +54,13 @@ internal static class MauiMapperBridge<TView> where TView : IView
     }
 
     static Sources For<THandler>(Func<IPropertyMapper> properties, Func<CommandMapper>? commands = null,
-        string? standardNoOp = null, string? updateOnlyKey = null)
+        string? standardNoOp = null, string? redirectKey = null)
         where THandler : IElementHandler =>
-        new(properties, commands, static handler => handler is THandler, standardNoOp, updateOnlyKey);
+        new(properties, commands, static handler => handler is THandler, standardNoOp, redirectKey);
 
+    // RedirectKey: Controls maps CheckBox.Color by updating Foreground.
     sealed record Sources(Func<IPropertyMapper> Properties, Func<CommandMapper>? Commands,
-        Func<IElementHandler, bool> Accepts, string? StandardNoOp, string? UpdateOnlyKey)
-    {
-        // Controls' CheckBox.Color redirects to Foreground, which the backend already maps in bulk.
-        public IEnumerable<string> BulkKeys(IPropertyMapper source) =>
-            source.GetKeys().Where(key => key != UpdateOnlyKey);
-    }
+        Func<IElementHandler, bool> Accepts, string? StandardNoOp, string? RedirectKey);
 
     // These audited standard mappings are no-ops on AppKit and GTK. The platform
     // mapping must still run once, even when an app omits the MAUI previous delegate.
@@ -75,13 +73,19 @@ internal static class MauiMapperBridge<TView> where TView : IView
             return;
 
         var source = stock.Properties();
-        foreach (var key in stock.BulkKeys(source).Where(key => CanForward(platform, stock, key)).Distinct().ToArray())
+        foreach (var key in source.GetKeys().Where(key => key != stock.RedirectKey && CanForward(platform, stock, key))
+            .Distinct().ToArray())
             source.UpdateProperty(handler, view, key);
     }
 
     sealed class PropertyBridge(IPropertyMapper platform, Sources stock) : IPropertyMapper
     {
-        public IEnumerable<string> GetKeys() => platform.GetKeys().Concat(stock.BulkKeys(stock.Properties())).Distinct();
+        IElementHandler? _bulkRedirectHandler;
+        bool _redirectPending;
+
+        // A redirect key is reached through its target, so callers enumerating keys do not map the target twice.
+        public IEnumerable<string> GetKeys() =>
+            platform.GetKeys().Concat(stock.Properties().GetKeys().Where(key => key != stock.RedirectKey)).Distinct();
 
         public Action<IElementHandler, IElement>? GetProperty(string key)
         {
@@ -99,16 +103,47 @@ internal static class MauiMapperBridge<TView> where TView : IView
         public void UpdateProperties(IElementHandler handler, IElement view)
         {
             platform.UpdateProperties(handler, view);
+            if (stock.RedirectKey is { } key && CanForward(platform, stock, key) && stock.Accepts(handler) &&
+                view is ICheckBox and BindableObject bindable)
+            {
+                // Controls maps CheckBox.Color by asking for Foreground, which the bulk pass has just mapped. That request,
+                // issued by the Color mapping before it changes anything, is the one skipped. Any Foreground request after
+                // a property change (a Color callback that checks the box or recolors it) maps as usual. Changes are only
+                // observable on a BindableObject, so another ICheckBox runs the stock Color mapping unfiltered.
+                var previous = (_bulkRedirectHandler, _redirectPending);
+                (_bulkRedirectHandler, _redirectPending) = (handler, true);
+                bindable.PropertyChanging += OnViewPropertyChanging;
+                try
+                {
+                    stock.Properties().UpdateProperty(handler, view, key);
+                }
+                finally
+                {
+                    bindable.PropertyChanging -= OnViewPropertyChanging;
+                    (_bulkRedirectHandler, _redirectPending) = previous;
+                }
+            }
+            else if (stock.RedirectKey is { } other && CanForward(platform, stock, other))
+            {
+                Forward(stock.Properties(), handler, view, other);
+            }
             UpdateForwardedProperties(platform, stock, handler, view);
         }
 
         public void UpdateProperty(IElementHandler handler, IElement view, string key)
         {
+            if (_redirectPending && ReferenceEquals(_bulkRedirectHandler, handler) && key == nameof(ICheckBox.Foreground))
+            {
+                _redirectPending = false;
+                return;
+            }
             if (platform.GetProperty(key) is not null)
                 platform.UpdateProperty(handler, view, key);
             if (CanForward(platform, stock, key))
                 Forward(stock.Properties(), handler, view, key);
         }
+
+        void OnViewPropertyChanging(object? sender, PropertyChangingEventArgs e) => _redirectPending = false;
 
         void Forward(IPropertyMapper source, IElementHandler handler, IElement view, string key)
         {
