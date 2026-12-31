@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -7,18 +8,27 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
 public partial class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.CheckButton>
 {
-	static readonly Dictionary<string, WeakReference<Gtk.CheckButton>> _groupLeaders = new();
 	static readonly ControlTemplate s_injectedDefaultTemplate = new(() => RadioButton.DefaultTemplate.CreateContent());
+	static readonly Dictionary<string, WeakReference<NativeGroup>> NamedGroups = new();
+	static readonly ConditionalWeakTable<IElement, NativeGroup> ParentGroups = new();
 	IView? _templatedContent;
 	bool _adjustingTemplate;
-	readonly Gtk.CheckButton _radioAnchor = Gtk.CheckButton.New();
-	string? _groupName;
+	NativeGroup? _group;
+	NativeGroup? _standaloneGroup;
+	bool _updatingGroup;
+
+	sealed class NativeGroup
+	{
+		// Keep the anchor independent of any visible member, including the first to leave.
+		public Gtk.CheckButton Anchor { get; } = Gtk.CheckButton.New();
+	}
 
 	public static IPropertyMapper<IRadioButton, RadioButtonHandler> Mapper =
 		new PropertyMapper<IRadioButton, RadioButtonHandler>(ViewMapper)
 		{
 			[nameof(IRadioButton.IsChecked)] = MapIsChecked,
 			[nameof(Microsoft.Maui.Controls.RadioButton.GroupName)] = MapGroupName,
+			[nameof(IElement.Parent)] = MapGroupName,
 			[nameof(IRadioButton.Content)] = MapContent,
 			[nameof(TemplatedView.ControlTemplate)] = MapControlTemplate,
 			[nameof(ITextStyle.Font)] = MapFont,
@@ -49,11 +59,9 @@ public partial class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.Check
 	{
 		platformView.OnToggled -= OnToggled;
 		ReleaseTemplatedContent(platformView);
-		if (_groupName != null && _groupLeaders.TryGetValue(_groupName, out var leaderRef) &&
-			leaderRef.TryGetTarget(out var leader) && leader == platformView)
-			_groupLeaders.Remove(_groupName);
-		_groupName = null;
 		platformView.SetGroup(null);
+		_group = null;
+		_standaloneGroup = null;
 		base.DisconnectHandler(platformView);
 	}
 
@@ -134,38 +142,45 @@ public partial class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.Check
 		if (VirtualView is not Microsoft.Maui.Controls.RadioButton rb)
 			return;
 
-		var name = string.IsNullOrEmpty(rb.GroupName) ? null : rb.GroupName;
-		if (_groupName != name && _groupName != null &&
-			_groupLeaders.TryGetValue(_groupName, out var oldRef) &&
-			oldRef.TryGetTarget(out var oldLeader) && oldLeader == PlatformView)
-			_groupLeaders.Remove(_groupName);
-
-		if (_groupName != name)
-		{
-			PlatformView.SetGroup(null);
-			_radioAnchor.SetGroup(null);
-		}
-
-		_groupName = name;
-		if (name != null && _groupLeaders.TryGetValue(name, out var leaderRef) &&
-			leaderRef.TryGetTarget(out var leader) && leader != PlatformView)
-		{
-			PlatformView.SetGroup(leader);
-		}
+		NativeGroup group;
+		if (!string.IsNullOrEmpty(rb.GroupName))
+			group = GetNamedGroup(rb.GroupName);
+		else if (((IElement)rb).Parent is { } parent)
+			group = ParentGroups.GetValue(parent, static _ => new NativeGroup());
 		else
+			group = _standaloneGroup ??= new NativeGroup();
+
+		if (!ReferenceEquals(_group, group))
 		{
-			// GTK only paints the round radio indicator when a button belongs to a group.
-			// A private anchor supplies that group without grouping unrelated parents.
-			PlatformView.SetGroup(_radioAnchor);
-			if (name != null)
-				_groupLeaders[name] = new WeakReference<Gtk.CheckButton>(PlatformView);
+			_updatingGroup = true;
+			try
+			{
+				PlatformView.SetGroup(null);
+				_group = group;
+				PlatformView.SetGroup(group.Anchor);
+			}
+			finally
+			{
+				_updatingGroup = false;
+			}
 		}
 		MapIsChecked(this, rb);
 	}
 
+	static NativeGroup GetNamedGroup(string name)
+	{
+		foreach (var expired in NamedGroups.Where(pair => !pair.Value.TryGetTarget(out _)).Select(pair => pair.Key).ToArray())
+			NamedGroups.Remove(expired);
+		if (NamedGroups.TryGetValue(name, out var reference) && reference.TryGetTarget(out var existing))
+			return existing;
+		var group = new NativeGroup();
+		NamedGroups[name] = new WeakReference<NativeGroup>(group);
+		return group;
+	}
+
 	void OnToggled(Gtk.CheckButton sender, EventArgs args)
 	{
-		if (VirtualView != null)
+		if (!_updatingGroup && VirtualView != null)
 			VirtualView.IsChecked = sender.GetActive();
 	}
 
