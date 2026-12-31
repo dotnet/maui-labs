@@ -9,7 +9,7 @@ internal sealed class GtkRootLayoutDriver : IDisposable
 	readonly GtkLayoutPanel _panel;
 	readonly Func<IView?> _getView;
 	readonly Func<ILogger?> _getLogger;
-	uint _tick;
+	readonly GtkOnDemandTick _tick;
 	GtkRootLayoutConstraints? _lastConstraints;
 	bool _disposed;
 
@@ -18,9 +18,11 @@ internal sealed class GtkRootLayoutDriver : IDisposable
 		_panel = panel;
 		_getView = getView;
 		_getLogger = getLogger;
+		_tick = new GtkOnDemandTick(panel, () => _getView() is { } view && NeedsLayout(GetConstraints(view)), Tick);
+		_panel.LayoutInvalidated += _tick.Request;
 		_panel.OnNotify += OnNotify;
 		_panel.OnMap += OnMap;
-		Start();
+		_tick.Start();
 	}
 
 	void OnNotify(GObject.Object sender, GObject.Object.NotifySignalArgs args)
@@ -28,44 +30,37 @@ internal sealed class GtkRootLayoutDriver : IDisposable
 		if (args.Pspec.GetName() == "parent")
 		{
 			_lastConstraints = null;
-			Start();
+			_tick.Start();
 		}
 	}
 
 	void OnMap(Gtk.Widget sender, EventArgs args)
 	{
 		_lastConstraints = null;
-		Start();
+		_tick.Start();
 	}
 
-	void Start()
+	GtkRootLayoutConstraints GetConstraints(IView view)
 	{
-		if (_disposed || _tick != 0)
-			return;
-		_tick = _panel.AddTickCallback((widget, clock) => Tick());
+		if (view.Parent is IScrollView scrollView && _panel.GetParent() is Gtk.Viewport viewport)
+			return new(viewport.GetAllocatedWidth(), viewport.GetAllocatedHeight(), scrollView.Orientation);
+		return new(_panel.GetAllocatedWidth(), _panel.GetAllocatedHeight(), null);
 	}
+
+	bool NeedsLayout(GtkRootLayoutConstraints constraints) =>
+		constraints is { Width: > 0, Height: > 0 } && (_lastConstraints != constraints || _panel.LayoutDirty);
 
 	bool Tick()
 	{
 		var view = _getView();
 		if (view is not ICrossPlatformLayout layout || _panel.IsExternallyManaged || HasLayoutAncestor())
 		{
-			_tick = 0;
 			_lastConstraints = null;
 			return false;
 		}
 
-		var width = _panel.GetAllocatedWidth();
-		var height = _panel.GetAllocatedHeight();
-		ScrollOrientation? orientation = null;
-		if (view.Parent is IScrollView scrollView && _panel.GetParent() is Gtk.Viewport viewport)
-		{
-			width = viewport.GetAllocatedWidth();
-			height = viewport.GetAllocatedHeight();
-			orientation = scrollView.Orientation;
-		}
-		var constraints = new GtkRootLayoutConstraints(width, height, orientation);
-		if (width <= 0 || height <= 0 || (_lastConstraints == constraints && !_panel.LayoutDirty))
+		var constraints = GetConstraints(view);
+		if (!NeedsLayout(constraints))
 			return true;
 
 		// Record this attempt before entering application layout code. A failed
@@ -84,7 +79,7 @@ internal sealed class GtkRootLayoutDriver : IDisposable
 		{
 			var logger = _getLogger();
 			if (logger != null)
-				logger.LogError(ex, "GTK root layout failed at {Width}x{Height}", width, height);
+				logger.LogError(ex, "GTK root layout failed at {Width}x{Height}", constraints.Width, constraints.Height);
 			else
 				Console.Error.WriteLine($"[Microsoft.Maui.Platforms.Linux.Gtk4] Root layout failed: {ex}");
 		}
@@ -106,9 +101,8 @@ internal sealed class GtkRootLayoutDriver : IDisposable
 		_disposed = true;
 		_panel.OnNotify -= OnNotify;
 		_panel.OnMap -= OnMap;
-		if (_tick != 0)
-			_panel.RemoveTickCallback(_tick);
-		_tick = 0;
+		_panel.LayoutInvalidated -= _tick.Request;
+		_tick.Dispose();
 	}
 }
 
