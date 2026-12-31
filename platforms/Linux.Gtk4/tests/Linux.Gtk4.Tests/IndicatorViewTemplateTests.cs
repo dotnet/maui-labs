@@ -11,6 +11,47 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public class IndicatorViewTemplateTests
 {
 	[GtkRuntimeFact]
+	public void CustomLayouts_KeepTheirChildrenAndItemsSource()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		foreach (var custom in new StackLayout[] { new ResetLayout(), new StackLayout() })
+		{
+			var child = new Label { Text = "App-owned" };
+			custom.Children.Add(child);
+			var items = new ObservableCollection<string> { "first", "second" };
+			var indicator = new IndicatorView
+			{
+				ItemsSource = items,
+				IndicatorTemplate = new DataTemplate(() => new Label()),
+				IndicatorLayout = custom
+			};
+			_ = indicator.ToPlatform(context);
+			try
+			{
+				items[0] = "changed";
+				indicator.ItemsSource = new[] { "replacement" };
+				Assert.Same(child, Assert.Single(custom.Children));
+				Assert.Null(BindableLayout.GetItemsSource(custom));
+				if (custom is ResetLayout reset)
+					Assert.Equal(0, reset.ResetCalls);
+			}
+			finally
+			{
+				indicator.Handler?.DisconnectHandler();
+			}
+		}
+	}
+
+	sealed class ResetLayout : StackLayout
+	{
+		public int ResetCalls { get; private set; }
+		public void ResetIndicators() => ResetCalls++;
+	}
+
+	[GtkRuntimeFact]
 	public void Template_RendersBoundIndicators_TracksSelectionAndItems_AndReturnsToDots()
 	{
 		Gtk.Module.Initialize();
@@ -50,6 +91,8 @@ public class IndicatorViewTemplateTests
 			Assert.Equal("third", roots[2].BindingContext);
 			indicator.Position = 2;
 			Assert.Equal(24, roots[2].WidthRequest);
+			items[0] = "updated";
+			Assert.Equal("updated", ((View)((Layout)indicator.IndicatorLayout).Children[0]).BindingContext);
 
 			indicator.ItemsSource = new ObservableCollection<string> { "replacement", "again", "last" };
 			Assert.Equal(new[] { "replacement", "again", "last" },

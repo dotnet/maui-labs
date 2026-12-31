@@ -1,6 +1,6 @@
 using System.Collections;
 using System.Collections.Specialized;
-using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -15,6 +15,16 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 /// </summary>
 public class IndicatorViewHandler : GtkViewHandler<IView, Gtk.Box>
 {
+	const string IndicatorStackLayoutTypeName = "Microsoft.Maui.Controls.IndicatorStackLayout";
+
+	[UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ResetIndicators")]
+	static extern void ResetIndicators(
+		[UnsafeAccessorType(IndicatorStackLayoutTypeName + ", Microsoft.Maui.Controls")] object layout);
+
+	static bool IsIndicatorStackLayout(ILayout layout) =>
+		layout.GetType() is { FullName: IndicatorStackLayoutTypeName } type &&
+		type.Assembly == typeof(IndicatorView).Assembly;
+
 	readonly List<Gtk.DrawingArea> _dots = new();
 	readonly Platform.GtkUiThread _uiThread = new();
 	Gtk.Widget? _templatedWidget;
@@ -126,19 +136,16 @@ public class IndicatorViewHandler : GtkViewHandler<IView, Gtk.Box>
 	void RebindTemplatedIndicators(bool force = false)
 	{
 		var layout = TemplatedLayout;
-		if (layout == null || VirtualView is not IndicatorView iv)
+		if (layout == null || !IsIndicatorStackLayout(layout) || VirtualView is not IndicatorView iv)
 			return;
 
 		if (!force && ReferenceEquals(_lastItemsSource, iv.ItemsSource))
 			return;
 
 		_lastItemsSource = iv.ItemsSource;
-		var reset = layout.GetType().GetMethod("ResetIndicators",
-			BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-		if (reset != null)
-			reset.Invoke(layout, null);
-		else if (layout is BindableObject bindable)
-			BindableLayout.SetItemsSource(bindable, iv.ItemsSource);
+		// The exact-type accessor keeps MAUI's internal reset reachable under trimming.
+		// App-owned layouts are hosted, but their children and binding remain untouched.
+		ResetIndicators(layout);
 	}
 
 	void ClearDots()
