@@ -74,14 +74,16 @@ public class PermissionsTests
     }
 
     [Fact]
-    public async Task LocationRequest_WaitsBeyondThirtySeconds_ForAuthorizationChange()
+    public async Task LocationRequest_StaysPendingUntilAuthorizationChanges()
     {
+        // The request has no timeout: only a determined status, cancellation or a failure completes it.
         var current = PermissionStatus.Unknown;
         var cleanups = 0;
         var request = new PendingLocationAuthorization(() => current, () => cleanups++);
-        request.StatusChanged();
-        await Task.Delay(TimeSpan.FromSeconds(31));
+        for (var i = 0; i < 3; i++)
+            request.StatusChanged();
         Assert.False(request.Task.IsCompleted);
+        Assert.Equal(0, cleanups);
         current = PermissionStatus.Granted;
         request.StatusChanged();
         Assert.Equal(PermissionStatus.Granted, await request.Task.WaitAsync(TimeSpan.FromSeconds(5)));

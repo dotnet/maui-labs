@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <!-- Declares the camera usage key only; the microphone key is deliberately missing. -->
+    <PartialAppManifest Include="$(MSBuildThisFileDirectory)Info.plist" />
+  </ItemGroup>
+</Project>
