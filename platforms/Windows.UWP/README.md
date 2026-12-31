@@ -7,10 +7,10 @@
 ## Compatibility probe
 
 MAUI's `windows10.0.19041` assemblies target WinUI 3, which UWP cannot use. The backend project
-sets `TargetPlatformMinVersion` to `10.0.17763.0` with the aim of getting MAUI's
-platform-neutral assemblies instead. This is unproven: NuGet may select assets by the target
-framework's platform version (`10.0.26100.0`) regardless. Verify on Windows before adding more
-handlers, and check which `Microsoft.Maui.dll` appears in `project.assets.json`:
+targets `windows10.0.17763.0` so that NuGet selects MAUI's platform-neutral assemblies instead.
+Apps that use this backend must also target a Windows version below `10.0.19041.0`.
+
+Whether UWP builds with this target is unproven. Verify on Windows before adding more handlers:
 
 ```powershell
 dotnet build platforms/Windows.UWP/src/Windows.UWP/Windows.UWP.csproj
