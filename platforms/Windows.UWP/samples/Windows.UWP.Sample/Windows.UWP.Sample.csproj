@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows10.0.17763.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <UseUwp>true</UseUwp>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <Platforms>x86;x64;arm64</Platforms>
+    <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' And '$(Platform)' != 'AnyCPU'">win-$(Platform.ToLower())</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>UwpSample</RootNamespace>
+    <AssemblyName>Microsoft.Maui.Platforms.Windows.UWP.Sample</AssemblyName>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <MauiVersion>$(Maui11Version)</MauiVersion>
+    <SkipValidateMauiImplicitPackageReferences>true</SkipValidateMauiImplicitPackageReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+    <ProjectReference Include="..\..\src\Windows.UWP\Windows.UWP.csproj" />
+    <ProjectReference Include="..\..\src\Windows.UWP.Analyzers\Windows.UWP.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework;RuntimeIdentifier;Platform" />
+    <Content Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\AppIcon\appicon.png" Link="Assets\Logo.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- NuGet consumers get this automatically; project references must import it. -->
+  <Import Project="..\..\src\Windows.UWP\buildTransitive\Microsoft.Maui.Platforms.Windows.UWP.targets" />
+
+</Project>

@@ -1,0 +1,35 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Hosting;
+using Microsoft.Maui.Dispatching;
+using Microsoft.Maui.Hosting;
+using Microsoft.Maui.Platforms.Windows.UWP.Handlers;
+
+namespace Microsoft.Maui.Platforms.Windows.UWP;
+
+public static class AppHostBuilderExtensions
+{
+    public static MauiAppBuilder UseMauiAppUwp<TApp>(this MauiAppBuilder builder)
+        where TApp : class, IApplication
+    {
+        builder.UseMauiApp<TApp>();
+
+        builder.Services.Replace(ServiceDescriptor.Singleton<IDispatcherProvider>(new UWPDispatcherProvider()));
+        builder.Services.Replace(ServiceDescriptor.Scoped<IDispatcher>(services =>
+            services.GetRequiredService<IDispatcherProvider>().GetForCurrentThread()!));
+
+        // Registered after UseMauiApp so these replace MAUI's platform-neutral handlers.
+        builder.ConfigureMauiHandlers(handlers =>
+        {
+            handlers.AddHandler<Application, ApplicationHandler>();
+            handlers.AddHandler<Window, WindowHandler>();
+            handlers.AddHandler<ContentPage, PageHandler>();
+            handlers.AddHandler<ContentView, PageHandler>();
+            handlers.AddHandler<Layout, LayoutHandler>();
+            handlers.AddHandler<Label, LabelHandler>();
+        });
+
+        return builder;
+    }
+}

@@ -3,6 +3,12 @@
     <Project Path="src/Windows.UWP/Windows.UWP.csproj" />
     <Project Path="src/Windows.UWP.Analyzers/Windows.UWP.Analyzers.csproj" />
   </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Windows.UWP.Sample/Windows.UWP.Sample.csproj">
+      <Platform Project="x64" />
+      <Deploy />
+    </Project>
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Analyzers.Tests/Windows.UWP.Analyzers.Tests.csproj" />
   </Folder>

@@ -1,20 +1,24 @@
 # .NET MAUI backend for UWP (experimental)
 
-> **Not usable yet.** This folder holds the Xbox compatibility analyzer and a single-handler
-> probe project. Hosting, controls, navigation and Essentials are not implemented, and the
-> UWP projects have not been built.
+> **Early prototype.** Only hosting, content pages, layouts and labels are implemented, and
+> nothing has been verified at runtime. Other controls, navigation and Essentials are missing.
 
-## Compatibility probe
+## Run the sample
+
+Open `samples/Windows.UWP.Sample/Windows.UWP.Sample.csproj` in Visual Studio with the UWP
+workload, choose the `x64` platform, and press F5. It should show two lines of text.
+
+```csharp
+MauiApp.CreateBuilder().UseMauiAppUwp<App>().Build();
+```
+
+See the sample's `App.cs` for the UWP entry point.
+
+## MAUI assemblies
 
 MAUI's `windows10.0.19041` assemblies target WinUI 3, which UWP cannot use. The backend project
 targets `windows10.0.17763.0` so that NuGet selects MAUI's platform-neutral assemblies instead.
 Apps that use this backend must also target a Windows version below `10.0.19041.0`.
-
-Whether UWP builds with this target is unproven. Verify on Windows before adding more handlers:
-
-```powershell
-dotnet build platforms/Windows.UWP/src/Windows.UWP/Windows.UWP.csproj
-```
 
 ## Xbox warnings
 
