@@ -13,6 +13,28 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Tests;
 public sealed class BlazorWebViewRegistrationTests
 {
 	[Fact]
+	public void EarlierInitializer_ResolvesGtkHandlerBeforeFactoryCachesResult()
+	{
+		var builder = MauiApp.CreateBuilder();
+		Type? earlyType = null;
+		builder.Services.AddSingleton<IMauiInitializeService>(new HandlerProbe(type => earlyType = type));
+		builder.UseMauiAppLinuxGtk4<Application>();
+		builder.Services.AddMauiBlazorWebView();
+
+		using var app = builder.Build();
+
+		Assert.Equal(typeof(GtkBlazorWebViewHandler), earlyType);
+		Assert.Equal(typeof(GtkBlazorWebViewHandler),
+			app.Services.GetRequiredService<IMauiHandlersFactory>().GetHandlerType(typeof(MauiBlazorWebView)));
+	}
+
+	sealed class HandlerProbe(Action<Type?> record) : IMauiInitializeService
+	{
+		public void Initialize(IServiceProvider services) =>
+			record(services.GetRequiredService<IMauiHandlersFactory>().GetHandlerType(typeof(MauiBlazorWebView)));
+	}
+
+	[Fact]
 	public void AddLinuxGtk4BlazorWebView_RegistersSharedServicesAndGtkHandler()
 	{
 		var builder = MauiApp.CreateBuilder()
