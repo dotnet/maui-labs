@@ -372,6 +372,51 @@ public class MenuBarRuntimeTests(ITestOutputHelper output)
 	}
 
 	[GtkRuntimeFact]
+	public void Shell_AndPageMenusWithTheSameTitleShareOneHeading()
+	{
+		Gtk.Module.Initialize();
+		Gtk.Functions.Init();
+		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
+		var context = new GtkMauiContext(app.Services);
+		var runs = new List<string>();
+		var shellFile = new MenuBarItem { Text = "File" };
+		shellFile.Add(new MenuFlyoutItem { Text = "Shell item", Command = new Command(() => runs.Add("shell")) });
+		var pageFile = new MenuBarItem { Text = "file" };
+		pageFile.Add(new MenuFlyoutItem { Text = "Page item", Command = new Command(() => runs.Add("page")) });
+		var page = new ContentPage { Title = "Page" };
+		page.MenuBarItems.Add(pageFile);
+		var shell = new Shell();
+		shell.MenuBarItems.Add(shellFile);
+		shell.Items.Add(new ShellContent { Content = page });
+		var handler = new Window(shell).ToHandler(context);
+		var window = Assert.IsType<Gtk.Window>(handler.PlatformView, exactMatch: false);
+		window.SetDefaultSize(400, 300);
+		window.Present();
+		try
+		{
+			PumpUntil(window.GetMapped, "The window was not mapped.");
+			Drain();
+			Assert.Equal(["File"], Headings(window));
+			Assert.Equal(["Shell item", "Page item"], MenuLabels(window).Where(label => label.EndsWith("item")).ToArray());
+
+			// Each source still gates its own items.
+			pageFile.IsEnabled = false;
+			Drain();
+			var bar = Descendants(window).OfType<Gtk.PopoverMenuBar>().First();
+			Assert.True(bar.GetFirstChild()!.GetSensitive(), "The heading stays enabled while a contributing menu is enabled.");
+			gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item0", IntPtr.Zero);
+			gtk_widget_activate_action_variant(window.Handle.DangerousGetHandle(), "menu.item1", IntPtr.Zero);
+			Drain();
+			Assert.Equal(["shell"], runs);
+		}
+		finally
+		{
+			handler.DisconnectHandler();
+			window.Destroy();
+		}
+	}
+
+	[GtkRuntimeFact]
 	public void KeyboardAccelerator_RunsTheItemOnceAndShowsItsLabel()
 	{
 		Gtk.Module.Initialize();

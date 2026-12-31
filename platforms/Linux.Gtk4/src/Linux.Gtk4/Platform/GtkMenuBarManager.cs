@@ -109,7 +109,7 @@ public static class GtkMenuBarManager
 		readonly HashSet<INotifyPropertyChanged> _items = new();
 		readonly HashSet<INotifyCollectionChanged> _collections = new();
 		readonly HashSet<INotifyCollectionChanged> _containerCollections = new();
-		readonly List<MenuBarItem> _headings = new();
+		readonly List<List<MenuBarItem>> _headings = new();
 		readonly List<(Gio.SimpleAction Action, MenuBarItem Menu, MenuFlyoutItem Item)> _actions = new();
 		readonly HashSet<Shell> _shells = new();
 		readonly HashSet<ShellSection> _sections = new();
@@ -138,57 +138,70 @@ public static class GtkMenuBarManager
 			shortcuts.SetPropagationLimit(Gtk.PropagationLimit.None);
 			int actionIndex = 0;
 
-			foreach (var menuBarItem in menus)
+			// GTK would show two top-level submenus with the same title, so Shell and page menus that share
+			// a title (e.g. File) coalesce into one, like on macOS.
+			foreach (var group in menus.GroupBy(menu => menu.Text ?? string.Empty, StringComparer.OrdinalIgnoreCase))
 			{
-				ObserveItem(menuBarItem);
-				_headings.Add(menuBarItem);
+				var sources = group.ToList();
+				_headings.Add(sources);
 				var submenu = Gio.Menu.New();
 				Gio.Menu? currentSection = null;
 
-				foreach (var element in menuBarItem)
+				foreach (var menuBarItem in sources)
 				{
-					if (element is MenuFlyoutSeparator)
+					ObserveItem(menuBarItem);
+					if (menuBarItem.Count > 0 && (submenu.GetNItems() > 0 || currentSection?.GetNItems() > 0))
 					{
 						if (currentSection != null && currentSection.GetNItems() > 0)
 							submenu.AppendSection(null, currentSection);
 						currentSection = Gio.Menu.New();
-						continue;
 					}
 
-					if (element is MenuFlyoutItem flyoutItem)
+					foreach (var element in menuBarItem)
 					{
-						ObserveItem(flyoutItem);
-						var accelerators = GtkKeyboardAccelerators.Resolve(flyoutItem);
-						foreach (var accelerator in flyoutItem.KeyboardAccelerators)
-							ObserveItem(accelerator);
-						var actionName = $"item{actionIndex++}";
-						var action = Gio.SimpleAction.New(actionName, null);
-						action.SetEnabled(menuBarItem.IsEnabled && flyoutItem.IsEnabled);
-
-						action.OnActivate += (_, _) =>
+						if (element is MenuFlyoutSeparator)
 						{
-							if (!_disposed && revision == _revision && menuBarItem.IsEnabled && flyoutItem.IsEnabled)
-							{
-								((IMenuItemController)flyoutItem).Activate();
-								// A shortcut runs the action without the row click that dismisses the open menu.
-								ClosePopovers(_menuBar);
-							}
-						};
+							if (currentSection != null && currentSection.GetNItems() > 0)
+								submenu.AppendSection(null, currentSection);
+							currentSection = Gio.Menu.New();
+							continue;
+						}
 
-						actionGroup.AddAction(action);
-						_actions.Add((action, menuBarItem, flyoutItem));
-						var target = currentSection ?? submenu;
-						using var entry = Gio.MenuItem.New(flyoutItem.Text, $"{ActionPrefix}.{actionName}");
-						GtkKeyboardAccelerators.SetLabel(entry, accelerators);
-						target.AppendItem(entry);
-						GtkKeyboardAccelerators.AddShortcuts(shortcuts, $"{ActionPrefix}.{actionName}", accelerators);
+						if (element is MenuFlyoutItem flyoutItem)
+						{
+							ObserveItem(flyoutItem);
+							var accelerators = GtkKeyboardAccelerators.Resolve(flyoutItem);
+							foreach (var accelerator in flyoutItem.KeyboardAccelerators)
+								ObserveItem(accelerator);
+							var actionName = $"item{actionIndex++}";
+							var action = Gio.SimpleAction.New(actionName, null);
+							action.SetEnabled(menuBarItem.IsEnabled && flyoutItem.IsEnabled);
+
+							action.OnActivate += (_, _) =>
+							{
+								if (!_disposed && revision == _revision && menuBarItem.IsEnabled && flyoutItem.IsEnabled)
+								{
+									((IMenuItemController)flyoutItem).Activate();
+									// A shortcut runs the action without the row click that dismisses the open menu.
+									ClosePopovers(_menuBar);
+								}
+							};
+
+							actionGroup.AddAction(action);
+							_actions.Add((action, menuBarItem, flyoutItem));
+							var target = currentSection ?? submenu;
+							using var entry = Gio.MenuItem.New(flyoutItem.Text, $"{ActionPrefix}.{actionName}");
+							GtkKeyboardAccelerators.SetLabel(entry, accelerators);
+							target.AppendItem(entry);
+							GtkKeyboardAccelerators.AddShortcuts(shortcuts, $"{ActionPrefix}.{actionName}", accelerators);
+						}
 					}
 				}
 
 				if (currentSection != null && currentSection.GetNItems() > 0)
 					submenu.AppendSection(null, currentSection);
 
-				menuModel.AppendSubmenu(menuBarItem.Text, submenu);
+				menuModel.AppendSubmenu(sources[0].Text, submenu);
 			}
 
 			window.InsertActionGroup(ActionPrefix, actionGroup);
@@ -227,11 +240,11 @@ public static class GtkMenuBarManager
 		void UpdateHeadingSensitivity()
 		{
 			var heading = _menuBar?.GetFirstChild();
-			foreach (var menuBarItem in _headings)
+			foreach (var sources in _headings)
 			{
 				if (heading == null)
 					break;
-				heading.SetSensitive(menuBarItem.IsEnabled);
+				heading.SetSensitive(sources.Any(menuBarItem => menuBarItem.IsEnabled));
 				heading = heading.GetNextSibling();
 			}
 		}
