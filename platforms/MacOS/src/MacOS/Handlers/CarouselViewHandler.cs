@@ -270,9 +270,15 @@ public partial class CarouselViewHandler : MacOSViewHandler<CarouselView, NSScro
 			LayoutItems(new Rect(0, 0, PlatformView.Bounds.Width, PlatformView.Bounds.Height));
 	}
 
-	Thickness PeekInsets => VirtualView?.PeekAreaInsets ?? Thickness.Zero;
+	Thickness PeekInsets => Finite(VirtualView?.PeekAreaInsets ?? Thickness.Zero);
 
-	double ItemSpacing => VirtualView?.ItemsLayout is LinearItemsLayout linear ? linear.ItemSpacing : 0;
+	double ItemSpacing => VirtualView?.ItemsLayout is LinearItemsLayout linear ? Finite(linear.ItemSpacing) : 0;
+
+	// A NaN or infinite inset or spacing (from a binding or custom code) would poison every frame and scroll offset.
+	static double Finite(double value) => double.IsFinite(value) ? value : 0;
+
+	static Thickness Finite(Thickness insets) =>
+		new(Finite(insets.Left), Finite(insets.Top), Finite(insets.Right), Finite(insets.Bottom));
 
 	/// <summary>The distance between the leading edges of neighbouring items.</summary>
 	double ItemStride

@@ -12,8 +12,8 @@ static class Registration
 {
     [ModuleInitializer]
     public static void Register() =>
-        ScenarioRegistry.Register(new("carousel-peek", 3, context => new CarouselPeekScenario().CreateDelegate(context),
-            ExpectedAssertions: 23));
+        ScenarioRegistry.Register(new("carousel-peek", 4, context => new CarouselPeekScenario().CreateDelegate(context),
+            ExpectedAssertions: 25));
 }
 
 /// <summary>
@@ -129,6 +129,19 @@ sealed class CarouselPeekScenario : MauiRuntimeScenario
         evidence.Assert(IsRed(Sample(shot, nativeWindow, native, 20)) && IsRed(Sample(shot, nativeWindow, native, 390)),
             "Without insets the first item fills the carousel.", "carousel-peek.cleared-pixels");
         evidence.Pass("live-changes");
+
+        // Non-finite values from a binding or custom code are ignored instead of reaching the native frames.
+        _carousel.PeekAreaInsets = new Thickness(double.NaN, 0, double.PositiveInfinity, 0);
+        ((LinearItemsLayout)_carousel.ItemsLayout).ItemSpacing = double.PositiveInfinity;
+        await SettleAsync();
+        pages = Pages(native);
+        var finite = pages.All(p => double.IsFinite(p.X) && double.IsFinite(p.Width)) &&
+            double.IsFinite(native.ContentView.Bounds.X) && double.IsFinite(native.DocumentView!.Frame.Width);
+        evidence.Assert(finite, $"Non-finite insets and spacing keep every native frame finite; {string.Join(", ", pages)}.",
+            "carousel-peek.non-finite-frames");
+        evidence.Assert(finite && Near(pages[0].X, 0) && Near(pages[0].Width, Width) && Near(pages[1].X, Width),
+            $"Non-finite insets and spacing count as zero; {string.Join(", ", pages)}.", "carousel-peek.non-finite-zero");
+        evidence.Pass("non-finite");
     }
 
     public override Window CreateWindow(IActivationState? activationState)
