@@ -124,10 +124,10 @@ public sealed class XboxCompatibilityAnalyzer : DiagnosticAnalyzer
         return types;
     }
 
-    static DiagnosticDescriptor Rule(string id, string category) => new(
+    static DiagnosticDescriptor Rule(string id, string feature) => new(
         id,
-        category + " may not work on Xbox",
-        "'{0}' may not work on Xbox (" + category.ToLowerInvariant() + ")",
+        feature + " may not work on Xbox",
+        "'{0}' may not work on Xbox (" + feature.ToLowerInvariant() + ")",
         "XboxCompatibility",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
