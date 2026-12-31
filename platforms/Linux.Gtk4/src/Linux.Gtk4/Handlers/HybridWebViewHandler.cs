@@ -143,7 +143,10 @@ internal sealed class HybridWebViewHandler()
 
 			var script = $"try {{ JSON.stringify(eval({Quote(request.Script)})) }} catch {{ 'null' }}";
 			var json = await native.EvaluateJavaScriptToStringAsync(script).WaitAsync(document.Token);
-			request.TrySetResult(json is "null" or "undefined" ? null! : json?.Trim('"')!);
+			request.TrySetResult(json is "null" or "undefined" ? null! :
+				json is { Length: > 0 } && json[0] == '"'
+					? JsonSerializer.Deserialize(json, BridgeJson.Default.String)!
+					: json!);
 		}
 		catch (OperationCanceledException)
 		{
