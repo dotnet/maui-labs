@@ -35,7 +35,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
 		// CheckBox commands require the concrete stock handler. DatePicker commands expect IPicker.
 		if (type == typeof(ICheckBox))
 			return For<MauiHandler.ICheckBoxHandler>(() => MauiHandler.CheckBoxHandler.Mapper,
-				updateOnlyKey: nameof(Controls.CheckBox.Color));
+				redirectKey: nameof(Controls.CheckBox.Color));
 		if (type == typeof(IDatePicker))
 			return For<MauiHandler.IDatePickerHandler>(() => MauiHandler.DatePickerHandler.Mapper);
 		if (type == typeof(ITimePicker))
@@ -46,16 +46,17 @@ internal static class MauiMapperBridge<TView> where TView : IView
 	}
 
 	static Sources For<THandler>(Func<IPropertyMapper> properties, Func<CommandMapper>? commands = null,
-		string? standardNoOp = null, string? updateOnlyKey = null)
+		string? standardNoOp = null, string? redirectKey = null)
 		where THandler : IElementHandler =>
-		new(properties, commands, static handler => handler is THandler, standardNoOp, updateOnlyKey);
+		new(properties, commands, static handler => handler is THandler, standardNoOp, redirectKey);
 
 	sealed record Sources(Func<IPropertyMapper> Properties, Func<CommandMapper>? Commands,
-		Func<IElementHandler, bool> Accepts, string? StandardNoOp, string? UpdateOnlyKey)
+		Func<IElementHandler, bool> Accepts, string? StandardNoOp, string? RedirectKey);
+
+	sealed class ForegroundFilteredMapper(IPropertyMapper platform) : PropertyMapper(platform)
 	{
-		// Controls' CheckBox.Color redirects to Foreground, which the backend already maps in bulk.
-		public IEnumerable<string> BulkKeys(IPropertyMapper source) =>
-			source.GetKeys().Where(key => key != UpdateOnlyKey);
+		public override IEnumerable<string> GetKeys() =>
+			base.GetKeys().Where(key => key != nameof(ICheckBox.Foreground));
 	}
 
 	sealed class PropertyBridge(IPropertyMapper platform, Sources stock) : IPropertyMapper
@@ -64,7 +65,7 @@ internal static class MauiMapperBridge<TView> where TView : IView
 		// mapping must still run once, even when an app omits the MAUI previous delegate.
 		bool CanForward(string key) => key == stock.StandardNoOp || platform.GetProperty(key) is null;
 
-		public IEnumerable<string> GetKeys() => platform.GetKeys().Concat(stock.BulkKeys(stock.Properties())).Distinct();
+		public IEnumerable<string> GetKeys() => platform.GetKeys().Concat(stock.Properties().GetKeys()).Distinct();
 
 		public Action<IElementHandler, IElement>? GetProperty(string key)
 		{
@@ -81,9 +82,20 @@ internal static class MauiMapperBridge<TView> where TView : IView
 
 		public void UpdateProperties(IElementHandler handler, IElement view)
 		{
-			platform.UpdateProperties(handler, view);
 			var source = stock.Properties();
-			foreach (var key in stock.BulkKeys(source).Where(CanForward).Distinct().ToArray())
+			if (stock.RedirectKey is { } redirectKey && CanForward(redirectKey) &&
+				source.GetProperty(redirectKey) is not null && stock.Accepts(handler) && view is TView)
+			{
+				// Let Controls' Color redirect initialize Foreground instead of applying
+				// it twice. A replacement Color callback may deliberately omit that redirect.
+				// A real bulk pass also deduplicates Controls' Background and Semantics redirects.
+				new ForegroundFilteredMapper(platform).UpdateProperties(handler, view);
+				Forward(source, handler, view, redirectKey);
+			}
+			else
+				platform.UpdateProperties(handler, view);
+
+			foreach (var key in source.GetKeys().Where(key => key != stock.RedirectKey).Where(CanForward).Distinct().ToArray())
 				Forward(source, handler, view, key);
 		}
 
