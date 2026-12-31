@@ -165,10 +165,9 @@
           Condition="'$(TargetPlatformIdentifier)' == 'macos'
                      and '$(_CanOutputAppBundle)' == 'true'
                      and '$(EnableMacOSMauiResourceMapping)' != 'false'">
-    <ItemGroup>
-      <_MacOSBundleResourceIdentity Include="@(_BundleResourceWithLogicalName -> '%(FullPath)|%(LogicalName)')"
-                                  KeepDuplicates="false" />
-    </ItemGroup>
+    <RemoveDuplicates Inputs="@(_BundleResourceWithLogicalName -> '%(FullPath)|%(LogicalName)')">
+      <Output TaskParameter="Filtered" ItemName="_MacOSBundleResourceIdentity" />
+    </RemoveDuplicates>
     <RemoveDuplicates Inputs="@(_BundleResourceWithLogicalName -> '%(LogicalName)')">
       <Output TaskParameter="Filtered" ItemName="_MacOSUniqueBundleResourceNames" />
     </RemoveDuplicates>
