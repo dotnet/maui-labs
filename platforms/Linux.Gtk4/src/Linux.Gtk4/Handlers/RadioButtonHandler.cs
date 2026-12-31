@@ -64,7 +64,7 @@ public partial class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.Check
 	{
 		if (view is RadioButton rb && rb.Content is not View &&
 			ReferenceEquals(rb.ControlTemplate, s_injectedDefaultTemplate))
-			rb.ClearValue(TemplatedView.ControlTemplateProperty);
+			((IElementController)rb).SetValueFromRenderer(TemplatedView.ControlTemplateProperty, null);
 	}
 
 	void ReleaseTemplatedContent(Gtk.CheckButton button)
@@ -85,7 +85,7 @@ public partial class RadioButtonHandler : GtkViewHandler<IRadioButton, Gtk.Check
 		{
 			ReleaseInjectedTemplate(view);
 			if (view is RadioButton rb && rb.Content is View && rb.ResolveControlTemplate() == null)
-				rb.ControlTemplate = s_injectedDefaultTemplate;
+				((IElementController)rb).SetValueFromRenderer(TemplatedView.ControlTemplateProperty, s_injectedDefaultTemplate);
 		}
 		finally
 		{
