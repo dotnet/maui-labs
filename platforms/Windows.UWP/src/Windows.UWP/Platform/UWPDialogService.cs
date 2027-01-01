@@ -19,22 +19,23 @@ internal static class UWPDialogService
     /// <returns>True if a dialog was open, which this cancels.</returns>
     public static bool Dismiss()
     {
-        if (_open is null)
+        var dialog = Volatile.Read(ref _open);
+        if (dialog is null)
             return false;
-        _open.Hide();
+        dialog.Hide();
         return true;
     }
 
     public static void Alert(MauiPage sender, AlertArguments arguments) =>
-        Show(sender, arguments.Result, async () =>
+        Show(sender, arguments.Result, dispatch =>
         {
             var dialog = Create(arguments.Title, Scroll(Text(arguments.Message)), arguments.Accept, arguments.Cancel);
             dialog.FlowDirection = Direction(arguments.FlowDirection);
-            return await ShowAsync(dialog) == ContentDialogResult.Primary;
+            return ShowAsync(dialog, dispatch, result => result == ContentDialogResult.Primary);
         });
 
     public static void ActionSheet(MauiPage sender, ActionSheetArguments arguments) =>
-        Show(sender, arguments.Result, async () =>
+        Show(sender, arguments.Result, dispatch =>
         {
             var options = new StackPanel { Spacing = 4 };
             var dialog = Create(arguments.Title, Scroll(options), null, arguments.Cancel);
@@ -46,8 +47,7 @@ internal static class UWPDialogService
             if (Add(arguments.Destruction) is { } destructive)
                 destructive.Foreground = new SolidColorBrush(global::Windows.UI.Colors.Red);
 
-            await ShowAsync(dialog);
-            return (choice ?? arguments.Cancel)!;
+            return ShowAsync(dialog, dispatch, _ => (choice ?? arguments.Cancel)!);
 
             XButton? Add(string? text)
             {
@@ -65,7 +65,7 @@ internal static class UWPDialogService
         });
 
     public static void Prompt(MauiPage sender, PromptArguments arguments) =>
-        Show(sender, arguments.Result, async () =>
+        Show(sender, arguments.Result, dispatch =>
         {
             var input = new TextBox
             {
@@ -80,29 +80,36 @@ internal static class UWPDialogService
             content.Children.Add(input);
 
             var dialog = Create(arguments.Title, Scroll(content), arguments.Accept, arguments.Cancel);
-            return (await ShowAsync(dialog) == ContentDialogResult.Primary ? input.Text : null)!;
+            return ShowAsync(dialog, dispatch, result => (result == ContentDialogResult.Primary ? input.Text : null)!);
         });
 
     // MAUI may raise requests from the thread that called DisplayAlert.
-    static void Show<T>(MauiPage sender, TaskCompletionSource<T> result, Func<Task<T>> show)
+    static void Show<T>(MauiPage sender, TaskCompletionSource<T> result, Func<Func<Action, bool>, Task<T>> show)
     {
         var dispatcher = sender.Dispatcher;
+        bool Dispatch(Action action) => dispatcher.Dispatch(action);
         if (!dispatcher.IsDispatchRequired)
-            _ = Queue.Enqueue(show, result);
-        else if (!dispatcher.Dispatch(() => _ = Queue.Enqueue(show, result)))
+            _ = Queue.Enqueue(Dispatch, () => show(Dispatch), result);
+        else if (!dispatcher.Dispatch(() => _ = Queue.Enqueue(Dispatch, () => show(Dispatch), result)))
             result.TrySetException(new InvalidOperationException("The dialog could not be dispatched to the UI thread."));
     }
 
-    static async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
+    static Task<T> ShowAsync<T>(ContentDialog dialog, Func<Action, bool> dispatch, Func<ContentDialogResult, T> result)
     {
-        _open = dialog;
+        Volatile.Write(ref _open, dialog);
         try
         {
-            return await dialog.ShowAsync();
+            var operation = dialog.ShowAsync().AsTask();
+            return operation.ContinueWith(task =>
+            {
+                Interlocked.CompareExchange(ref _open, null, dialog);
+                return DialogQueue.DispatchAsync(dispatch, () => result(task.GetAwaiter().GetResult()));
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).Unwrap();
         }
-        finally
+        catch
         {
-            _open = null;
+            Interlocked.CompareExchange(ref _open, null, dialog);
+            throw;
         }
     }
 

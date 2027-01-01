@@ -18,14 +18,51 @@ static class NavigationChecks
     {
         var root = (FrameworkElement)global::Windows.UI.Xaml.Window.Current.Content;
         if (root.IsLoaded)
-            Run();
+            Start();
         else
             root.Loaded += OnLoaded;
 
         void OnLoaded(object sender, RoutedEventArgs args)
         {
             root.Loaded -= OnLoaded;
+            Start();
+        }
+    }
+
+    static void Start()
+    {
+        var previous = SynchronizationContext.Current;
+        var dispatcher = global::Windows.System.DispatcherQueue.GetForCurrentThread()
+            ?? throw new InvalidOperationException("The UI dispatcher is unavailable.");
+        SynchronizationContext.SetSynchronizationContext(new CheckSynchronizationContext(dispatcher));
+        try
+        {
             Run();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    sealed class CheckSynchronizationContext(global::Windows.System.DispatcherQueue dispatcher) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            if (!dispatcher.TryEnqueue(() =>
+            {
+                var previous = Current;
+                SetSynchronizationContext(this);
+                try
+                {
+                    callback(state);
+                }
+                finally
+                {
+                    SetSynchronizationContext(previous);
+                }
+            }))
+                throw new InvalidOperationException("The UI dispatcher rejected a navigation check.");
         }
     }
 
@@ -113,6 +150,8 @@ static class NavigationChecks
 
             var alert = replacement.DisplayAlertAsync("First", "Message", "Yes", "No");
             var queued = replacement.DisplayAlertAsync("Second", "Message", "OK");
+            var sheet = replacement.DisplayActionSheetAsync("Sheet", "Cancel", null, "Copy");
+            var prompt = replacement.DisplayPromptAsync("Prompt", "Message", initialValue: "value");
             await Until(() => Dialog()?.Title as string == "First", "Alert is shown");
             Dialog()!.Hide();
             Check(!await alert.WaitAsync(TimeSpan.FromSeconds(5)), "Dismissed alert returns false");
@@ -120,15 +159,13 @@ static class NavigationChecks
             Dialog()!.Hide();
             await queued.WaitAsync(TimeSpan.FromSeconds(5));
 
-            var sheet = replacement.DisplayActionSheetAsync("Sheet", "Cancel", null, "Copy");
-            await Until(() => Dialog() is not null, "Action sheet is shown");
+            await Until(() => Dialog()?.Title as string == "Sheet", "Queued action sheet is shown");
             var option = FocusNavigationChecks.Descendants(Dialog()!).OfType<Button>()
                 .First(b => b.Content as string == "Copy");
             new ButtonAutomationPeer(option).Invoke();
             Check(await sheet.WaitAsync(TimeSpan.FromSeconds(5)) == "Copy", "Action sheet returns the chosen option");
 
-            var prompt = replacement.DisplayPromptAsync("Prompt", "Message", initialValue: "value");
-            await Until(() => Dialog() is not null, "Prompt is shown");
+            await Until(() => Dialog()?.Title as string == "Prompt", "Queued prompt is shown");
             Dialog()!.Hide();
             Check(await prompt.WaitAsync(TimeSpan.FromSeconds(5)) is null, "Cancelled prompt returns null");
 
@@ -174,6 +211,8 @@ static class NavigationChecks
     static ContentDialog? Dialog() =>
         VisualTreeHelper.GetOpenPopups(global::Windows.UI.Xaml.Window.Current)
             .Select(popup => popup.Child)
+            .Where(child => child is not null)
+            .SelectMany(child => new[] { child }.Concat(FocusNavigationChecks.Descendants(child)))
             .OfType<ContentDialog>()
             .FirstOrDefault();
 
