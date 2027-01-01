@@ -4,12 +4,13 @@
 > implemented. The sample and basic controls were verified in Debug on Windows; tappable borders,
 > layouts and image hosts also have native focus regression checks. Image sources and custom font
 > rendering remain unverified. Navigation and dialogs have been tried in the Windows sample.
-> Animation and transition changes still need runtime validation. Shell and Essentials are missing.
+> Animation and transition changes have been tried in the Windows sample. Pickers still need
+> Windows runtime, accessibility and Xbox validation. Shell and Essentials are missing.
 
 ## Supported controls
 
 Label, Button, Entry, Editor, Switch, CheckBox, Slider, ProgressBar, ActivityIndicator,
-Image, Border, ScrollView and layouts, plus visibility, enabled state, opacity, solid backgrounds
+Image, Border, ScrollView, Picker, DatePicker, TimePicker and layouts, plus visibility, enabled state, opacity, solid backgrounds
 and `AutomationId`. Label, Button, Entry and Editor also map text colour, font size and fonts
 registered with `ConfigureFonts`.
 
@@ -21,6 +22,16 @@ registered with `ConfigureFonts`.
 - **Tap gestures**: single and double tap. Tappable layouts, borders and images also accept
   Enter, Space or gamepad A (single tap only); tappable labels are pointer/touch only. No pan,
   swipe, pinch or drag.
+- **Picker**: a native ComboBox, including dynamic items, display bindings, selection and
+  `IsOpen`. **DatePicker / TimePicker**: formatted buttons with native picker flyouts; null stays
+  empty until confirmed, and time selection preserves existing seconds and fractional seconds.
+  Custom formats use the current culture. The time flyout selects hours and minutes only.
+  Changing a date, time or date bound while its flyout is open reopens the flyout with the new
+  value. When a date bound is null, the native flyout initially covers 100 years either side of
+  today, extended to include the selected date and the other bound. A confirmed date is clamped
+  to the specified bounds. Dates whose local offset would overflow `DateTimeOffset`, or whose local
+  calendar day does not exist, are rejected rather than silently shifted. Native calendar range and
+  behavior at extreme dates are unverified.
 
 Not yet mapped: Label backgrounds, gradients, control-specific colours (other than
 ActivityIndicator), button borders and padding, and keyboard types.
@@ -34,7 +45,8 @@ ActivityIndicator), button borders and padding, and keyboard types.
   but not bar backgrounds or tab icons.
 - **FlyoutPage**: a XAML `SplitView` with a menu button. No swipe gesture.
 - **Back**: the system back button (gamepad B on Xbox), Alt+Left and the keyboard Back key
-  close an open flyout, then call MAUI's back handling. At the root the request is left to the system.
+  dismiss an open dialog or picker, close an open navigation flyout, then call MAUI's back handling.
+  At the root the request is left to the system.
 
 Shell is not implemented.
 
@@ -95,10 +107,13 @@ dotnet test platforms/Windows.UWP/tests/Navigation.Tests/Windows.UWP.Navigation.
 Native behaviour needs Windows: activate the deployed Debug package with `--navigation-tests`.
 This checks push/pop completion, the bar's back button, focus after push and pop, tab selection
 in both directions, flyout dismissal, modal pages, dialogs, transforms and UI-thread animation
-ticks, then writes `navigation-checks.log` to `LocalState`. View animation checks are skipped
+ticks, and picker selection, cancellation, confirmation, formatting and disconnection, then
+writes `navigation-checks.log` to `LocalState`. View animation checks are skipped
 when Windows animations are disabled. Repeat with Windows animation effects turned off to check
 that navigation and modal changes are immediate.
 Gamepad B itself still needs a manual check.
+Manually check picker focus, confirmation, cancellation and back/B with a keyboard and physical
+controller, including accessibility announcements for an empty date or time.
 
 Windows desktop validation includes injected D-pad/left-stick/A virtual keys, Enter, Space,
 Shift+Tab and clicks on the card's text and padding. These checks do not constitute physical
@@ -206,6 +221,8 @@ projections to hide the error.
 
 The analyzer reports C# usage of MAUI APIs that may not work on Xbox. Usage that appears only
 in XAML is not detected. The list is a starting point and has not been verified on a console.
+The three UI picker controls have not been verified on Xbox; no new warning is asserted for them
+without evidence of an Xbox-specific limitation.
 
 | ID | Area |
 |----|------|

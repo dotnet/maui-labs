@@ -28,5 +28,5 @@ internal static class BackNavigation
 
     // An open dialog takes the request, so it can't also leave the page underneath.
     static bool GoBack(Microsoft.Maui.Controls.Window window) =>
-        UWPDialogService.Dismiss() || BackRouter.GoBackInWindow(window);
+        UWPDialogService.Dismiss() || PickerDismissal.Dismiss() || BackRouter.GoBackInWindow(window);
 }

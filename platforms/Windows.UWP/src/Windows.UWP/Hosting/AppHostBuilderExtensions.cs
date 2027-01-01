@@ -50,6 +50,9 @@ public static class AppHostBuilderExtensions
             handlers.AddHandler<Button, ButtonHandler>();
             handlers.AddHandler<Entry, EntryHandler>();
             handlers.AddHandler<Editor, EditorHandler>();
+            handlers.AddHandler<Picker, PickerHandler>();
+            handlers.AddHandler<DatePicker, DatePickerHandler>();
+            handlers.AddHandler<TimePicker, TimePickerHandler>();
             handlers.AddHandler<Switch, SwitchHandler>();
             handlers.AddHandler<CheckBox, CheckBoxHandler>();
             handlers.AddHandler<Slider, SliderHandler>();

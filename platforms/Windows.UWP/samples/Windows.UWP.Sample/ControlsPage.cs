@@ -2,6 +2,7 @@ using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
+using System.Collections.ObjectModel;
 
 namespace UwpSample;
 
@@ -44,6 +45,26 @@ public class ControlsPage : ContentPage
         var indicator = new ActivityIndicator { IsRunning = true };
         var indicatorButton = new Button { Text = "Start or stop the activity indicator" };
         indicatorButton.Clicked += (_, _) => indicator.IsRunning = !indicator.IsRunning;
+
+        var choices = new ObservableCollection<string> { "First", "Second", "Third" };
+        var picker = new Picker { Title = "Choose an item", ItemsSource = choices };
+        picker.SelectedIndexChanged += (_, _) => Report($"Picker: {picker.SelectedItem ?? "none"}");
+        var addChoice = new Button { Text = "Add a picker item" };
+        addChoice.Clicked += (_, _) => choices.Add($"Item {choices.Count + 1}");
+        var datePicker = new DatePicker
+        {
+            Date = null, MinimumDate = new DateTime(2020, 1, 15),
+            MaximumDate = new DateTime(2030, 11, 20), Format = "dddd, d MMMM yyyy",
+        };
+        datePicker.DateSelected += (_, e) => Report($"Date: {e.NewDate:d}");
+        var timePicker = new TimePicker { Time = null, Format = "HH:mm:ss" };
+        timePicker.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(TimePicker.Time))
+                Report($"Time: {timePicker.Time}");
+        };
+        var resetPickers = new Button { Text = "Clear date and time" };
+        resetPickers.Clicked += (_, _) => { datePicker.Date = null; timePicker.Time = null; };
 
         var picture = new Image { Source = "Picture.png", HeightRequest = 120, Aspect = Aspect.AspectFit };
 
@@ -114,6 +135,13 @@ public class ControlsPage : ContentPage
                 progress,
                 indicator,
                 indicatorButton,
+                picker,
+                addChoice,
+                new Label { Text = "Date (empty until confirmed)" },
+                datePicker,
+                new Label { Text = "Time (empty until confirmed)" },
+                timePicker,
+                resetPickers,
                 push,
                 tabs,
                 flyout,

@@ -1,4 +1,5 @@
 #if DEBUG
+using System.Collections.ObjectModel;
 using System.Text;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Platforms.Windows.UWP;
@@ -212,6 +213,65 @@ static class NavigationChecks
             Dialog()!.Hide();
             Check(await prompt.WaitAsync(TimeSpan.FromSeconds(5)) is null, "Cancelled prompt returns null");
 
+            var choices = new ObservableCollection<PickerOption> { new("One"), new("Two") };
+            var picker = new Maui.Picker
+            {
+                Title = "Choose",
+                ItemsSource = choices,
+                ItemDisplayBinding = new Maui.Internals.TypedBinding<PickerOption, string>(
+                    option => (option.Name, true), null, null),
+            };
+            var date = new Maui.DatePicker { Date = null, MinimumDate = new DateTime(2020, 1, 1), MaximumDate = new DateTime(2030, 12, 31), Format = "yyyy-MM-dd" };
+            var time = new Maui.TimePicker { Time = null, Format = "HH:mm:ss" };
+            replacement.Content = new Maui.VerticalStackLayout { Children = { picker, date, time } };
+            await Until(() => picker.Handler?.PlatformView is ComboBox { IsLoaded: true }
+                && date.Handler?.PlatformView is Button { IsLoaded: true }
+                && time.Handler?.PlatformView is Button { IsLoaded: true }, "Picker controls are loaded");
+            var combo = (ComboBox)picker.Handler!.PlatformView!;
+            var dateButton = (Button)date.Handler!.PlatformView!;
+            var timeButton = (Button)time.Handler!.PlatformView!;
+            Check(combo.Items.Count == 2 && combo.Items[0] as string == "One", "Picker displays bound items");
+            picker.SelectedIndex = 1;
+            Check(combo.SelectedIndex == 1, "Picker selection updates native control");
+            choices.Add(new PickerOption("Three"));
+            Check(combo.Items.Count == 3 && combo.SelectedIndex == 1, "Adding an item preserves selection");
+            combo.SelectedIndex = 2;
+            Check(ReferenceEquals(picker.SelectedItem, choices[2]), "Native selection updates SelectedItem");
+            picker.IsOpen = true;
+            await Until(() => combo.IsDropDownOpen, "Picker opens programmatically");
+            combo.IsDropDownOpen = false;
+            await Until(() => !picker.IsOpen, "Native picker close updates IsOpen");
+
+            date.IsOpen = true;
+            await Until(() => PopupButton("AcceptButton") is not null, "Date flyout opens");
+            date.IsOpen = false;
+            await Until(() => PopupButton("AcceptButton") is null, "Date flyout closes");
+            Check(date.Date is null, "Cancelling a date preserves null");
+            date.IsOpen = true;
+            await Until(() => PopupButton("AcceptButton") is not null, "Date flyout reopens");
+            new ButtonAutomationPeer(PopupButton("AcceptButton")!).Invoke();
+            await Until(() => !date.IsOpen, "Confirming date closes the flyout");
+            Check(date.Date is not null, "Confirming provisional date sets a value");
+            date.Date = new DateTime(2024, 3, 14);
+            Check(dateButton.Content as string == "2024-03-14", "Date format and value update");
+
+            time.IsOpen = true;
+            await Until(() => PopupButton("AcceptButton") is not null, "Time flyout opens");
+            time.IsOpen = false;
+            await Until(() => PopupButton("AcceptButton") is null, "Time flyout closes");
+            Check(time.Time is null, "Cancelling a time preserves null");
+            time.Time = new TimeSpan(0, 13, 24, 45, 600);
+            time.IsOpen = true;
+            await Until(() => PopupButton("AcceptButton") is not null, "Time flyout reopens");
+            new ButtonAutomationPeer(PopupButton("AcceptButton")!).Invoke();
+            await Until(() => !time.IsOpen, "Confirming time closes the flyout");
+            Check(time.Time == new TimeSpan(0, 13, 24, 45, 600), "Confirming time preserves seconds and fractions");
+            Check(timeButton.Content as string == "13:24:45", "Time format and value update");
+            date.IsOpen = true;
+            await Until(() => PopupButton("AcceptButton") is not null, "Date flyout opens before disconnect");
+            date.Handler!.DisconnectHandler();
+            await Until(() => PopupButton("AcceptButton") is null, "Disconnect dismisses date flyout");
+
             var animated = new Maui.Button { Text = "Animation" };
             replacement.Content = animated;
             await Until(() => animated.Handler?.PlatformView is FrameworkElement, "Animated control is loaded");
@@ -291,6 +351,8 @@ static class NavigationChecks
         Content = new Maui.Button { Text = $"{title} button" },
     };
 
+    sealed record PickerOption(string Name);
+
     static T? Find<T>(string? automationId = null) where T : DependencyObject =>
         FocusNavigationChecks.Descendants(global::Windows.UI.Xaml.Window.Current.Content)
             .OfType<T>()
@@ -305,6 +367,14 @@ static class NavigationChecks
             .SelectMany(child => new[] { child }.Concat(FocusNavigationChecks.Descendants(child)))
             .OfType<ContentDialog>()
             .FirstOrDefault();
+
+    static Button? PopupButton(string name) =>
+        VisualTreeHelper.GetOpenPopups(global::Windows.UI.Xaml.Window.Current)
+            .Select(popup => popup.Child)
+            .Where(child => child is not null)
+            .SelectMany(child => new[] { child }.Concat(FocusNavigationChecks.Descendants(child)))
+            .OfType<Button>()
+            .FirstOrDefault(button => button.Name == name);
 
     static bool IsShown(Maui.Page page)
     {
