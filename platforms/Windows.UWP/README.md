@@ -51,6 +51,35 @@ The sample constructs its MAUI UI in C#, so there is no native XAML document for
 Changing a label's C# initializer does not automatically reconstruct an existing view. Verify
 Live Visual Tree attachment and a property edit separately from any Hot Reload experiment.
 
+#### Native exceptions during diagnostics attachment
+
+For a native exception that the managed debugger cannot inspect, use the sample's
+**Windows.UWP.Sample (Native Diagnostics)** profile with Debug/x64. This enables native
+debugging alongside managed debugging; it is an investigation profile, not a crash fix.
+
+1. Stop the previous session, restart F5, and record the sample's PID from Visual Studio's
+   Processes window. At the first `winrt::hresult_error`, copy the Call Stack with
+   **Show External Code** enabled and capture the HRESULT/message from Locals if available.
+   The exception type alone does not identify the failure and may be a handled first-chance exception.
+2. If execution reaches `0xC000027B`, capture the native stack and use **Debug > Save Dump As**
+   to save a dump with heap while paused. This is a stowed exception; the original error may
+   be stored separately from the current stack. Open the dump in WinDbg and run `!analyze -v`
+   to obtain the underlying error and relevant module information.
+3. `0xC0000602` is a fail-fast exception. Record the PID and subsequent process-exit output;
+   a genuine fail-fast terminates its process. If the app appears to remain open, verify
+   whether it is the same process or a restarted instance. Do not assume the exception is harmless.
+4. Compare the same build with Visual Studio XAML diagnostics enabled and disabled.
+   Check whether Live Visual Tree actually populates after Continue; the in-app toolbar alone
+   does not prove successful attachment. Confirm the deployed app's runtimeconfig has
+   `System.Runtime.InteropServices.BuiltInComInterop.IsSupported` and
+   `System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported` set to `true`
+   for the Debug compatibility mode.
+
+Report the original HRESULT/message, native stack/modules, PID/exit observations, and the
+diagnostics comparison. Keep dumps local unless sharing them securely: heap dumps can contain
+sensitive application data. Do not suppress fail-fast or add COM workarounds without identifying
+whether the failing code belongs to the backend, CsWinRT, or Visual Studio's injected tooling.
+
 Install Visual Studio's modern .NET UWP tooling and Windows SDK **10.0.26100.0 or newer**,
 including its UWP debugging components. Both backend targets and the sample compile
 against SDK 26100. The declared minimum OS version remains 17763; that is not the SDK

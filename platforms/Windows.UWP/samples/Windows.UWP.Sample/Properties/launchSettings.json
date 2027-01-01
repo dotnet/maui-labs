@@ -3,6 +3,10 @@
     "Windows.UWP.Sample (Package)": {
       "commandName": "MsixPackage",
       "nativeDebugging": false
+    },
+    "Windows.UWP.Sample (Native Diagnostics)": {
+      "commandName": "MsixPackage",
+      "nativeDebugging": true
     }
   }
 }
