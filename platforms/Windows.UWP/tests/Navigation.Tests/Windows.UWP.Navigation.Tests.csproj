@@ -13,6 +13,7 @@
     <Compile Include="..\..\src\Windows.UWP\Platform\DialogQueue.cs" Link="DialogQueue.cs" />
     <Compile Include="..\..\src\Windows.UWP\Platform\PickerDismissal.cs" Link="PickerDismissal.cs" />
     <Compile Include="..\..\src\Windows.UWP\Handlers\PickerValues.cs" Link="PickerValues.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\CollectionViewConfiguration.cs" Link="CollectionViewConfiguration.cs" />
     <Compile Include="..\..\src\Windows.UWP.Essentials\DeviceInfoValues.cs" Link="DeviceInfoValues.cs" />
     <Compile Include="..\..\src\Windows.UWP.Essentials\PreferenceValues.cs" Link="PreferenceValues.cs" />
     <Compile Include="..\..\src\Windows.UWP.Essentials\EssentialsExtensions.cs" Link="EssentialsExtensions.cs" />
