@@ -22,7 +22,9 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
-    <PackageReference Include="Microsoft.Maui.Controls" />
+    <PackageReference Include="Microsoft.Maui.Controls" VersionOverride="$(TestingMauiMinVersion)" />
+    <PackageReference Include="Microsoft.Maui.Core" VersionOverride="$(TestingMauiMinVersion)" />
+    <PackageReference Include="Microsoft.Maui.Essentials" VersionOverride="$(TestingMauiMinVersion)" />
     <PackageReference Include="Microsoft.Testing.Platform" />
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
   </ItemGroup>
