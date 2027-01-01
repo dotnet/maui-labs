@@ -19,6 +19,12 @@
     <Error Text="Disable EnableUwpXamlDiagnostics before publishing. Visual Studio diagnostics compatibility is JIT-only; publish Release for Native AOT." />
   </Target>
 
+  <Target Name="_WarnUwpDialogsUnsupported" BeforeTargets="PrepareForBuild"
+          Condition="'$(PublishAot)' == 'true' And '$(TargetFrameworkVersion)' == 'v10.0' And ('$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe')">
+    <Warning Code="MAUIUWP001"
+             Text="DisplayAlert, DisplayActionSheet and DisplayPromptAsync are not supported on .NET 10 with Native AOT, and their tasks never complete. Target .NET 11 to use dialogs." />
+  </Target>
+
   <PropertyGroup Condition="'$(IgnoreXboxWarnings)' == 'true'">
     <NoWarn>$(NoWarn);MAUIXBOX001;MAUIXBOX002;MAUIXBOX003;MAUIXBOX004;MAUIXBOX005;MAUIXBOX006;MAUIXBOX007;MAUIXBOX008;MAUIXBOX009</NoWarn>
   </PropertyGroup>

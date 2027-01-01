@@ -17,6 +17,17 @@ static class NavigationDemos
         return page;
     }
 
+    public static Page Modal(int depth)
+    {
+        var page = new ContentPage { Title = $"Modal {depth}" };
+        page.Content = Stack(
+            new Label { Text = $"Modal page {depth}. Close it with the button, Alt+Left or gamepad B." },
+            Action("Push another modal", () => page.Navigation.PushModalAsync(Modal(depth + 1))),
+            Action("Show an alert", () => page.DisplayAlertAsync("Modal", "An alert over a modal page.", "OK")),
+            Action("Close", () => page.Navigation.PopModalAsync()));
+        return page;
+    }
+
     public static Page Tabs() => new TabbedPage
     {
         Title = "Tabs",

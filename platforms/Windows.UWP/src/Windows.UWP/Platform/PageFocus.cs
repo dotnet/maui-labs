@@ -21,4 +21,13 @@ internal static class PageFocus
             var target = FocusManager.FindFirstFocusableElement(page) as XControl ?? fallback;
             target?.Focus(FocusState.Programmatic);
         });
+
+    /// <summary>Puts focus back where it was, if that element can still take it.</summary>
+    public static void Restore(XControl? previous, UIElement page) =>
+        _ = page.Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
+        {
+            page.UpdateLayout();
+            if (previous?.Focus(FocusState.Programmatic) != true)
+                MoveInto(page);
+        });
 }

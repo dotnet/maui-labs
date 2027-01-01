@@ -72,7 +72,7 @@ public class BackRouterTests
         Assert.Same(navigation, tabs.CurrentPage);
     }
 
-    sealed class InlineDispatcherProvider : IDispatcherProvider
+    internal sealed class InlineDispatcherProvider : IDispatcherProvider
     {
         public IDispatcher GetForCurrentThread() => new InlineDispatcher();
     }

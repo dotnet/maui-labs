@@ -4,7 +4,7 @@
 > implemented. The sample and basic controls were verified in Debug on Windows; tappable borders,
 > layouts and image hosts also have native focus regression checks. Image sources and custom font
 > rendering remain unverified. Navigation compiles but has not been verified on a device.
-> Alerts, modal pages, Shell and Essentials are missing.
+> Dialogs and modal pages are also unverified on a device. Shell and Essentials are missing.
 
 ## Supported controls
 
@@ -36,7 +36,20 @@ ActivityIndicator), button borders and padding, and keyboard types.
 - **Back**: the system back button (gamepad B on Xbox), Alt+Left and the keyboard Back key
   close an open flyout, then call MAUI's back handling. At the root the request is left to the system.
 
-Alerts, action sheets, prompts, modal pages and Shell are not implemented.
+Shell is not implemented.
+
+## Dialogs and modal pages
+
+Not yet verified on a device.
+
+- **DisplayAlert, DisplayActionSheet, DisplayPromptAsync**: a XAML `ContentDialog`. Only one
+  is open at a time; later requests wait. Back cancels the open dialog without leaving the page.
+- **Modal pages**: shown over the window's page, which is hidden so a gamepad can't reach it.
+  Back goes to the top modal page first, and pops it unless MAUI handles it. No transitions
+  or transparent modals.
+
+On .NET 10, dialogs need runtime code generation. With Native AOT (`PublishAot`) the build warns
+`MAUIUWP001`, and dialog tasks never complete. Use .NET 11 for dialogs with Native AOT.
 
 ## Run the sample
 
@@ -73,7 +86,7 @@ dotnet test platforms/Windows.UWP/tests/Navigation.Tests/Windows.UWP.Navigation.
 
 Native behaviour needs Windows: activate the deployed Debug package with `--navigation-tests`.
 This checks push/pop completion, the bar's back button, focus after push and pop, tab selection
-in both directions and flyout dismissal, then writes `navigation-checks.log` to `LocalState`.
+in both directions, flyout dismissal, modal pages and dialogs, then writes `navigation-checks.log` to `LocalState`.
 Gamepad B itself still needs a manual check.
 
 Windows desktop validation includes injected D-pad/left-stick/A virtual keys, Enter, Space,

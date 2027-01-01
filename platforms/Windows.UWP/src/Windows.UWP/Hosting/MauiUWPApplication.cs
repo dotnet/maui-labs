@@ -33,6 +33,10 @@ public abstract partial class MauiUWPApplication : XApplication, IPlatformApplic
 
         var mauiApp = CreateMauiApp();
         Services = mauiApp.Services.CreateScope().ServiceProvider;
+#if NET10_0
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            System.Diagnostics.Debug.WriteLine(UWPAlertProxy.Unsupported);
+#endif
         var context = new UWPMauiContext(Services);
 
         Application = Services.GetRequiredService<IApplication>();

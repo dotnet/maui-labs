@@ -71,6 +71,18 @@ public class ControlsPage : ContentPage
         var flyout = new Button { Text = "Open the flyout page" };
         flyout.Clicked += (_, _) => Window!.Page = NavigationDemos.Flyout();
 
+        var alert = new Button { Text = "Show an alert" };
+        alert.Clicked += async (_, _) =>
+            Report($"Alert returned {await DisplayAlertAsync("Alert", "Accept or cancel?", "Accept", "Cancel")}");
+        var actionSheet = new Button { Text = "Show an action sheet" };
+        actionSheet.Clicked += async (_, _) =>
+            Report($"Action sheet returned {await DisplayActionSheetAsync("Pick one", "Cancel", "Delete", "Copy", "Share")}");
+        var prompt = new Button { Text = "Show a prompt" };
+        prompt.Clicked += async (_, _) =>
+            Report($"Prompt returned {await DisplayPromptAsync("Prompt", "Enter a number", keyboard: Keyboard.Numeric) ?? "nothing"}");
+        var modal = new Button { Text = "Push a modal page" };
+        modal.Clicked += async (_, _) => await Navigation.PushModalAsync(NavigationDemos.Modal(1));
+
         var layout = new VerticalStackLayout
         {
             // Stay inside the TV-safe area on Xbox.
@@ -96,6 +108,10 @@ public class ControlsPage : ContentPage
                 push,
                 tabs,
                 flyout,
+                alert,
+                actionSheet,
+                prompt,
+                modal,
             },
         };
 

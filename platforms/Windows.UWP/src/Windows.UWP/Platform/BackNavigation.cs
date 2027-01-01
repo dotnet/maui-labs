@@ -13,7 +13,7 @@ internal static class BackNavigation
         {
             // Unhandled at the root, so the system can leave the app.
             if (!e.Handled)
-                e.Handled = BackRouter.GoBack(window.Page);
+                e.Handled = GoBack(window);
         };
 
         XWindow.Current.CoreWindow.Dispatcher.AcceleratorKeyActivated += (_, e) =>
@@ -22,7 +22,11 @@ internal static class BackNavigation
                 || (e.VirtualKey == VirtualKey.Left && e.KeyStatus.IsMenuKeyDown);
             if (isBack && !e.Handled
                 && e.EventType is CoreAcceleratorKeyEventType.KeyDown or CoreAcceleratorKeyEventType.SystemKeyDown)
-                e.Handled = BackRouter.GoBack(window.Page);
+                e.Handled = GoBack(window);
         };
     }
+
+    // An open dialog takes the request, so it can't also leave the page underneath.
+    static bool GoBack(Microsoft.Maui.Controls.Window window) =>
+        UWPDialogService.Dismiss() || BackRouter.GoBackInWindow(window);
 }

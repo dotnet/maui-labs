@@ -10,6 +10,7 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="Microsoft.Maui.Controls" />
     <Compile Include="..\..\src\Windows.UWP\Platform\BackRouter.cs" Link="BackRouter.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Platform\DialogQueue.cs" Link="DialogQueue.cs" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

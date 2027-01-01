@@ -90,6 +90,48 @@ static class NavigationChecks
             Check(flyout.SendBackButtonPressed(), "Back is handled while the flyout is open");
             await Until(() => !split.IsPaneOpen, "Back closes the pane");
 
+            var host = Page("Host");
+            window.Page = host;
+            await Until(() => HasFocus(host), "Host page has focus");
+
+            var modal = Page("Modal");
+            await host.Navigation.PushModalAsync(modal).WaitAsync(TimeSpan.FromSeconds(5));
+            await Until(() => HasFocus(modal), "Focus moves into the modal page");
+            Check(!IsShown(host), "Modal page covers the window's page");
+            var stacked = Page("Stacked");
+            await host.Navigation.PushModalAsync(stacked).WaitAsync(TimeSpan.FromSeconds(5));
+            await Until(() => HasFocus(stacked) && !IsShown(modal), "Second modal covers the first");
+            await host.Navigation.PopModalAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await Until(() => HasFocus(modal), "Focus returns to the first modal");
+            await host.Navigation.PopModalAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await Until(() => HasFocus(host), "Focus returns to the window's page");
+
+            await host.Navigation.PushModalAsync(Page("Discarded")).WaitAsync(TimeSpan.FromSeconds(5));
+            var replacement = Page("Replacement");
+            window.Page = replacement;
+            await Until(() => IsShown(replacement), "Replacing the window's page removes modals");
+
+            var alert = replacement.DisplayAlertAsync("First", "Message", "Yes", "No");
+            var queued = replacement.DisplayAlertAsync("Second", "Message", "OK");
+            await Until(() => Dialog()?.Title as string == "First", "Alert is shown");
+            Dialog()!.Hide();
+            Check(!await alert.WaitAsync(TimeSpan.FromSeconds(5)), "Dismissed alert returns false");
+            await Until(() => Dialog()?.Title as string == "Second", "Queued alert is shown next");
+            Dialog()!.Hide();
+            await queued.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var sheet = replacement.DisplayActionSheetAsync("Sheet", "Cancel", null, "Copy");
+            await Until(() => Dialog() is not null, "Action sheet is shown");
+            var option = FocusNavigationChecks.Descendants(Dialog()!).OfType<Button>()
+                .First(b => b.Content as string == "Copy");
+            new ButtonAutomationPeer(option).Invoke();
+            Check(await sheet.WaitAsync(TimeSpan.FromSeconds(5)) == "Copy", "Action sheet returns the chosen option");
+
+            var prompt = replacement.DisplayPromptAsync("Prompt", "Message", initialValue: "value");
+            await Until(() => Dialog() is not null, "Prompt is shown");
+            Dialog()!.Hide();
+            Check(await prompt.WaitAsync(TimeSpan.FromSeconds(5)) is null, "Cancelled prompt returns null");
+
             report.AppendLine("PASS");
         }
         catch (Exception exception)
@@ -128,6 +170,24 @@ static class NavigationChecks
             .FirstOrDefault(e => automationId is null || AutomationProperties.GetAutomationId(e) == automationId);
 
     static bool BackShown() => Find<Button>("NavigationBack")?.Visibility == Visibility.Visible;
+
+    static ContentDialog? Dialog() =>
+        VisualTreeHelper.GetOpenPopups(global::Windows.UI.Xaml.Window.Current)
+            .Select(popup => popup.Child)
+            .OfType<ContentDialog>()
+            .FirstOrDefault();
+
+    static bool IsShown(Maui.Page page)
+    {
+        if (page.Handler?.PlatformView is not FrameworkElement { IsLoaded: true } native)
+            return false;
+        for (DependencyObject? element = native; element is not null; element = VisualTreeHelper.GetParent(element))
+        {
+            if (element is UIElement { Visibility: Visibility.Collapsed })
+                return false;
+        }
+        return true;
+    }
 
     static bool HasFocus(Maui.Page page)
     {

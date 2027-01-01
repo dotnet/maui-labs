@@ -12,6 +12,18 @@ internal static class BackRouter
     public static bool GoBack(MauiPage? page) =>
         page is not null && (CloseFlyout(page) || page.SendBackButtonPressed());
 
+    /// <summary>The top modal page takes the request before the window's page.</summary>
+    public static bool GoBackInWindow(Microsoft.Maui.Controls.Window window)
+    {
+        var modals = window.Navigation.ModalStack;
+        if (modals.Count == 0)
+            return GoBack(window.Page);
+
+        if (!GoBack(modals[modals.Count - 1]))
+            _ = window.Navigation.PopModalAsync();
+        return true;
+    }
+
     static bool CloseFlyout(MauiPage? page)
     {
         switch (page)

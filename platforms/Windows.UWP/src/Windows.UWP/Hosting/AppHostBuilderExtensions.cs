@@ -3,6 +3,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Hosting;
+#if !NET10_0
+using Microsoft.Maui.Controls.Platform;
+#endif
 using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platforms.Windows.UWP.Handlers;
@@ -21,6 +24,13 @@ public static class AppHostBuilderExtensions
             services.GetRequiredService<IDispatcherProvider>().GetForCurrentThread()!));
 
         builder.Services.Replace(ServiceDescriptor.Singleton<IFontRegistrar>(new UWPFontRegistrar()));
+
+#if NET10_0
+        UWPAlertProxy.Register(builder.Services);
+#else
+        builder.Services.TryAddSingleton<IAlertManagerSubscription, UWPAlertSubscription>();
+        builder.Services.TryAddSingleton<IModalNavigationPlatformFactory, UWPModalNavigationPlatformFactory>();
+#endif
 
         // Registered after UseMauiApp so these replace MAUI's platform-neutral handlers.
         builder.ConfigureMauiHandlers(handlers =>
