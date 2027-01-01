@@ -7,6 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Maui10Version>10.0.41</Maui10Version>
     <Maui11Version>11.0.10</Maui11Version>
+    <WebView2EnableCsWinRTProjection>true</WebView2EnableCsWinRTProjection>
   </PropertyGroup>
 
   <PropertyGroup>

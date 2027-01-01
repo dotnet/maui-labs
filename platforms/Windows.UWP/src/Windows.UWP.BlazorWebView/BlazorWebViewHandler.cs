@@ -8,7 +8,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Handlers;
 using Microsoft.Maui.Platforms.Shared;
 using Microsoft.Maui.Platforms.Windows.UWP.Handlers;
-using NativeWebView = global::Windows.UI.Xaml.Controls.WebView;
+using Microsoft.Web.WebView2.Core;
+using NativeWebView = Microsoft.UI.Xaml.Controls.WebView2;
 
 namespace Microsoft.Maui.Platforms.Windows.UWP.BlazorWebView;
 
@@ -25,10 +26,11 @@ public sealed class BlazorWebViewHandler : UWPViewHandler<IBlazorWebView, Native
             [nameof(IBlazorWebView.StartPath)] = MapStartPath,
         };
 
-    readonly RootComponentReconciler<RootComponent> _rootComponentReconciler = new();
+    RootComponentReconciler<RootComponent> _rootComponentReconciler = new();
     IBlazorWebView? _virtualView;
     RootComponentsCollection? _observedRootComponents;
     UWPWebViewManager? _webViewManager;
+    bool _initialized;
 
     public BlazorWebViewHandler() : base(Mapper, ViewHandler.ViewCommandMapper)
     {
@@ -43,35 +45,68 @@ public sealed class BlazorWebViewHandler : UWPViewHandler<IBlazorWebView, Native
     protected override NativeWebView CreatePlatformView()
     {
         _virtualView?.BlazorWebViewInitializing(new BlazorWebViewInitializingEventArgs());
-        var webView = new NativeWebView();
-        webView.Settings.IsJavaScriptEnabled = true;
-        return webView;
+        var view = new NativeWebView();
+        view.Resources.MergedDictionaries.Add(new Microsoft.UI.Xaml.Controls.XamlControlsResources());
+        return view;
     }
 
     protected override void ConnectHandler(NativeWebView platformView)
     {
-        platformView.ScriptNotify += OnScriptNotify;
+        platformView.Loaded += OnLoaded;
         platformView.NavigationStarting += OnNavigationStarting;
-        platformView.NewWindowRequested += OnNewWindowRequested;
         base.ConnectHandler(platformView);
+        if (platformView.IsLoaded)
+            OnLoaded(platformView, null!);
+    }
+
+    async void OnLoaded(object sender, global::Windows.UI.Xaml.RoutedEventArgs args)
+    {
+        var view = (NativeWebView)sender;
+        view.Loaded -= OnLoaded;
+        try
+        {
+            await view.EnsureCoreWebView2Async();
+            await view.Dispatcher.RunAsync(global::Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+            {
+                if (!ReferenceEquals(PlatformView, view) || _virtualView is null)
+                    return;
+                view.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+                view.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
+                _initialized = true;
 #if NET10_0
-        _virtualView?.BlazorWebViewInitialized(new BlazorWebViewInitializedEventArgs());
+                _virtualView.BlazorWebViewInitialized(new BlazorWebViewInitializedEventArgs());
 #else
-        _virtualView?.BlazorWebViewInitialized(new BlazorWebViewInitializedEventArgs(platformView));
+                _virtualView.BlazorWebViewInitialized(new BlazorWebViewInitializedEventArgs(view));
 #endif
+                StartWebView();
+            });
+        }
+        catch (Exception exception)
+        {
+            MauiContext?.Services.GetService<ILogger<BlazorWebViewHandler>>()?
+                .LogError(exception, "UWP Blazor WebView2 initialization failed.");
+        }
     }
 
     protected override void DisconnectHandler(NativeWebView platformView)
     {
-        platformView.ScriptNotify -= OnScriptNotify;
+        platformView.Loaded -= OnLoaded;
         platformView.NavigationStarting -= OnNavigationStarting;
-        platformView.NewWindowRequested -= OnNewWindowRequested;
+        if (_initialized)
+        {
+            platformView.CoreWebView2.WebMessageReceived -= OnWebMessageReceived;
+            platformView.CoreWebView2.NewWindowRequested -= OnNewWindowRequested;
+        }
+        _initialized = false;
         ObserveRootComponents(null);
         var manager = _webViewManager;
         _webViewManager = null;
         _virtualView = null;
         if (manager is not null)
+        {
+            manager.Detach();
             _ = DisposeManagerAsync(manager);
+        }
         base.DisconnectHandler(platformView);
     }
 
@@ -110,19 +145,14 @@ public sealed class BlazorWebViewHandler : UWPViewHandler<IBlazorWebView, Native
 
     void StartWebView()
     {
-        if (_webViewManager is not null || _virtualView?.HostPage is not { Length: > 0 } hostPage)
+        if (!_initialized || _webViewManager is not null || _virtualView?.HostPage is not { Length: > 0 } hostPage)
             return;
 
         var normalizedHostPage = hostPage.Replace('\\', Path.DirectorySeparatorChar);
         var contentRoot = Path.GetDirectoryName(normalizedHostPage) ?? string.Empty;
         var hostPageRelativePath = Path.GetFileName(normalizedHostPage);
-        var localPageUri = PlatformView.BuildLocalStreamUri(
-            "MauiBlazor_" + Guid.NewGuid().ToString("N"),
-            hostPageRelativePath);
-        var appBaseUri = new Uri(localPageUri.AbsoluteUri);
-        appBaseUri = new Uri(appBaseUri, "./");
-
-        PlatformView.AllowedScriptNotifyUris = new[] { appBaseUri };
+        var appBaseUri = new Uri("https://app.maui.local/");
+        _rootComponentReconciler = new();
         _webViewManager = new UWPWebViewManager(
             PlatformView,
             MauiContext!.Services,
@@ -159,17 +189,18 @@ public sealed class BlazorWebViewHandler : UWPViewHandler<IBlazorWebView, Native
         if (manager is null || components is null)
             return;
 
-        _ = SynchronizeRootComponentsAsync(manager, components);
+        _ = SynchronizeRootComponentsAsync(manager, components, _rootComponentReconciler);
     }
 
     async Task SynchronizeRootComponentsAsync(
         UWPWebViewManager manager,
-        RootComponentsCollection components)
+        RootComponentsCollection components,
+        RootComponentReconciler<RootComponent> reconciler)
     {
         try
         {
-            await manager.Dispatcher.InvokeAsync(() => _rootComponentReconciler.SynchronizeAsync(
-                () => ReferenceEquals(_observedRootComponents, components)
+            await manager.Dispatcher.InvokeAsync(() => reconciler.SynchronizeAsync(
+                () => ReferenceEquals(_webViewManager, manager) && ReferenceEquals(_observedRootComponents, components)
                     ? components.ToArray()
                     : [],
                 component => manager.AddRootComponentAsync(
@@ -189,18 +220,20 @@ public sealed class BlazorWebViewHandler : UWPViewHandler<IBlazorWebView, Native
         }
     }
 
-    void OnScriptNotify(object sender, global::Windows.UI.Xaml.Controls.NotifyEventArgs args)
-    {
-        if (_webViewManager is not { } manager || args.CallingUri is not { } sourceUri)
-            return;
-
-        manager.ReceiveMessage(new Uri(sourceUri.AbsoluteUri), args.Value);
-    }
-
-    void OnNavigationStarting(NativeWebView sender, global::Windows.UI.Xaml.Controls.WebViewNavigationStartingEventArgs args)
+    void OnWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         if (_webViewManager is not { } manager
-            || args.Uri is not { } uri
+            || !Uri.TryCreate(args.Source, UriKind.Absolute, out var sourceUri)
+            || UWPBlazorNavigationPolicy.IsExternal(sourceUri, manager.AppBaseUri))
+            return;
+
+        manager.ReceiveMessage(sourceUri, args.TryGetWebMessageAsString());
+    }
+
+    void OnNavigationStarting(NativeWebView sender, CoreWebView2NavigationStartingEventArgs args)
+    {
+        if (_webViewManager is not { } manager
+            || !Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri)
             || !UWPBlazorNavigationPolicy.IsExternal(uri, manager.AppBaseUri))
             return;
 
@@ -208,9 +241,9 @@ public sealed class BlazorWebViewHandler : UWPViewHandler<IBlazorWebView, Native
         _ = LaunchUriAsync(uri);
     }
 
-    void OnNewWindowRequested(NativeWebView sender, global::Windows.UI.Xaml.Controls.WebViewNewWindowRequestedEventArgs args)
+    void OnNewWindowRequested(CoreWebView2 sender, CoreWebView2NewWindowRequestedEventArgs args)
     {
-        if (args.Uri is not { } uri)
+        if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri))
             return;
 
         args.Handled = true;

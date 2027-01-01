@@ -22,7 +22,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.UI.Xaml" Version="2.8.7" />
     <ProjectReference Include="..\Windows.UWP.Analyzers\Windows.UWP.Analyzers.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework" />
+    <None Include="buildTransitive\Microsoft.Maui.Platforms.Windows.UWP.props" Pack="true" PackagePath="buildTransitive\" />
     <None Include="buildTransitive\Microsoft.Maui.Platforms.Windows.UWP.targets" Pack="true" PackagePath="buildTransitive\" />
     <None Include="..\..\README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
