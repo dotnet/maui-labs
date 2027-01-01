@@ -14,7 +14,8 @@ public abstract class MauiTestAppDelegate : UIApplicationDelegate
         NSDictionary? launchOptions)
     {
         _application ??= CreateMauiTestApp();
-        MauiTestAppleHost.Run(_application);
+        // The first scene connects only after this method returns, so the tests wait for it.
+        MauiTestAppleHost.Run(_application, MauiTestAppleHost.ObserveWindowScene(application));
         return true;
     }
 }

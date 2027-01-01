@@ -48,6 +48,8 @@ When more than one compatible device is available, specify one explicitly:
 dotnet test -f net11.0-android --device <serial>
 ```
 
+On iOS and Mac Catalyst, tests start once the first window scene is connected. If none connects within 30 seconds, the run fails. On Mac Catalyst, if macOS restores no window, `defaults write <ApplicationId> ApplePersistenceIgnoreState -bool YES` turns window restoration off.
+
 The command builds and launches the native test application through MTP. Android reports live instrumentation status, and Apple platforms report test status to the application log. Each platform writes a TRX file under its application data `TestResults` directory.
 
 For direct Android instrumentation launches, pass MTP arguments as a JSON string array in the `mtp-arguments` extra:
