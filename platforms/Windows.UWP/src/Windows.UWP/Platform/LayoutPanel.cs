@@ -42,5 +42,11 @@ public partial class LayoutPanel : Panel
 /// <summary>Gives a tappable panel keyboard and gamepad focus, which UWP only allows for controls.</summary>
 internal sealed partial class FocusProxy : ContentControl
 {
-    public FocusProxy() => IsHitTestVisible = false;
+    public FocusProxy()
+    {
+        // UWP directional focus excludes controls with IsHitTestVisible=false.
+        // Leave Background unset so the proxy doesn't intercept the content's pointer input.
+        IsHitTestVisible = true;
+        XYFocusKeyboardNavigation = global::Windows.UI.Xaml.Input.XYFocusKeyboardNavigationMode.Enabled;
+    }
 }
