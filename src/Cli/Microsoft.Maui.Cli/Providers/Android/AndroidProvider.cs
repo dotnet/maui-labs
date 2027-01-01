@@ -322,6 +322,11 @@ public class AndroidProvider : IAndroidProvider
 		return await _sdkManager.GetAvailablePackagesAsync(cancellationToken);
 	}
 
+	public async Task<List<SdkPackage>> AddLicenseInfoAsync(IEnumerable<SdkPackage> packages, CancellationToken cancellationToken = default)
+	{
+		return await _sdkManager.AddLicenseInfoAsync(packages, cancellationToken);
+	}
+
 	public async Task<string?> GetMostRecentSystemImageAsync(CancellationToken cancellationToken = default)
 	{
 		var packages = await GetInstalledPackagesAsync(cancellationToken);
@@ -403,6 +408,16 @@ public class AndroidProvider : IAndroidProvider
 	public async Task<bool> AreLicensesAcceptedAsync(CancellationToken cancellationToken = default)
 	{
 		return await _sdkManager.AreLicensesAcceptedAsync(cancellationToken);
+	}
+
+	public async Task<List<AndroidLicense>> GetLicensesAsync(IEnumerable<string>? packages = null, CancellationToken cancellationToken = default)
+	{
+		return await _sdkManager.GetLicensesAsync(packages, cancellationToken);
+	}
+
+	public async Task<List<string>> AcceptLicensesByIdAsync(IEnumerable<string>? licenseIds, CancellationToken cancellationToken = default)
+	{
+		return await _sdkManager.AcceptLicensesByIdAsync(licenseIds, cancellationToken);
 	}
 
 	public (string Command, string Arguments)? GetLicenseAcceptanceCommand()

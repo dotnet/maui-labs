@@ -62,9 +62,14 @@ public static partial class AndroidCommands
 			Arity = ArgumentArity.ZeroOrMore,
 			DefaultValueFactory = _ => Array.Empty<string>()
 		};
+		var sdkInstallAcceptLicensesOption = new Option<bool>("--accept-licenses")
+		{
+			Description = "Accept the licenses these packages require without prompting (with --ci, licenses must already be accepted unless this is set)"
+		};
 		var installCommand = new Command("install", "Install SDK packages")
 		{
-			sdkInstallPkgsArg
+			sdkInstallPkgsArg,
+			sdkInstallAcceptLicensesOption
 		};
 		installCommand.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
 		{
@@ -199,8 +204,15 @@ public static partial class AndroidCommands
 						"No packages specified. Provide package names or run interactively.");
 				}
 
+				// --ci never accepts licenses on the user's behalf: they must already be accepted
+				// (see 'sdk licenses' and 'sdk accept-licenses') unless --accept-licenses is passed.
+				// Checked before asking for elevation: a pending license fails the install either way.
+				var acceptLicenses = !isCi || parseResult.GetValue(sdkInstallAcceptLicensesOption);
+				if (!acceptLicenses && !dryRun)
+					await EnsureLicensesAcceptedAsync(androidProvider, packages, cancellationToken);
+
 				// Proactively detect if SDK is in a protected location and request elevation
-				if (TryRequestElevation(androidProvider, formatter, useJson))
+				if (TryRequestElevation(parseResult, androidProvider, formatter, useJson))
 				{
 					if (useJson)
 						formatter.Write(new CliCommandResult
@@ -233,14 +245,14 @@ public static partial class AndroidCommands
 							.SpinnerStyle(new Style(Color.Blue))
 							.StartAsync($"[blue]Installing:[/] {Markup.Escape(pkg)}  {counter}", async _ =>
 							{
-								await androidProvider.InstallPackagesAsync(new[] { pkg }, true, cancellationToken);
+								await androidProvider.InstallPackagesAsync(new[] { pkg }, acceptLicenses, cancellationToken);
 							});
 						spectreInstall.Console.MarkupLine($"  [green]✓[/] {Markup.Escape(pkg)}");
 					}
 				}
 				else
 				{
-					await androidProvider.InstallPackagesAsync(packages, true, cancellationToken);
+					await androidProvider.InstallPackagesAsync(packages, acceptLicenses, CreateJsonInstallProgress(formatter), cancellationToken);
 				}
 
 				if (useJson)
@@ -256,6 +268,10 @@ public static partial class AndroidCommands
 					formatter.WriteSuccess($"Installed: {string.Join(", ", packages)}");
 				}
 				return 0;
+			}
+			catch (UnauthorizedAccessException ex) when (ElevationForbidden(parseResult))
+			{
+				return Program.HandleCommandException(formatter, AdministratorAccessRequired(null, ex.Message));
 			}
 			catch (Exception ex)
 			{
@@ -306,7 +322,7 @@ public static partial class AndroidCommands
 
 				if (useJson)
 				{
-					formatter.Write(packages);
+					formatter.Write(await AddLicenseInfoIfAvailableAsync(androidProvider, packages, cancellationToken));
 				}
 				else
 				{
@@ -385,17 +401,121 @@ public static partial class AndroidCommands
 			}
 		});
 
+		// sdk licenses
+		var licensesPackagesArg = new Argument<string[]>("packages")
+		{
+			Description = "Only the licenses these packages (and their dependencies) require",
+			Arity = ArgumentArity.ZeroOrMore,
+			DefaultValueFactory = _ => Array.Empty<string>()
+		};
+		var licensesPendingOption = new Option<bool>("--pending") { Description = "Only list licenses that are not accepted yet" };
+		var licensesCommand = new Command("licenses", "List Android SDK licenses with their text and whether they are accepted")
+		{
+			licensesPackagesArg,
+			licensesPendingOption
+		};
+		licensesCommand.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
+		{
+			var androidProvider = GetAndroidProvider(parseResult);
+
+			var useJson = parseResult.GetValue(GlobalOptions.JsonOption);
+			var packages = parseResult.GetValue(licensesPackagesArg);
+			var pendingOnly = parseResult.GetValue(licensesPendingOption);
+			var formatter = Program.GetFormatter(parseResult);
+
+			try
+			{
+				var licenses = await androidProvider.GetLicensesAsync(packages is { Length: > 0 } ? packages : null, cancellationToken);
+				if (pendingOnly)
+					licenses = licenses.Where(license => !license.Accepted).ToList();
+
+				if (useJson)
+				{
+					formatter.Write(licenses);
+				}
+				else if (licenses.Count == 0)
+				{
+					formatter.WriteInfo(pendingOnly ? "No pending Android SDK licenses." : "No Android SDK licenses found.");
+				}
+				else
+				{
+					formatter.WriteTable(licenses,
+						("License", license => license.Id),
+						("Status", license => license.Accepted ? "accepted" : "pending"));
+					formatter.WriteInfo("Use --json to get the license text.");
+				}
+				return 0;
+			}
+			catch (Exception ex)
+			{
+				return Program.HandleCommandException(formatter, ex);
+			}
+		});
+
 		// sdk accept-licenses
-		var acceptLicensesCommand = new Command("accept-licenses", "Accept Android SDK licenses interactively");
+		var acceptLicenseIdsOption = new Option<string[]>("--id")
+		{
+			Description = "Accept this license without prompting (repeat for several; ids come from 'sdk licenses')"
+		};
+		var acceptAllLicensesOption = new Option<bool>("--all") { Description = "Accept every Android SDK license without prompting" };
+		var acceptLicensesCommand = new Command("accept-licenses",
+			"Accept Android SDK licenses interactively, or without prompting with --id or --all")
+		{
+			acceptLicenseIdsOption,
+			acceptAllLicensesOption
+		};
+		acceptLicensesCommand.Validators.Add(result =>
+		{
+			if (result.GetValue(acceptLicenseIdsOption) is { Length: > 0 } && result.GetValue(acceptAllLicensesOption))
+				result.AddError("Specify either --id or --all, not both.");
+		});
 		acceptLicensesCommand.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
 		{
 			var androidProvider = GetAndroidProvider(parseResult);
 
 			var useJson = parseResult.GetValue(GlobalOptions.JsonOption);
+			var dryRun = parseResult.GetValue(GlobalOptions.DryRunOption);
+			var licenseIds = parseResult.GetValue(acceptLicenseIdsOption) ?? [];
+			var acceptAll = parseResult.GetValue(acceptAllLicensesOption);
 			var formatter = Program.GetFormatter(parseResult);
 
 			try
 			{
+				// Non-interactive: the caller has already shown the license text to the user.
+				if (licenseIds.Length > 0 || acceptAll)
+				{
+					if (dryRun)
+					{
+						formatter.WriteInfo($"[dry-run] Would accept Android SDK licenses: {(acceptAll ? "all" : string.Join(", ", licenseIds))}");
+						return 0;
+					}
+
+					List<string> acceptedIds;
+					try
+					{
+						acceptedIds = await androidProvider.AcceptLicensesByIdAsync(acceptAll ? null : licenseIds, cancellationToken);
+					}
+					// Ids are validated and already accepted licenses skipped before anything is written, so only ask
+					// for elevation once writing to a protected <sdk>/licenses was actually denied.
+					catch (UnauthorizedAccessException) when (androidProvider.SdkPathRequiresElevation)
+					{
+						if (!TryRequestElevation(parseResult, androidProvider, formatter, useJson))
+							throw;
+
+						if (useJson)
+							formatter.Write(new CliCommandResult { Success = true, Status = "accepted", Elevated = true });
+						else
+							formatter.WriteSuccess("Android SDK licenses accepted (elevated)");
+						return 0;
+					}
+
+					if (useJson)
+						formatter.Write(new CliCommandResult { Success = true, Status = "accepted", Accepted = acceptedIds.ToArray() });
+					else
+						formatter.WriteSuccess($"Accepted Android SDK licenses: {string.Join(", ", acceptedIds)}");
+					return 0;
+				}
+
 				// Check if licenses already accepted
 				var accepted = await androidProvider.AreLicensesAcceptedAsync(cancellationToken);
 				if (accepted)
@@ -469,6 +589,10 @@ public static partial class AndroidCommands
 					return 1;
 				}
 				return 0;
+			}
+			catch (UnauthorizedAccessException ex) when (ElevationForbidden(parseResult))
+			{
+				return Program.HandleCommandException(formatter, AdministratorAccessRequired(null, ex.Message));
 			}
 			catch (Exception ex)
 			{
@@ -563,11 +687,78 @@ public static partial class AndroidCommands
 		command.Add(checkCommand);
 		command.Add(installCommand);
 		command.Add(listCommand);
+		command.Add(licensesCommand);
 		command.Add(acceptLicensesCommand);
 		command.Add(updateToolsCommand);
 		command.Add(CreateSdkUninstallCommand());
 
 		return command;
+	}
+
+	/// <summary>
+	/// Fails with <see cref="ErrorCodes.AndroidLicensesNotAccepted"/> when the packages, or the packages
+	/// they depend on, need a license that is not accepted yet.
+	/// </summary>
+	static async Task EnsureLicensesAcceptedAsync(IAndroidProvider androidProvider, string[] packages, CancellationToken cancellationToken)
+	{
+		List<AndroidLicense> licenses;
+		try
+		{
+			licenses = await androidProvider.GetLicensesAsync(packages, cancellationToken);
+		}
+		catch (MauiToolException ex) when (ex.Code == ErrorCodes.NetworkRequestFailed)
+		{
+			// As for packages the feed doesn't describe, sdkmanager itself then declines a license that isn't accepted.
+			return;
+		}
+
+		var pending = licenses
+			.Where(license => !license.Accepted)
+			.Select(license => license.Id)
+			.ToList();
+
+		if (pending.Count > 0)
+			throw SdkManager.LicensesNotAccepted(packages, pending);
+	}
+
+	/// <summary>
+	/// Lists packages with their license ids and dependencies. The listing itself must keep working when the
+	/// manifest feed is unreachable, so the packages are returned as listed in that case.
+	/// </summary>
+	static async Task<List<SdkPackage>> AddLicenseInfoIfAvailableAsync(IAndroidProvider androidProvider, List<SdkPackage> packages, CancellationToken cancellationToken)
+	{
+		try
+		{
+			return await androidProvider.AddLicenseInfoAsync(packages, cancellationToken);
+		}
+		catch (MauiToolException ex) when (ex.Code == ErrorCodes.NetworkRequestFailed)
+		{
+			return packages;
+		}
+	}
+
+	/// <summary>
+	/// Writes <c>progress</c> records with the package id and percentage. sdkmanager reports a percentage
+	/// per phase, so records are limited to one per package, phase and 10% step instead of one per update.
+	/// </summary>
+	static Action<AndroidPackageInstallProgress> CreateJsonInstallProgress(IOutputFormatter formatter)
+	{
+		(string Package, string Phase, int Step)? last = null;
+		return progress =>
+		{
+			var current = (progress.Package, progress.Phase, Step: progress.Percent < 0 ? -1 : progress.Percent / 10);
+			if (current == last)
+				return;
+
+			last = current;
+			formatter.Write(new StatusMessageResult
+			{
+				Status = "progress",
+				Message = $"{(progress.Phase.Length > 0 ? progress.Phase : "Installing")} {progress.Package}",
+				Package = progress.Package,
+				Percentage = progress.Percent < 0 ? null : progress.Percent
+			});
+		};
 	}
 
 	static Command CreateSdkUninstallCommand()

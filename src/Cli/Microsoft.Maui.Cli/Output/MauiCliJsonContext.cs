@@ -38,6 +38,8 @@ namespace Microsoft.Maui.Cli.Output;
 [JsonSerializable(typeof(List<AvdInfo>))]
 [JsonSerializable(typeof(SdkPackage))]
 [JsonSerializable(typeof(List<SdkPackage>))]
+[JsonSerializable(typeof(AndroidLicense))]
+[JsonSerializable(typeof(List<AndroidLicense>))]
 [JsonSerializable(typeof(XcodeInstallation))]
 [JsonSerializable(typeof(List<XcodeInstallation>))]
 [JsonSerializable(typeof(RuntimeInfo))]
