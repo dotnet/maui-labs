@@ -4,19 +4,22 @@
     <_NeutralMauiFramework Condition="'$(TargetFramework)' != ''">net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))</_NeutralMauiFramework>
   </PropertyGroup>
 
+  <!-- Both references must use the same Platform as the solution build. Otherwise MSBuild
+       builds the dependency project twice in parallel and the compilers race on its output. -->
   <ItemGroup>
     <ProjectReference Include="$(_NeutralMauiProject)"
                       ReferenceOutputAssembly="false" PrivateAssets="all"
                       SkipGetTargetFrameworkProperties="true"
+                      SetPlatform="Platform=AnyCPU"
                       SetTargetFramework="TargetFramework=$(_NeutralMauiFramework)"
-                      UndefineProperties="RuntimeIdentifier;SelfContained;Platform;UseUwp;UseUwpTools" />
+                      UndefineProperties="RuntimeIdentifier;SelfContained;UseUwp;UseUwpTools" />
   </ItemGroup>
 
   <Target Name="_ResolveNeutralMauiReferences" BeforeTargets="ResolveAssemblyReferences"
           Condition="'$(TargetFramework)' != ''">
     <MSBuild Projects="$(_NeutralMauiProject)" Targets="GetNeutralMauiReferences"
-             Properties="TargetFramework=$(_NeutralMauiFramework);Configuration=$(Configuration)"
-             RemoveProperties="RuntimeIdentifier;SelfContained;Platform;UseUwp;UseUwpTools">
+             Properties="TargetFramework=$(_NeutralMauiFramework);Configuration=$(Configuration);Platform=AnyCPU"
+             RemoveProperties="RuntimeIdentifier;SelfContained;UseUwp;UseUwpTools">
       <Output TaskParameter="TargetOutputs" ItemName="_NeutralMauiAssemblies" />
     </MSBuild>
     <ItemGroup>
