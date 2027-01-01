@@ -1,0 +1,5 @@
+<Project>
+  <PropertyGroup>
+    <WebView2EnableCsWinRTProjection>true</WebView2EnableCsWinRTProjection>
+  </PropertyGroup>
+</Project>

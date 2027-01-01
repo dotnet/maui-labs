@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <UseUwp>true</UseUwp>
+    <EnableDefaultContentItems>false</EnableDefaultContentItems>
+    <StaticWebAssetBasePath>/</StaticWebAssetBasePath>
+    <StaticWebAssetProjectMode>Root</StaticWebAssetProjectMode>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <Platforms>x86;x64;arm64</Platforms>
+    <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' And '$(Platform)' != 'AnyCPU'">win-$(Platform.ToLower())</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <EnableUwpXamlDiagnostics Condition="'$(EnableUwpXamlDiagnostics)' == '' And '$(Configuration)' == 'Debug'">true</EnableUwpXamlDiagnostics>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>UwpSample</RootNamespace>
+    <AssemblyName>Microsoft.Maui.Platforms.Windows.UWP.Sample</AssemblyName>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <MauiVersion>$(Maui11Version)</MauiVersion>
+    <SkipValidateMauiImplicitPackageReferences>true</SkipValidateMauiImplicitPackageReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Windows.UWP\Windows.UWP.csproj" />
+    <ProjectReference Include="..\..\src\Windows.UWP.BlazorWebView\Windows.UWP.BlazorWebView.csproj" />
+    <ProjectReference Include="..\..\src\Windows.UWP.Essentials\Windows.UWP.Essentials.csproj" />
+    <ProjectReference Include="..\..\src\Windows.UWP.Analyzers\Windows.UWP.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework" />
+    <Content Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\AppIcon\appicon.png" Link="Assets\Logo.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Removed first in case the MSIX tooling already globs Assets. -->
+    <Content Remove="Assets\SplashScreen.scale-200.png" />
+    <Content Include="Assets\SplashScreen.scale-200.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\AppIcon\appicon.png" Link="Assets\Picture.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\Fonts\OpenSans-Regular.ttf" Link="Assets\Fonts\OpenSans-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="**\*.razor" />
+  </ItemGroup>
+
+  <Target Name="IncludeUwpStaticWebAssets" BeforeTargets="AssignTargetPaths"
+          DependsOnTargets="ResolveStaticWebAssetsInputs">
+    <ComputeStaticWebAssetsTargetPaths Assets="@(StaticWebAsset)" PathPrefix="wwwroot">
+      <Output TaskParameter="AssetsWithTargetPath" ItemName="_UwpStaticWebAsset" />
+    </ComputeStaticWebAssetsTargetPaths>
+    <ItemGroup>
+      <Content Remove="@(_UwpStaticWebAsset)" />
+      <Content Include="@(_UwpStaticWebAsset)">
+        <Link>%(_UwpStaticWebAsset.TargetPath)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </Content>
+    </ItemGroup>
+  </Target>
+
+  <!-- NuGet consumers get this automatically; project references must import it. -->
+  <Import Project="..\..\src\Windows.UWP\buildTransitive\Microsoft.Maui.Platforms.Windows.UWP.targets" />
+  <Import Project="..\..\src\Windows.UWP\buildTransitive\NeutralMauiReferences.targets" />
+
+</Project>

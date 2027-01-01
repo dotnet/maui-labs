@@ -1,0 +1,73 @@
+name: CI - UWP
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ci-uwp.yml'
+      - 'platforms/Windows.UWP/**'
+      - 'eng/**'
+      - 'Directory.Build.props'
+      - 'Directory.Build.targets'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - 'NuGet.config'
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - '.github/workflows/ci-uwp.yml'
+      - 'platforms/Windows.UWP/**'
+      - 'eng/**'
+      - 'Directory.Build.props'
+      - 'Directory.Build.targets'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - 'NuGet.config'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Build backend, analyzer and sample
+        run: dotnet build platforms/Windows.UWP/Windows.UWP.slnx -c Release
+      - name: Verify neutral MAUI dependencies
+        shell: pwsh
+        run: |
+          foreach ($project in @('Windows.UWP', 'Windows.UWP.Sample')) {
+            $assets = Get-Content "artifacts/obj/$project/project.assets.json" -Raw | ConvertFrom-Json
+            $forbidden = $assets.libraries.PSObject.Properties.Name | Where-Object { $_ -match 'WindowsAppSDK|WinUI' }
+            if ($forbidden) { throw "$project resolved WinUI dependencies: $forbidden" }
+          }
+          foreach ($tfm in @('net10.0', 'net11.0')) {
+            $json = dotnet msbuild platforms/Windows.UWP/src/Windows.UWP/Windows.UWP.csproj `
+              "-p:TargetFramework=$tfm-windows10.0.26100.0" -p:Configuration=Release `
+              -t:ResolveReferences -getItem:ReferencePath -verbosity:quiet
+            if ($LASTEXITCODE -ne 0) { throw "Reference resolution failed for $tfm" }
+            $references = ($json | ConvertFrom-Json).Items.ReferencePath
+            $maui = @($references | Where-Object { $_.Filename -in @(
+              'Microsoft.Maui', 'Microsoft.Maui.Controls', 'Microsoft.Maui.Controls.Xaml',
+              'Microsoft.Maui.Essentials', 'Microsoft.Maui.Graphics') })
+            if ($maui.Count -ne 5) { throw "Missing MAUI compiler references for $tfm" }
+            foreach ($reference in $maui) {
+              if ($reference.Identity.Replace('\', '/') -notmatch "/lib/$([regex]::Escape($tfm))/") {
+                throw "Non-neutral MAUI reference: $($reference.Identity)"
+              }
+            }
+          }
+          $deps = @(Get-ChildItem artifacts/bin/Windows.UWP.Sample -Recurse -Filter '*.deps.json')
+          if (!$deps) { throw 'Sample runtime dependency manifest is missing' }
+          foreach ($file in $deps) {
+            $runtime = Get-Content $file.FullName -Raw | ConvertFrom-Json
+            if (!($runtime.libraries.PSObject.Properties.Name -match '^Microsoft.Maui.Controls/')) {
+              throw "MAUI is missing from $($file.FullName)"
+            }
+          }
+      - name: Test analyzer
+        run: dotnet test platforms/Windows.UWP/tests/Analyzers.Tests/Windows.UWP.Analyzers.Tests.csproj -c Release

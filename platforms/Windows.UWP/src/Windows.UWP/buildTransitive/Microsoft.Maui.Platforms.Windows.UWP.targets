@@ -1,0 +1,41 @@
+<Project>
+
+  <!-- Keep UWP's AOT build metadata, but allow Visual Studio's diagnostics in the JIT Debug process. -->
+  <PropertyGroup Condition="'$(EnableUwpXamlDiagnostics)' == 'true' And '$(Configuration)' == 'Debug' And ('$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe')">
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <DynamicCodeSupport>true</DynamicCodeSupport>
+  </PropertyGroup>
+
+  <Target Name="_ValidateUwpXamlDiagnostics" BeforeTargets="PrepareForBuild"
+          Condition="'$(EnableUwpXamlDiagnostics)' == 'true'">
+    <Error Condition="'$(Configuration)' != 'Debug' Or ('$(OutputType)' != 'Exe' And '$(OutputType)' != 'WinExe') Or '$(UseUwp)' != 'true'"
+           Text="EnableUwpXamlDiagnostics is supported only for Debug UWP executables. Disable it for libraries and Release builds." />
+    <Error Condition="'$(BuiltInComInteropSupport)' != 'true' Or '$(DynamicCodeSupport)' != 'true'"
+           Text="EnableUwpXamlDiagnostics requires BuiltInComInteropSupport=true and DynamicCodeSupport=true in the Debug process." />
+  </Target>
+
+  <Target Name="_RejectUwpDiagnosticsPublish" BeforeTargets="PrepareForPublish;Publish"
+          Condition="'$(EnableUwpXamlDiagnostics)' == 'true'">
+    <Error Text="Disable EnableUwpXamlDiagnostics before publishing. Visual Studio diagnostics compatibility is JIT-only; publish Release for Native AOT." />
+  </Target>
+
+  <Target Name="_WarnUwpDialogsUnsupported" BeforeTargets="PrepareForBuild"
+          Condition="'$(PublishAot)' == 'true' And '$(TargetFrameworkVersion)' == 'v10.0' And ('$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe')">
+    <Warning Code="MAUIUWP001"
+             Text="DisplayAlert, DisplayActionSheet and DisplayPromptAsync are not supported on .NET 10 with Native AOT, and their tasks never complete. Target .NET 11 to use dialogs." />
+  </Target>
+
+  <Target Name="_IncludeUwpProjectionsInNativeAot" BeforeTargets="WriteIlcRspFileForCompilation"
+          Condition="'$(UseUwp)' == 'true' And '$(PublishAot)' == 'true'">
+    <ItemGroup>
+      <IlcReference Include="@(ReferenceCopyLocalPaths)"
+                    Condition="'%(ReferenceCopyLocalPaths.NuGetPackageId)' == 'Microsoft.Windows.SDK.NET.Ref' And ('%(ReferenceCopyLocalPaths.Filename)' == 'Microsoft.Windows.UI.Xaml' Or '%(ReferenceCopyLocalPaths.Filename)' == 'Microsoft.Windows.SDK.NET' Or '%(ReferenceCopyLocalPaths.Filename)' == 'WinRT.Runtime')"
+                    Exclude="@(IlcReference)" />
+    </ItemGroup>
+  </Target>
+
+  <PropertyGroup Condition="'$(IgnoreXboxWarnings)' == 'true'">
+    <NoWarn>$(NoWarn);MAUIXBOX001;MAUIXBOX002;MAUIXBOX003;MAUIXBOX004;MAUIXBOX005;MAUIXBOX006;MAUIXBOX007;MAUIXBOX008;MAUIXBOX009;MAUIXBOX010</NoWarn>
+  </PropertyGroup>
+
+</Project>

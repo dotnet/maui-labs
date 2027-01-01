@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>Microsoft.Maui.Platforms.Windows.UWP.Navigation.Tests</AssemblyName>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit" />
+    <PackageReference Include="Microsoft.Maui.Controls" />
+    <Compile Include="..\..\src\Windows.UWP\Platform\BackRouter.cs" Link="BackRouter.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Platform\DialogQueue.cs" Link="DialogQueue.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Platform\PickerDismissal.cs" Link="PickerDismissal.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\ShellRoutePath.cs" Link="ShellRoutePath.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\ShellConfiguration.cs" Link="ShellConfiguration.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\WebViewHtml.cs" Link="WebViewHtml.cs" />
+    <Compile Include="..\..\src\Windows.UWP.BlazorWebView\UWPBlazorNavigationPolicy.cs" Link="UWPBlazorNavigationPolicy.cs" />
+    <Compile Include="..\..\src\Windows.UWP.BlazorWebView\UWPBlazorHostPage.cs" Link="UWPBlazorHostPage.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\PickerValues.cs" Link="PickerValues.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\ShapeViewHandlerLifecycle.cs" Link="ShapeViewHandlerLifecycle.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\CollectionViewConfiguration.cs" Link="CollectionViewConfiguration.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\CollectionUpdateQueue.cs" Link="CollectionUpdateQueue.cs" />
+    <Compile Include="..\..\src\Windows.UWP.Essentials\DeviceInfoValues.cs" Link="DeviceInfoValues.cs" />
+    <Compile Include="..\..\src\Windows.UWP.Essentials\PreferenceValues.cs" Link="PreferenceValues.cs" />
+    <Compile Include="..\..\src\Windows.UWP.Essentials\EssentialsExtensions.cs" Link="EssentialsExtensions.cs" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>
