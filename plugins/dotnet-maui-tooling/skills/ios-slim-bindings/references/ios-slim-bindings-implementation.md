@@ -632,11 +632,11 @@ public partial class MainPage : ContentPage
         try
         {
             var result = await DotnetMyBinding.FetchDataAsync("my query");
-            await DisplayAlert("Success", result ?? "No data", "OK");
+            await DisplayAlertAsync("Success", result ?? "No data", "OK");
         }
         catch (NSErrorException ex)
         {
-            await DisplayAlert("Error", ex.Error.LocalizedDescription, "OK");
+            await DisplayAlertAsync("Error", ex.Error.LocalizedDescription, "OK");
         }
 #endif
     }

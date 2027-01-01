@@ -1,0 +1,68 @@
+scenarios:
+  - name: "List stops above the iOS floating tab bar"
+    prompt: |
+      .NET MAUI 11 app with Shell tabs on iOS 26. My search page is a
+      ContentPage whose content is <Grid RowDefinitions="Auto,*"> with a
+      SearchBar in row 0 and a CollectionView in row 1. On my other tabs the
+      content (a ScrollView) scrolls behind the translucent tab bar, but on the
+      search page the list stops above the tab bar with an empty strip. Why,
+      and what is the minimal fix?
+    assertions:
+      - type: "output_contains"
+        value: "SafeAreaEdges"
+      - type: "output_matches"
+        pattern: "Container,\\s*Container,\\s*Container,\\s*None"
+      - type: "output_matches"
+        pattern: "(?i)ContentInsetAdjustmentBehavior|automatic (content )?inset"
+    rubric:
+      - "Explains that layouts such as Grid default to SafeAreaEdges Container while ScrollView uses platform automatic insets"
+      - "Gives the four-value SafeAreaEdges in left, top, right, bottom order with only the bottom set to None"
+      - "Notes that the iOS CollectionView gets no automatic bottom inset, so the last item must be checked"
+      - "Does not suggest hard-coded bottom padding as the primary fix"
+    timeout: 240
+
+  - name: "AdaptiveTrigger in a shared Style only works on one page"
+    prompt: |
+      In .NET MAUI I defined a keyed Style for my page root Grid with
+      VisualStateManager.VisualStateGroups and AdaptiveTrigger
+      MinWindowWidth="640". Every Shell tab's page uses the style. When I resize
+      the window on Mac Catalyst only the last page I opened switches layout;
+      the others stay stuck. What is going on and how do I fix it?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)shar(e|ed|ing).*trigger|trigger.*shar(e|ed|ing)|same (trigger )?instance"
+      - type: "output_matches"
+        pattern: "Window\\.SizeChanged|GoToState|per.element|on each (page|element|Grid)"
+    rubric:
+      - "Identifies that VisualState cloning reuses the same AdaptiveTrigger instances across elements using the style"
+      - "Recommends declaring the visual states per element or driving GoToState from Window.SizeChanged"
+      - "Does not blame the Mac Catalyst platform or window resizing itself"
+    timeout: 240
+
+  - name: "ProgressTo result looks inverted"
+    prompt: |
+      In .NET MAUI, `var done = await progressBar.ProgressTo(1, 1000, Easing.Linear);`
+      returns false even though the bar reached 100%. When I start a second
+      ProgressTo while one runs, the first returns true. The docs say it returns
+      whether the animation completed. Is my code wrong?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)cancel|abort"
+    rubric:
+      - "Explains that the animation finished callback reports true when the animation was cancelled/aborted and false on normal completion"
+      - "Advises treating the ProgressTo result as 'was cancelled' rather than changing the animation code"
+    timeout: 180
+
+  - name: "DisconnectHandlers does nothing with Manual policy"
+    prompt: |
+      I set HandlerProperties.SetDisconnectPolicy(webView, HandlerDisconnectPolicy.Manual)
+      on a HybridWebView so I can disconnect it after it finishes loading. Later
+      I call webView.DisconnectHandlers() but the handler is never disconnected
+      and memory grows. Why?
+    assertions:
+      - type: "output_matches"
+        pattern: "(?i)Automatic|DisconnectHandler\\(\\)"
+    rubric:
+      - "Explains that DisconnectHandlers skips any element with the Manual policy, including the view it is called on"
+      - "Recommends setting the policy back to Automatic first or calling Handler.DisconnectHandler() directly"
+    timeout: 180
