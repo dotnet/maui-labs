@@ -1,5 +1,24 @@
 <Project>
 
+  <!-- Keep UWP's AOT build metadata, but allow Visual Studio's diagnostics in the JIT Debug process. -->
+  <PropertyGroup Condition="'$(EnableUwpXamlDiagnostics)' == 'true' And '$(Configuration)' == 'Debug' And ('$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe')">
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <DynamicCodeSupport>true</DynamicCodeSupport>
+  </PropertyGroup>
+
+  <Target Name="_ValidateUwpXamlDiagnostics" BeforeTargets="PrepareForBuild"
+          Condition="'$(EnableUwpXamlDiagnostics)' == 'true'">
+    <Error Condition="'$(Configuration)' != 'Debug' Or ('$(OutputType)' != 'Exe' And '$(OutputType)' != 'WinExe') Or '$(UseUwp)' != 'true'"
+           Text="EnableUwpXamlDiagnostics is supported only for Debug UWP executables. Disable it for libraries and Release builds." />
+    <Error Condition="'$(BuiltInComInteropSupport)' != 'true' Or '$(DynamicCodeSupport)' != 'true'"
+           Text="EnableUwpXamlDiagnostics requires BuiltInComInteropSupport=true and DynamicCodeSupport=true in the Debug process." />
+  </Target>
+
+  <Target Name="_RejectUwpDiagnosticsPublish" BeforeTargets="PrepareForPublish;Publish"
+          Condition="'$(EnableUwpXamlDiagnostics)' == 'true'">
+    <Error Text="Disable EnableUwpXamlDiagnostics before publishing. Visual Studio diagnostics compatibility is JIT-only; publish Release for Native AOT." />
+  </Target>
+
   <PropertyGroup Condition="'$(IgnoreXboxWarnings)' == 'true'">
     <NoWarn>$(NoWarn);MAUIXBOX001;MAUIXBOX002;MAUIXBOX003;MAUIXBOX004;MAUIXBOX005;MAUIXBOX006;MAUIXBOX007;MAUIXBOX008;MAUIXBOX009</NoWarn>
   </PropertyGroup>

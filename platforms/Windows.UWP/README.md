@@ -17,10 +17,39 @@ Startup exceptions are written to the debug output and to `maui-uwp-sample.log` 
 `%LOCALAPPDATA%\Packages\<package family name>\LocalState` (or `%TEMP%` if the exe ran without a
 package). Crashes before managed code starts appear only in Event Viewer.
 
-If F5 breaks with `NotSupportedException: Built-in COM has been disabled` but the app runs from
-the Start menu, turn off XAML Hot Reload and the in-app XAML diagnostic tools in Visual Studio's
-debugging options. The suspected cause is that tooling; this is unconfirmed. Do not enable
-`BuiltInComInteropSupport`, because Native AOT does not support built-in COM.
+### Visual Studio diagnostics and Hot Reload
+
+The sample enables `EnableUwpXamlDiagnostics` in Debug. This allows built-in COM and dynamic
+code in the **JIT Debug process** so Visual Studio's XAML diagnostics can attach. It retains
+the UWP `PublishAot` metadata; a Debug build is not a Native AOT publish. The backend remains
+`IsAotCompatible`, and Release retains Native AOT defaults. Diagnostics attachment with this
+configuration still needs Windows verification.
+
+Other source-tree consumers can opt in before importing the backend's
+`buildTransitive/Microsoft.Maui.Platforms.Windows.UWP.targets`:
+
+```xml
+<PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+  <EnableUwpXamlDiagnostics>true</EnableUwpXamlDiagnostics>
+</PropertyGroup>
+```
+
+This setting is restricted to Debug UWP executables and rejects publishing. Publish Release
+with diagnostics disabled: Native AOT does not support built-in COM or managed Edit and Continue.
+To opt out in the sample, set `EnableUwpXamlDiagnostics=false`. If F5 then breaks with
+`NotSupportedException: Built-in COM has been disabled`, disable Visual Studio's XAML diagnostics.
+
+| Capability | Scope |
+|------------|-------|
+| Live Visual Tree / Live Property Explorer | Debug compatibility path; attachment and property editing require Windows verification |
+| Native UWP XAML Hot Reload | Requires native XAML sources and compatible Visual Studio tooling; not implemented by this switch |
+| Managed C# Hot Reload | Depends on Visual Studio's UWP debugger support and supported edits; rebuilding the MAUI view hierarchy is not implemented |
+| MAUI XAML Hot Reload | Not integrated with this backend |
+| Native AOT diagnostics / managed Hot Reload | Not enabled by this Debug mode |
+
+The sample constructs its MAUI UI in C#, so there is no native XAML document for XAML Hot Reload.
+Changing a label's C# initializer does not automatically reconstruct an existing view. Verify
+Live Visual Tree attachment and a property edit separately from any Hot Reload experiment.
 
 Install Visual Studio's modern .NET UWP tooling and Windows SDK **10.0.26100.0 or newer**,
 including its UWP debugging components. Both backend targets and the sample compile

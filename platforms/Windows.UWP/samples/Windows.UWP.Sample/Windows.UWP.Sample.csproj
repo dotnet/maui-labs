@@ -10,6 +10,7 @@
     <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' And '$(Platform)' != 'AnyCPU'">win-$(Platform.ToLower())</RuntimeIdentifier>
     <PublishAot>true</PublishAot>
+    <EnableUwpXamlDiagnostics Condition="'$(EnableUwpXamlDiagnostics)' == '' And '$(Configuration)' == 'Debug'">true</EnableUwpXamlDiagnostics>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>UwpSample</RootNamespace>
     <AssemblyName>Microsoft.Maui.Platforms.Windows.UWP.Sample</AssemblyName>
