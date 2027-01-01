@@ -1,7 +1,7 @@
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 
-namespace UwpSample;
+namespace UwpSample.Pages;
 
 /// <summary>Exercises Shell hierarchy selection, route navigation, query values, and back.</summary>
 public sealed class ShellDemo : Shell

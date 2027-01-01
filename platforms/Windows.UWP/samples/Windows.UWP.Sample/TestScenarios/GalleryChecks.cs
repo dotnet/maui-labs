@@ -9,7 +9,9 @@ using AutomationProperties = Windows.UI.Xaml.Automation.AutomationProperties;
 using ContentControl = Windows.UI.Xaml.Controls.ContentControl;
 using NativeButton = Windows.UI.Xaml.Controls.Button;
 
-namespace UwpSample;
+using UwpSample.Pages;
+
+namespace UwpSample.TestScenarios;
 
 static class GalleryChecks
 {

@@ -8,7 +8,9 @@ using Windows.UI.Xaml.Controls;
 using Maui = Microsoft.Maui.Controls;
 using XAutomationProperties = global::Windows.UI.Xaml.Automation.AutomationProperties;
 
-namespace UwpSample;
+using UwpSample.Pages;
+
+namespace UwpSample.TestScenarios;
 
 /// <summary>Opt-in checks of Shell routes, native section selection, back, and page hosting.</summary>
 static class ShellChecks

@@ -5,7 +5,7 @@ using Microsoft.Maui.Controls;
 using Microsoft.Maui.Platforms.Windows.UWP;
 using Windows.UI.Xaml;
 
-namespace UwpSample;
+namespace UwpSample.TestScenarios;
 
 static class WebViewChecks
 {

@@ -13,7 +13,7 @@ using Maui = Microsoft.Maui.Controls;
 using Button = global::Windows.UI.Xaml.Controls.Button;
 using AutomationProperties = global::Windows.UI.Xaml.Automation.AutomationProperties;
 
-namespace UwpSample;
+namespace UwpSample.TestScenarios;
 
 /// <summary>Opt-in checks of the navigation handlers against the deployed sample's native tree.</summary>
 static class NavigationChecks

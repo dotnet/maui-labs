@@ -10,7 +10,9 @@ using Windows.UI.Xaml.Controls;
 using Maui = Microsoft.Maui.Controls;
 using NativeListView = global::Windows.UI.Xaml.Controls.ListView;
 
-namespace UwpSample;
+using UwpSample.Pages;
+
+namespace UwpSample.TestScenarios;
 
 static class CollectionChecks
 {

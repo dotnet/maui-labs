@@ -8,7 +8,9 @@ using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
 using XControl = Windows.UI.Xaml.Controls.Control;
 
-namespace UwpSample;
+using UwpSample.Pages;
+
+namespace UwpSample.TestScenarios;
 
 /// <summary>Opt-in checks against the deployed sample's real native focus tree.</summary>
 static class FocusNavigationChecks

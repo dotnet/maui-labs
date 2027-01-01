@@ -1,7 +1,7 @@
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 
-namespace UwpSample;
+namespace UwpSample.Pages;
 
 public sealed class WebViewDemoPage : ContentPage
 {

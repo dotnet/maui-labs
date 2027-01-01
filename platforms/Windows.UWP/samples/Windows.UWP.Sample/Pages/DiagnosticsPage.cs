@@ -1,7 +1,8 @@
 #if DEBUG
 using Microsoft.Maui.Controls;
+using UwpSample.TestScenarios;
 
-namespace UwpSample;
+namespace UwpSample.Pages;
 
 public sealed class DiagnosticsPage : ContentPage
 {

@@ -3,7 +3,7 @@ using Microsoft.Maui.Controls;
 using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
 
-namespace UwpSample;
+namespace UwpSample.Pages;
 
 public sealed class EssentialsPage : ContentPage
 {

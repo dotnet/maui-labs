@@ -3,7 +3,7 @@ using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
 
-namespace UwpSample;
+namespace UwpSample.Pages;
 
 public class ControlsPage : ContentPage
 {

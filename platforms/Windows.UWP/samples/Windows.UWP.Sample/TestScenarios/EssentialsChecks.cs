@@ -9,7 +9,7 @@ using Microsoft.Maui.Platforms.Windows.UWP.Essentials;
 using Microsoft.Maui.Storage;
 using Windows.UI.Xaml;
 
-namespace UwpSample;
+namespace UwpSample.TestScenarios;
 
 static class EssentialsChecks
 {

@@ -1,5 +1,8 @@
 using Microsoft.Maui.Platforms.Windows.UWP;
 using Microsoft.Maui.Hosting;
+#if DEBUG
+using UwpSample.TestScenarios;
+#endif
 
 namespace UwpSample;
 

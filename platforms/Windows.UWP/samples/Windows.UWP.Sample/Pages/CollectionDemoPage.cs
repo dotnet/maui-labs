@@ -3,7 +3,7 @@ using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using NativeListView = global::Windows.UI.Xaml.Controls.ListView;
 
-namespace UwpSample;
+namespace UwpSample.Pages;
 
 public sealed class CollectionDemoPage : ContentPage
 {

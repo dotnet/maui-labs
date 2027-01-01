@@ -168,6 +168,8 @@ from the Start menu.
 
 The sample's `Program.cs` initializes UWP and starts `App`, which handles activation and Debug
 launch arguments. `MauiProgram.cs` configures the MAUI app, Essentials, BlazorWebView and fonts.
+Sample pages, Razor components and Debug checks are organized in `Pages`, `BlazorComponents`
+and `TestScenarios`, respectively.
 
 `dotnet run` is not supported: it does not register the app package, and a UWP app needs package
 identity to open a window.

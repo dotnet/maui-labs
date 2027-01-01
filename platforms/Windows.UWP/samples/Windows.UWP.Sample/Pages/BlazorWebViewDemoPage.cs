@@ -3,8 +3,9 @@ using Microsoft.AspNetCore.Components.WebView.Maui;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Platforms.Windows.UWP.BlazorWebView;
+using UwpSample.BlazorComponents;
 
-namespace UwpSample;
+namespace UwpSample.Pages;
 
 public sealed class BlazorWebViewDemoPage : ContentPage
 {

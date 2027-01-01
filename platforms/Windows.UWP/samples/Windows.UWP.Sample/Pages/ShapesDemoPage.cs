@@ -3,7 +3,7 @@ using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
 using MauiPath = Microsoft.Maui.Controls.Shapes.Path;
 
-namespace UwpSample;
+namespace UwpSample.Pages;
 
 public class ShapesDemoPage : ContentPage
 {

@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using Microsoft.Maui.Controls;
 
-namespace UwpSample;
+namespace UwpSample.Pages;
 
 public sealed class PickersPage : ContentPage
 {
