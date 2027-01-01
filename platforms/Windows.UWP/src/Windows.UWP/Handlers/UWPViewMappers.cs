@@ -23,6 +23,16 @@ internal static class UWPViewMappers
             [nameof(IView.IsEnabled)] = MapIsEnabled,
             [nameof(IView.Background)] = MapBackground,
             [nameof(IView.AutomationId)] = MapAutomationId,
+            [nameof(IView.TranslationX)] = MapTransform,
+            [nameof(IView.TranslationY)] = MapTransform,
+            [nameof(IView.Scale)] = MapTransform,
+            [nameof(IView.ScaleX)] = MapTransform,
+            [nameof(IView.ScaleY)] = MapTransform,
+            [nameof(IView.Rotation)] = MapTransform,
+            [nameof(IView.RotationX)] = MapTransform,
+            [nameof(IView.RotationY)] = MapTransform,
+            [nameof(IView.AnchorX)] = MapTransform,
+            [nameof(IView.AnchorY)] = MapTransform,
         };
 
     public static readonly CommandMapper<IView, IViewHandler> Commands =
@@ -69,6 +79,31 @@ internal static class UWPViewMappers
     {
         if (handler.PlatformView is DependencyObject element && !string.IsNullOrEmpty(view.AutomationId))
             AutomationProperties.SetAutomationId(element, view.AutomationId);
+    }
+
+    static void MapTransform(IViewHandler handler, IView view)
+    {
+        if (handler.PlatformView is not FrameworkElement element)
+            return;
+
+        var transform = element.RenderTransform as CompositeTransform ?? new CompositeTransform();
+        transform.TranslateX = view.TranslationX;
+        transform.TranslateY = view.TranslationY;
+        transform.ScaleX = view.Scale * view.ScaleX;
+        transform.ScaleY = view.Scale * view.ScaleY;
+        transform.Rotation = view.Rotation;
+        element.RenderTransform = transform;
+        element.RenderTransformOrigin = new global::Windows.Foundation.Point(view.AnchorX, view.AnchorY);
+
+        if (view.RotationX != 0 || view.RotationY != 0 || element.Projection is PlaneProjection)
+        {
+            var projection = element.Projection as PlaneProjection ?? new PlaneProjection();
+            projection.CenterOfRotationX = view.AnchorX;
+            projection.CenterOfRotationY = view.AnchorY;
+            projection.RotationX = view.RotationX;
+            projection.RotationY = view.RotationY;
+            element.Projection = projection;
+        }
     }
 
     /// <summary>Sets a solid brush, or restores the theme default. Gradients are not supported yet.</summary>

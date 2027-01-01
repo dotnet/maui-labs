@@ -12,7 +12,7 @@ using XThickness = global::Windows.UI.Xaml.Thickness;
 
 namespace Microsoft.Maui.Platforms.Windows.UWP.Handlers;
 
-/// <summary>A navigation bar with a back button and title above the current page. No transitions.</summary>
+/// <summary>A navigation bar with a back button and title above the current page.</summary>
 public class NavigationPageHandler : UWPViewHandler<NavigationPage, XGrid>
 {
     public static readonly IPropertyMapper<NavigationPage, NavigationPageHandler> Mapper =
@@ -34,6 +34,8 @@ public class NavigationPageHandler : UWPViewHandler<NavigationPage, XGrid>
     TextBlock _title = null!;
     Border _content = null!;
     MauiPage? _page;
+    readonly FadeTransition _transition = new();
+    bool _disconnecting;
 
     public NavigationPageHandler() : base(Mapper, CommandMapper)
     {
@@ -75,8 +77,16 @@ public class NavigationPageHandler : UWPViewHandler<NavigationPage, XGrid>
         return root;
     }
 
+    protected override void ConnectHandler(XGrid platformView)
+    {
+        _disconnecting = false;
+        base.ConnectHandler(platformView);
+    }
+
     protected override void DisconnectHandler(XGrid platformView)
     {
+        _disconnecting = true;
+        _transition.Finish();
         _back.Click -= OnBackClick;
         Observe(null);
         _content.Child = null;
@@ -85,19 +95,34 @@ public class NavigationPageHandler : UWPViewHandler<NavigationPage, XGrid>
 
     void OnBackClick(object sender, RoutedEventArgs e) => VirtualView?.SendBackButtonPressed();
 
-    void Show(IReadOnlyList<IView> stack)
+    void Show(IReadOnlyList<IView> stack, bool animated, Action completed)
     {
-        if (stack.Count == 0 || stack[stack.Count - 1] is not MauiPage page)
+        if (_disconnecting || stack.Count == 0 || stack[stack.Count - 1] is not MauiPage page)
+        {
+            completed();
             return;
+        }
 
+        _transition.Finish();
         var previous = _page;
         var native = (UIElement)page.ToPlatform(MauiContext!);
         Observe(page);
         _content.Child = native;
         UpdateHeader(stack.Count);
 
-        if (previous is not null && !ReferenceEquals(previous, page))
-            PageFocus.MoveInto(native, _back);
+        var changed = previous is not null && !ReferenceEquals(previous, page);
+        _transition.Start(_content, animated && changed, () =>
+        {
+            try
+            {
+                if (changed)
+                    PageFocus.MoveInto(native, _back);
+            }
+            finally
+            {
+                completed();
+            }
+        });
     }
 
     void Observe(MauiPage? page)
@@ -144,8 +169,7 @@ public class NavigationPageHandler : UWPViewHandler<NavigationPage, XGrid>
         if (args is not NavigationRequest request)
             return;
 
-        handler.Show(request.NavigationStack);
-        // MAUI's PushAsync and PopAsync don't complete until this is reported.
-        ((IStackNavigation)page).NavigationFinished(request.NavigationStack);
+        var stack = request.NavigationStack.ToArray();
+        handler.Show(stack, request.Animated, () => ((IStackNavigation)page).NavigationFinished(stack));
     }
 }

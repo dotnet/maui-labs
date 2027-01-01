@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Maui.Animations;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Hosting;
 #if !NET10_0
@@ -24,6 +25,8 @@ public static class AppHostBuilderExtensions
             services.GetRequiredService<IDispatcherProvider>().GetForCurrentThread()!));
 
         builder.Services.Replace(ServiceDescriptor.Singleton<IFontRegistrar>(new UWPFontRegistrar()));
+        builder.Services.RemoveAll<ITicker>();
+        builder.Services.AddScoped<ITicker>(_ => new UWPTicker());
 
 #if NET10_0
         UWPAlertProxy.Register(builder.Services);

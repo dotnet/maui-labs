@@ -20,6 +20,7 @@ internal sealed class ModalHost
 
     readonly Border _page = new();
     readonly List<Modal> _modals = new();
+    readonly FadeTransition _transition = new();
 
     public ModalHost() => Root.Children.Add(_page);
 
@@ -27,15 +28,22 @@ internal sealed class ModalHost
 
     public UIElement? Page
     {
-        set => _page.Child = value;
+        set
+        {
+            _transition.Finish();
+            _page.Child = value;
+        }
     }
 
     Border Top => _modals.Count > 0 ? _modals[_modals.Count - 1].Layer : _page;
 
-    public void Push(object page, Func<UIElement> createView)
+    public void Push(object page, Func<UIElement> createView) => _ = PushAsync(page, createView, false);
+
+    public Task PushAsync(object page, Func<UIElement> createView, bool animated)
     {
+        _transition.Finish();
         if (_modals.Exists(m => ReferenceEquals(m.Page, page)))
-            return;
+            return Task.CompletedTask;
 
         var view = createView();
         var modal = new Modal(page, new Border { Child = view })
@@ -45,14 +53,30 @@ internal sealed class ModalHost
         Top.Visibility = XVisibility.Collapsed;
         _modals.Add(modal);
         Root.Children.Add(modal.Layer);
-        PageFocus.MoveInto(view);
+        var completion = new TaskCompletionSource();
+        _transition.Start(modal.Layer, animated, () =>
+        {
+            try
+            {
+                PageFocus.MoveInto(view);
+                completion.TrySetResult();
+            }
+            catch (Exception exception)
+            {
+                completion.TrySetException(exception);
+            }
+        });
+        return completion.Task;
     }
 
-    public void Pop(object page)
+    public void Pop(object page) => _ = PopAsync(page, false);
+
+    public Task PopAsync(object page, bool animated)
     {
+        _transition.Finish();
         var index = _modals.FindIndex(m => ReferenceEquals(m.Page, page));
         if (index < 0)
-            return;
+            return Task.CompletedTask;
 
         var modal = _modals[index];
         var wasTop = index == _modals.Count - 1;
@@ -63,13 +87,28 @@ internal sealed class ModalHost
         if (wasTop)
         {
             Top.Visibility = XVisibility.Visible;
-            PageFocus.Restore(modal.PreviousFocus, Top);
+            var top = Top;
+            var completion = new TaskCompletionSource();
+            _transition.Start(top, animated, () =>
+            {
+                try
+                {
+                    PageFocus.Restore(modal.PreviousFocus, top);
+                    completion.TrySetResult();
+                }
+                catch (Exception exception)
+                {
+                    completion.TrySetException(exception);
+                }
+            });
+            return completion.Task;
         }
         else
         {
             // The modal above remembered something on the page that just went away.
             _modals[index].PreviousFocus = modal.PreviousFocus;
         }
+        return Task.CompletedTask;
     }
 
     /// <summary>Drops layers MAUI removed without reporting a pop, as when the window's page is replaced.</summary>
@@ -82,5 +121,9 @@ internal sealed class ModalHost
         }
     }
 
-    public void Clear() => RetainOnly(Array.Empty<object>());
+    public void Clear()
+    {
+        _transition.Finish();
+        RetainOnly(Array.Empty<object>());
+    }
 }

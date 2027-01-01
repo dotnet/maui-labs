@@ -82,6 +82,15 @@ public class ControlsPage : ContentPage
             Report($"Prompt returned {await DisplayPromptAsync("Prompt", "Enter a number", keyboard: Keyboard.Numeric) ?? "nothing"}");
         var modal = new Button { Text = "Push a modal page" };
         modal.Clicked += async (_, _) => await Navigation.PushModalAsync(NavigationDemos.Modal(1));
+        var animation = new Button { Text = "Animate this button" };
+        animation.Clicked += async (_, _) =>
+        {
+            await animation.TranslateToAsync(40, 0, 300);
+            await animation.RotateToAsync(15, 200);
+            await animation.FadeToAsync(0.5, 200);
+            await animation.FadeToAsync(1, 200);
+            await Task.WhenAll(animation.TranslateToAsync(0, 0, 300), animation.RotateToAsync(0, 300));
+        };
 
         var layout = new VerticalStackLayout
         {
@@ -112,6 +121,7 @@ public class ControlsPage : ContentPage
                 actionSheet,
                 prompt,
                 modal,
+                animation,
             },
         };
 

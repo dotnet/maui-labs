@@ -13,7 +13,7 @@ internal sealed class UWPModalNavigationPlatformFactory : IModalNavigationPlatfo
         new UWPModalNavigationPlatform(host);
 }
 
-/// <summary>Presents MAUI 11 modal pages in the window's <see cref="ModalHost"/>. No transitions.</summary>
+/// <summary>Presents MAUI 11 modal pages in the window's <see cref="ModalHost"/>.</summary>
 internal sealed class UWPModalNavigationPlatform : IModalNavigationPlatform, IDisposable
 {
     readonly IModalNavigationHost _host;
@@ -27,14 +27,12 @@ internal sealed class UWPModalNavigationPlatform : IModalNavigationPlatform, IDi
     public Task PushModalAsync(MauiPage modal, bool animated)
     {
         var modals = Modals ?? throw new InvalidOperationException("The window handler has not been created.");
-        modals.Push(modal, () => (UIElement)modal.ToPlatform(_host.MauiContext));
-        return Task.CompletedTask;
+        return modals.PushAsync(modal, () => (UIElement)modal.ToPlatform(_host.MauiContext), animated);
     }
 
     public Task PopModalAsync(MauiPage modal, bool animated)
     {
-        Modals?.Pop(modal);
-        return Task.CompletedTask;
+        return Modals?.PopAsync(modal, animated) ?? Task.CompletedTask;
     }
 
     public void PageAttached()

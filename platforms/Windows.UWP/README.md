@@ -3,8 +3,8 @@
 > **Early prototype.** Hosting, content pages, layouts and the controls listed below are
 > implemented. The sample and basic controls were verified in Debug on Windows; tappable borders,
 > layouts and image hosts also have native focus regression checks. Image sources and custom font
-> rendering remain unverified. Navigation compiles but has not been verified on a device.
-> Dialogs and modal pages are also unverified on a device. Shell and Essentials are missing.
+> rendering remain unverified. Navigation and dialogs have been tried in the Windows sample.
+> Animation and transition changes still need runtime validation. Shell and Essentials are missing.
 
 ## Supported controls
 
@@ -28,8 +28,8 @@ ActivityIndicator), button borders and padding, and keyboard types.
 ## Navigation
 
 - **NavigationPage**: push and pop, a bar with title and back button, `HasNavigationBar`,
-  `HasBackButton`, `BarBackgroundColor` and `BarTextColor`. No transitions, toolbar items or
-  title views.
+  `HasBackButton`, `BarBackgroundColor` and `BarTextColor`. No toolbar items or title views.
+  Animated pushes and pops fade in the new page when Windows animations are enabled.
 - **TabbedPage**: a XAML `Pivot`; a gamepad switches tabs with LB/RB. Supports text colours,
   but not bar backgrounds or tab icons.
 - **FlyoutPage**: a XAML `SplitView` with a menu button. No swipe gesture.
@@ -45,8 +45,16 @@ Not yet verified on a device.
 - **DisplayAlert, DisplayActionSheet, DisplayPromptAsync**: a XAML `ContentDialog`. Only one
   is open at a time; later requests wait. Back cancels the open dialog without leaving the page.
 - **Modal pages**: shown over the window's page, which is hidden so a gamepad can't reach it.
-  Back goes to the top modal page first, and pops it unless MAUI handles it. No transitions
-  or transparent modals.
+  Back goes to the top modal page first, and pops it unless MAUI handles it. Transparent modals
+  are not supported. On .NET 11, animated modal pushes and pops fade in the revealed page.
+  On .NET 10, modal navigation remains immediate because the MAUI modal events do not expose
+  the caller's `animated` flag.
+
+## View animations
+
+MAUI animations use a UI-thread ticker. Opacity, translation, scale, rotation, 3D rotation and
+transform anchors map to UWP XAML. Navigation fades are skipped for `animated: false` and when
+Windows animations are disabled. The sample's **Animate this button** exercises view animations.
 
 On .NET 10, dialogs need runtime code generation. With Native AOT (`PublishAot`) the build warns
 `MAUIUWP001`, and dialog tasks never complete. Use .NET 11 for dialogs with Native AOT.
@@ -86,7 +94,10 @@ dotnet test platforms/Windows.UWP/tests/Navigation.Tests/Windows.UWP.Navigation.
 
 Native behaviour needs Windows: activate the deployed Debug package with `--navigation-tests`.
 This checks push/pop completion, the bar's back button, focus after push and pop, tab selection
-in both directions, flyout dismissal, modal pages and dialogs, then writes `navigation-checks.log` to `LocalState`.
+in both directions, flyout dismissal, modal pages, dialogs, transforms and UI-thread animation
+ticks, then writes `navigation-checks.log` to `LocalState`. View animation checks are skipped
+when Windows animations are disabled. Repeat with Windows animation effects turned off to check
+that navigation and modal changes are immediate.
 Gamepad B itself still needs a manual check.
 
 Windows desktop validation includes injected D-pad/left-stick/A virtual keys, Enter, Space,

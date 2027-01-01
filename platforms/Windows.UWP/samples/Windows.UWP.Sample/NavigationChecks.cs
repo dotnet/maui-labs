@@ -1,5 +1,6 @@
 #if DEBUG
 using System.Text;
+using Microsoft.Maui.Controls;
 using Microsoft.Maui.Platforms.Windows.UWP;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Automation;
@@ -8,6 +9,8 @@ using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
 using Maui = Microsoft.Maui.Controls;
+using Button = global::Windows.UI.Xaml.Controls.Button;
+using AutomationProperties = global::Windows.UI.Xaml.Automation.AutomationProperties;
 
 namespace UwpSample;
 
@@ -82,7 +85,11 @@ static class NavigationChecks
             Check(!navigation.SendBackButtonPressed(), "Back at root is left to the system");
 
             var details = Page("Details");
-            await navigation.PushAsync(details).WaitAsync(TimeSpan.FromSeconds(5));
+            var animationsEnabled = new global::Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+            var push = navigation.PushAsync(details, true);
+            if (animationsEnabled)
+                Check(!push.IsCompleted, "Animated push waits for the transition");
+            await push.WaitAsync(TimeSpan.FromSeconds(5));
             Check(ReferenceEquals(navigation.CurrentPage, details), "PushAsync completes");
             await Until(BackShown, "Back button is shown after push");
             await Until(() => HasFocus(details), "Focus moves into the pushed page");
@@ -92,10 +99,29 @@ static class NavigationChecks
             await Until(() => !BackShown(), "Back button is hidden after pop");
             await Until(() => HasFocus(rootPage), "Focus returns to the previous page");
 
+            var immediate = Page("Immediate");
+            await navigation.PushAsync(immediate, false).WaitAsync(TimeSpan.FromSeconds(5));
+            Check(ReferenceEquals(navigation.CurrentPage, immediate), "Non-animated push completes");
+            await navigation.PopAsync(false).WaitAsync(TimeSpan.FromSeconds(5));
+            Check(ReferenceEquals(navigation.CurrentPage, rootPage), "Non-animated pop completes");
+
+            var concurrentFirst = Page("Concurrent first");
+            var concurrentSecond = Page("Concurrent second");
+            var firstPush = navigation.PushAsync(concurrentFirst, true);
+            var secondPush = navigation.PushAsync(concurrentSecond, true);
+            await Task.WhenAll(firstPush, secondPush).WaitAsync(TimeSpan.FromSeconds(5));
+            Check(ReferenceEquals(navigation.CurrentPage, concurrentSecond), "Overlapping pushes complete in order");
+            await navigation.PopToRootAsync(false).WaitAsync(TimeSpan.FromSeconds(5));
+
             await navigation.PushAsync(Page("Again")).WaitAsync(TimeSpan.FromSeconds(5));
             await Until(BackShown, "Back button is shown again");
             new ButtonAutomationPeer(Find<Button>("NavigationBack")!).Invoke();
             await Until(() => ReferenceEquals(navigation.CurrentPage, rootPage), "Back button pops");
+
+            var interruptedPush = navigation.PushAsync(Page("Interrupted"), true);
+            window.Page = Page("Replacement after interrupted push");
+            await interruptedPush.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(interruptedPush.IsCompletedSuccessfully, "Replacing the root completes an interrupted push");
 
             var first = Page("First");
             var second = Page("Second");
@@ -132,7 +158,10 @@ static class NavigationChecks
             await Until(() => HasFocus(host), "Host page has focus");
 
             var modal = Page("Modal");
-            await host.Navigation.PushModalAsync(modal).WaitAsync(TimeSpan.FromSeconds(5));
+            var modalPush = host.Navigation.PushModalAsync(modal, true);
+            if (animationsEnabled)
+                Check(!modalPush.IsCompleted, "Animated modal push waits for the transition");
+            await modalPush.WaitAsync(TimeSpan.FromSeconds(5));
             await Until(() => HasFocus(modal), "Focus moves into the modal page");
             Check(!IsShown(host), "Modal page covers the window's page");
             var stacked = Page("Stacked");
@@ -143,10 +172,24 @@ static class NavigationChecks
             await host.Navigation.PopModalAsync().WaitAsync(TimeSpan.FromSeconds(5));
             await Until(() => HasFocus(host), "Focus returns to the window's page");
 
+            var immediateModal = Page("Immediate modal");
+            await host.Navigation.PushModalAsync(immediateModal, false).WaitAsync(TimeSpan.FromSeconds(5));
+            Check(IsShown(immediateModal), "Non-animated modal is shown");
+            await host.Navigation.PopModalAsync(false).WaitAsync(TimeSpan.FromSeconds(5));
+            Check(IsShown(host), "Non-animated modal pop restores page");
+
             await host.Navigation.PushModalAsync(Page("Discarded")).WaitAsync(TimeSpan.FromSeconds(5));
             var replacement = Page("Replacement");
             window.Page = replacement;
             await Until(() => IsShown(replacement), "Replacing the window's page removes modals");
+
+            var interruptedHost = Page("Interrupted modal host");
+            window.Page = interruptedHost;
+            await Until(() => HasFocus(interruptedHost), "Interrupted modal host has focus");
+            var interruptedModal = interruptedHost.Navigation.PushModalAsync(Page("Interrupted modal"), true);
+            window.Page = replacement;
+            await interruptedModal.WaitAsync(TimeSpan.FromSeconds(5));
+            await Until(() => IsShown(replacement), "Replacing the page during a modal transition completes");
 
             var alert = replacement.DisplayAlertAsync("First", "Message", "Yes", "No");
             var queued = replacement.DisplayAlertAsync("Second", "Message", "OK");
@@ -168,6 +211,53 @@ static class NavigationChecks
             await Until(() => Dialog()?.Title as string == "Prompt", "Queued prompt is shown");
             Dialog()!.Hide();
             Check(await prompt.WaitAsync(TimeSpan.FromSeconds(5)) is null, "Cancelled prompt returns null");
+
+            var animated = new Maui.Button { Text = "Animation" };
+            replacement.Content = animated;
+            await Until(() => animated.Handler?.PlatformView is FrameworkElement, "Animated control is loaded");
+            animated.AnchorX = 0.25;
+            animated.AnchorY = 0.75;
+            animated.RotationX = 12;
+            animated.RotationY = 18;
+            animated.Scale = 1.5;
+            animated.ScaleX = 2;
+            var native = (FrameworkElement)animated.Handler!.PlatformView!;
+            var transform = (CompositeTransform)native.RenderTransform;
+            var projection = (PlaneProjection)native.Projection;
+            Check(transform.ScaleX == 3 && transform.ScaleY == 1.5, "Scale mappings multiply");
+            Check(native.RenderTransformOrigin.X == 0.25 && native.RenderTransformOrigin.Y == 0.75,
+                "Transform anchors are mapped");
+            Check(projection.RotationX == 12 && projection.RotationY == 18, "3D rotations are mapped");
+            if (animationsEnabled)
+            {
+                var ticker = (Microsoft.Maui.Animations.ITicker)animated.Handler.MauiContext!.Services
+                    .GetService(typeof(Microsoft.Maui.Animations.ITicker))!;
+                var ticked = new TaskCompletionSource<int>();
+                var fire = ticker.Fire;
+                var uiThread = Environment.CurrentManagedThreadId;
+                try
+                {
+                    ticker.Fire = () => ticked.TrySetResult(Environment.CurrentManagedThreadId);
+                    ticker.Start();
+                    ticker.Start();
+                    Check(ticker.IsRunning, "Animation ticker starts");
+                    Check(await ticked.Task.WaitAsync(TimeSpan.FromSeconds(5)) == uiThread, "Animation ticks on UI thread");
+                    ticker.Stop();
+                    ticker.Stop();
+                    Check(!ticker.IsRunning, "Animation ticker stops");
+                }
+                finally
+                {
+                    ticker.Stop();
+                    ticker.Fire = fire;
+                }
+                await animated.TranslateToAsync(30, 20, 200).WaitAsync(TimeSpan.FromSeconds(5));
+                Check(transform.TranslateX == 30 && transform.TranslateY == 20, "Translation animation reaches native view");
+                await animated.FadeToAsync(0.5, 200).WaitAsync(TimeSpan.FromSeconds(5));
+                Check(Math.Abs(native.Opacity - 0.5) < 0.001, "Fade animation reaches native view");
+            }
+            else
+                report.AppendLine("SKIP: View animation checks (Windows animations are disabled)");
 
             report.AppendLine("PASS");
         }
