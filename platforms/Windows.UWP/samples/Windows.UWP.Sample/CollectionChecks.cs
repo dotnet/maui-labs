@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Text;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Platforms.Windows.UWP;
+using Microsoft.Maui.Platforms.Windows.UWP.Handlers;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Maui = Microsoft.Maui.Controls;
@@ -65,6 +66,7 @@ static class CollectionChecks
             await Until(() => demo.Collection.Handler?.PlatformView is NativeListView { Items.Count: 1000 },
                 "Native list receives 1,000 items");
             var native = (NativeListView)demo.Collection.Handler!.PlatformView!;
+            CheckAttachment(demo.Collection.Handler.MauiContext!, Check);
             await Until(() => ItemText(native, 0) == demo.Items[0], "First template binds its item");
             var count = Enumerable.Range(0, native.Items.Count).Count(i => native.ContainerFromIndex(i) is not null);
             Check(count > 0 && count < 500, $"List virtualizes containers ({count}/1000)");
@@ -172,6 +174,46 @@ static class CollectionChecks
     static string? ItemText(NativeListView list, int index) =>
         (list.ContainerFromIndex(index) as ListViewItem)?.ContentTemplateRoot is ContentControl host &&
         host.Content is TextBlock text ? text.Text : null;
+
+    static void CheckAttachment(Microsoft.Maui.IMauiContext context, Action<bool, string> check)
+    {
+        var handler = new CollectionViewHandler();
+        handler.SetMauiContext(context);
+        try
+        {
+            var empty = new CollectionView();
+            handler.SetVirtualView(empty);
+            var platform = handler.PlatformView;
+            check(platform.Items.Count == 0, "Empty CollectionView attaches for the first time");
+            handler.SetVirtualView(empty);
+            check(ReferenceEquals(platform, handler.PlatformView), "Same-view assignment retains native list");
+
+            var oldSource = new ObservableCollection<string> { "Old item" };
+            var populated = new CollectionView { ItemsSource = oldSource };
+            handler.SetVirtualView(populated);
+            check(platform.Items.Count == 1 && empty.Handler is null, "Rebinding attaches populated view");
+            var source = new ObservableCollection<string> { "New item" };
+            var replacement = new CollectionView { ItemsSource = source, SelectionMode = Maui.SelectionMode.Single };
+            handler.SetVirtualView(replacement);
+            oldSource.Add("Detached item");
+            check(platform.Items.Count == 1 && populated.Handler is null, "Rebinding detaches the old source");
+            var notifications = 0;
+            replacement.SelectionChanged += (_, _) => notifications++;
+            platform.SelectedIndex = 0;
+            check(Equals(replacement.SelectedItem, source[0]) && notifications == 1,
+                "Rebinding keeps one selection subscription");
+            ((Microsoft.Maui.IElementHandler)handler).DisconnectHandler();
+            check(replacement.Handler is null && platform.Items.Count == 0, "Disconnect clears attachment");
+            handler.SetVirtualView(replacement);
+            var reconnected = handler.PlatformView;
+            source.Add("After reconnect");
+            check(reconnected.Items.Count == 2, "Reconnect recreates native list and observes source once");
+        }
+        finally
+        {
+            ((Microsoft.Maui.IElementHandler)handler).DisconnectHandler();
+        }
+    }
 
     sealed class TestTemplateSelector : Maui.DataTemplateSelector
     {

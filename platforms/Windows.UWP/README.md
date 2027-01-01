@@ -177,7 +177,8 @@ fewer than 1,000. Check keyboard and physical gamepad focus and selection separa
 Click **Run CollectionView checks (Debug)** on the Controls page, or activate the deployed
 Debug package with `--collection-tests`, to exercise native realization,
 template changes, selection, collection mutations, scrolling, source replacement, background
-updates and disconnect. Results are written to `LocalState/collection-checks.log`. These
+updates, first attachment, same-view assignment, rebinding and disconnect/reconnect.
+Results are written to `LocalState/collection-checks.log`. These
 checks have not yet been run on Windows.
 
 Windows desktop validation includes injected D-pad/left-stick/A virtual keys, Enter, Space,

@@ -68,7 +68,7 @@ public sealed class CollectionViewHandler : UWPViewHandler<CollectionView, Nativ
 
     public override void SetVirtualView(IView view)
     {
-        var oldView = VirtualView;
+        var oldView = ((IElementHandler)this).VirtualView as CollectionView;
         var rebind = oldView is not null && !ReferenceEquals(oldView, view);
         if (rebind)
         {
@@ -479,7 +479,8 @@ public sealed class CollectionViewHandler : UWPViewHandler<CollectionView, Nativ
         if (!_selectionDirty)
             return;
         _selectionDirty = false;
-        if (VirtualView is { } view && PlatformView is not null)
+        if (((IElementHandler)this).VirtualView is CollectionView view &&
+            ((IElementHandler)this).PlatformView is NativeListView)
             MapSelection(this, view);
     }
 
