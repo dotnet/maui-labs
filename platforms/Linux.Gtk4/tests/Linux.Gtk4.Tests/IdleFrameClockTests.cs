@@ -105,13 +105,53 @@ public class IdleFrameClockTests(ITestOutputHelper output)
 			nativeChild.GetAllocatedWidth() == width && nativeChild.GetAllocatedHeight() == height;
 	}
 
+	[GtkRuntimeFact]
+	public void Page_FollowsAResizeWhileIdle_AfterItMovedToAnotherWindow()
+	{
+		using var app = CreateApp();
+		var panels = new List<GtkLayoutPanel>();
+		var child = new BoxView { HeightRequest = 30 };
+		var layout = TrackPanel(new VerticalStackLayout { Children = { child } }, panels);
+		var page = new ContentPage { Content = layout };
+		var native = (Gtk.Widget)page.ToPlatform(new GtkMauiContext(app.Services));
+		var nativeChild = (Gtk.Widget)child.Handler!.PlatformView!;
+		using var firstWindow = Show(native);
+		Gtk.Window? secondWindow = null;
+		try
+		{
+			PumpUntil(() => HasWidth(400), "first layout");
+			AssertRests(firstWindow, "in the first window");
+
+			// The first window stays open, so its frame clock is still there to be watched by mistake.
+			firstWindow.SetChild(null);
+			secondWindow = Show(native);
+			PumpUntil(() => native.GetMapped() && HasWidth(400), "moved to the second window");
+			AssertRests(secondWindow, "in the second window");
+
+			secondWindow.SetDefaultSize(520, 340);
+			PumpUntil(() => HasWidth(520), "resize while idle in the second window");
+			AssertRests(secondWindow, "in the second window, after a resize");
+		}
+		finally
+		{
+			Close(secondWindow ?? firstWindow, page, panels);
+			if (secondWindow != null)
+			{
+				firstWindow.Destroy();
+				secondWindow.Dispose();
+			}
+		}
+
+		bool HasWidth(int width) => page.Width == width && nativeChild.GetAllocatedWidth() == width;
+	}
+
 	void CheckPage(GtkMauiContext context, PageContent kind)
 	{
 		var panels = new List<GtkLayoutPanel>();
 		var rows = new List<Grid>();
 		var probe = new BoxView { HeightRequest = 30 };
 		var layout = TrackPanel(new VerticalStackLayout { Children = { probe, new Label { Text = "Idle" } } }, panels);
-		var page = TrackPanel(new ContentPage
+		var page = new ContentPage
 		{
 			Content = kind switch
 			{
@@ -134,7 +174,7 @@ public class IdleFrameClockTests(ITestOutputHelper output)
 				},
 				_ => layout,
 			},
-		}, panels);
+		};
 		using var window = Show((Gtk.Widget)page.ToPlatform(context));
 		try
 		{
