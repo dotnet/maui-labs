@@ -399,6 +399,94 @@ public class DevFlowAgentServiceLifecycleTests
         Assert.Equal(new[] { "get_echo", "post_echo" }, toolNames);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tap_SkipsSecondaryOnlyRecognizers(bool useGesture)
+    {
+        var port = GetFreePort();
+        using var service = new MauiDevFlowAgentService(new AgentOptions { Port = port });
+        using var client = new AgentClient("localhost", port);
+        var label = new Label { AutomationId = "TapButtons" };
+        var received = new List<ButtonsMask>();
+        var secondary = new TapGestureRecognizer { Buttons = ButtonsMask.Secondary };
+        secondary.Tapped += (_, _) => received.Add(ButtonsMask.Secondary);
+        label.GestureRecognizers.Add(secondary);
+        var app = new Application();
+        typeof(Application)
+            .GetMethod("AddWindow", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(app, [new Window(new ContentPage { Content = label })]);
+        service.StartServerOnly(new ImmediateDispatcher());
+        service.BindApp(app);
+        Assert.NotNull(await WaitForStatusAsync(client));
+
+        async Task<bool> TapAsync()
+        {
+            var target = Assert.Single(Flatten(await client.GetTreeAsync()),
+                element => element.AutomationId == label.AutomationId);
+            if (!useGesture)
+                return await client.TapAsync(target.Id, target.CaptureEpoch, target.RegistryGeneration);
+
+            return await client.GestureAsync("tap", target.Id, direction: null, distance: null,
+                durationMs: null, target.CaptureEpoch, target.RegistryGeneration);
+        }
+
+        var handled = await TapAsync();
+        Assert.Empty(received);
+        Assert.False(handled);
+
+        var primary = new TapGestureRecognizer { Buttons = ButtonsMask.Primary | ButtonsMask.Secondary };
+        primary.Tapped += (_, _) => received.Add(ButtonsMask.Primary);
+        label.GestureRecognizers.Add(primary);
+        Assert.True(await TapAsync());
+        Assert.Equal([ButtonsMask.Primary], received);
+    }
+
+    [Fact]
+    public async Task SecondaryTap_InvokesMatchingRecognizerWithoutClickingButton()
+    {
+        var port = GetFreePort();
+        using var service = new MauiDevFlowAgentService(new AgentOptions { Port = port });
+        using var client = new AgentClient("localhost", port);
+        var button = new Button { AutomationId = "SecondaryButton" };
+        var clicked = 0;
+        var primary = 0;
+        var secondary = 0;
+        button.Clicked += (_, _) => clicked++;
+        var primaryTap = new TapGestureRecognizer();
+        primaryTap.Tapped += (_, _) => primary++;
+        var secondaryTap = new TapGestureRecognizer { Buttons = ButtonsMask.Secondary };
+        secondaryTap.Tapped += (_, _) => secondary++;
+        button.GestureRecognizers.Add(primaryTap);
+        var app = new Application();
+        typeof(Application)
+            .GetMethod("AddWindow", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(app, [new Window(new ContentPage { Content = button })]);
+        service.StartServerOnly(new ImmediateDispatcher());
+        service.BindApp(app);
+        Assert.NotNull(await WaitForStatusAsync(client));
+
+        async Task<ActionResult> TapSecondaryAsync()
+        {
+            var target = Assert.Single(Flatten(await client.GetTreeAsync()),
+                element => element.AutomationId == button.AutomationId);
+            return await client.TapResultAsync(target.Id, target.CaptureEpoch, target.RegistryGeneration, "secondary");
+        }
+
+        var unmatched = await TapSecondaryAsync();
+        Assert.False(unmatched.Success);
+        Assert.Contains("No secondary tap recognizer", unmatched.Error);
+        Assert.Equal(0, clicked);
+        Assert.Equal(0, primary);
+
+        button.GestureRecognizers.Add(secondaryTap);
+        var matched = await TapSecondaryAsync();
+        Assert.True(matched.Success, matched.Error);
+        Assert.Equal(0, clicked);
+        Assert.Equal(0, primary);
+        Assert.Equal(1, secondary);
+    }
+
     [Fact]
     public async Task CaptureEpoch_RemainsValidAcrossPollingAndExpiresAfterMutation()
     {

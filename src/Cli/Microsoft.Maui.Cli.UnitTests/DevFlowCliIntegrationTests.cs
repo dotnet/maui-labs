@@ -87,6 +87,20 @@ public class DevFlowCliIntegrationTests
     }
 
     [Fact]
+    public async Task UiTap_WhenAgentRejectsTap_ReportsAgentError()
+    {
+        await using var server = new MockAgentServer(failTapWithServerError: true);
+        await server.StartAsync();
+        var cli = new CliTestHarness(server.Port);
+
+        var result = await cli.InvokeAsync("devflow", "ui", "tap", "el-1", "--json");
+
+        Assert.Equal(1, result.ExitCode);
+        using var error = JsonDocument.Parse(result.StdErr);
+        Assert.Contains("Agent action failed.", error.RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
     public async Task UiTap_ByAutomationId_PrefersActionableTargetAndForwardsCaptureMetadata()
     {
         var (server, cli) = await CreateFixturesAsync();

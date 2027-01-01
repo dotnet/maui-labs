@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Microsoft.Maui.Cli.DevFlow.Mcp;
 
@@ -19,10 +20,15 @@ public sealed class InteractionTools
 		[Description("Capture epoch from maui_tree or maui_hittest; stale epochs are rejected")] long? captureEpoch = null,
 		[Description("Native registry generation from maui_tree or maui_hittest")] long? registryGeneration = null,
 		[Description("Tap at this X inside the element, in device-independent units from its left edge. Requires y.")] double? x = null,
-		[Description("Tap at this Y inside the element, in device-independent units from its top edge. Requires x.")] double? y = null)
+		[Description("Tap at this Y inside the element, in device-independent units from its top edge. Requires x.")] double? y = null,
+		[Description("Button: primary (default) or secondary (MAUI tap recognizer only; no coordinates).")] string? button = null)
 	{
 		if (x.HasValue != y.HasValue)
 			return "Tap at a point needs both 'x' and 'y'.";
+		if (button is not (null or "primary" or "secondary"))
+			throw new McpException("Button must be 'primary' or 'secondary'.");
+		if (button == "secondary" && x.HasValue)
+			throw new McpException("Secondary tap cannot be combined with 'x' and 'y'.");
 
 		using var agent = await session.GetAgentClientAsync(agentPort);
 		if (x is { } px && y is { } py)
@@ -34,11 +40,11 @@ public sealed class InteractionTools
 				$"Failed to tap element '{elementId}' at ({px:0.#}, {py:0.#}). {pointResult.Error}".TrimEnd());
 		}
 
-		var result = await agent.TapResultAsync(elementId, captureEpoch, registryGeneration);
+		var result = await agent.TapResultAsync(elementId, captureEpoch, registryGeneration, button ?? "primary");
 		return McpActionResult.RequireSuccess(
 			result,
-			$"Tapped element '{elementId}' successfully.",
-			$"Failed to tap element '{elementId}'. Element may not exist or is not tappable.");
+			button == "secondary" ? $"Secondary tapped element '{elementId}'." : $"Tapped element '{elementId}' successfully.",
+			$"Failed to tap element '{elementId}'. {result.Error ?? "Element may not exist or is not tappable."}");
 	}
 
 	[McpServerTool(Name = "maui_fill"), Description("Fill text into an Entry, Editor, or SearchBar element. Replaces existing text.")]

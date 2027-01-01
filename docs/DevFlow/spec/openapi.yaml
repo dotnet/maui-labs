@@ -840,8 +840,13 @@ paths:
       tags: [ui-actions]
       summary: Tap element, or a point inside it
       description: >
-        Taps an element by ID. With x and y — device-independent units from the element's
-        top-left, given together — the tap is instead delivered as a real touch at that point
+        Taps an element by ID using the primary button by default. Agents advertising the
+        ui.actions secondary-tap feature also accept button: secondary to invoke a matching
+        MAUI TapGestureRecognizer on the target. This does not inject a native right-click
+        and cannot be combined with x or y. When a managed tap raises Tapped, MAUI reports the
+        recognizer's configured Buttons mask, not the requested button. With x and y —
+        device-independent units from the element's top-left, given together — the tap is
+        instead delivered as a real touch at that point
         inside the element. That is how content drawn on a canvas is tapped: SkiaSharp's
         SKCanvasView, GraphicsView, and controls drawn with Microsoft.Maui.Graphics such as
         Syncfusion's charts hit-test the touch location themselves, and what they draw has no

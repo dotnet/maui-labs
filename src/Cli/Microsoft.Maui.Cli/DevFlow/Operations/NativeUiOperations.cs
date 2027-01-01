@@ -58,11 +58,10 @@ internal sealed class NativeUiOperations(AgentClient client)
         int? itemIndex, int? groupIndex, string? position) =>
         client.ScrollAsync(id, dx, dy, animated, window, itemIndex, groupIndex, position);
 
-    internal Task<bool> TapAsync(ElementInfo element)
+    internal Task<ActionResult> TapAsync(ElementInfo element, string button)
     {
         var (epoch, generation) = GetCaptureMetadata(element);
-
-        return client.TapAsync(element.Id, epoch, generation);
+        return client.TapResultAsync(element.Id, epoch, generation, button);
     }
 
     internal Task<ActionResult> TapAtAsync(ElementInfo element, double x, double y)

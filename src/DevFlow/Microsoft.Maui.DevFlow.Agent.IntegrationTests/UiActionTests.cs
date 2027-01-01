@@ -115,6 +115,33 @@ public class UiActionTests : IntegrationTestBase
     }
 
     [Fact]
+    [Trait(TestFramework.Trait, TestFramework.Maui)]
+    public async Task Tap_HonorsPrimaryAndSecondaryRecognizerMasks()
+    {
+        await NavigateToPageAsync("//gestures", "SecondaryOnlyTapTarget");
+        try
+        {
+            var before = (await FindElementAsync("TapButtonStatusLabel")).Text;
+            var secondaryOnly = await FindElementAsync("SecondaryOnlyTapTarget");
+            await Client.TapAsync(secondaryOnly.Id, secondaryOnly.CaptureEpoch, secondaryOnly.RegistryGeneration);
+            Assert.Equal(before, (await FindElementAsync("TapButtonStatusLabel")).Text);
+
+            var both = await FindElementAsync("BothButtonsTapTarget");
+            Assert.True(await Client.TapAsync(both.Id, both.CaptureEpoch, both.RegistryGeneration));
+            Assert.Equal("tap button: primary", (await FindElementAsync("TapButtonStatusLabel")).Text);
+
+            both = await FindElementAsync("BothButtonsTapTarget");
+            var result = await Client.TapResultAsync(both.Id, both.CaptureEpoch, both.RegistryGeneration, "secondary");
+            Assert.True(result.Success, result.Error);
+            Assert.Equal("tap button: secondary", (await FindElementAsync("TapButtonStatusLabel")).Text);
+        }
+        finally
+        {
+            await NavigateToMainPageAsync();
+        }
+    }
+
+    [Fact]
     public async Task Fill_AndTap_AddsTodo()
     {
         await NavigateToMainPageAsync();

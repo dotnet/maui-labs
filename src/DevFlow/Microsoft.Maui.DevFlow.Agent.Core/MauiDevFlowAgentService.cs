@@ -150,7 +150,7 @@ public partial class MauiDevFlowAgentService : DevFlowAgentService
         {
             ["version"] = 2,
             ["supported"] = true,
-            ["features"] = new[] { "tap", "fill", "clear", "focus", "scroll", "navigate", "resize", "back", "key", "gesture", "batch", "capture-bound-batch", "properties", "property-descriptors", "stale-capture-rejection" },
+            ["features"] = new[] { "tap", "secondary-tap", "fill", "clear", "focus", "scroll", "navigate", "resize", "back", "key", "gesture", "batch", "capture-bound-batch", "properties", "property-descriptors", "stale-capture-rejection" },
             ["gestures"] = SupportedGestures,
             ["reason"] = (string?)null
         };
@@ -2972,8 +2972,13 @@ public partial class MauiDevFlowAgentService : DevFlowAgentService
         var body = request.BodyAs<TapRequest>();
         if (body?.ElementId == null)
             return HttpResponse.Error("elementId is required");
+        if (body.Button is not (null or "primary" or "secondary"))
+            return HttpResponse.Error("button must be 'primary' or 'secondary'");
         if (body.X.HasValue != body.Y.HasValue)
             return HttpResponse.Error("x and y must be given together");
+        var secondary = body.Button == "secondary";
+        if (secondary && (body.X.HasValue || IsNativeElementId(body.ElementId)))
+            return HttpResponse.Error("Secondary tap requires a MAUI element ID and does not support x and y");
         if (await PrepareUiMutationAsync(request, body, body.ElementId) is { } staleCapture)
             return staleCapture;
 
@@ -3030,6 +3035,18 @@ public partial class MauiDevFlowAgentService : DevFlowAgentService
             if (el == null) return "Element not found";
             CaptureMutationTarget(request, el);
 
+            if (secondary)
+            {
+                if (el is not View viewWithSecondary ||
+                    viewWithSecondary.GestureRecognizers.OfType<TapGestureRecognizer>().FirstOrDefault(
+                        gesture => gesture.NumberOfTapsRequired == 1 && gesture.Buttons.HasFlag(ButtonsMask.Secondary)) is not { } recognizer)
+                    return $"No secondary tap recognizer on {el.GetType().FullName}";
+
+                return TryInvokeTapped(recognizer, viewWithSecondary)
+                    ? "ok"
+                    : $"Unable to invoke the secondary tap recognizer on {el.GetType().FullName}";
+            }
+
             switch (el)
             {
                 case Button btn:
@@ -3076,7 +3093,7 @@ public partial class MauiDevFlowAgentService : DevFlowAgentService
                 case MenuItem mi:
                     ((IMenuItemController)mi).Activate();
                     return "ok";
-                case InputView input when !input.GestureRecognizers.OfType<TapGestureRecognizer>().Any():
+                case InputView input when FindPrimaryTapRecognizer(input) is null:
                     return input.Focus() ? "ok" : $"Unable to focus {el.GetType().FullName}";
                 case Picker picker:
                     picker.Focus();
@@ -3103,7 +3120,7 @@ public partial class MauiDevFlowAgentService : DevFlowAgentService
                     return "ok";
                 case IView view when view is View v:
                     // Try TapGestureRecognizer: Command first, then Tapped event via reflection
-                    var tapGesture = v.GestureRecognizers.OfType<TapGestureRecognizer>().FirstOrDefault();
+                    var tapGesture = FindPrimaryTapRecognizer(v);
                     if (tapGesture != null)
                     {
                         if (tapGesture.Command != null)
@@ -3159,6 +3176,10 @@ public partial class MauiDevFlowAgentService : DevFlowAgentService
 
         return result == "ok" ? HttpResponse.Ok("Tapped") : HttpResponse.Error(result);
     }
+
+    private static TapGestureRecognizer? FindPrimaryTapRecognizer(View view)
+        => view.GestureRecognizers.OfType<TapGestureRecognizer>()
+            .FirstOrDefault(gesture => gesture.Buttons.HasFlag(ButtonsMask.Primary));
 
     internal static void CaptureMutationTarget(HttpRequest request, object target)
     {

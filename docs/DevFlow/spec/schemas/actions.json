@@ -45,6 +45,10 @@
         "registryGeneration": {
           "$ref": "#/$defs/RegistryGeneration"
         },
+        "button": {
+          "enum": ["primary", "secondary", null],
+          "description": "Defaults to primary. Secondary invokes a matching MAUI TapGestureRecognizer on the element; it does not inject a native pointer event and cannot be combined with x or y. Check ui.actions for the secondary-tap feature before sending it."
+        },
         "x": {
           "type": [
             "number",
@@ -845,6 +849,10 @@
             "null"
           ],
           "description": "Target element identifier."
+        },
+        "button": {
+          "$ref": "#/$defs/TapRequest/properties/button",
+          "description": "Button for a tap action."
         },
         "x": {
           "type": [

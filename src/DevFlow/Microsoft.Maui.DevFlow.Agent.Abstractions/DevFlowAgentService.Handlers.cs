@@ -1112,6 +1112,7 @@ public partial class DevFlowAgentService
         public string? Action { get; set; }
         public string? Type { get; set; }
         public string? ElementId { get; set; }
+        public string? Button { get; set; }
         public string? Text { get; set; }
         public string? Route { get; set; }
         public string? Property { get; set; }
@@ -3353,6 +3354,8 @@ public class ActionRequest : CaptureBoundRequest
 /// </summary>
 public class TapRequest : ActionRequest
 {
+    /// <summary>Primary (default) or secondary. Secondary is only supported for managed element taps.</summary>
+    public string? Button { get; set; }
     public double? X { get; set; }
     public double? Y { get; set; }
 }
