@@ -40,6 +40,8 @@ public partial class App : MauiUWPApplication
                 EssentialsChecks.RunWhenLoaded("read");
             else if (args.Arguments == "--collection-tests")
                 CollectionChecks.RunWhenLoaded();
+            else if (args.Arguments == "--shell-tests")
+                ShellChecks.RunWhenLoaded();
 #endif
         }
         catch (Exception exception)

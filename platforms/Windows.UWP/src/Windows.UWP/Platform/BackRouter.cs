@@ -1,5 +1,6 @@
 using FlyoutPage = Microsoft.Maui.Controls.FlyoutPage;
 using MauiPage = Microsoft.Maui.Controls.Page;
+using MauiShell = Microsoft.Maui.Controls.Shell;
 using NavigationPage = Microsoft.Maui.Controls.NavigationPage;
 using TabbedPage = Microsoft.Maui.Controls.TabbedPage;
 
@@ -28,6 +29,13 @@ internal static class BackRouter
     {
         switch (page)
         {
+            case MauiShell shell:
+                if (shell.FlyoutBehavior == FlyoutBehavior.Flyout && shell.FlyoutIsPresented)
+                {
+                    shell.FlyoutIsPresented = false;
+                    return true;
+                }
+                return CloseFlyout(shell.CurrentPage);
             case FlyoutPage flyout:
                 IFlyoutView view = flyout;
                 if (view.FlyoutBehavior != FlyoutBehavior.Flyout || !view.IsPresented)

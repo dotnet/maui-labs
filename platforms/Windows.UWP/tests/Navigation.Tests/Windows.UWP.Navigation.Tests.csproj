@@ -12,6 +12,8 @@
     <Compile Include="..\..\src\Windows.UWP\Platform\BackRouter.cs" Link="BackRouter.cs" />
     <Compile Include="..\..\src\Windows.UWP\Platform\DialogQueue.cs" Link="DialogQueue.cs" />
     <Compile Include="..\..\src\Windows.UWP\Platform\PickerDismissal.cs" Link="PickerDismissal.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\ShellRoutePath.cs" Link="ShellRoutePath.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\ShellConfiguration.cs" Link="ShellConfiguration.cs" />
     <Compile Include="..\..\src\Windows.UWP\Handlers\PickerValues.cs" Link="PickerValues.cs" />
     <Compile Include="..\..\src\Windows.UWP\Handlers\CollectionViewConfiguration.cs" Link="CollectionViewConfiguration.cs" />
     <Compile Include="..\..\src\Windows.UWP\Handlers\CollectionUpdateQueue.cs" Link="CollectionUpdateQueue.cs" />

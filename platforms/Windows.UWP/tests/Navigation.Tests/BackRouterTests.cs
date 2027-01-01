@@ -32,6 +32,16 @@ public class BackRouterTests
     }
 
     [Fact]
+    public void GoBack_WithPresentedShellFlyout_ClosesFlyout()
+    {
+        var shell = new Shell { FlyoutIsPresented = true };
+
+        Assert.True(BackRouter.GoBack(shell));
+
+        Assert.False(shell.FlyoutIsPresented);
+    }
+
+    [Fact]
     public async Task GoBack_WithPushedPage_PopsIt()
     {
         var navigation = await PushedAsync();

@@ -15,7 +15,8 @@ Image, Border, ScrollView, Picker, DatePicker, TimePicker and layouts, plus visi
 and `AutomationId`. Label, Button, Entry and Editor also map text colour, font size and fonts
 registered with `ConfigureFonts`.
 
-CollectionView has an experimental vertical-list handler described below.
+CollectionView has an experimental vertical-list handler described below. Shell supports
+core flyout and section selection, routed page navigation, and back handling.
 
 - **Image**: file, URI and stream sources, and font glyphs. No SVG. Remote URIs need the
   `internetClient` capability. A `MauiImage` isn't processed; add the file to the app package.
@@ -74,7 +75,18 @@ of a platform-specific limitation.
   dismiss an open dialog or picker, close an open navigation flyout, then call MAUI's back handling.
   At the root the request is left to the system.
 
-Shell is not implemented.
+**Shell**: native UWP flyout, section tabs, and selected-page host. Absolute Shell routes are used
+for flyout and section selection; Shell's own `GoToAsync` implementation handles route registration,
+query values and back-stack behavior. The sample covers two flyout items, sections, a registered
+detail route and a query value. Search, toolbar items and title views, flyout header/footer/item
+templates, menu-item activation, custom flyout brushes/images, tab styling and nested Shell
+hierarchies are not implemented. Unsupported flyout templates, title views, custom brushes/images
+and toolbar items throw `NotSupportedException` instead of being silently ignored.
+
+> **Xbox warning (not yet verified on console):** Shell flyout focus/selection, Pivot section
+> navigation and Shell route back behavior have only been implemented against UWP XAML controls.
+> Validate each with a physical Xbox controller before relying on them; desktop gamepad emulation
+> does not prove Xbox compatibility.
 
 ## Dialogs and modal pages
 
@@ -159,6 +171,20 @@ that navigation and modal changes are immediate.
 Gamepad B itself still needs a manual check.
 Manually check picker focus, confirmation, cancellation and back/B with a keyboard and physical
 controller, including accessibility announcements for an empty date or time.
+
+### Shell checks
+
+From the Controls page, open **the Shell demo**. Verify the workspace and reports flyout items,
+section tabs, navigation to the detail route, the displayed query value, Shell back navigation,
+and return to the Controls page. Repeat navigation and switch sections before leaving the demo to
+check that only the selected Shell page is hosted.
+
+Click **Run Shell checks (Debug)** or activate the deployed Debug package with `--shell-tests` to
+exercise route selection, native Pivot selection, query delivery, back navigation, native flyout
+dismissal, invalid routes, repeated page hosting and cleanup. Results are written to
+`LocalState/shell-checks.log`. The implementation uses UWP XAML flyout and Pivot controls;
+physical controller focus, flyout selection, Pivot navigation and gamepad B on Xbox still require
+manual validation.
 
 ### Essentials regression checks
 
