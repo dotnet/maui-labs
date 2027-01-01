@@ -81,17 +81,21 @@ public static MauiTestApp CreateMauiTestApp()
 
 ## Switch to NUnit
 
-1. Replace the `MSTest.TestAdapter` and `MSTest.TestFramework` packages and implicit using:
+These steps are for iOS and Mac Catalyst. They don't work on Android yet, so keep MSTest if you test there.
+
+1. Replace the `MSTest.TestAdapter` and `MSTest.TestFramework` packages and implicit using. Keep the `Microsoft.Maui.Testing` reference:
 
 ```xml
 <PropertyGroup>
+  <!-- Keep the template's property: without it, Mac Catalyst runs no tests. -->
+  <EnableMSTestRunner>true</EnableMSTestRunner>
   <EnableNUnitRunner>true</EnableNUnitRunner>
 </PropertyGroup>
 
 <ItemGroup>
-  <PackageReference Include="Microsoft.Maui.Testing" Version="0.1.0-preview.12" />
-  <PackageReference Include="NUnit" Version="4.4.0" />
-  <PackageReference Include="NUnit3TestAdapter" Version="6.2.0" />
+  <PackageReference Include="NUnit" Version="5.1.0" />
+  <PackageReference Include="NUnit3TestAdapter" Version="5.2.0" />
+  <PackageReference Include="Microsoft.Testing.Extensions.VSTestBridge" Version="2.3.2" />
 </ItemGroup>
 
 <ItemGroup>
@@ -109,6 +113,11 @@ builder.ConfigureTestApplication(testApplication =>
 ```
 
 3. Change `[TestClass]`/`[TestMethod]` to NUnit's `[TestFixture]`/`[Test]` attributes and use NUnit assertions.
+
+These versions were tested in Debug on Mac Catalyst and an iOS 27.2 simulator, with `Microsoft.Maui.Testing` 0.1.0-preview.19.26623.4. Keep these in mind before you update them:
+
+- `NUnit3TestAdapter` 6.2.0 and 6.4.0 crash on Mac Catalyst and iOS ([nunit/nunit3-vs-adapter#1549](https://github.com/nunit/nunit3-vs-adapter/issues/1549)).
+- Adapter 5.2.0 needs the `Microsoft.Testing.Extensions.VSTestBridge` reference. Without it, the run fails with a `TypeLoadException`.
 
 ## xUnit status
 
