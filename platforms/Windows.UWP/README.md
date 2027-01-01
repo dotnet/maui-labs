@@ -100,7 +100,9 @@ tooling rejects that configuration.
 `Windows.UWP.MauiDependencies` resolves MAUI in portable `net10.0` and `net11.0`
 projects. Its packages are private so Windows projects do not reselect WinUI assets.
 `NeutralMauiReferences.targets` supplies the resolved managed assemblies and localized
-resources to the backend and sample, which target `windows10.0.26100.0`.
+resources to the backend and sample, which target `windows10.0.26100.0`. Localized
+assemblies are copied as reference satellites rather than `Content`, so Windows resource
+(PRI) indexing does not treat their culture folders as language resources without a default.
 
 For a project-reference consumer, follow the sample: reference the backend and import
 `src/Windows.UWP/buildTransitive/NeutralMauiReferences.targets`. Do not add a direct

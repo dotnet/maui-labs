@@ -27,11 +27,19 @@
                  Condition="'%(_NeutralMauiAssemblies.Culture)' == ''">
         <Private>true</Private>
       </Reference>
-      <Content Include="@(_NeutralMauiAssemblies)" Condition="'%(_NeutralMauiAssemblies.Culture)' != ''">
-        <Link>%(_NeutralMauiAssemblies.DestinationSubPath)</Link>
-        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-      </Content>
+    </ItemGroup>
+  </Target>
+
+  <!-- Satellites must not be Content: PRI indexing reads their culture folders as language
+       qualifiers, leaving resources with no default or neutral candidate (0x80073B0C). -->
+  <Target Name="_CopyNeutralMauiSatellites" AfterTargets="ResolveAssemblyReferences"
+          Condition="'$(TargetFramework)' != ''">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Include="@(_NeutralMauiAssemblies)" RemoveMetadata="NuGetPackageId;NuGetPackageVersion"
+                               Condition="'%(_NeutralMauiAssemblies.Culture)' != ''">
+        <DestinationSubDirectory>%(_NeutralMauiAssemblies.Culture)\</DestinationSubDirectory>
+        <DestinationSubPath>%(_NeutralMauiAssemblies.Culture)\%(Filename)%(Extension)</DestinationSubPath>
+      </ReferenceCopyLocalPaths>
     </ItemGroup>
   </Target>
 </Project>
