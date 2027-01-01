@@ -1,5 +1,6 @@
 using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platforms.Windows.UWP;
+using Microsoft.Maui.Platforms.Windows.UWP.BlazorWebView;
 using Microsoft.Maui.Platforms.Windows.UWP.Essentials;
 
 namespace UwpSample;
@@ -42,6 +43,8 @@ public partial class App : MauiUWPApplication
                 CollectionChecks.RunWhenLoaded();
             else if (args.Arguments == "--shell-tests")
                 ShellChecks.RunWhenLoaded();
+            else if (args.Arguments == "--webview-tests")
+                WebViewChecks.RunWhenLoaded();
 #endif
         }
         catch (Exception exception)
@@ -55,6 +58,7 @@ public partial class App : MauiUWPApplication
         MauiApp.CreateBuilder()
             .UseMauiAppUwp<SampleApplication>()
             .UseUwpEssentials()
+            .UseUwpBlazorWebView()
             .ConfigureFonts(fonts => fonts.AddFont("OpenSans-Regular.ttf", "OpenSans"))
             .Build();
 }

@@ -22,7 +22,10 @@ public class XboxCompatibilityAnalyzerTests
         {
             public class Window { public double Width { get; set; } public string Title { get; set; } = ""; }
             public class PointerGestureRecognizer { }
+            public class WebView { }
         }
+        namespace Microsoft.AspNetCore.Components.WebView.Maui { public class BlazorWebView { } }
+        namespace Microsoft.Maui.Platforms.Windows.UWP.BlazorWebView { public class UWPBlazorWebView { } }
         """;
 
     [Theory]
@@ -30,6 +33,9 @@ public class XboxCompatibilityAnalyzerTests
     [InlineData("Microsoft.Maui.ApplicationModel.DataTransfer.IClipboard c = null!; c.SetText(\"a\");", "MAUIXBOX001")]
     [InlineData("var w = new Microsoft.Maui.Controls.Window { Width = 1 };", "MAUIXBOX008")]
     [InlineData("var p = new Microsoft.Maui.Controls.PointerGestureRecognizer();", "MAUIXBOX009")]
+    [InlineData("var w = new Microsoft.Maui.Controls.WebView();", "MAUIXBOX010")]
+    [InlineData("var b = new Microsoft.AspNetCore.Components.WebView.Maui.BlazorWebView();", "MAUIXBOX010")]
+    [InlineData("var b = new Microsoft.Maui.Platforms.Windows.UWP.BlazorWebView.UWPBlazorWebView();", "MAUIXBOX010")]
     public async Task UnsupportedApi_ReportsOneWarning(string statement, string id)
     {
         var diagnostic = Assert.Single(await AnalyzeAsync(statement));

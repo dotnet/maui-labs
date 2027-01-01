@@ -6,7 +6,9 @@
 > rendering remain unverified. Navigation and dialogs have been tried in the Windows sample.
 > Animation, transitions and pickers have been tried in the Windows sample. Pickers still need
 > accessibility and Xbox validation. The Essentials foundation was confirmed on PC. CollectionView
-> has not yet been validated on Windows, Xbox or Native AOT. Shell and most Essentials services are missing.
+> has not yet been validated on Windows, Xbox or Native AOT. Shell and the five Essentials
+> foundation services are implemented but still need broader runtime validation. Classic WebView
+> is implemented. BlazorWebView is an optional experimental integration; HybridWebView is not supported.
 
 ## Supported controls
 
@@ -17,6 +19,21 @@ registered with `ConfigureFonts`.
 
 CollectionView has an experimental vertical-list handler described below. Shell supports
 core flyout and section selection, routed page navigation, and back handling.
+
+**WebView** uses the native UWP XAML WebView. URL and inline HTML sources, navigation events,
+back/forward/reload, and JavaScript evaluation are mapped. A base URI for inline HTML must be
+absolute. Setting a persistent custom user agent is unsupported and throws
+`NotSupportedException`. Browser rendering, link behavior, keyboard/gamepad interaction and
+accessibility need Windows validation; Xbox compatibility has not been verified.
+
+**BlazorWebView** is in the optional `Windows.UWP.BlazorWebView` project. Add a project reference
+and call `.UseUwpBlazorWebView()` after `.UseMauiAppUwp<TApp>()`; use
+`UWPBlazorWebView` with a packaged host page and `_framework/blazor.webview.js`. The optional
+project keeps Blazor dependencies out of classic WebView consumers. This native `WebView` bridge
+opens external links with the system and raises the Blazor initialization callbacks. MAUI's
+`UrlLoading` customization event is not surfaced because its event arguments are not publicly
+constructible to a standalone backend. The bridge has not been runtime-verified on Windows or
+Xbox. HybridWebView is not supported.
 
 - **Image**: file, URI and stream sources, and font glyphs. No SVG. Remote URIs need the
   `internetClient` capability. A `MauiImage` isn't processed; add the file to the app package.
@@ -186,6 +203,18 @@ dismissal, invalid routes, repeated page hosting and cleanup. Results are writte
 physical controller focus, flyout selection, Pivot navigation and gamepad B on Xbox still require
 manual validation.
 
+### WebView checks
+
+From the Controls page, open **the WebView demo**. Verify inline HTML, JavaScript evaluation,
+absolute URL navigation, back/forward, reload, and navigation status. Click **Run WebView checks
+(Debug)** or activate the deployed Debug package with `--webview-tests` to check native UWP WebView
+hosting, JavaScript evaluation and source replacement. Results are written to
+`LocalState/webview-checks.log`.
+
+From the Controls page, open **the BlazorWebView demo**. Verify the host page and framework script
+load, the counter renders, and clicking its button updates the component. This bridge needs Windows
+runtime verification before use; Xbox focus and gamepad behavior are not verified.
+
 ### Essentials regression checks
 
 Activate the deployed Debug package with `--essentials-tests` to exercise the five facades,
@@ -326,6 +355,7 @@ without evidence of an Xbox-specific limitation.
 | `MAUIXBOX007` | App actions |
 | `MAUIXBOX008` | Window sizing, position and multiple windows |
 | `MAUIXBOX009` | Pointer and drag-and-drop gestures |
+| `MAUIXBOX010` | WebView and BlazorWebView focus/input compatibility (unverified on Xbox) |
 
 To silence all of them:
 

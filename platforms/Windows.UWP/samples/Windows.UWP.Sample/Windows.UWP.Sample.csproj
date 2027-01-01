@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Windows.UWP\Windows.UWP.csproj" />
+    <ProjectReference Include="..\..\src\Windows.UWP.BlazorWebView\Windows.UWP.BlazorWebView.csproj" />
     <ProjectReference Include="..\..\src\Windows.UWP.Essentials\Windows.UWP.Essentials.csproj" />
     <ProjectReference Include="..\..\src\Windows.UWP.Analyzers\Windows.UWP.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework" />
     <Content Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\AppIcon\appicon.png" Link="Assets\Logo.png" CopyToOutputDirectory="PreserveNewest" />
@@ -29,6 +30,8 @@
     <Content Include="Assets\SplashScreen.scale-200.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\AppIcon\appicon.png" Link="Assets\Picture.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\Fonts\OpenSans-Regular.ttf" Link="Assets\Fonts\OpenSans-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="wwwroot\index.html" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(NuGetPackageRoot)microsoft.aspnetcore.components.webview\$(MicrosoftAspNetCoreComponentsWebViewVersion)\staticwebassets\blazor.webview.js" Link="wwwroot\_framework\blazor.webview.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- NuGet consumers get this automatically; project references must import it. -->

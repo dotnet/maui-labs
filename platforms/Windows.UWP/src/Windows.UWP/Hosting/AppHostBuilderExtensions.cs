@@ -55,6 +55,7 @@ public static class AppHostBuilderExtensions
             handlers.AddHandler<CollectionView, CollectionViewHandler>();
             handlers.AddHandler<DatePicker, DatePickerHandler>();
             handlers.AddHandler<TimePicker, TimePickerHandler>();
+            handlers.AddHandler<Microsoft.Maui.Controls.WebView, WebViewHandler>();
             handlers.AddHandler<Switch, SwitchHandler>();
             handlers.AddHandler<CheckBox, CheckBoxHandler>();
             handlers.AddHandler<Slider, SliderHandler>();

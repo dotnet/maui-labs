@@ -135,6 +135,10 @@ public class ControlsPage : ContentPage
         flyout.Clicked += (_, _) => Window!.Page = NavigationDemos.Flyout();
         var shell = new Button { Text = "Open the Shell demo" };
         shell.Clicked += (_, _) => Window!.Page = new ShellDemo();
+        var webView = new Button { Text = "Open the WebView demo" };
+        webView.Clicked += (_, _) => Window!.Page = new WebViewDemoPage();
+        var blazorWebView = new Button { Text = "Open the BlazorWebView demo" };
+        blazorWebView.Clicked += (_, _) => Window!.Page = new BlazorWebViewDemoPage();
         var collection = new Button { Text = "Open CollectionView demo" };
         collection.Clicked += async (_, _) => await Navigation.PushAsync(new CollectionDemoPage());
 
@@ -197,6 +201,8 @@ public class ControlsPage : ContentPage
                 tabs,
                 flyout,
                 shell,
+                webView,
+                blazorWebView,
                 collection,
                 alert,
                 actionSheet,
@@ -222,6 +228,14 @@ public class ControlsPage : ContentPage
             ShellChecks.RunWhenLoaded();
         };
         layout.Children.Add(shellChecks);
+
+        var webViewChecks = new Button { Text = "Run WebView checks (Debug)" };
+        webViewChecks.Clicked += (_, _) =>
+        {
+            Report("WebView checks write webview-checks.log to LocalState.");
+            WebViewChecks.RunWhenLoaded();
+        };
+        layout.Children.Add(webViewChecks);
 #endif
         for (var i = 1; i <= 10; i++)
             layout.Children.Add(new Label { Text = $"Scroll row {i}" });

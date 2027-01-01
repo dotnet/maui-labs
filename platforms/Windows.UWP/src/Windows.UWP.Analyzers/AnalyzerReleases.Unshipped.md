@@ -14,3 +14,4 @@ MAUIXBOX006 | XboxCompatibility | Warning | Vibration, haptics and flashlight
 MAUIXBOX007 | XboxCompatibility | Warning | App actions
 MAUIXBOX008 | XboxCompatibility | Warning | Window sizing and multiple windows
 MAUIXBOX009 | XboxCompatibility | Warning | Pointer and drag-and-drop gestures
+MAUIXBOX010 | XboxCompatibility | Warning | Web content focus and input

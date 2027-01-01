@@ -21,6 +21,7 @@ public sealed class XboxCompatibilityAnalyzer : DiagnosticAnalyzer
     static readonly DiagnosticDescriptor AppActions = Rule("MAUIXBOX007", "App actions");
     static readonly DiagnosticDescriptor Windowing = Rule("MAUIXBOX008", "Window sizing and multiple windows");
     static readonly DiagnosticDescriptor Pointer = Rule("MAUIXBOX009", "Pointer and drag-and-drop gestures");
+    static readonly DiagnosticDescriptor WebContent = Rule("MAUIXBOX010", "Web content focus and input");
 
     static readonly Dictionary<string, DiagnosticDescriptor> Types = BuildTypes();
 
@@ -33,7 +34,7 @@ public sealed class XboxCompatibilityAnalyzer : DiagnosticAnalyzer
     .ToDictionary(name => name, _ => Windowing);
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
-        DataTransfer, Pickers, Communication, Location, Sensors, Feedback, AppActions, Windowing, Pointer);
+        DataTransfer, Pickers, Communication, Location, Sensors, Feedback, AppActions, Windowing, Pointer, WebContent);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -120,6 +121,10 @@ public sealed class XboxCompatibilityAnalyzer : DiagnosticAnalyzer
 
         foreach (var name in new[] { "PointerGestureRecognizer", "DragGestureRecognizer", "DropGestureRecognizer" })
             types["Microsoft.Maui.Controls." + name] = Pointer;
+
+        types["Microsoft.Maui.Controls.WebView"] = WebContent;
+        types["Microsoft.AspNetCore.Components.WebView.Maui.BlazorWebView"] = WebContent;
+        types["Microsoft.Maui.Platforms.Windows.UWP.BlazorWebView.UWPBlazorWebView"] = WebContent;
 
         return types;
     }
