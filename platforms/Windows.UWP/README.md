@@ -3,7 +3,8 @@
 > **Early prototype.** Hosting, content pages, layouts and the controls listed below are
 > implemented. The sample and basic controls were verified in Debug on Windows; tappable borders,
 > layouts and image hosts also have native focus regression checks. Image sources and custom font
-> rendering remain unverified. Navigation and Essentials are missing.
+> rendering remain unverified. Navigation compiles but has not been verified on a device.
+> Alerts, modal pages, Shell and Essentials are missing.
 
 ## Supported controls
 
@@ -24,12 +25,25 @@ registered with `ConfigureFonts`.
 Not yet mapped: Label backgrounds, gradients, control-specific colours (other than
 ActivityIndicator), button borders and padding, and keyboard types.
 
+## Navigation
+
+- **NavigationPage**: push and pop, a bar with title and back button, `HasNavigationBar`,
+  `HasBackButton`, `BarBackgroundColor` and `BarTextColor`. No transitions, toolbar items or
+  title views.
+- **TabbedPage**: a XAML `Pivot`; a gamepad switches tabs with LB/RB. Supports text colours,
+  but not bar backgrounds or tab icons.
+- **FlyoutPage**: a XAML `SplitView` with a menu button. No swipe gesture.
+- **Back**: the system back button (gamepad B on Xbox), Alt+Left and the keyboard Back key
+  close an open flyout, then call MAUI's back handling. At the root the request is left to the system.
+
+Alerts, action sheets, prompts, modal pages and Shell are not implemented.
+
 ## Run the sample
 
 Open `Windows.UWP.slnx` in Visual Studio with the UWP workload, set `Windows.UWP.Sample` as the
 startup project, choose the `x64` platform and the `Windows.UWP.Sample (Package)` launch profile,
 and press F5. It shows a scrollable page with each supported control and a status line that
-updates as you interact. After deployment you can also start **MAUI UWP Sample**
+updates as you interact. Buttons at the end of the control list open the navigation demos. After deployment you can also start **MAUI UWP Sample**
 from the Start menu.
 
 `dotnet run` is not supported: it does not register the app package, and a UWP app needs package
@@ -48,6 +62,19 @@ removal, content/source replacement, nested button hit testing, layout/image hos
 the normal Controls page and writes `focus-navigation-checks.log` to the package's `LocalState`
 folder, then logs key releases and taps for interactive input checks. Ordinary launches and
 Release builds do not run this harness.
+
+### Navigation regression checks
+
+The back routing (root, pop, open flyout, tabs) has unit tests that run on any OS:
+
+```
+dotnet test platforms/Windows.UWP/tests/Navigation.Tests/Windows.UWP.Navigation.Tests.csproj
+```
+
+Native behaviour needs Windows: activate the deployed Debug package with `--navigation-tests`.
+This checks push/pop completion, the bar's back button, focus after push and pop, tab selection
+in both directions and flyout dismissal, then writes `navigation-checks.log` to `LocalState`.
+Gamepad B itself still needs a manual check.
 
 Windows desktop validation includes injected D-pad/left-stick/A virtual keys, Enter, Space,
 Shift+Tab and clicks on the card's text and padding. These checks do not constitute physical

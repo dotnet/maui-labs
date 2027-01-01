@@ -29,6 +29,9 @@ public static class AppHostBuilderExtensions
             handlers.AddHandler<Window, WindowHandler>();
             handlers.AddHandler<ContentPage, PageHandler>();
             handlers.AddHandler<ContentView, PageHandler>();
+            handlers.AddHandler<NavigationPage, NavigationPageHandler>();
+            handlers.AddHandler<TabbedPage, TabbedPageHandler>();
+            handlers.AddHandler<FlyoutPage, FlyoutPageHandler>();
             handlers.AddHandler<Layout, LayoutHandler>();
             handlers.AddHandler<Label, LabelHandler>();
             handlers.AddHandler<Button, ButtonHandler>();

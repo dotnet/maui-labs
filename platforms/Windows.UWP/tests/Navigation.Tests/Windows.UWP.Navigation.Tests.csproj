@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>Microsoft.Maui.Platforms.Windows.UWP.Navigation.Tests</AssemblyName>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit" />
+    <PackageReference Include="Microsoft.Maui.Controls" />
+    <Compile Include="..\..\src\Windows.UWP\Platform\BackRouter.cs" Link="BackRouter.cs" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

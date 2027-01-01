@@ -40,6 +40,8 @@ public abstract partial class MauiUWPApplication : XApplication, IPlatformApplic
 
         var window = Application.CreateWindow(new ActivationState(context));
         window.ToHandler(context);
+        if (window is Microsoft.Maui.Controls.Window controlsWindow)
+            BackNavigation.Connect(controlsWindow);
         window.Created();
         window.Activated();
     }

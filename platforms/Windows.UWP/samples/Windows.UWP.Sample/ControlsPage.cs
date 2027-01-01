@@ -64,6 +64,13 @@ public class ControlsPage : ContentPage
         doubleTap.Tapped += (_, _) => Report("Picture double tapped");
         picture.GestureRecognizers.Add(doubleTap);
 
+        var push = new Button { Text = "Push a details page" };
+        push.Clicked += async (_, _) => await Navigation.PushAsync(NavigationDemos.Details(1));
+        var tabs = new Button { Text = "Open the tabbed page" };
+        tabs.Clicked += async (_, _) => await Navigation.PushAsync(NavigationDemos.Tabs());
+        var flyout = new Button { Text = "Open the flyout page" };
+        flyout.Clicked += (_, _) => Window!.Page = NavigationDemos.Flyout();
+
         var layout = new VerticalStackLayout
         {
             // Stay inside the TV-safe area on Xbox.
@@ -86,12 +93,16 @@ public class ControlsPage : ContentPage
                 progress,
                 indicator,
                 indicatorButton,
+                push,
+                tabs,
+                flyout,
             },
         };
 
         for (var i = 1; i <= 10; i++)
             layout.Children.Add(new Label { Text = $"Scroll row {i}" });
 
+        Title = "Controls";
         Content = new ScrollView { Content = layout };
     }
 }

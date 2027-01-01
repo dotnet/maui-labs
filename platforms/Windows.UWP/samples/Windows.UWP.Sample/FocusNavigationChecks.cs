@@ -15,6 +15,9 @@ static class FocusNavigationChecks
 {
     public static void RunWhenLoaded()
     {
+        // The checks target the Controls page without the sample's navigation bar.
+        var app = (Microsoft.Maui.Controls.Application)((MauiUWPApplication)global::Windows.UI.Xaml.Application.Current).Application;
+        app.Windows[0].Page = new ControlsPage();
         var root = (FrameworkElement)global::Windows.UI.Xaml.Window.Current.Content;
         if (root.IsLoaded)
             Run(root);
@@ -207,7 +210,7 @@ static class FocusNavigationChecks
         }
     }
 
-    static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+    internal static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
         {
