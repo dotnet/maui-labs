@@ -195,6 +195,13 @@ Override virtual methods from `Agent.Abstractions/DevFlowAgentService.cs`:
      point reaches it (below).
      Native swipes try target/descendant swipe recognizers, then target-local pan/raw-touch
      handling, and only then ancestor swipe and pan recognizers.
+     When a paging `UIScrollView` (`PagingEnabled`) is the first scroll view to track a native
+     swipe, pan or point drag along its scrollable axis, DevFlow pages it instead of handing the
+     touch to a child (`AppleScrollViewPaging`): the offset follows the finger and the delegate
+     receives the user-drag sequence (`willBeginDragging`, `willEndDragging`, `didEndDragging`,
+     `didEndDecelerating`), so controls that page on those callbacks turn the page. Its built-in
+     pan cannot be driven directly, and a programmatic `scroll` ends in
+     `didEndScrollingAnimation` instead.
    - **Windows** — `ScrollViewer.ChangeView`. Input injection needs the restricted
      `inputInjectionBrokered` capability and is unusable from a normal app package.
    - **macOS AppKit** — `NSScrollView` magnification and content offset.

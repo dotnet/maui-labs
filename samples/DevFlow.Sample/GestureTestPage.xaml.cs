@@ -41,10 +41,61 @@ public partial class GestureTestPage : ContentPage
         InitializeComponent();
 
         RawTouchCanvas.Drawable = new RawTouchDrawable();
+        PagingCanvas.Drawable = new RawTouchDrawable();
 
         for (var i = 1; i <= 30; i++)
             NativeScrollContent.Add(new Label { Text = $"Native row {i}", AutomationId = $"NativeRow{i}" });
     }
+
+    // A paging control turns the page only when UIKit reports that a user drag has settled
+    // (scrollViewDidEndDecelerating, or didEndDragging without deceleration). An animated
+    // programmatic scroll ends in scrollViewDidEndScrollingAnimation instead, counted separately.
+    private void OnNativePagingScrollHandlerChanged(object? sender, EventArgs e)
+    {
+#if IOS || MACCATALYST
+        if (sender is not ScrollView { Handler.PlatformView: UIKit.UIScrollView scroll })
+            return;
+
+        scroll.PagingEnabled = true;
+        scroll.Bounces = false;
+        scroll.DraggingStarted += (_, _) => _pagingDrags++;
+        scroll.DraggingEnded += (_, args) =>
+        {
+            if (!args.Decelerate)
+                OnPagerSettled(scroll);
+        };
+        scroll.DecelerationEnded += (_, _) => OnPagerSettled(scroll);
+        scroll.ScrollAnimationEnded += (_, _) =>
+        {
+            _pagingAnimations++;
+            UpdatePagingStatus();
+        };
+#endif
+    }
+
+    private int _pagingPage;
+    private int _pagingDrags;
+    private int _pagingSettles;
+    private int _pagingAnimations;
+
+#if IOS || MACCATALYST
+    private void OnPagerSettled(UIKit.UIScrollView scroll)
+    {
+        _pagingSettles++;
+        _pagingPage = scroll.Bounds.Width > 0
+            ? (int)Math.Round(scroll.ContentOffset.X / scroll.Bounds.Width)
+            : 0;
+        UpdatePagingStatus();
+    }
+#endif
+
+    private void UpdatePagingStatus() => PagingStatus.Text =
+        $"pager: page={_pagingPage} drags={_pagingDrags} settles={_pagingSettles} animations={_pagingAnimations}";
+
+    private int _pagingCanvasTouches;
+
+    private void OnPagingTouchStarted(object? sender, TouchEventArgs e)
+        => PagingTouchStatus.Text = $"paging canvas: touches={++_pagingCanvasTouches}";
 
     private void OnNativeSwipeHostHandlerChanged(object? sender, EventArgs e)
     {
