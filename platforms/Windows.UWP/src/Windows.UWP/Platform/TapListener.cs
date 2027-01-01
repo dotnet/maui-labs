@@ -58,10 +58,12 @@ internal sealed class TapListener : IDisposable
         if (_element is XPanel host && (hasTap || _focusProxy is not null))
         {
             _focusProxy ??= new FocusProxy { UseSystemFocusVisuals = true };
-            // Handlers rebuild their children, so the proxy may need adding again.
+            // Keep its hit-test surface behind content so child controls still receive pointer input.
             if (!host.Children.Contains(_focusProxy))
-                host.Children.Add(_focusProxy);
-            _focusProxy.IsTabStop = hasTap && _view.IsEnabled && _view.IsVisible;
+                host.Children.Insert(0, _focusProxy);
+            _focusProxy.IsEnabled = _view.IsEnabled;
+            _focusProxy.IsTabStop = hasTap && _view.IsEnabled
+                && ((IView)_view).Visibility == global::Microsoft.Maui.Visibility.Visible;
         }
     }
 
@@ -71,6 +73,11 @@ internal sealed class TapListener : IDisposable
         _element.Tapped -= OnTapped;
         _element.DoubleTapped -= OnDoubleTapped;
         _element.KeyUp -= OnKeyUp;
+        if (_focusProxy is not null && _element is XPanel host)
+        {
+            _focusProxy.IsTabStop = false;
+            host.Children.Remove(_focusProxy);
+        }
     }
 
     void OnRecognizersChanged(object? sender, NotifyCollectionChangedEventArgs e) => Update();

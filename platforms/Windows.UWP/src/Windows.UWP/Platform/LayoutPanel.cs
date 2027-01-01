@@ -44,9 +44,13 @@ internal sealed partial class FocusProxy : ContentControl
 {
     public FocusProxy()
     {
-        // UWP directional focus excludes controls with IsHitTestVisible=false.
-        // Leave Background unset so the proxy doesn't intercept the content's pointer input.
-        IsHitTestVisible = true;
+        // XY navigation needs a rendered hit-test surface, not just IsTabStop.
+        Content = new Border
+        {
+            Background = new global::Windows.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Colors.Transparent),
+        };
+        HorizontalContentAlignment = global::Windows.UI.Xaml.HorizontalAlignment.Stretch;
+        VerticalContentAlignment = global::Windows.UI.Xaml.VerticalAlignment.Stretch;
         XYFocusKeyboardNavigation = global::Windows.UI.Xaml.Input.XYFocusKeyboardNavigationMode.Enabled;
     }
 }

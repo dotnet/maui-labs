@@ -26,6 +26,10 @@ public partial class App : MauiUWPApplication
         try
         {
             base.OnLaunched(args);
+#if DEBUG
+            if (args.Arguments == "--focus-tests")
+                FocusNavigationChecks.RunWhenLoaded();
+#endif
         }
         catch (Exception exception)
         {

@@ -1,8 +1,9 @@
 # .NET MAUI backend for UWP (experimental)
 
 > **Early prototype.** Hosting, content pages, layouts and the controls listed below are
-> implemented. The sample and basic controls were verified in Debug on Windows; images, borders,
-> custom fonts and tap gestures have only been compiled. Navigation and Essentials are missing.
+> implemented. The sample and basic controls were verified in Debug on Windows; tappable borders,
+> layouts and image hosts also have native focus regression checks. Image sources and custom font
+> rendering remain unverified. Navigation and Essentials are missing.
 
 ## Supported controls
 
@@ -37,6 +38,20 @@ identity to open a window.
 Startup exceptions are written to the debug output and to `maui-uwp-sample.log` in
 `%LOCALAPPDATA%\Packages\<package family name>\LocalState` (or `%TEMP%` if the exe ran without a
 package). Crashes before managed code starts appear only in Event Viewer.
+
+### Focus regression checks
+
+Activate the deployed Debug package with the launch argument `--focus-tests` (using
+`IApplicationActivationManager.ActivateApplication`). This runs native directional focus checks
+on the UI thread after rendering, including scrolling/resizing, disabled/collapsed cards, recognizer
+removal, content/source replacement, nested button hit testing, layout/image hosts and handler disconnection. It restores
+the normal Controls page and writes `focus-navigation-checks.log` to the package's `LocalState`
+folder, then logs key releases and taps for interactive input checks. Ordinary launches and
+Release builds do not run this harness.
+
+Windows desktop validation includes injected D-pad/left-stick/A virtual keys, Enter, Space,
+Shift+Tab and clicks on the card's text and padding. These checks do not constitute physical
+controller or Xbox validation.
 
 ### Visual Studio diagnostics and Hot Reload
 
