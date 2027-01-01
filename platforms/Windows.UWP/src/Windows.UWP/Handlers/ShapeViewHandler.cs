@@ -55,9 +55,11 @@ public class ShapeViewHandler : UWPViewHandler<IShapeView, NativePath>
 
     public override void SetVirtualView(IView view)
     {
-        PlatformView.SizeChanged -= OnSizeChanged;
-        base.SetVirtualView(view);
-        PlatformView.SizeChanged += OnSizeChanged;
+        var platformView = ShapeViewHandlerLifecycle.SetVirtualView(
+            () => base.SetVirtualView(view),
+            () => PlatformView);
+        platformView.SizeChanged -= OnSizeChanged;
+        platformView.SizeChanged += OnSizeChanged;
         UpdateGeometry(VirtualView);
     }
 

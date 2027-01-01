@@ -18,6 +18,7 @@
     <Compile Include="..\..\src\Windows.UWP.BlazorWebView\UWPBlazorNavigationPolicy.cs" Link="UWPBlazorNavigationPolicy.cs" />
     <Compile Include="..\..\src\Windows.UWP.BlazorWebView\UWPBlazorHostPage.cs" Link="UWPBlazorHostPage.cs" />
     <Compile Include="..\..\src\Windows.UWP\Handlers\PickerValues.cs" Link="PickerValues.cs" />
+    <Compile Include="..\..\src\Windows.UWP\Handlers\ShapeViewHandlerLifecycle.cs" Link="ShapeViewHandlerLifecycle.cs" />
     <Compile Include="..\..\src\Windows.UWP\Handlers\CollectionViewConfiguration.cs" Link="CollectionViewConfiguration.cs" />
     <Compile Include="..\..\src\Windows.UWP\Handlers\CollectionUpdateQueue.cs" Link="CollectionUpdateQueue.cs" />
     <Compile Include="..\..\src\Windows.UWP.Essentials\DeviceInfoValues.cs" Link="DeviceInfoValues.cs" />
