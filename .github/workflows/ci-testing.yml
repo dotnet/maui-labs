@@ -82,18 +82,15 @@ jobs:
           $project = Join-Path $validationRoot 'MauiTestingSmoke'
           $templatePackage = Resolve-Path 'artifacts/packages/Microsoft.Maui.Testing.Templates.*.nupkg'
           $localPackages = (Resolve-Path 'artifacts/packages').Path
-          $versions = [xml](Get-Content '../../eng/Versions.props')
-          $mauiVersion = $versions.SelectSingleNode("/Project/PropertyGroup[@Label='Dotnet MAUI']/MicrosoftMauiControlsVersion").InnerText.Trim()
 
+          # No -p:MauiVersion: a new project uses the workload's MAUI, and the package must restore with it.
           dotnet new install $templatePackage --debug:custom-hive $hive
           dotnet new mauitest -n MauiTestingSmoke -o $project --debug:custom-hive $hive --no-restore
           dotnet restore (Join-Path $project 'MauiTestingSmoke.csproj') `
             --configfile ../../NuGet.config `
-            "-p:RestoreAdditionalProjectSources=$localPackages" `
-            "-p:MauiVersion=$mauiVersion"
+            "-p:RestoreAdditionalProjectSources=$localPackages"
           dotnet build (Join-Path $project 'MauiTestingSmoke.csproj') --no-restore `
-            -p:ValidateXcodeVersion=false `
-            "-p:MauiVersion=$mauiVersion"
+            -p:ValidateXcodeVersion=false
 
       - name: Upload packages
         uses: actions/upload-artifact@v7
