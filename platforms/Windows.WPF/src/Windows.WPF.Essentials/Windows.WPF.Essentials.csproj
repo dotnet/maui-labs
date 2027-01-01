@@ -37,4 +37,44 @@
     <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 
+  <Target Name="_GetWpfEssentialsSdkAssemblyVersion" DependsOnTargets="ResolveReferences"
+          Returns="@(_WpfEssentialsSdkAssemblyIdentity)">
+    <ItemGroup>
+      <_WpfEssentialsSdkReference Include="@(ReferencePath)"
+                                  Condition="'%(ReferencePath.Filename)' == 'Microsoft.Windows.SDK.NET'" />
+    </ItemGroup>
+    <Error Condition="'@(_WpfEssentialsSdkReference)' == ''"
+           Text="WPF Essentials packaging could not resolve Microsoft.Windows.SDK.NET." />
+    <GetAssemblyIdentity AssemblyFiles="@(_WpfEssentialsSdkReference)">
+      <Output TaskParameter="Assemblies" ItemName="_WpfEssentialsSdkAssemblyIdentity" />
+    </GetAssemblyIdentity>
+  </Target>
+
+  <!-- Stamp the projection version Essentials compiles against into the consumer-side check. -->
+  <Target Name="PrepareWpfEssentialsBuildTransitive" BeforeTargets="_GetPackageFiles">
+    <Error Condition="'$(WindowsSdkPackageVersion)' == ''"
+           Text="WPF Essentials packaging requires WindowsSdkPackageVersion." />
+    <PropertyGroup>
+      <_WpfEssentialsPackTargetFramework>$(TargetFrameworks.Split(';')[0])</_WpfEssentialsPackTargetFramework>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_GetWpfEssentialsSdkAssemblyVersion"
+             Properties="TargetFramework=$(_WpfEssentialsPackTargetFramework)">
+      <Output TaskParameter="TargetOutputs" ItemName="_WpfEssentialsSdkAssemblyIdentity" />
+    </MSBuild>
+    <PropertyGroup>
+      <_WpfEssentialsSdkAssemblyVersion>%(_WpfEssentialsSdkAssemblyIdentity.Version)</_WpfEssentialsSdkAssemblyVersion>
+    </PropertyGroup>
+    <Error Condition="'$(_WpfEssentialsSdkAssemblyVersion)' == ''"
+           Text="WPF Essentials packaging could not read the resolved Microsoft.Windows.SDK.NET assembly version." />
+    <PropertyGroup>
+      <_WpfEssentialsTargetsFile>$(IntermediateOutputPath)buildTransitive\Microsoft.Maui.Platforms.Windows.WPF.Essentials.targets</_WpfEssentialsTargetsFile>
+      <_WpfEssentialsTargetsContent>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\buildTransitive\Microsoft.Maui.Platforms.Windows.WPF.Essentials.targets').Replace('__WINDOWS_SDK_VERSION__', '$(WindowsSdkPackageVersion)').Replace('__WINDOWS_SDK_ASSEMBLY_VERSION__', '$(_WpfEssentialsSdkAssemblyVersion)'))</_WpfEssentialsTargetsContent>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_WpfEssentialsTargetsFile)" Lines="$(_WpfEssentialsTargetsContent)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <None Include="$(_WpfEssentialsTargetsFile)" Pack="true" PackagePath="buildTransitive\Microsoft.Maui.Platforms.Windows.WPF.Essentials.targets" />
+    </ItemGroup>
+  </Target>
+
 </Project>

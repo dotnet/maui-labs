@@ -1,0 +1,37 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Condition="'$(_MicrosoftMauiPlatformsWindowsWPFEssentialsTargetsImported)' != 'true'">
+    <_MicrosoftMauiPlatformsWindowsWPFEssentialsTargetsImported>true</_MicrosoftMauiPlatformsWindowsWPFEssentialsTargetsImported>
+    <!-- Stamped at pack time from the Windows SDK projection this package was compiled against. -->
+    <_MauiWpfEssentialsRequiredWindowsSdkAssemblyVersion>__WINDOWS_SDK_ASSEMBLY_VERSION__</_MauiWpfEssentialsRequiredWindowsSdkAssemblyVersion>
+    <_MauiWpfEssentialsWindowsSdkPackageVersion>__WINDOWS_SDK_VERSION__</_MauiWpfEssentialsWindowsSdkPackageVersion>
+  </PropertyGroup>
+
+  <!--
+    Essentials calls WinRT APIs (Geolocation, App Actions, Share), so its assembly references the
+    Microsoft.Windows.SDK.NET projection assembly version it was built against. A consumer targeting an
+    older windows10.0.x TFM gets an older projection by default, and the app then fails at start-up with
+    "Could not load file or assembly 'Microsoft.Windows.SDK.NET, Version=...'". Catch it at build time by
+    comparing the assembly version the runtime binds to (several projection packages share one assembly
+    version, so package versions are not compared). The resolved ReferencePath is inspected, after
+    reference conflict resolution, so only the projection actually compiled against counts. Only executables are checked: a library's own
+    projection does not decide what the app loads. Design-time builds are skipped so IDE reference
+    resolution keeps working.
+  -->
+  <Target Name="_MauiWpfEssentialsCheckWindowsSdkProjection"
+          AfterTargets="ResolveAssemblyReferences"
+          Condition="'$(MauiWpfSkipWindowsSdkVersionCheck)' != 'true' and '$(DesignTimeBuild)' != 'true' and ('$(OutputType)' == 'WinExe' or '$(OutputType)' == 'Exe') and '$(_MauiWpfEssentialsRequiredWindowsSdkAssemblyVersion)' != '' and !$(_MauiWpfEssentialsRequiredWindowsSdkAssemblyVersion.StartsWith('__'))">
+    <ItemGroup>
+      <_MauiWpfWindowsSdkProjection Include="@(ReferencePath)" Condition="'%(Filename)%(Extension)' == 'Microsoft.Windows.SDK.NET.dll' and Exists('%(FullPath)')" />
+    </ItemGroup>
+    <GetAssemblyIdentity AssemblyFiles="@(_MauiWpfWindowsSdkProjection)" Condition="'@(_MauiWpfWindowsSdkProjection)' != ''">
+      <Output TaskParameter="Assemblies" ItemName="_MauiWpfWindowsSdkProjectionIdentity" />
+    </GetAssemblyIdentity>
+    <ItemGroup Condition="'@(_MauiWpfWindowsSdkProjectionIdentity)' != ''">
+      <_MauiWpfWindowsSdkProjectionTooOld Include="@(_MauiWpfWindowsSdkProjectionIdentity)"
+                                          Condition="'%(Version)' != '' and $([MSBuild]::VersionLessThan('%(Version)', '$(_MauiWpfEssentialsRequiredWindowsSdkAssemblyVersion)'))" />
+    </ItemGroup>
+    <Error Code="MAUIWPF0001"
+           Condition="'@(_MauiWpfWindowsSdkProjectionTooOld)' != ''"
+           Text="Microsoft.Maui.Platforms.Windows.WPF.Essentials references Microsoft.Windows.SDK.NET $(_MauiWpfEssentialsRequiredWindowsSdkAssemblyVersion), but this project resolves @(_MauiWpfWindowsSdkProjectionTooOld->'%(Version)'). The app would fail at start-up with a FileNotFoundException for Microsoft.Windows.SDK.NET. Add &lt;WindowsSdkPackageVersion&gt;$(_MauiWpfEssentialsWindowsSdkPackageVersion)&lt;/WindowsSdkPackageVersion&gt; to your project, or set MauiWpfSkipWindowsSdkVersionCheck=true to bypass this check." />
+  </Target>
+</Project>
