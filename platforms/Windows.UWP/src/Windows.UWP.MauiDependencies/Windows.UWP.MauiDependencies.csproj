@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <MauiVersion Condition="'$(TargetFramework)' == 'net10.0'">$(Maui10Version)</MauiVersion>
+    <MauiVersion Condition="'$(TargetFramework)' == 'net11.0'">$(Maui11Version)</MauiVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- Resolve the complete managed graph without a Windows TFM. Do not propagate
+       these packages: a Windows consumer would select their WinUI assets again. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" PrivateAssets="all" />
+  </ItemGroup>
+
+  <Target Name="GetNeutralMauiReferences" DependsOnTargets="ResolveReferences"
+          Returns="@(_NeutralMauiReference)">
+    <ItemGroup>
+      <_NeutralMauiReference Include="@(ReferenceCopyLocalPaths)"
+                            Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll'" />
+    </ItemGroup>
+    <Error Condition="'@(_NeutralMauiReference)' == ''"
+           Text="No neutral MAUI assemblies were resolved. Restore the UWP solution before building." />
+  </Target>
+</Project>

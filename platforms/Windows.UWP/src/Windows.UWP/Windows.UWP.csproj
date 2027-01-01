@@ -1,8 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- Keep below 10.0.19041: at or above it, NuGet selects MAUI's WinUI 3 assets. -->
-    <TargetFrameworks>net10.0-windows10.0.17763.0;net11.0-windows10.0.17763.0</TargetFrameworks>
+    <TargetFrameworks>net10.0-windows10.0.26100.0;net11.0-windows10.0.26100.0</TargetFrameworks>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <UseUwp>true</UseUwp>
@@ -22,11 +21,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     <ProjectReference Include="..\Windows.UWP.Analyzers\Windows.UWP.Analyzers.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework" />
     <None Include="buildTransitive\Microsoft.Maui.Platforms.Windows.UWP.targets" Pack="true" PackagePath="buildTransitive\" />
     <None Include="..\..\README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
+
+  <Import Project="buildTransitive\NeutralMauiReferences.targets" />
 
   <Target Name="_PackXboxAnalyzer" BeforeTargets="_GetPackageFiles">
     <MSBuild Projects="..\Windows.UWP.Analyzers\Windows.UWP.Analyzers.csproj" Targets="GetTargetPath">

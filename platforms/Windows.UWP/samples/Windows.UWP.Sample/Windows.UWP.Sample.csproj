@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows10.0.17763.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <UseUwp>true</UseUwp>
     <EnableMsixTooling>true</EnableMsixTooling>
@@ -19,7 +19,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     <ProjectReference Include="..\..\src\Windows.UWP\Windows.UWP.csproj" />
     <ProjectReference Include="..\..\src\Windows.UWP.Analyzers\Windows.UWP.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework" />
     <Content Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\AppIcon\appicon.png" Link="Assets\Logo.png" CopyToOutputDirectory="PreserveNewest" />
@@ -27,5 +26,6 @@
 
   <!-- NuGet consumers get this automatically; project references must import it. -->
   <Import Project="..\..\src\Windows.UWP\buildTransitive\Microsoft.Maui.Platforms.Windows.UWP.targets" />
+  <Import Project="..\..\src\Windows.UWP\buildTransitive\NeutralMauiReferences.targets" />
 
 </Project>

@@ -1,0 +1,34 @@
+<Project>
+  <PropertyGroup>
+    <_NeutralMauiProject>$(MSBuildThisFileDirectory)..\..\Windows.UWP.MauiDependencies\Windows.UWP.MauiDependencies.csproj</_NeutralMauiProject>
+    <_NeutralMauiFramework Condition="'$(TargetFramework)' != ''">net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))</_NeutralMauiFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(_NeutralMauiProject)"
+                      ReferenceOutputAssembly="false" PrivateAssets="all"
+                      SkipGetTargetFrameworkProperties="true"
+                      SetTargetFramework="TargetFramework=$(_NeutralMauiFramework)"
+                      UndefineProperties="RuntimeIdentifier;SelfContained;Platform;UseUwp;UseUwpTools" />
+  </ItemGroup>
+
+  <Target Name="_ResolveNeutralMauiReferences" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(TargetFramework)' != ''">
+    <MSBuild Projects="$(_NeutralMauiProject)" Targets="GetNeutralMauiReferences"
+             Properties="TargetFramework=$(_NeutralMauiFramework);Configuration=$(Configuration)"
+             RemoveProperties="RuntimeIdentifier;SelfContained;Platform;UseUwp;UseUwpTools">
+      <Output TaskParameter="TargetOutputs" ItemName="_NeutralMauiAssemblies" />
+    </MSBuild>
+    <ItemGroup>
+      <Reference Include="@(_NeutralMauiAssemblies)" RemoveMetadata="NuGetPackageId;NuGetPackageVersion"
+                 Condition="'%(_NeutralMauiAssemblies.Culture)' == ''">
+        <Private>true</Private>
+      </Reference>
+      <Content Include="@(_NeutralMauiAssemblies)" Condition="'%(_NeutralMauiAssemblies.Culture)' != ''">
+        <Link>%(_NeutralMauiAssemblies.DestinationSubPath)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </Content>
+    </ItemGroup>
+  </Target>
+</Project>

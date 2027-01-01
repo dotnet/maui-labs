@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Windows.UWP/Windows.UWP.csproj" />
     <Project Path="src/Windows.UWP.Analyzers/Windows.UWP.Analyzers.csproj" />
+    <Project Path="src/Windows.UWP.MauiDependencies/Windows.UWP.MauiDependencies.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Windows.UWP.Sample/Windows.UWP.Sample.csproj">

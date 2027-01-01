@@ -8,6 +8,11 @@
 Open `samples/Windows.UWP.Sample/Windows.UWP.Sample.csproj` in Visual Studio with the UWP
 workload, choose the `x64` platform, and press F5. It should show two lines of text.
 
+Install Visual Studio's modern .NET UWP tooling and Windows SDK **10.0.26100.0 or newer**,
+including its UWP debugging components. Both backend targets and the sample compile
+against SDK 26100. The declared minimum OS version remains 17763; that is not the SDK
+version used to compile or debug. Runtime compatibility with that minimum is unverified.
+
 ```csharp
 MauiApp.CreateBuilder().UseMauiAppUwp<App>().Build();
 ```
@@ -16,9 +21,25 @@ See the sample's `App.cs` for the UWP entry point.
 
 ## MAUI assemblies
 
-MAUI's `windows10.0.19041` assemblies target WinUI 3, which UWP cannot use. The backend project
-targets `windows10.0.17763.0` so that NuGet selects MAUI's platform-neutral assemblies instead.
-Apps that use this backend must also target a Windows version below `10.0.19041.0`.
+MAUI's Windows assemblies target WinUI 3, which UWP cannot use. Targeting an older
+Windows SDK avoided those assemblies in CLI builds, but Visual Studio's modern UWP
+tooling rejects that configuration.
+
+`Windows.UWP.MauiDependencies` resolves MAUI in portable `net10.0` and `net11.0`
+projects. Its packages are private so Windows projects do not reselect WinUI assets.
+`NeutralMauiReferences.targets` supplies the resolved managed assemblies and localized
+resources to the backend and sample, which target `windows10.0.26100.0`.
+
+For a project-reference consumer, follow the sample: reference the backend and import
+`src/Windows.UWP/buildTransitive/NeutralMauiReferences.targets`. Do not add a direct
+`Microsoft.Maui.Controls` package reference to the UWP app, since that would select
+WinUI again. This source-tree integration is experimental; the backend is not packable
+and these dependency targets are not yet a standalone NuGet consumer solution.
+
+If Visual Studio still reports a missing `Microsoft.UniversalCRT.Debug` SDK after
+retargeting, check the selected Windows SDK installation and its debugging components
+in Visual Studio Installer. Do not disable UWP validation or enable mixed WinUI/UWP
+projections to hide the error.
 
 ## Xbox warnings
 
