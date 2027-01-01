@@ -1,0 +1,74 @@
+using Microsoft.Maui;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Graphics;
+
+namespace UwpSample;
+
+/// <summary>One of each supported control; the status line shows that input reaches MAUI.</summary>
+public class ControlsPage : ContentPage
+{
+    public ControlsPage()
+    {
+        var status = new Label { Text = "Interact with a control", AutomationId = "Status" };
+        void Report(string message) => status.Text = message;
+
+        var button = new Button { Text = "Click me" };
+        var clicks = 0;
+        button.Clicked += (_, _) => Report($"Button clicked {++clicks} time(s)");
+
+        var entry = new Entry { Placeholder = "Entry: type and press Enter", MaxLength = 40 };
+        entry.TextChanged += (_, e) => Report($"Entry: {e.NewTextValue}");
+        entry.Completed += (_, _) => Report($"Entry completed: {entry.Text}");
+
+        var password = new Entry { Placeholder = "Password", IsPassword = true };
+        password.TextChanged += (_, e) => Report($"Password length: {e.NewTextValue?.Length ?? 0}");
+
+        var editor = new Editor { Placeholder = "Editor: multiple lines", HeightRequest = 100 };
+        editor.TextChanged += (_, e) => Report($"Editor length: {e.NewTextValue?.Length ?? 0}");
+
+        var toggle = new Switch();
+        toggle.Toggled += (_, e) => Report($"Switch: {e.Value}");
+
+        var checkBox = new CheckBox();
+        checkBox.CheckedChanged += (_, e) => Report($"CheckBox: {e.Value}");
+
+        var progress = new ProgressBar { Progress = 0.25 };
+        var slider = new Slider { Maximum = 100, Value = 25 };
+        slider.ValueChanged += (_, e) =>
+        {
+            progress.Progress = e.NewValue / 100;
+            Report($"Slider: {e.NewValue:F0}");
+        };
+
+        var indicator = new ActivityIndicator { IsRunning = true };
+        var indicatorButton = new Button { Text = "Start or stop the activity indicator" };
+        indicatorButton.Clicked += (_, _) => indicator.IsRunning = !indicator.IsRunning;
+
+        var layout = new VerticalStackLayout
+        {
+            // Stay inside the TV-safe area on Xbox.
+            Padding = new Thickness(48, 27),
+            Spacing = 12,
+            Children =
+            {
+                new Label { Text = "Hello from .NET MAUI on UWP", FontSize = 28, TextColor = Colors.CornflowerBlue },
+                status,
+                button,
+                entry,
+                password,
+                editor,
+                toggle,
+                checkBox,
+                slider,
+                progress,
+                indicator,
+                indicatorButton,
+            },
+        };
+
+        for (var i = 1; i <= 10; i++)
+            layout.Children.Add(new Label { Text = $"Scroll row {i}" });
+
+        Content = new ScrollView { Content = layout };
+    }
+}

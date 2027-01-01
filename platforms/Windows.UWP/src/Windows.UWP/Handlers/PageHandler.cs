@@ -7,7 +7,7 @@ namespace Microsoft.Maui.Platforms.Windows.UWP.Handlers;
 public class PageHandler : UWPViewHandler<IContentView, LayoutPanel>
 {
     public static readonly IPropertyMapper<IContentView, PageHandler> Mapper =
-        new PropertyMapper<IContentView, PageHandler>(ViewMapper)
+        new PropertyMapper<IContentView, PageHandler>(UWPViewMappers.Properties)
         {
             [nameof(IContentView.Content)] = MapContent,
         };

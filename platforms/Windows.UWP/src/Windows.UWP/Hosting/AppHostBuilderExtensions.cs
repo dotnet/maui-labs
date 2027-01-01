@@ -29,6 +29,15 @@ public static class AppHostBuilderExtensions
             handlers.AddHandler<ContentView, PageHandler>();
             handlers.AddHandler<Layout, LayoutHandler>();
             handlers.AddHandler<Label, LabelHandler>();
+            handlers.AddHandler<Button, ButtonHandler>();
+            handlers.AddHandler<Entry, EntryHandler>();
+            handlers.AddHandler<Editor, EditorHandler>();
+            handlers.AddHandler<Switch, SwitchHandler>();
+            handlers.AddHandler<CheckBox, CheckBoxHandler>();
+            handlers.AddHandler<Slider, SliderHandler>();
+            handlers.AddHandler<ProgressBar, ProgressBarHandler>();
+            handlers.AddHandler<ActivityIndicator, ActivityIndicatorHandler>();
+            handlers.AddHandler<ScrollView, ScrollViewHandler>();
         });
 
         return builder;

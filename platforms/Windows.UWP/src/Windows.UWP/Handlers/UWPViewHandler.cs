@@ -12,7 +12,7 @@ public abstract class UWPViewHandler<TVirtualView, TPlatformView> : ViewHandler<
     where TPlatformView : FrameworkElement
 {
     protected UWPViewHandler(IPropertyMapper mapper, CommandMapper? commandMapper = null)
-        : base(mapper, commandMapper)
+        : base(mapper, commandMapper ?? UWPViewMappers.Commands)
     {
     }
 

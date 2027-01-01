@@ -1,13 +1,24 @@
 # .NET MAUI backend for UWP (experimental)
 
-> **Early prototype.** Only hosting, content pages, layouts and labels are implemented, and
-> nothing has been verified at runtime. Other controls, navigation and Essentials are missing.
+> **Early prototype.** Hosting, content pages, layouts and the controls listed below are
+> implemented. The initial two-label sample was verified in Debug on Windows; the other
+> controls have only been compiled. Navigation and Essentials are missing.
+
+## Supported controls
+
+Label, Button, Entry, Editor, Switch, CheckBox, Slider, ProgressBar, ActivityIndicator,
+ScrollView and layouts, plus visibility, enabled state, opacity, solid backgrounds and
+`AutomationId`. Label, Button, Entry and Editor also map text colour and font size.
+
+Not yet mapped: Label backgrounds, gradients, custom font families, control-specific
+colours (other than ActivityIndicator), button borders and padding, and keyboard types.
 
 ## Run the sample
 
 Open `Windows.UWP.slnx` in Visual Studio with the UWP workload, set `Windows.UWP.Sample` as the
 startup project, choose the `x64` platform and the `Windows.UWP.Sample (Package)` launch profile,
-and press F5. It should show two lines of text. After deployment you can also start **MAUI UWP Sample**
+and press F5. It shows a scrollable page with each supported control and a status line that
+updates as you interact. After deployment you can also start **MAUI UWP Sample**
 from the Start menu.
 
 `dotnet run` is not supported: it does not register the app package, and a UWP app needs package

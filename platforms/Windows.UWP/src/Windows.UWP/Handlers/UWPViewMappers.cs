@@ -1,0 +1,96 @@
+using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Handlers;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Automation;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Media;
+
+namespace Microsoft.Maui.Platforms.Windows.UWP.Handlers;
+
+/// <summary>Common view properties. MAUI's platform-neutral mappers don't touch native views.</summary>
+internal static class UWPViewMappers
+{
+    public static readonly IPropertyMapper<IView, IViewHandler> Properties =
+        new PropertyMapper<IView, IViewHandler>(ViewHandler.ViewMapper)
+        {
+            [nameof(IView.Visibility)] = MapVisibility,
+            [nameof(IView.Opacity)] = MapVisibility,
+            [nameof(IView.IsEnabled)] = MapIsEnabled,
+            [nameof(IView.Background)] = MapBackground,
+            [nameof(IView.AutomationId)] = MapAutomationId,
+        };
+
+    public static readonly CommandMapper<IView, IViewHandler> Commands =
+        new(ViewHandler.ViewCommandMapper)
+        {
+            [nameof(IView.InvalidateMeasure)] = (handler, _, _) => (handler.PlatformView as UIElement)?.InvalidateMeasure(),
+        };
+
+    // Hidden views keep their layout space, unlike XAML's Collapsed, so they are made transparent.
+    static void MapVisibility(IViewHandler handler, IView view)
+    {
+        if (handler.PlatformView is not UIElement element)
+            return;
+
+        element.Visibility = view.Visibility == global::Microsoft.Maui.Visibility.Collapsed
+            ? global::Windows.UI.Xaml.Visibility.Collapsed
+            : global::Windows.UI.Xaml.Visibility.Visible;
+
+        var hidden = view.Visibility == global::Microsoft.Maui.Visibility.Hidden;
+        element.Opacity = hidden ? 0 : view.Opacity;
+        element.IsHitTestVisible = !hidden;
+        MapIsEnabled(handler, view);
+    }
+
+    // Panels have no enabled state; MAUI propagates it to their children.
+    // Hidden controls are disabled too, so a gamepad or keyboard can't focus them.
+    static void MapIsEnabled(IViewHandler handler, IView view)
+    {
+        if (handler.PlatformView is Control control)
+            control.IsEnabled = view.IsEnabled && view.Visibility != global::Microsoft.Maui.Visibility.Hidden;
+    }
+
+    static void MapBackground(IViewHandler handler, IView view)
+    {
+        if (handler.PlatformView is Control control)
+            SetBrush(control, Control.BackgroundProperty, view.Background);
+        else if (handler.PlatformView is Panel panel)
+            SetBrush(panel, Panel.BackgroundProperty, view.Background);
+    }
+
+    static void MapAutomationId(IViewHandler handler, IView view)
+    {
+        if (handler.PlatformView is DependencyObject element && !string.IsNullOrEmpty(view.AutomationId))
+            AutomationProperties.SetAutomationId(element, view.AutomationId);
+    }
+
+    /// <summary>Sets a solid brush, or restores the theme default. Gradients are not supported yet.</summary>
+    public static void SetBrush(DependencyObject element, DependencyProperty property, Paint? paint) =>
+        SetBrush(element, property, (paint as SolidPaint)?.Color);
+
+    public static void SetBrush(DependencyObject element, DependencyProperty property, Color? color)
+    {
+        if (color is null)
+        {
+            element.ClearValue(property);
+            return;
+        }
+
+        color.ToRgba(out var r, out var g, out var b, out var a);
+        element.SetValue(property, new SolidColorBrush(global::Windows.UI.Color.FromArgb(a, r, g, b)));
+    }
+
+    public static void SetFontSize(DependencyObject element, DependencyProperty property, double size)
+    {
+        if (size > 0)
+            element.SetValue(property, size);
+        else
+            element.ClearValue(property);
+    }
+
+    public static void ApplyTextStyle(Control control, ITextStyle style)
+    {
+        SetBrush(control, Control.ForegroundProperty, style.TextColor);
+        SetFontSize(control, Control.FontSizeProperty, style.Font.Size);
+    }
+}

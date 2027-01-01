@@ -7,9 +7,9 @@ namespace Microsoft.Maui.Platforms.Windows.UWP.Handlers;
 public class LayoutHandler : UWPViewHandler<ILayout, LayoutPanel>
 {
     public static readonly IPropertyMapper<ILayout, LayoutHandler> Mapper =
-        new PropertyMapper<ILayout, LayoutHandler>(ViewMapper);
+        new PropertyMapper<ILayout, LayoutHandler>(UWPViewMappers.Properties);
 
-    public static readonly CommandMapper<ILayout, LayoutHandler> CommandMapper = new(ViewCommandMapper)
+    public static readonly CommandMapper<ILayout, LayoutHandler> CommandMapper = new(UWPViewMappers.Commands)
     {
         [nameof(ILayoutHandler.Add)] = MapChildren,
         [nameof(ILayoutHandler.Remove)] = MapChildren,

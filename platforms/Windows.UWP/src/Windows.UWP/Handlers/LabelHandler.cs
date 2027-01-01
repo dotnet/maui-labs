@@ -5,9 +5,11 @@ namespace Microsoft.Maui.Platforms.Windows.UWP.Handlers;
 public class LabelHandler : UWPViewHandler<ILabel, TextBlock>
 {
     public static readonly IPropertyMapper<ILabel, LabelHandler> Mapper =
-        new PropertyMapper<ILabel, LabelHandler>(ViewMapper)
+        new PropertyMapper<ILabel, LabelHandler>(UWPViewMappers.Properties)
         {
             [nameof(ILabel.Text)] = MapText,
+            [nameof(ITextStyle.TextColor)] = MapTextStyle,
+            [nameof(ITextStyle.Font)] = MapTextStyle,
         };
 
     public LabelHandler() : base(Mapper)
@@ -18,4 +20,10 @@ public class LabelHandler : UWPViewHandler<ILabel, TextBlock>
 
     static void MapText(LabelHandler handler, ILabel label) =>
         handler.PlatformView.Text = label.Text ?? string.Empty;
+
+    static void MapTextStyle(LabelHandler handler, ILabel label)
+    {
+        UWPViewMappers.SetBrush(handler.PlatformView, TextBlock.ForegroundProperty, label.TextColor);
+        UWPViewMappers.SetFontSize(handler.PlatformView, TextBlock.FontSizeProperty, label.Font.Size);
+    }
 }
