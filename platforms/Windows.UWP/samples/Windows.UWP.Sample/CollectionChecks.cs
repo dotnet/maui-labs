@@ -5,6 +5,7 @@ using Microsoft.Maui.Controls;
 using Microsoft.Maui.Platforms.Windows.UWP;
 using Microsoft.Maui.Platforms.Windows.UWP.Handlers;
 using Windows.UI.Xaml;
+using Windows.UI.Xaml.Automation.Peers;
 using Windows.UI.Xaml.Controls;
 using Maui = Microsoft.Maui.Controls;
 using NativeListView = global::Windows.UI.Xaml.Controls.ListView;
@@ -134,6 +135,117 @@ static class CollectionChecks
             replacement.Add("After disconnect");
             await Task.Delay(100);
             Check(native.Items.Count == 0, "Disconnect clears native items and detaches the source");
+
+            var actionsDemo = new CollectionDemoPage();
+            window.Page = new Maui.NavigationPage(actionsDemo);
+            await Until(() => actionsDemo.Collection.Handler?.PlatformView is NativeListView { Items.Count: 1000 } &&
+                actionsDemo.RemoveButton.Handler?.PlatformView is global::Windows.UI.Xaml.Controls.Button &&
+                actionsDemo.ReplaceButton.Handler?.PlatformView is global::Windows.UI.Xaml.Controls.Button &&
+                actionsDemo.MoveButton.Handler?.PlatformView is global::Windows.UI.Xaml.Controls.Button,
+                "Collection action buttons are attached");
+            var actionsNative = (NativeListView)actionsDemo.Collection.Handler!.PlatformView!;
+
+            async Task ResetActions(Maui.SelectionMode mode)
+            {
+                actionsDemo.Collection.SelectionMode = Maui.SelectionMode.None;
+                actionsDemo.Collection.SelectedItem = null;
+                actionsDemo.Collection.UpdateSelectedItems([]);
+                actionsDemo.Items.Clear();
+                foreach (var item in new[] { "A", "B", "C", "D", "E" })
+                    actionsDemo.Items.Add(item);
+                actionsDemo.Collection.SelectionMode = mode;
+                await Until(() => actionsNative.Items.Count == 5 && ItemText(actionsNative, 0) == "A",
+                    $"Action list reset in {mode} mode");
+            }
+
+            static void Click(Maui.Button button) =>
+                new ButtonAutomationPeer((global::Windows.UI.Xaml.Controls.Button)button.Handler!.PlatformView!).Invoke();
+
+            await ResetActions(Maui.SelectionMode.Single);
+            actionsDemo.Collection.SelectedItem = "C";
+            await Until(() => actionsNative.SelectedIndex == 2, "Single remove selection reaches native list");
+            Click(actionsDemo.RemoveButton);
+            await Until(() => actionsNative.Items.Count == 4, "Single remove reaches native list");
+            Check(actionsDemo.Items.SequenceEqual(new[] { "A", "B", "D", "E" }) &&
+                actionsDemo.Collection.SelectedItem is null, "Remove targets selected non-first item");
+
+            await ResetActions(Maui.SelectionMode.Multiple);
+            actionsDemo.Collection.UpdateSelectedItems(["B", "D"]);
+            await Until(() => actionsNative.SelectedItems.Count == 2, "Multiple remove selection reaches native list");
+            Click(actionsDemo.RemoveButton);
+            await Until(() => actionsNative.Items.Count == 3, "Multiple remove reaches native list");
+            Check(actionsDemo.Items.SequenceEqual(new[] { "A", "C", "E" }) &&
+                actionsDemo.Collection.SelectedItems.Count == 0, "Remove targets all selected items");
+
+            await ResetActions(Maui.SelectionMode.Single);
+            actionsDemo.Collection.SelectedItem = "C";
+            await Until(() => actionsNative.SelectedIndex == 2, "Single replace selection reaches native list");
+            Click(actionsDemo.ReplaceButton);
+            await Until(() => ItemText(actionsNative, 2) == "Replaced 1001", "Single replace reaches native list");
+            Check(actionsDemo.Items.SequenceEqual(new[] { "A", "B", "Replaced 1001", "D", "E" }) &&
+                actionsDemo.Collection.SelectedItem is null && actionsNative.SelectedIndex == -1,
+                "Replace targets selected non-first item and clears selection");
+
+            await ResetActions(Maui.SelectionMode.Multiple);
+            actionsDemo.Collection.UpdateSelectedItems(["B", "D"]);
+            await Until(() => actionsNative.SelectedItems.Count == 2, "Multiple replace selection reaches native list");
+            Click(actionsDemo.ReplaceButton);
+            await Until(() => ItemText(actionsNative, 1) == "Replaced 1002" &&
+                ItemText(actionsNative, 3) == "Replaced 1003", "Multiple replace reaches native list");
+            Check(actionsDemo.Items.SequenceEqual(new[] { "A", "Replaced 1002", "C", "Replaced 1003", "E" }) &&
+                actionsDemo.Collection.SelectedItems.Count == 0 && actionsNative.SelectedItems.Count == 0,
+                "Replace targets all selected items and clears selection");
+
+            await ResetActions(Maui.SelectionMode.Single);
+            actionsDemo.Collection.SelectedItem = "C";
+            await Until(() => actionsNative.SelectedIndex == 2, "Single move selection reaches native list");
+            Click(actionsDemo.MoveButton);
+            await Until(() => ItemText(actionsNative, 3) == "C", "Single move reaches native list");
+            Check(actionsDemo.Items.SequenceEqual(new[] { "A", "B", "D", "C", "E" }) &&
+                Equals(actionsDemo.Collection.SelectedItem, "C") && actionsNative.SelectedIndex == 3,
+                "Move shifts selected non-first item and keeps it selected");
+
+            await ResetActions(Maui.SelectionMode.Multiple);
+            actionsDemo.Collection.UpdateSelectedItems(["B", "D"]);
+            await Until(() => actionsNative.SelectedItems.Count == 2, "Multiple move selection reaches native list");
+            Click(actionsDemo.MoveButton);
+            await Until(() => ItemText(actionsNative, 2) == "B" && ItemText(actionsNative, 4) == "D",
+                "Multiple move reaches native list");
+            Check(actionsDemo.Items.SequenceEqual(new[] { "A", "C", "B", "E", "D" }) &&
+                actionsDemo.Collection.SelectedItems.Count == 2 &&
+                actionsDemo.Collection.SelectedItems.Contains("B") && actionsDemo.Collection.SelectedItems.Contains("D") &&
+                actionsNative.SelectedItems.Count == 2, "Move shifts all selected items and keeps them selected");
+
+            await ResetActions(Maui.SelectionMode.Multiple);
+            actionsDemo.Collection.UpdateSelectedItems(["B", "C"]);
+            await Until(() => actionsNative.SelectedItems.Count == 2, "Adjacent move selection reaches native list");
+            Click(actionsDemo.MoveButton);
+            await Until(() => ItemText(actionsNative, 2) == "B" && ItemText(actionsNative, 3) == "C",
+                "Adjacent move reaches native list");
+            Check(actionsDemo.Items.SequenceEqual(new[] { "A", "D", "B", "C", "E" }) &&
+                actionsDemo.Collection.SelectedItems.Count == 2 && actionsNative.SelectedItems.Count == 2,
+                "Move preserves selected block order");
+
+            await ResetActions(Maui.SelectionMode.Multiple);
+            actionsDemo.Collection.UpdateSelectedItems(["A", "D", "E"]);
+            await Until(() => actionsNative.SelectedItems.Count == 3, "Bottom block selection reaches native list");
+            Click(actionsDemo.MoveButton);
+            await Until(() => ItemText(actionsNative, 1) == "A", "Unblocked item moves above bottom block");
+            Check(actionsDemo.Items.SequenceEqual(new[] { "B", "A", "C", "D", "E" }) &&
+                actionsDemo.Collection.SelectedItems.Count == 3 && actionsNative.SelectedItems.Count == 3,
+                "Move leaves bottom block in place without blocking other selections");
+
+            foreach (var mode in new[] { Maui.SelectionMode.Single, Maui.SelectionMode.Multiple, Maui.SelectionMode.None })
+            {
+                await ResetActions(mode);
+                foreach (var button in new[] { actionsDemo.RemoveButton, actionsDemo.ReplaceButton, actionsDemo.MoveButton })
+                {
+                    Click(button);
+                    Check(actionsDemo.Items.SequenceEqual(new[] { "A", "B", "C", "D", "E" }) &&
+                        actionsNative.Items.Count == 5 && actionsDemo.Status == "Select at least one item.",
+                        $"{button.Text} without selection in {mode} mode leaves items unchanged");
+                }
+            }
 
             report.AppendLine("PASS");
         }

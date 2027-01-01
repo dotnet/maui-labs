@@ -10,6 +10,9 @@ public sealed class CollectionDemoPage : ContentPage
     readonly ObservableCollection<string> _items = new(Enumerable.Range(1, 1000).Select(i => $"Item {i}"));
     readonly CollectionView _collection;
     readonly Label _status = new() { Text = "Choose a selection mode, scroll or change the list." };
+    readonly Button _remove;
+    readonly Button _replace;
+    readonly Button _move;
     int _next = 1001;
 
     public CollectionDemoPage()
@@ -51,6 +54,10 @@ public sealed class CollectionDemoPage : ContentPage
             return button;
         }
 
+        _remove = Action("Remove", () => ChangeSelectedItems(replace: false));
+        _replace = Action("Replace", () => ChangeSelectedItems(replace: true));
+        _move = Action("Move", MoveSelectedItems);
+
         var controls = new VerticalStackLayout
         {
             Spacing = 4,
@@ -63,9 +70,9 @@ public sealed class CollectionDemoPage : ContentPage
                     {
                         modes,
                         Action("Add", () => _items.Insert(0, $"Added {_next++}")),
-                        Action("Remove", () => { if (_items.Count > 0) _items.RemoveAt(0); }),
-                        Action("Replace", () => { if (_items.Count > 0) _items[0] = $"Replaced {_next++}"; }),
-                        Action("Move", () => { if (_items.Count > 1) _items.Move(0, 1); }),
+                        _remove,
+                        _replace,
+                        _move,
                     },
                 },
                 new HorizontalStackLayout
@@ -122,6 +129,52 @@ public sealed class CollectionDemoPage : ContentPage
         Content = grid;
     }
 
+    void ChangeSelectedItems(bool replace)
+    {
+        var indices = SelectedIndices();
+        if (replace)
+        {
+            foreach (var index in indices)
+                _items[index] = $"Replaced {_next++}";
+        }
+        else
+        {
+            foreach (var index in indices.Reverse())
+                _items.RemoveAt(index);
+        }
+    }
+
+    void MoveSelectedItems()
+    {
+        var blockedIndex = _items.Count;
+        foreach (var index in SelectedIndices().Reverse())
+        {
+            if (index + 1 == blockedIndex)
+                blockedIndex = index;
+            else
+                _items.Move(index, index + 1);
+        }
+    }
+
+    int[] SelectedIndices()
+    {
+        IEnumerable<object> selected = _collection.SelectionMode switch
+        {
+            SelectionMode.Single when _collection.SelectedItem is { } item => [item],
+            SelectionMode.Multiple => _collection.SelectedItems.ToArray(),
+            _ => [],
+        };
+        var indices = selected.OfType<string>().Select(_items.IndexOf)
+            .Where(index => index >= 0).Distinct().OrderBy(index => index).ToArray();
+        if (indices.Length == 0)
+            _status.Text = "Select at least one item.";
+        return indices;
+    }
+
     internal CollectionView Collection => _collection;
     internal ObservableCollection<string> Items => _items;
+    internal Button RemoveButton => _remove;
+    internal Button ReplaceButton => _replace;
+    internal Button MoveButton => _move;
+    internal string? Status => _status.Text;
 }

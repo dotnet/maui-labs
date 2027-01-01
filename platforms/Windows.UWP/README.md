@@ -175,11 +175,10 @@ realized containers. With a bounded viewport, **Count realized** should report s
 fewer than 1,000. Check keyboard and physical gamepad focus and selection separately.
 
 Click **Run CollectionView checks (Debug)** on the Controls page, or activate the deployed
-Debug package with `--collection-tests`, to exercise native realization,
-template changes, selection, collection mutations, scrolling, source replacement, background
-updates, first attachment, same-view assignment, rebinding and disconnect/reconnect.
-Results are written to `LocalState/collection-checks.log`. These
-checks have not yet been run on Windows.
+Debug package with `--collection-tests`, to exercise native realization, template changes,
+selection, selection-based Remove, Replace and Move buttons, collection mutations, scrolling, source
+replacement, background updates, first attachment, same-view assignment, rebinding and
+disconnect/reconnect. Results are written to `LocalState/collection-checks.log`.
 
 Windows desktop validation includes injected D-pad/left-stick/A virtual keys, Enter, Space,
 Shift+Tab and clicks on the card's text and padding. These checks do not constitute physical
