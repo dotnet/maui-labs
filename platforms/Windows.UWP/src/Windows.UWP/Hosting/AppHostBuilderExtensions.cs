@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Maui.Animations;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Hosting;
+using Microsoft.Maui.Controls.Shapes;
 #if !NET10_0
 using Microsoft.Maui.Controls.Platform;
 #endif
@@ -64,6 +65,13 @@ public static class AppHostBuilderExtensions
             handlers.AddHandler<ScrollView, ScrollViewHandler>();
             handlers.AddHandler<Image, ImageHandler>();
             handlers.AddHandler<Border, BorderHandler>();
+            handlers.AddHandler<Ellipse, ShapeViewHandler>();
+            handlers.AddHandler<Line, ShapeViewHandler>();
+            handlers.AddHandler<Polygon, ShapeViewHandler>();
+            handlers.AddHandler<Polyline, ShapeViewHandler>();
+            handlers.AddHandler<Rectangle, ShapeViewHandler>();
+            handlers.AddHandler<RoundRectangle, ShapeViewHandler>();
+            handlers.AddHandler<Microsoft.Maui.Controls.Shapes.Path, ShapeViewHandler>();
         });
 
         return builder;

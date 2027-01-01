@@ -141,6 +141,8 @@ public class ControlsPage : ContentPage
         blazorWebView.Clicked += (_, _) => Window!.Page = new BlazorWebViewDemoPage();
         var collection = new Button { Text = "Open CollectionView demo" };
         collection.Clicked += async (_, _) => await Navigation.PushAsync(new CollectionDemoPage());
+        var shapes = new Button { Text = "Open shapes demo" };
+        shapes.Clicked += async (_, _) => await Navigation.PushAsync(new ShapesDemoPage());
 
         var alert = new Button { Text = "Show an alert" };
         alert.Clicked += async (_, _) =>
@@ -204,6 +206,7 @@ public class ControlsPage : ContentPage
                 webView,
                 blazorWebView,
                 collection,
+                shapes,
                 alert,
                 actionSheet,
                 prompt,

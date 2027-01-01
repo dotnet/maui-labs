@@ -13,7 +13,9 @@
 ## Supported controls
 
 Label, Button, Entry, Editor, Switch, CheckBox, Slider, ProgressBar, ActivityIndicator,
-Image, Border, ScrollView, Picker, DatePicker, TimePicker and layouts, plus visibility, enabled state, opacity, solid backgrounds
+Image, Border, ScrollView, Picker, DatePicker, TimePicker, the native XAML shapes
+`Ellipse`, `Line`, `Path`, `Polygon`, `Polyline`, `Rectangle` and `RoundRectangle`, and layouts,
+plus visibility, enabled state, opacity, solid backgrounds
 and `AutomationId`. Label, Button, Entry and Editor also map text colour, font size and fonts
 registered with `ConfigureFonts`.
 
@@ -39,6 +41,11 @@ Xbox. HybridWebView is not supported.
   `internetClient` capability. A `MauiImage` isn't processed; add the file to the app package.
 - **Border**: solid strokes, rectangle or `RoundRectangle` shapes. No gradients, dashes, other
   shapes or clipping of content to rounded corners.
+- **Shapes**: the built-in shapes use native UWP XAML path geometry, including line, quadratic,
+  cubic and elliptical arc segments. Solid fills and strokes, stroke thickness, dash patterns,
+  line caps, joins and miter limits are mapped. Gradient paints throw `NotSupportedException`;
+  shape backgrounds are not mapped. GraphicsView remains deferred. Shape rendering has not yet
+  been runtime-validated on Windows or Xbox.
 - **Fonts**: packaged `.ttf`/`.otf` files are demonstrated; embedded-resource fonts are unverified.
 - **Tap gestures**: single and double tap. Tappable layouts, borders and images also accept
   Enter, Space or gamepad A (single tap only); tappable labels are pointer/touch only. No pan,
