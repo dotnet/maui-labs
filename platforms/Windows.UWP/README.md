@@ -5,8 +5,17 @@
 
 ## Run the sample
 
-Open `samples/Windows.UWP.Sample/Windows.UWP.Sample.csproj` in Visual Studio with the UWP
-workload, choose the `x64` platform, and press F5. It should show two lines of text.
+Open `Windows.UWP.slnx` in Visual Studio with the UWP workload, set `Windows.UWP.Sample` as the
+startup project, choose the `x64` platform and the `Windows.UWP.Sample (Package)` launch profile,
+and press F5. It should show two lines of text. After deployment you can also start **MAUI UWP Sample**
+from the Start menu.
+
+`dotnet run` is not supported: it does not register the app package, and a UWP app needs package
+identity to open a window.
+
+Startup exceptions are written to the debug output and to `maui-uwp-sample.log` in
+`%LOCALAPPDATA%\Packages\<package family name>\LocalState` (or `%TEMP%` if the exe ran without a
+package). Crashes before managed code starts appear only in Event Viewer.
 
 Install Visual Studio's modern .NET UWP tooling and Windows SDK **10.0.26100.0 or newer**,
 including its UWP debugging components. Both backend targets and the sample compile

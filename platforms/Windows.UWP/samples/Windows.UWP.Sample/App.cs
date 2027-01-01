@@ -5,10 +5,33 @@ namespace UwpSample;
 
 public partial class App : MauiUWPApplication
 {
+    App() => UnhandledException += (_, e) => StartupLog.Write(e.Exception);
+
     static void Main(string[] args)
     {
-        global::WinRT.ComWrappersSupport.InitializeComWrappers();
-        global::Windows.UI.Xaml.Application.Start(_ => new App());
+        try
+        {
+            global::WinRT.ComWrappersSupport.InitializeComWrappers();
+            global::Windows.UI.Xaml.Application.Start(_ => new App());
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write(exception);
+            throw;
+        }
+    }
+
+    protected override void OnLaunched(global::Windows.ApplicationModel.Activation.LaunchActivatedEventArgs args)
+    {
+        try
+        {
+            base.OnLaunched(args);
+        }
+        catch (Exception exception)
+        {
+            StartupLog.Write(exception);
+            throw;
+        }
     }
 
     protected override MauiApp CreateMauiApp() =>

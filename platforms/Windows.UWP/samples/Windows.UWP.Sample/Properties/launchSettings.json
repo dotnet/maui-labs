@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "Windows.UWP.Sample (Package)": {
+      "commandName": "MsixPackage",
+      "nativeDebugging": false
+    }
+  }
+}
