@@ -11,7 +11,7 @@ namespace Microsoft.Maui.Platforms.Linux.Gtk4.Handlers;
 
 public class LayoutHandler : GtkViewHandler<ILayout, GtkLayoutPanel>, ILayoutHandler
 {
-	uint _rootLayoutTickId;
+	GtkOnDemandTick? _rootLayoutTick;
 	int _rootWidth = -1;
 	int _rootHeight = -1;
 	ScrollOrientation? _rootScrollOrientation;
@@ -78,95 +78,98 @@ public class LayoutHandler : GtkViewHandler<ILayout, GtkLayoutPanel>, ILayoutHan
 
 		platformView.OnNotify += OnPlatformNotify;
 		platformView.OnMap += OnPlatformMap;
-		StartRootLayoutTick(platformView);
+		_rootLayoutTick = new GtkOnDemandTick(platformView, () => NeedsRootLayout(platformView, out _, out _, out _),
+			() => RunRootLayout(platformView));
+		platformView.LayoutInvalidated += _rootLayoutTick.Request;
+		StartRootLayout();
 	}
 
 	void OnPlatformNotify(GObject.Object sender, GObject.Object.NotifySignalArgs args)
 	{
 		if (args.Pspec.GetName() == "parent")
-			StartRootLayoutTick(PlatformView);
+			StartRootLayout();
 	}
 
-	void OnPlatformMap(Gtk.Widget sender, EventArgs args) => StartRootLayoutTick(PlatformView);
+	void OnPlatformMap(Gtk.Widget sender, EventArgs args) => StartRootLayout();
 
-	void StartRootLayoutTick(GtkLayoutPanel platformView)
+	void StartRootLayout()
 	{
-		if (_rootLayoutTickId != 0)
-			return;
-
+		// Also when it is started already: another owner can have arranged the children since the
+		// last pass, and the size alone does not show that.
 		_rootWidth = _rootHeight = -1;
-		_rootLayoutTickId = platformView.AddTickCallback((widget, clock) =>
+		_rootLayoutTick?.Start();
+	}
+
+	bool NeedsRootLayout(GtkLayoutPanel platformView, out int width, out int height, out ScrollOrientation? scrollOrientation)
+	{
+		// A default-size notification precedes allocation and misses compositor
+		// and container resizes. Use this panel's actual space, excluding native chrome.
+		width = platformView.GetAllocatedWidth();
+		height = platformView.GetAllocatedHeight();
+		scrollOrientation = null;
+		if (VirtualView?.Parent is IScrollView scrollView && platformView.GetParent() is Gtk.Viewport viewport)
 		{
-			if (VirtualView == null)
-			{
-				_rootLayoutTickId = 0;
-				return false;
-			}
-			if (platformView.IsExternallyManaged || HasAncestorLayoutPanel(platformView))
-			{
-				_rootLayoutTickId = 0;
-				return false;
-			}
+			// The viewport can keep its child at the previous natural extent.
+			// Reflow the non-scrolling axis against the viewport, not that stale extent.
+			width = viewport.GetAllocatedWidth();
+			height = viewport.GetAllocatedHeight();
+			scrollOrientation = scrollView.Orientation;
+		}
+		return width > 0 && height > 0 &&
+			(width != _rootWidth || height != _rootHeight ||
+				scrollOrientation != _rootScrollOrientation || platformView.LayoutDirty);
+	}
 
-			// A default-size notification precedes allocation and misses compositor
-			// and container resizes. Use this panel's actual space, excluding native chrome.
-			var width = platformView.GetAllocatedWidth();
-			var height = platformView.GetAllocatedHeight();
-			ScrollOrientation? scrollOrientation = null;
-			if (VirtualView.Parent is IScrollView scrollView && platformView.GetParent() is Gtk.Viewport viewport)
-			{
-				// The viewport can keep its child at the previous natural extent.
-				// Reflow the non-scrolling axis against the viewport, not that stale extent.
-				width = viewport.GetAllocatedWidth();
-				height = viewport.GetAllocatedHeight();
-				scrollOrientation = scrollView.Orientation;
-			}
-			if (width <= 0 || height <= 0 ||
-				(width == _rootWidth && height == _rootHeight &&
-					scrollOrientation == _rootScrollOrientation && !platformView.LayoutDirty))
-				return true;
-
-			try
-			{
-				var view = VirtualView;
-				var generation = LayoutGeneration;
-				_rootWidth = width;
-				_rootHeight = height;
-				_rootScrollOrientation = scrollOrientation;
-				(view as Microsoft.Maui.Controls.VisualElement)?.InvalidateMeasure();
-				if (LayoutGeneration != generation || VirtualView != view || PlatformView != platformView)
-					return true;
-				platformView.LayoutDirty = false;
-				var scrollsHorizontally = scrollOrientation is ScrollOrientation.Horizontal or ScrollOrientation.Both;
-				var scrollsVertically = scrollOrientation is ScrollOrientation.Vertical or ScrollOrientation.Both;
-				var measured = view.Measure(
-					scrollsHorizontally ? double.PositiveInfinity : width,
-					scrollsVertically ? double.PositiveInfinity : height);
-				if (LayoutGeneration != generation || VirtualView != view || PlatformView != platformView)
-					return true;
-				view.Arrange(new Rect(0, 0,
-					scrollsHorizontally ? Math.Max(width, measured.Width) : width,
-					scrollsVertically ? Math.Max(height, measured.Height) : height));
-			}
-			catch (Exception ex)
-			{
-				var logger = MauiContext?.Services.GetService(typeof(ILogger<LayoutHandler>)) as ILogger<LayoutHandler>;
-				if (logger != null)
-					logger.LogError(ex, "GTK root layout failed at {Width}x{Height}", width, height);
-				else
-					Console.Error.WriteLine($"[Microsoft.Maui.Platforms.Linux.Gtk4] Root layout failed: {ex}");
-			}
+	bool RunRootLayout(GtkLayoutPanel platformView)
+	{
+		if (VirtualView == null || platformView.IsExternallyManaged || HasAncestorLayoutPanel(platformView))
+			return false;
+		if (!NeedsRootLayout(platformView, out var width, out var height, out var scrollOrientation))
 			return true;
-		});
+
+		try
+		{
+			var view = VirtualView;
+			var generation = LayoutGeneration;
+			_rootWidth = width;
+			_rootHeight = height;
+			_rootScrollOrientation = scrollOrientation;
+			(view as Microsoft.Maui.Controls.VisualElement)?.InvalidateMeasure();
+			if (LayoutGeneration != generation || VirtualView != view || PlatformView != platformView)
+				return true;
+			platformView.LayoutDirty = false;
+			var scrollsHorizontally = scrollOrientation is ScrollOrientation.Horizontal or ScrollOrientation.Both;
+			var scrollsVertically = scrollOrientation is ScrollOrientation.Vertical or ScrollOrientation.Both;
+			var measured = view.Measure(
+				scrollsHorizontally ? double.PositiveInfinity : width,
+				scrollsVertically ? double.PositiveInfinity : height);
+			if (LayoutGeneration != generation || VirtualView != view || PlatformView != platformView)
+				return true;
+			view.Arrange(new Rect(0, 0,
+				scrollsHorizontally ? Math.Max(width, measured.Width) : width,
+				scrollsVertically ? Math.Max(height, measured.Height) : height));
+		}
+		catch (Exception ex)
+		{
+			var logger = MauiContext?.Services.GetService(typeof(ILogger<LayoutHandler>)) as ILogger<LayoutHandler>;
+			if (logger != null)
+				logger.LogError(ex, "GTK root layout failed at {Width}x{Height}", width, height);
+			else
+				Console.Error.WriteLine($"[Microsoft.Maui.Platforms.Linux.Gtk4] Root layout failed: {ex}");
+		}
+		return true;
 	}
 
 	protected override void DisconnectHandler(GtkLayoutPanel platformView)
 	{
 		platformView.OnNotify -= OnPlatformNotify;
 		platformView.OnMap -= OnPlatformMap;
-		if (_rootLayoutTickId != 0)
-			platformView.RemoveTickCallback(_rootLayoutTickId);
-		_rootLayoutTickId = 0;
+		if (_rootLayoutTick != null)
+		{
+			platformView.LayoutInvalidated -= _rootLayoutTick.Request;
+			_rootLayoutTick.Dispose();
+			_rootLayoutTick = null;
+		}
 		_rootWidth = _rootHeight = -1;
 		_rootScrollOrientation = null;
 		platformView.CrossPlatformLayout = null;

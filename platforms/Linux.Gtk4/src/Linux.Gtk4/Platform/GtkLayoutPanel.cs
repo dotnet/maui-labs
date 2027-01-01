@@ -19,6 +19,7 @@ public partial class GtkLayoutPanel
 	readonly Dictionary<Gtk.Widget, Gsk.Transform?> _childTransforms = new();
 	readonly Dictionary<Gtk.Widget, int> _unarrangedChildren = new();
 	uint _revealTickId;
+	bool _layoutDirty;
 
 	// Opacity MAUI wants for a child that is held transparent until it is arranged.
 	static readonly ConditionalWeakTable<Gtk.Widget, StrongBox<double>> s_heldOpacity = new();
@@ -28,10 +29,22 @@ public partial class GtkLayoutPanel
 	const int MaxUnarrangedFrames = 3;
 
 	/// <summary>
-	/// Set to true when children or their measurements change so the root tick callback
+	/// Set to true when children or their measurements change so the root layout pass
 	/// knows to re-measure and re-arrange even if the window size hasn't changed.
 	/// </summary>
-	public bool LayoutDirty { get; set; }
+	public bool LayoutDirty
+	{
+		get => _layoutDirty;
+		set
+		{
+			_layoutDirty = value;
+			if (value)
+				LayoutInvalidated?.Invoke();
+		}
+	}
+
+	/// <summary>Raised when <see cref="LayoutDirty"/> is set, so the root layout pass runs in the next frame.</summary>
+	internal event Action? LayoutInvalidated;
 
 	internal static void InvalidateLayout(Gtk.Widget widget)
 	{
