@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Maui.Controls;
@@ -10,7 +11,7 @@ namespace Microsoft.Maui.Platforms.Windows.UWP;
 
 public static class AppHostBuilderExtensions
 {
-    public static MauiAppBuilder UseMauiAppUwp<TApp>(this MauiAppBuilder builder)
+    public static MauiAppBuilder UseMauiAppUwp<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TApp>(this MauiAppBuilder builder)
         where TApp : class, IApplication
     {
         builder.UseMauiApp<TApp>();

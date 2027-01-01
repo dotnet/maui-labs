@@ -17,6 +17,11 @@ Startup exceptions are written to the debug output and to `maui-uwp-sample.log` 
 `%LOCALAPPDATA%\Packages\<package family name>\LocalState` (or `%TEMP%` if the exe ran without a
 package). Crashes before managed code starts appear only in Event Viewer.
 
+If F5 breaks with `NotSupportedException: Built-in COM has been disabled` but the app runs from
+the Start menu, turn off XAML Hot Reload and the in-app XAML diagnostic tools in Visual Studio's
+debugging options. The suspected cause is that tooling; this is unconfirmed. Do not enable
+`BuiltInComInteropSupport`, because Native AOT does not support built-in COM.
+
 Install Visual Studio's modern .NET UWP tooling and Windows SDK **10.0.26100.0 or newer**,
 including its UWP debugging components. Both backend targets and the sample compile
 against SDK 26100. The declared minimum OS version remains 17763; that is not the SDK

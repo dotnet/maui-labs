@@ -5,6 +5,7 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <UseUwp>true</UseUwp>
+    <IsAotCompatible>true</IsAotCompatible>
     <!-- Required by the CsWinRT source generator. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <MauiVersion Condition="$([System.String]::Copy('$(TargetFramework)').StartsWith('net10.0-'))">$(Maui10Version)</MauiVersion>
