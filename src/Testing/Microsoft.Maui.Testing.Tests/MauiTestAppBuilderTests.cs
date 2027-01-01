@@ -88,5 +88,18 @@ public sealed class MauiTestAppBuilderTests
         CollectionAssert.AreEqual(input, arguments);
     }
 
+    [TestMethod]
+    [DataRow("--list-tests")]
+    [DataRow("--list-tests=json")]
+    [DataRow("--list-tests:json")]
+    public void CreateArguments_ListingTests_DoesNotAddTrxReport(string option)
+    {
+        var arguments = MauiTestApp.CreateArguments([option], "C:\\results", generateTrxReport: true);
+
+        CollectionAssert.AreEqual(
+            new[] { option, "--results-directory", "C:\\results" },
+            arguments);
+    }
+
     private sealed record TestService(string Value);
 }

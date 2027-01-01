@@ -92,7 +92,9 @@ public sealed class MauiTestApp : IDisposable
             result.Add(defaultResultsDirectory);
         }
 
+        // Microsoft.Testing.Platform rejects --report-trx together with --list-tests.
         if (generateTrxReport &&
+            !ContainsOption(result, "--list-tests") &&
             !ContainsOption(result, "--report-trx"))
         {
             result.Add("--report-trx");
