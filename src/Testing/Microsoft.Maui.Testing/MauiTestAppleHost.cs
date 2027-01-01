@@ -1,4 +1,6 @@
+using System.Text;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Win32.SafeHandles;
 
 namespace Microsoft.Maui.Testing;
 
@@ -22,6 +24,12 @@ internal static class MauiTestAppleHost
                 Console.WriteLine(
                     $"Results: passed={result.Passed}, failed={result.Failed}, skipped={result.Skipped}");
                 Console.WriteLine($"TRX report: {result.TrxReportPath}");
+                // Console adds a log prefix on Apple platforms, and the test launcher then misses the line.
+                using (var standardOutput = new FileStream(new SafeFileHandle(1, ownsHandle: false), FileAccess.Write))
+                {
+                    WriteResultsPathForTestLauncher(standardOutput, result.TrxReportPath);
+                }
+
                 Environment.Exit(result.ExitCode);
             }
             catch (Exception ex)
@@ -30,5 +38,13 @@ internal static class MauiTestAppleHost
                 Environment.Exit(1);
             }
         });
+    }
+
+    internal static void WriteResultsPathForTestLauncher(Stream standardOutput, string? trxReportPath)
+    {
+        if (trxReportPath is not null)
+        {
+            standardOutput.Write(Encoding.UTF8.GetBytes($"TEST_RESULT: resultsPath={trxReportPath}\n"));
+        }
     }
 }
