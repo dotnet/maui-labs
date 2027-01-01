@@ -4,8 +4,8 @@
 > implemented. The sample and basic controls were verified in Debug on Windows; tappable borders,
 > layouts and image hosts also have native focus regression checks. Image sources and custom font
 > rendering remain unverified. Navigation and dialogs have been tried in the Windows sample.
-> Animation and transition changes have been tried in the Windows sample. Pickers still need
-> Windows runtime, accessibility and Xbox validation. Shell and Essentials are missing.
+> Animation, transitions and pickers have been tried in the Windows sample. Pickers still need
+> accessibility and Xbox validation. Shell and most Essentials services are missing.
 
 ## Supported controls
 
@@ -71,6 +71,25 @@ Windows animations are disabled. The sample's **Animate this button** exercises 
 On .NET 10, dialogs need runtime code generation. With Native AOT (`PublishAot`) the build warns
 `MAUIUWP001`, and dialog tasks never complete. Use .NET 11 for dialogs with Native AOT.
 
+## Optional Essentials foundation
+
+Reference `src/Windows.UWP.Essentials/Windows.UWP.Essentials.csproj` in addition to the backend,
+then opt in before building the app:
+
+```csharp
+MauiApp.CreateBuilder().UseMauiAppUwp<App>().UseUwpEssentials().Build();
+```
+
+The extension registers AppInfo, DeviceInfo, DeviceDisplay, FileSystem and Preferences; existing
+DI registrations take precedence. Other Essentials services are not provided. Device platform is
+`DevicePlatform.Create("UWP")`; Xbox reports the TV idiom when Windows identifies the Xbox family.
+Preferences use app-local settings, including named local containers; they do not roam or share
+between apps. File access is restricted to package-relative paths. Display information and
+keep-screen-on require the UI thread; refresh rate is reported as 0 when unavailable.
+
+These services and their Native AOT and Xbox behavior still need runtime validation. No additional
+Xbox warning is asserted without evidence of an Xbox-specific limitation.
+
 ## Run the sample
 
 Open `Windows.UWP.slnx` in Visual Studio with the UWP workload, set `Windows.UWP.Sample` as the
@@ -114,6 +133,13 @@ that navigation and modal changes are immediate.
 Gamepad B itself still needs a manual check.
 Manually check picker focus, confirmation, cancellation and back/B with a keyboard and physical
 controller, including accessibility announcements for an empty date or time.
+
+### Essentials regression checks
+
+Activate the deployed Debug package with `--essentials-tests` to exercise the five facades,
+display requests, package files and preference types. Results are written to
+`LocalState/essentials-checks.log`. To check persistence across a restart, run
+`--essentials-write-tests`, restart the app, and run `--essentials-read-tests`.
 
 Windows desktop validation includes injected D-pad/left-stick/A virtual keys, Enter, Space,
 Shift+Tab and clicks on the card's text and padding. These checks do not constitute physical

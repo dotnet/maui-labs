@@ -3,6 +3,9 @@ using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
 using System.Collections.ObjectModel;
+using Microsoft.Maui.ApplicationModel;
+using Microsoft.Maui.Devices;
+using Microsoft.Maui.Storage;
 
 namespace UwpSample;
 
@@ -65,6 +68,45 @@ public class ControlsPage : ContentPage
         };
         var resetPickers = new Button { Text = "Clear date and time" };
         resetPickers.Clicked += (_, _) => { datePicker.Date = null; timePicker.Time = null; };
+
+        const string preferencesContainer = "UwpSample.Essentials";
+        const string preferenceKey = "sample-text";
+        var essentialsInfo = new Label { Text = "Show app, device and display information" };
+        var showEssentials = new Button { Text = "Show Essentials information" };
+        showEssentials.Clicked += (_, _) =>
+        {
+            try
+            {
+                var display = DeviceDisplay.Current.MainDisplayInfo;
+                essentialsInfo.Text = $"{AppInfo.Current.Name} {AppInfo.Current.VersionString}\n" +
+                    $"{DeviceInfo.Current.Platform} / {DeviceInfo.Current.Idiom} / {DeviceInfo.Current.VersionString}\n" +
+                    $"{display.Width} x {display.Height}, density {display.Density:F2}\n" +
+                    $"App data: {FileSystem.Current.AppDataDirectory}";
+            }
+            catch (Exception exception) when (exception is System.Runtime.InteropServices.COMException
+                or UnauthorizedAccessException or InvalidOperationException)
+            {
+                essentialsInfo.Text = $"Essentials error: {exception.Message}";
+            }
+        };
+        var preference = new Entry
+        {
+            Placeholder = "Preference (persists across restarts)",
+            Text = Preferences.Default.Get(preferenceKey, string.Empty, preferencesContainer),
+        };
+        var savePreference = new Button { Text = "Save preference" };
+        savePreference.Clicked += (_, _) =>
+        {
+            Preferences.Default.Set(preferenceKey, preference.Text, preferencesContainer);
+            essentialsInfo.Text = "Preference saved. Restart the app to check persistence.";
+        };
+        var clearPreference = new Button { Text = "Remove preference" };
+        clearPreference.Clicked += (_, _) =>
+        {
+            Preferences.Default.Remove(preferenceKey, preferencesContainer);
+            preference.Text = string.Empty;
+            essentialsInfo.Text = "Preference removed.";
+        };
 
         var picture = new Image { Source = "Picture.png", HeightRequest = 120, Aspect = Aspect.AspectFit };
 
@@ -142,6 +184,11 @@ public class ControlsPage : ContentPage
                 new Label { Text = "Time (empty until confirmed)" },
                 timePicker,
                 resetPickers,
+                showEssentials,
+                essentialsInfo,
+                preference,
+                savePreference,
+                clearPreference,
                 push,
                 tabs,
                 flyout,

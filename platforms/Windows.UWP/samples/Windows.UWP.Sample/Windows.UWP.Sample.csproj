@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Windows.UWP\Windows.UWP.csproj" />
+    <ProjectReference Include="..\..\src\Windows.UWP.Essentials\Windows.UWP.Essentials.csproj" />
     <ProjectReference Include="..\..\src\Windows.UWP.Analyzers\Windows.UWP.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" UndefineProperties="TargetFramework" />
     <Content Include="..\..\..\Shared\ResourceAcceptance\Consumer\Resources\AppIcon\appicon.png" Link="Assets\Logo.png" CopyToOutputDirectory="PreserveNewest" />
     <!-- Removed first in case the MSIX tooling already globs Assets. -->

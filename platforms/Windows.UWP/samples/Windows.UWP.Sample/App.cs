@@ -1,5 +1,6 @@
 using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platforms.Windows.UWP;
+using Microsoft.Maui.Platforms.Windows.UWP.Essentials;
 
 namespace UwpSample;
 
@@ -31,6 +32,12 @@ public partial class App : MauiUWPApplication
                 FocusNavigationChecks.RunWhenLoaded();
             else if (args.Arguments == "--navigation-tests")
                 NavigationChecks.RunWhenLoaded();
+            else if (args.Arguments == "--essentials-tests")
+                EssentialsChecks.RunWhenLoaded();
+            else if (args.Arguments == "--essentials-write-tests")
+                EssentialsChecks.RunWhenLoaded("write");
+            else if (args.Arguments == "--essentials-read-tests")
+                EssentialsChecks.RunWhenLoaded("read");
 #endif
         }
         catch (Exception exception)
@@ -43,6 +50,7 @@ public partial class App : MauiUWPApplication
     protected override MauiApp CreateMauiApp() =>
         MauiApp.CreateBuilder()
             .UseMauiAppUwp<SampleApplication>()
+            .UseUwpEssentials()
             .ConfigureFonts(fonts => fonts.AddFont("OpenSans-Regular.ttf", "OpenSans"))
             .Build();
 }
