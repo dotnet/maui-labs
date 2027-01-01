@@ -31,4 +31,23 @@ public class CollectionViewConfigurationTests
         Assert.Throws<NotSupportedException>(() =>
             CollectionViewConfiguration.Validate(new CollectionView { Footer = "Footer" }));
     }
+
+    [Fact]
+    public void Validate_UnsupportedCollectionOptions_Throws()
+    {
+        Assert.Throws<NotSupportedException>(() =>
+            CollectionViewConfiguration.Validate(new CollectionView { EmptyView = "Empty" }));
+        Assert.Throws<NotSupportedException>(() =>
+            CollectionViewConfiguration.Validate(new CollectionView { RemainingItemsThreshold = 0 }));
+        Assert.Throws<NotSupportedException>(() =>
+            CollectionViewConfiguration.Validate(new CollectionView
+            {
+                ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical) { ItemSpacing = 4 },
+            }));
+        Assert.Throws<NotSupportedException>(() =>
+            CollectionViewConfiguration.Validate(new CollectionView
+            {
+                ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepLastItemInView,
+            }));
+    }
 }

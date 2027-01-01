@@ -133,6 +133,8 @@ public class ControlsPage : ContentPage
         tabs.Clicked += async (_, _) => await Navigation.PushAsync(NavigationDemos.Tabs());
         var flyout = new Button { Text = "Open the flyout page" };
         flyout.Clicked += (_, _) => Window!.Page = NavigationDemos.Flyout();
+        var collection = new Button { Text = "Open CollectionView demo" };
+        collection.Clicked += async (_, _) => await Navigation.PushAsync(new CollectionDemoPage());
 
         var alert = new Button { Text = "Show an alert" };
         alert.Clicked += async (_, _) =>
@@ -192,6 +194,7 @@ public class ControlsPage : ContentPage
                 push,
                 tabs,
                 flyout,
+                collection,
                 alert,
                 actionSheet,
                 prompt,
@@ -200,6 +203,15 @@ public class ControlsPage : ContentPage
             },
         };
 
+#if DEBUG
+        var collectionChecks = new Button { Text = "Run CollectionView checks (Debug)" };
+        collectionChecks.Clicked += (_, _) =>
+        {
+            Report("CollectionView checks write collection-checks.log to LocalState.");
+            CollectionChecks.RunWhenLoaded();
+        };
+        layout.Children.Add(collectionChecks);
+#endif
         for (var i = 1; i <= 10; i++)
             layout.Children.Add(new Label { Text = $"Scroll row {i}" });
 

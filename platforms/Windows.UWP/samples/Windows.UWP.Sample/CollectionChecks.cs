@@ -1,0 +1,182 @@
+#if DEBUG
+using System.Collections.ObjectModel;
+using System.Text;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Platforms.Windows.UWP;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Maui = Microsoft.Maui.Controls;
+using NativeListView = global::Windows.UI.Xaml.Controls.ListView;
+
+namespace UwpSample;
+
+static class CollectionChecks
+{
+    public static void RunWhenLoaded()
+    {
+        var root = (FrameworkElement)global::Windows.UI.Xaml.Window.Current.Content;
+        if (root.IsLoaded)
+            Start();
+        else
+            root.Loaded += OnLoaded;
+
+        void OnLoaded(object sender, RoutedEventArgs args)
+        {
+            root.Loaded -= OnLoaded;
+            Start();
+        }
+    }
+
+    static void Start()
+    {
+        var dispatcher = global::Windows.System.DispatcherQueue.GetForCurrentThread()
+            ?? throw new InvalidOperationException("The UI dispatcher is unavailable.");
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new UiContext(dispatcher));
+        try { Run(); }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    sealed class UiContext(global::Windows.System.DispatcherQueue dispatcher) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            if (!dispatcher.TryEnqueue(() =>
+            {
+                var previous = Current;
+                SetSynchronizationContext(this);
+                try { callback(state); }
+                finally { SetSynchronizationContext(previous); }
+            }))
+                throw new InvalidOperationException("The UI dispatcher rejected a collection check.");
+        }
+    }
+
+    static async void Run()
+    {
+        var report = new StringBuilder();
+        var app = (Maui.Application)((MauiUWPApplication)global::Windows.UI.Xaml.Application.Current).Application;
+        var window = app.Windows[0];
+        var previousPage = window.Page;
+        try
+        {
+            var demo = new CollectionDemoPage();
+            window.Page = new Maui.NavigationPage(demo);
+            await Until(() => demo.Collection.Handler?.PlatformView is NativeListView { Items.Count: 1000 },
+                "Native list receives 1,000 items");
+            var native = (NativeListView)demo.Collection.Handler!.PlatformView!;
+            await Until(() => ItemText(native, 0) == demo.Items[0], "First template binds its item");
+            var count = Enumerable.Range(0, native.Items.Count).Count(i => native.ContainerFromIndex(i) is not null);
+            Check(count > 0 && count < 500, $"List virtualizes containers ({count}/1000)");
+
+            var originalTemplate = demo.Collection.ItemTemplate;
+            demo.Collection.ItemTemplate = new TestTemplateSelector();
+            await Until(() => ItemText(native, 0) == "Selected template", "DataTemplateSelector realizes its template");
+            demo.Collection.ItemTemplate = originalTemplate;
+            await Until(() => ItemText(native, 0) == demo.Items[0], "Replacing template restores item binding");
+
+            var changes = 0;
+            demo.Collection.SelectionChanged += (_, _) => changes++;
+            native.SelectedIndex = 1;
+            await Until(() => Equals(demo.Collection.SelectedItem, demo.Items[1]), "Native single selection updates MAUI");
+            Check(changes == 1, "Single selection sends one notification");
+            demo.Collection.SelectedItem = demo.Items[2];
+            await Until(() => native.SelectedIndex == 2, "MAUI single selection updates native selection");
+            demo.Collection.SelectionMode = Maui.SelectionMode.Multiple;
+            demo.Collection.UpdateSelectedItems([demo.Items[1], demo.Items[3]]);
+            await Until(() => native.SelectedItems.Count == 2, "MAUI multiple selection reaches native list");
+            native.SelectedItems.Clear();
+            native.SelectedItems.Add(native.Items[4]);
+            await Until(() => demo.Collection.SelectedItems.Count == 1 &&
+                Equals(demo.Collection.SelectedItems[0], demo.Items[4]), "Native multiple selection updates MAUI");
+            demo.Collection.SelectionMode = Maui.SelectionMode.None;
+            Check(native.SelectionMode == global::Windows.UI.Xaml.Controls.ListViewSelectionMode.None, "None disables native selection");
+            demo.Collection.SelectionMode = Maui.SelectionMode.Single;
+
+            demo.Items.Insert(0, "Inserted");
+            await Until(() => native.Items.Count == 1001 && ItemText(native, 0) == "Inserted", "Insertion updates binding");
+            demo.Items[0] = "Replaced";
+            await Until(() => ItemText(native, 0) == "Replaced", "Replacement updates binding");
+            demo.Items.Move(0, 1);
+            await Until(() => ItemText(native, 1) == "Replaced", "Move updates binding");
+            demo.Items.RemoveAt(1);
+            await Until(() => native.Items.Count == 1000 && ItemText(native, 0) == demo.Items[0], "Removal updates binding");
+
+            var scrollEvents = 0;
+            demo.Collection.Scrolled += (_, _) => scrollEvents++;
+            demo.Collection.ScrollTo(750, position: ScrollToPosition.Center);
+            await Until(() => ItemText(native, 750) == demo.Items[750], "Scrolling realizes and binds item 750");
+            await Until(() => scrollEvents > 0, "Scrolling reports MAUI scroll events");
+            count = Enumerable.Range(0, native.Items.Count).Count(i => native.ContainerFromIndex(i) is not null);
+            Check(count > 0 && count < 500, $"Scrolling keeps containers virtualized ({count}/1000)");
+
+            var oldItems = demo.Items;
+            var replacement = new ObservableCollection<string>(Enumerable.Range(1, 50).Select(i => $"New {i}"));
+            Task.Run(() => oldItems.Add("Queued stale update")).GetAwaiter().GetResult();
+            demo.Collection.ItemsSource = replacement;
+            await Until(() => native.Items.Count == 50, "Replacing source updates list");
+            await Task.Delay(100);
+            Check(native.Items.Count == 50, "Queued old-source update is ignored");
+            oldItems.Add("Stale");
+            Check(native.Items.Count == 50, "Old source is detached");
+            await Task.Run(() => replacement.Add("Background update"));
+            await Until(() => native.Items.Count == 51, "Background source update reaches the UI thread");
+            replacement.Clear();
+            await Until(() => native.Items.Count == 0, "Reset clears list");
+            var rejectedGrouping = false;
+            try { demo.Collection.IsGrouped = true; }
+            catch (NotSupportedException) { rejectedGrouping = true; }
+            finally { demo.Collection.IsGrouped = false; }
+            Check(rejectedGrouping, "Grouping is explicitly rejected");
+            demo.Collection.Handler!.DisconnectHandler();
+            replacement.Add("After disconnect");
+            await Task.Delay(100);
+            Check(native.Items.Count == 0, "Disconnect clears native items and detaches the source");
+
+            report.AppendLine("PASS");
+        }
+        catch (Exception exception)
+        {
+            report.AppendLine($"FAIL: {exception}");
+        }
+        finally
+        {
+            try { window.Page = previousPage; }
+            catch (Exception exception) { report.AppendLine($"FAIL: restore page: {exception}"); }
+            File.WriteAllText(Path.Combine(global::Windows.Storage.ApplicationData.Current.LocalFolder.Path,
+                "collection-checks.log"), report.ToString());
+        }
+
+        void Check(bool condition, string name)
+        {
+            report.AppendLine($"{(condition ? "PASS" : "FAIL")}: {name}");
+            if (!condition)
+                throw new InvalidOperationException(name);
+        }
+
+        async Task Until(Func<bool> condition, string name)
+        {
+            for (var attempt = 0; attempt < 100; attempt++)
+            {
+                if (condition())
+                {
+                    Check(true, name);
+                    return;
+                }
+                await Task.Delay(50);
+            }
+            Check(false, name);
+        }
+    }
+
+    static string? ItemText(NativeListView list, int index) =>
+        (list.ContainerFromIndex(index) as ListViewItem)?.ContentTemplateRoot is ContentControl host &&
+        host.Content is TextBlock text ? text.Text : null;
+
+    sealed class TestTemplateSelector : Maui.DataTemplateSelector
+    {
+        readonly Maui.DataTemplate _template = new(() => new Maui.Label { Text = "Selected template" });
+        protected override Maui.DataTemplate OnSelectTemplate(object item, BindableObject container) => _template;
+    }
+}
+#endif

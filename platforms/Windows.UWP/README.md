@@ -5,7 +5,8 @@
 > layouts and image hosts also have native focus regression checks. Image sources and custom font
 > rendering remain unverified. Navigation and dialogs have been tried in the Windows sample.
 > Animation, transitions and pickers have been tried in the Windows sample. Pickers still need
-> accessibility and Xbox validation. Shell and most Essentials services are missing.
+> accessibility and Xbox validation. The Essentials foundation was confirmed on PC. CollectionView
+> has not yet been validated on Windows, Xbox or Native AOT. Shell and most Essentials services are missing.
 
 ## Supported controls
 
@@ -13,6 +14,8 @@ Label, Button, Entry, Editor, Switch, CheckBox, Slider, ProgressBar, ActivityInd
 Image, Border, ScrollView, Picker, DatePicker, TimePicker and layouts, plus visibility, enabled state, opacity, solid backgrounds
 and `AutomationId`. Label, Button, Entry and Editor also map text colour, font size and fonts
 registered with `ConfigureFonts`.
+
+CollectionView has an experimental vertical-list handler described below.
 
 - **Image**: file, URI and stream sources, and font glyphs. No SVG. Remote URIs need the
   `internetClient` capability. A `MauiImage` isn't processed; add the file to the app package.
@@ -35,6 +38,29 @@ registered with `ConfigureFonts`.
 
 Not yet mapped: Label backgrounds, gradients, control-specific colours (other than
 ActivityIndicator), button borders and padding, and keyboard types.
+
+## CollectionView
+
+The experimental handler uses UWP `ListView` containers and realizes MAUI item views as
+containers enter the viewport. It supports a vertical linear list, `ItemsSource`, templates
+and template selectors, observable changes, single/multiple/no selection, scroll notifications,
+and `ScrollTo` by index or item. Without an item template, an item's string representation is
+shown. Programmatic scrolling to an unrealized item requires animation; non-animated requests
+for an unrealized item throw. Start, center and end alignment of an unrealized item occurs after
+the native list realizes it.
+
+Collections must serialize notifications and must not mutate concurrently with initial
+enumeration or a reset. Notifications from a background thread are dispatched to the UI
+thread. CollectionView should have a bounded height; placing it inside an unconstrained
+`ScrollView` can defeat virtualization.
+
+Grouping, grid and horizontal layouts, item spacing, snap points, headers, footers, empty
+views, remaining-item thresholds, `MeasureFirstItem`, and non-default items-updating scroll
+modes are not implemented and are rejected explicitly. Legacy ListView and CarouselView are
+not implemented. Null items cannot be selected. Native scrolling and update positioning follow
+UWP behavior and still need validation on Windows. The list has not been verified for screen
+readers, physical gamepad navigation or Xbox. No Xbox-specific warning is added without evidence
+of a platform-specific limitation.
 
 ## Navigation
 
@@ -140,6 +166,19 @@ Activate the deployed Debug package with `--essentials-tests` to exercise the fi
 display requests, package files and preference types. Results are written to
 `LocalState/essentials-checks.log`. To check persistence across a restart, run
 `--essentials-write-tests`, restart the app, and run `--essentials-read-tests`.
+
+### CollectionView regression checks
+
+From the Controls page, open **CollectionView demo**. It starts with 1,000 bound items and
+provides controls for changing selection mode, mutating the source, scrolling and counting
+realized containers. With a bounded viewport, **Count realized** should report substantially
+fewer than 1,000. Check keyboard and physical gamepad focus and selection separately.
+
+Click **Run CollectionView checks (Debug)** on the Controls page, or activate the deployed
+Debug package with `--collection-tests`, to exercise native realization,
+template changes, selection, collection mutations, scrolling, source replacement, background
+updates and disconnect. Results are written to `LocalState/collection-checks.log`. These
+checks have not yet been run on Windows.
 
 Windows desktop validation includes injected D-pad/left-stick/A virtual keys, Enter, Space,
 Shift+Tab and clicks on the card's text and padding. These checks do not constitute physical
