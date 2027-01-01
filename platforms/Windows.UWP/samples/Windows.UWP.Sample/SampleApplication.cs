@@ -5,5 +5,5 @@ namespace UwpSample;
 
 public class SampleApplication : Application
 {
-    protected override Window CreateWindow(IActivationState? activationState) => new(new NavigationPage(new ControlsPage()));
+    protected override Window CreateWindow(IActivationState? activationState) => new(new GalleryShell());
 }

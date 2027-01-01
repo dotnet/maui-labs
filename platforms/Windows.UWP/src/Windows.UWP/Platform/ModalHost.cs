@@ -31,7 +31,11 @@ internal sealed class ModalHost
         set
         {
             _transition.Finish();
+            if (ReferenceEquals(_page.Child, value))
+                return;
             _page.Child = value;
+            if (value is not null && _modals.Count == 0)
+                PageFocus.MoveInto(value, isCurrent: () => ReferenceEquals(_page.Child, value) && _modals.Count == 0);
         }
     }
 

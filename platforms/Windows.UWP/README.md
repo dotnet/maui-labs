@@ -36,8 +36,10 @@ project keeps Blazor dependencies out of ordinary WebView consumers. This WebVie
 opens external links with the system and raises the Blazor initialization callbacks. MAUI's
 `UrlLoading` customization event is not surfaced because its event arguments are not publicly
 constructible to a standalone backend. The sample uses the Razor SDK to collect static assets and
-enables reflection-based JSON serialization for Blazor's IPC. The counter was exercised in an
-isolated x64 Windows Debug and Native AOT app; Xbox has not been verified. HybridWebView is not supported.
+enables reflection-based JSON serialization for Blazor's IPC. It preserves the counter component's
+public constructors and properties for Native AOT; other components used with Native AOT may also
+need explicit preservation. The counter was exercised in isolated x64 Windows Debug and Native AOT
+gallery probes; Xbox has not been verified. HybridWebView is not supported.
 
 - **Image**: file, URI and stream sources, and font glyphs. No SVG. Remote URIs need the
   `internetClient` capability. A `MauiImage` isn't processed; add the file to the app package.
@@ -158,9 +160,14 @@ Xbox warning is asserted without evidence of an Xbox-specific limitation.
 
 Open `Windows.UWP.slnx` in Visual Studio with the UWP workload, set `Windows.UWP.Sample` as the
 startup project, choose the `x64` platform and the `Windows.UWP.Sample (Package)` launch profile,
-and press F5. It shows a scrollable page with each supported control and a status line that
-updates as you interact. Buttons at the end of the control list open the navigation demos. After deployment you can also start **MAUI UWP Sample**
+and press F5. Use the Shell flyout to open grouped controls, pickers, Essentials, navigation,
+dialogs, collection, shapes, WebView and BlazorWebView pages. The Navigation page opens the
+standalone tabbed, flyout and Shell demos; their close buttons return to the gallery. Debug checks
+are available on the **Debug checks** page. After deployment you can also start **MAUI UWP Sample**
 from the Start menu.
+
+The sample's `Program.cs` initializes UWP and starts `App`, which handles activation and Debug
+launch arguments. `MauiProgram.cs` configures the MAUI app, Essentials, BlazorWebView and fonts.
 
 `dotnet run` is not supported: it does not register the app package, and a UWP app needs package
 identity to open a window.
@@ -174,8 +181,8 @@ package). Crashes before managed code starts appear only in Event Viewer.
 Activate the deployed Debug package with the launch argument `--focus-tests` (using
 `IApplicationActivationManager.ActivateApplication`). This runs native directional focus checks
 on the UI thread after rendering, including scrolling/resizing, disabled/collapsed cards, recognizer
-removal, content/source replacement, nested button hit testing, layout/image hosts and handler disconnection. It restores
-the normal Controls page and writes `focus-navigation-checks.log` to the package's `LocalState`
+removal, content/source replacement, nested button hit testing, layout/image hosts and handler disconnection. It displays
+the Controls page without the gallery and writes `focus-navigation-checks.log` to the package's `LocalState`
 folder, then logs key releases and taps for interactive input checks. Ordinary launches and
 Release builds do not run this harness.
 
@@ -200,12 +207,12 @@ controller, including accessibility announcements for an empty date or time.
 
 ### Shell checks
 
-From the Controls page, open **the Shell demo**. Verify the workspace and reports flyout items,
+From the Navigation page, open **the Shell demo**. Verify the workspace and reports flyout items,
 section tabs, navigation to the detail route, the displayed query value, Shell back navigation,
-and return to the Controls page. Repeat navigation and switch sections before leaving the demo to
+and return to the gallery. Repeat navigation and switch sections before leaving the demo to
 check that only the selected Shell page is hosted.
 
-Click **Run Shell checks (Debug)** or activate the deployed Debug package with `--shell-tests` to
+On **Debug checks**, click **Run Shell checks (Debug)** or activate the deployed Debug package with `--shell-tests` to
 exercise route selection, native Pivot selection, query delivery, back navigation, native flyout
 dismissal, invalid routes, repeated page hosting and cleanup. Results are written to
 `LocalState/shell-checks.log`. The implementation uses UWP XAML flyout and Pivot controls;
@@ -214,13 +221,13 @@ manual validation.
 
 ### WebView checks
 
-From the Controls page, open **the WebView demo**. Verify inline HTML, JavaScript evaluation,
-absolute URL navigation, back/forward, reload, and navigation status. Click **Run WebView checks
+Open **WebView** from the gallery. Verify inline HTML, JavaScript evaluation,
+absolute URL navigation, back/forward, reload, and navigation status. On **Debug checks**, click **Run WebView checks
 (Debug)** or activate the deployed Debug package with `--webview-tests` to check UWP WebView2
 hosting, JavaScript evaluation and source replacement. Results are written to
 `LocalState/webview-checks.log`.
 
-From the Controls page, open **the BlazorWebView demo**. Verify the host page and framework script
+Open **BlazorWebView** from the gallery. Verify the host page and framework script
 load, the counter renders, and clicking its button updates the component. Xbox focus and gamepad
 behavior are not verified.
 
@@ -233,16 +240,23 @@ display requests, package files and preference types. Results are written to
 
 ### CollectionView regression checks
 
-From the Controls page, open **CollectionView demo**. It starts with 1,000 bound items and
+Open **CollectionView** from the gallery. It starts with 1,000 bound items and
 provides controls for changing selection mode, mutating the source, scrolling and counting
 realized containers. With a bounded viewport, **Count realized** should report substantially
 fewer than 1,000. Check keyboard and physical gamepad focus and selection separately.
 
-Click **Run CollectionView checks (Debug)** on the Controls page, or activate the deployed
+Click **Run CollectionView checks (Debug)** on the Debug checks page, or activate the deployed
 Debug package with `--collection-tests`, to exercise native realization, template changes,
 selection, selection-based Remove, Replace and Move buttons, collection mutations, scrolling, source
 replacement, background updates, first attachment, same-view assignment, rebinding and
 disconnect/reconnect. Results are written to `LocalState/collection-checks.log`.
+
+### Gallery checks
+
+Click **Run gallery checks (Debug)** on the Debug checks page, or launch with `--gallery-tests`.
+This visits each gallery page, exercises representative controls and the Blazor counter, and
+checks navigation and returning from the standalone demos. Results are in
+`LocalState/gallery-checks.log`.
 
 Windows desktop validation includes injected D-pad/left-stick/A virtual keys, Enter, Space,
 Shift+Tab and clicks on the card's text and padding. These checks do not constitute physical

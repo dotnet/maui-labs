@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.AspNetCore.Components.WebView.Maui;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Hosting;
@@ -7,6 +8,8 @@ namespace Microsoft.Maui.Platforms.Windows.UWP.BlazorWebView;
 
 public static class BlazorWebViewExtensions
 {
+    // Blazor's IPC constructs these converters dynamically, including for object-typed values.
+    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(BlazorWebViewJsonContext))]
     public static MauiAppBuilder UseUwpBlazorWebView(this MauiAppBuilder builder)
     {
         builder.Services.AddMauiBlazorWebView();

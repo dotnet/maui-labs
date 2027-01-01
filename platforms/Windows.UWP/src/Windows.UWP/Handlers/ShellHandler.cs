@@ -226,6 +226,10 @@ public sealed class ShellHandler : UWPViewHandler<Shell, ShellContainerView>
             : Array.Empty<ShellSection>();
         platformView.UpdateSections(sections, currentItem?.CurrentItem);
 
+        if (shell.Navigation.ModalStack.Count == 0
+            && currentItem?.CurrentItem?.CurrentItem is IShellContentController content)
+            content.GetOrCreateContent();
+
         var page = shell.Navigation.ModalStack.Count == 0 ? shell.CurrentPage : null;
         if (page is null)
         {

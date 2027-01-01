@@ -10,6 +10,8 @@ public abstract class ValuePickerHandler<TPicker, TFlyout> : UWPViewHandler<TPic
 {
     protected readonly TFlyout Flyout;
     bool _shown;
+    bool _closing;
+    bool _reopenAfterClose;
     bool _restoreFocus;
     bool _refreshing;
 
@@ -41,6 +43,7 @@ public abstract class ValuePickerHandler<TPicker, TFlyout> : UWPViewHandler<TPic
     {
         PickerDismissal.Unregister(this);
         _refreshing = false;
+        _reopenAfterClose = false;
         if (_shown)
             Flyout.Hide();
         if (VirtualView is { } picker)
@@ -50,6 +53,7 @@ public abstract class ValuePickerHandler<TPicker, TFlyout> : UWPViewHandler<TPic
         Flyout.Opened -= OnOpened;
         Flyout.Closed -= OnClosed;
         _shown = false;
+        _closing = false;
         _restoreFocus = false;
         base.DisconnectHandler(platformView);
     }
@@ -58,6 +62,11 @@ public abstract class ValuePickerHandler<TPicker, TFlyout> : UWPViewHandler<TPic
     {
         if (IsOpen(picker))
         {
+            if (_shown && _closing)
+            {
+                _reopenAfterClose = true;
+                return;
+            }
             if (!_shown && PlatformView.IsLoaded)
             {
                 PrepareFlyout(picker);
@@ -78,7 +87,12 @@ public abstract class ValuePickerHandler<TPicker, TFlyout> : UWPViewHandler<TPic
         else if (_shown)
         {
             _refreshing = false;
-            Flyout.Hide();
+            _reopenAfterClose = false;
+            if (!_closing)
+            {
+                _closing = true;
+                Flyout.Hide();
+            }
         }
     }
 
@@ -87,9 +101,10 @@ public abstract class ValuePickerHandler<TPicker, TFlyout> : UWPViewHandler<TPic
 
     protected void RefreshFlyout()
     {
-        if (_shown && !_refreshing)
+        if (_shown && !_closing)
         {
             _refreshing = true;
+            _closing = true;
             Flyout.Hide();
         }
     }
@@ -109,22 +124,27 @@ public abstract class ValuePickerHandler<TPicker, TFlyout> : UWPViewHandler<TPic
     void OnOpened(object? sender, object e)
     {
         PickerDismissal.Register(this, Dismiss);
-        if (VirtualView is { } picker)
+        if (!_closing && VirtualView is { } picker)
             SetIsOpen(picker, true);
     }
 
     void OnClosed(object? sender, object e)
     {
         _shown = false;
+        _closing = false;
         PickerDismissal.Unregister(this);
-        if (_refreshing)
+        var reopen = _refreshing || _reopenAfterClose;
+        _refreshing = false;
+        _reopenAfterClose = false;
+        if (reopen && VirtualView is { } current && IsOpen(current))
         {
-            _refreshing = false;
-            if (VirtualView is { } current && IsOpen(current))
+            _restoreFocus = false;
+            _ = PlatformView.Dispatcher.RunAsync(global::Windows.UI.Core.CoreDispatcherPriority.Low, () =>
             {
-                UpdateIsOpen(current);
-                return;
-            }
+                if (ReferenceEquals(VirtualView, current) && IsOpen(current))
+                    UpdateIsOpen(current);
+            });
+            return;
         }
         if (VirtualView is { } picker)
             SetIsOpen(picker, false);
@@ -138,7 +158,9 @@ public abstract class ValuePickerHandler<TPicker, TFlyout> : UWPViewHandler<TPic
     void Dismiss()
     {
         _refreshing = false;
+        _reopenAfterClose = false;
         _restoreFocus = true;
+        _closing = true;
         Flyout.Hide();
     }
 }

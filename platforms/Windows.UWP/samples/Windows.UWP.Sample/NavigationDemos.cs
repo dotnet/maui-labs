@@ -13,7 +13,7 @@ static class NavigationDemos
             new Label { Text = "Go back with the bar button, Alt+Left or gamepad B." },
             Action("Push another page", () => page.Navigation.PushAsync(Details(depth + 1))),
             Action("Go back", () => page.Navigation.PopAsync()),
-            Action("Back to the controls", () => page.Navigation.PopToRootAsync()));
+            Action("Back to navigation", () => page.Navigation.PopToRootAsync()));
         return page;
     }
 
@@ -28,18 +28,18 @@ static class NavigationDemos
         return page;
     }
 
-    public static Page Tabs() => new TabbedPage
+    public static Page Tabs(Action? close = null) => new TabbedPage
     {
         Title = "Tabs",
         Children =
         {
-            Tab("First"),
-            Tab("Second"),
-            Tab("Third"),
+            Tab("First", close),
+            Tab("Second", close),
+            Tab("Third", close),
         },
     };
 
-    public static Page Flyout()
+    public static Page Flyout(Action? close = null)
     {
         var flyout = new FlyoutPage();
 
@@ -61,20 +61,29 @@ static class NavigationDemos
             Content = Stack(
                 Item("Home"),
                 Item("Settings"),
-                Action("Close demo", () => flyout.Window!.Page = new NavigationPage(new ControlsPage()))),
+                Action("Close demo", () =>
+                {
+                    if (close is not null)
+                        close();
+                    else
+                        flyout.Window!.Page = new GalleryShell();
+                })),
         };
         Show("Home");
         return flyout;
     }
 
-    static ContentPage Tab(string name)
+    static ContentPage Tab(string name, Action? close)
     {
         var count = 0;
         var label = new Label { Text = $"{name} tab. Switch tabs with LB and RB." };
+        var content = Stack(label, Action("Count", () => label.Text = $"{name} tab: {++count}"));
+        if (close is not null)
+            content.Children.Add(Action("Close demo", close));
         return new ContentPage
         {
             Title = name,
-            Content = Stack(label, Action("Count", () => label.Text = $"{name} tab: {++count}")),
+            Content = content,
         };
     }
 

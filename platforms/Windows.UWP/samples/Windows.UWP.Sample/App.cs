@@ -1,27 +1,11 @@
-using Microsoft.Maui.Hosting;
 using Microsoft.Maui.Platforms.Windows.UWP;
-using Microsoft.Maui.Platforms.Windows.UWP.BlazorWebView;
-using Microsoft.Maui.Platforms.Windows.UWP.Essentials;
+using Microsoft.Maui.Hosting;
 
 namespace UwpSample;
 
 public partial class App : MauiUWPApplication
 {
-    App() => UnhandledException += (_, e) => StartupLog.Write(e.Exception);
-
-    static void Main(string[] args)
-    {
-        try
-        {
-            global::WinRT.ComWrappersSupport.InitializeComWrappers();
-            global::Windows.UI.Xaml.Application.Start(_ => new App());
-        }
-        catch (Exception exception)
-        {
-            StartupLog.Write(exception);
-            throw;
-        }
-    }
+    internal App() => UnhandledException += (_, e) => StartupLog.Write(e.Exception);
 
     protected override void OnLaunched(global::Windows.ApplicationModel.Activation.LaunchActivatedEventArgs args)
     {
@@ -45,6 +29,8 @@ public partial class App : MauiUWPApplication
                 ShellChecks.RunWhenLoaded();
             else if (args.Arguments == "--webview-tests")
                 WebViewChecks.RunWhenLoaded();
+            else if (args.Arguments == "--gallery-tests")
+                GalleryChecks.RunWhenLoaded();
 #endif
         }
         catch (Exception exception)
@@ -54,11 +40,5 @@ public partial class App : MauiUWPApplication
         }
     }
 
-    protected override MauiApp CreateMauiApp() =>
-        MauiApp.CreateBuilder()
-            .UseMauiAppUwp<SampleApplication>()
-            .UseUwpEssentials()
-            .UseUwpBlazorWebView()
-            .ConfigureFonts(fonts => fonts.AddFont("OpenSans-Regular.ttf", "OpenSans"))
-            .Build();
+    protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();
 }

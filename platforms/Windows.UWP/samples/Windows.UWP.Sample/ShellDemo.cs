@@ -6,6 +6,7 @@ namespace UwpSample;
 /// <summary>Exercises Shell hierarchy selection, route navigation, query values, and back.</summary>
 public sealed class ShellDemo : Shell
 {
+    readonly Action? _close;
     internal const string DetailRoute = "uwp-shell-detail";
     internal const string WorkspaceRoute = "workspace";
     internal const string HomeRoute = "home";
@@ -18,8 +19,9 @@ public sealed class ShellDemo : Shell
         Routing.RegisterRoute(DetailRoute, typeof(ShellDetailPage));
     }
 
-    public ShellDemo()
+    public ShellDemo(Action? close = null)
     {
+        _close = close;
         Title = "Shell demo";
         FlyoutBehavior = Microsoft.Maui.FlyoutBehavior.Flyout;
         Items.Add(new FlyoutItem
@@ -65,8 +67,14 @@ public sealed class ShellDemo : Shell
         var detail = new Button { Text = "Open routed page with query value" };
         detail.Clicked += async (_, _) =>
             await GoToAsync($"{DetailRoute}?message=Route%20and%20query%20work");
-        var close = new Button { Text = "Return to controls" };
-        close.Clicked += (_, _) => Window!.Page = new NavigationPage(new ControlsPage());
+        var close = new Button { Text = "Return to gallery" };
+        close.Clicked += (_, _) =>
+        {
+            if (_close is not null)
+                _close();
+            else
+                Window!.Page = new GalleryShell();
+        };
         page.Content = new VerticalStackLayout
         {
             Padding = new Thickness(48, 24),

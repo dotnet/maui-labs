@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.AspNetCore.Components.WebView.Maui;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
@@ -7,6 +8,7 @@ namespace UwpSample;
 
 public sealed class BlazorWebViewDemoPage : ContentPage
 {
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(BlazorCounter))]
     public BlazorWebViewDemoPage()
     {
         Title = "BlazorWebView";

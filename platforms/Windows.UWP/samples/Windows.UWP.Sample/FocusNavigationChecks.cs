@@ -59,8 +59,8 @@ static class FocusNavigationChecks
 
             var app = (Microsoft.Maui.Controls.Application)((MauiUWPApplication)global::Windows.UI.Xaml.Application.Current).Application;
             var page = (ControlsPage)app.Windows[0].Page!;
-            var layout = (Microsoft.Maui.Controls.VerticalStackLayout)((Microsoft.Maui.Controls.ScrollView)page.Content).Content;
-            var border = layout.Children.OfType<Microsoft.Maui.Controls.Border>().Single();
+            var layout = page.ControlsLayout;
+            var border = page.Card;
             var taps = border.GestureRecognizers.ToArray();
             var host = (Panel)border.Handler!.PlatformView!;
 
@@ -113,7 +113,7 @@ static class FocusNavigationChecks
             await Settle();
             CheckCandidate(card, "Card remains reachable after restoring content");
             Check(card.Focus(FocusState.Keyboard), "Card accepts keyboard focus");
-            var picture = layout.Children.OfType<Microsoft.Maui.Controls.Image>().Single();
+            var picture = page.Picture;
             var imageProxy = ((Panel)picture.Handler!.PlatformView!).Children.OfType<XControl>().Single(IsProxy);
             Check(ReferenceEquals(FocusManager.FindNextElement(FocusNavigationDirection.Up, options), imageProxy),
                 "Image host is reachable above card");

@@ -49,7 +49,7 @@ public class TabbedPageHandler : UWPViewHandler<TabbedPage, Pivot>
         platformView.SelectionChanged -= OnSelectionChanged;
         platformView.Loaded -= OnLoaded;
         VirtualView.PagesChanged -= OnPagesChanged;
-        Clear();
+        Clear(platformView);
         base.DisconnectHandler(platformView);
     }
 
@@ -58,21 +58,21 @@ public class TabbedPageHandler : UWPViewHandler<TabbedPage, Pivot>
     // A Pivot can ignore a selection made before it is loaded.
     void OnLoaded(object sender, RoutedEventArgs e) => Select(moveFocus: false);
 
-    void Clear()
+    void Clear(Pivot platformView)
     {
         _updating = true;
         foreach (var page in _pages)
             page.PropertyChanged -= OnPagePropertyChanged;
         _pages.Clear();
-        foreach (PivotItem item in PlatformView.Items)
+        foreach (PivotItem item in platformView.Items)
             item.Content = null;
-        PlatformView.Items.Clear();
+        platformView.Items.Clear();
         _updating = false;
     }
 
     void Rebuild()
     {
-        Clear();
+        Clear(PlatformView);
         _updating = true;
         foreach (var page in VirtualView.Children)
         {

@@ -9,12 +9,12 @@ namespace Microsoft.Maui.Platforms.Windows.UWP;
 /// <summary>Keeps gamepad and keyboard focus on the visible page after navigation.</summary>
 internal static class PageFocus
 {
-    public static void MoveInto(UIElement page, XControl? fallback = null) =>
+    public static void MoveInto(UIElement page, XControl? fallback = null, Func<bool>? isCurrent = null) =>
         // Wait until the new page has been loaded and laid out.
         _ = page.Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
         {
             // Leave someone who is moving between tab headers where they are.
-            if (FocusManager.GetFocusedElement() is PivotHeaderItem)
+            if (isCurrent?.Invoke() == false || FocusManager.GetFocusedElement() is PivotHeaderItem)
                 return;
 
             page.UpdateLayout();

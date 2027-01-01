@@ -151,7 +151,7 @@ static class NavigationChecks
             await Until(() => !flyout.IsPresented, "Native dismissal updates IsPresented");
             flyout.IsPresented = true;
             await Until(() => split.IsPaneOpen, "Pane reopens");
-            Check(flyout.SendBackButtonPressed(), "Back is handled while the flyout is open");
+            Check(SendBack(window), "Back is handled while the flyout is open");
             await Until(() => !split.IsPaneOpen, "Back closes the pane");
 
             var host = Page("Host");
@@ -343,6 +343,15 @@ static class NavigationChecks
                 await Task.Delay(20);
             Check(condition(), name);
         }
+    }
+
+    static bool SendBack(Maui.Window window)
+    {
+        var type = typeof(MauiUWPApplication).Assembly.GetType("Microsoft.Maui.Platforms.Windows.UWP.BackRouter")
+            ?? throw new InvalidOperationException("The UWP back router is unavailable.");
+        var method = type.GetMethod("GoBackInWindow")
+            ?? throw new InvalidOperationException("The UWP window back route is unavailable.");
+        return (bool)method.Invoke(null, [window])!;
     }
 
     static Maui.ContentPage Page(string title) => new()
