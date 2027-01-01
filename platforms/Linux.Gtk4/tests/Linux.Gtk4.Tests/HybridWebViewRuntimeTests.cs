@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Hosting;
@@ -17,6 +18,46 @@ public sealed class HybridWebViewRuntimeTests(ITestOutputHelper output)
 	{
 		Gtk.Module.Initialize();
 		Gtk.Functions.Init();
+		// GirCore 0.8.1 removes a finalized wrapper's toggle ref through g_main_context_invoke. While
+		// no thread owns the default context, that runs on the .NET finalizer thread and disposes
+		// WebKit objects there, which can abort the process. Owning the context defers it to an idle
+		// on this thread. Acquire, drain and release here: xUnit may dispose the class elsewhere.
+		var context = GLib.MainContext.Default();
+		var acquiring = Stopwatch.StartNew();
+		while (!context.Acquire())
+		{
+			Assert.True(acquiring.Elapsed < TimeSpan.FromSeconds(10), "Could not own the default GLib main context.");
+			Thread.Sleep(1);
+		}
+		try
+		{
+			VerifyPackagedPage();
+		}
+		finally
+		{
+			try
+			{
+				// Finalize what the test left behind while this thread still owns the context, then
+				// run the removals GirCore queued, so WebKit teardown happens here and not at exit.
+				for (var pass = 0; pass < 3; pass++)
+				{
+					GC.Collect();
+					GC.WaitForPendingFinalizers();
+					for (var i = 0; i < 1000 && context.Pending(); i++)
+						context.Iteration(false);
+				}
+			}
+			finally
+			{
+				context.Release();
+			}
+		}
+	}
+
+	// Not inlined, so the test's wrappers are unreachable when the caller forces finalization.
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	void VerifyPackagedPage()
+	{
 		using var app = MauiApp.CreateBuilder().UseMauiAppLinuxGtk4<Application>().Build();
 		var context = new GtkMauiContext(app.Services);
 
