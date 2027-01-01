@@ -1,28 +1,17 @@
 using System.Text;
-using System.Text.Json;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.WebView;
-using Microsoft.AspNetCore.Components.WebView.Maui;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Logging;
+using Microsoft.Web.WebView2.Core;
 using BlazorDispatcher = Microsoft.AspNetCore.Components.Dispatcher;
-using Windows.Foundation;
-using Windows.Storage.Streams;
-using Windows.Web;
-using NativeWebView = global::Windows.UI.Xaml.Controls.WebView;
+using NativeWebView = Microsoft.UI.Xaml.Controls.WebView2;
 
 namespace Microsoft.Maui.Platforms.Windows.UWP.BlazorWebView;
 
-internal sealed partial class UWPWebViewManager : WebViewManager
+internal sealed class UWPWebViewManager : WebViewManager
 {
     readonly NativeWebView _platformView;
-    readonly BlazorDispatcher _dispatcher;
-    readonly ILogger<UWPWebViewManager>? _logger;
-    readonly string _contentIdentifier;
-    readonly string _hostPageRelativePath;
     readonly Uri _appBaseUri;
-    readonly UWPStreamResolver _streamResolver;
     internal Uri AppBaseUri => _appBaseUri;
 
     public UWPWebViewManager(
@@ -36,76 +25,53 @@ internal sealed partial class UWPWebViewManager : WebViewManager
         : base(services, dispatcher, appBaseUri, fileProvider, jsComponents, hostPageRelativePath)
     {
         _platformView = platformView;
-        _dispatcher = dispatcher;
-        _logger = services.GetService<ILogger<UWPWebViewManager>>();
-        _contentIdentifier = new Uri(appBaseUri.GetLeftPart(UriPartial.Authority)).Host;
         _appBaseUri = appBaseUri;
-        _hostPageRelativePath = hostPageRelativePath;
-        _streamResolver = new UWPStreamResolver(this);
+        platformView.CoreWebView2.AddWebResourceRequestedFilter(
+            appBaseUri.AbsoluteUri + "*", CoreWebView2WebResourceContext.All);
+        platformView.CoreWebView2.WebResourceRequested += OnWebResourceRequested;
     }
 
-    protected override void NavigateCore(Uri absoluteUri)
-    {
-        var relativePath = _appBaseUri.MakeRelativeUri(absoluteUri).ToString();
-        var localUri = _platformView.BuildLocalStreamUri(_contentIdentifier, relativePath);
-        _platformView.NavigateToLocalStreamUri(localUri, _streamResolver);
-    }
+    protected override void NavigateCore(Uri absoluteUri) => _platformView.Source = absoluteUri;
 
-    protected override void SendMessage(string message)
-    {
-        var serializedMessage = "\"" + JsonEncodedText.Encode(message).ToString() + "\"";
-        _ = SendMessageAsync($"window.__dispatchMessageCallback({serializedMessage});");
-    }
+    protected override void SendMessage(string message) =>
+        _platformView.CoreWebView2.PostWebMessageAsString(message);
 
-    internal void ReceiveMessage(Uri sourceUri, string message)
-        => MessageReceived(sourceUri, message);
+    internal void ReceiveMessage(Uri sourceUri, string message) => MessageReceived(sourceUri, message);
 
-    internal Stream ResolveContent(Uri requestUri)
+    void OnWebResourceRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
     {
-        var allowHostPageFallback = !Path.HasExtension(requestUri.AbsolutePath);
-        if (!TryGetResponseContent(
-                requestUri.AbsoluteUri,
-                allowHostPageFallback,
-                out _,
-                out _,
-                out var content,
-                out var headers))
+        var uri = new Uri(args.Request.Uri);
+        if (!_appBaseUri.IsBaseOf(uri))
+            return;
+
+        var found = TryGetResponseContent(
+            uri.AbsoluteUri,
+            !Path.HasExtension(uri.AbsolutePath),
+            out var statusCode,
+            out var statusMessage,
+            out var content,
+            out var headers);
+
+        if (!found)
         {
-            return new MemoryStream(Encoding.UTF8.GetBytes("No Blazor content was found for this URI."));
+            statusCode = 404;
+            statusMessage = "Not Found";
+            content = new MemoryStream(Encoding.UTF8.GetBytes("No Blazor content was found for this URI."));
+            headers = new Dictionary<string, string> { ["Content-Type"] = "text/plain; charset=utf-8" };
+        }
+        else if (headers.TryGetValue("Content-Type", out var contentType)
+            && contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase))
+        {
+            string html;
+            using (var reader = new StreamReader(content))
+                html = reader.ReadToEnd();
+            content = new MemoryStream(Encoding.UTF8.GetBytes(UWPBlazorHostPage.InjectBridge(html)));
         }
 
-        if (!headers.TryGetValue("Content-Type", out var contentType)
-            || !contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase))
-        {
-            return content;
-        }
-
-        using (content)
-        using (var reader = new StreamReader(content))
-        {
-            var html = reader.ReadToEnd();
-            html = UWPBlazorHostPage.InjectBridge(html);
-            return new MemoryStream(Encoding.UTF8.GetBytes(html));
-        }
+        var responseHeaders = string.Join("\r\n", headers.Select(header => $"{header.Key}: {header.Value}"));
+        args.Response = sender.Environment.CreateWebResourceResponse(
+            content.AsRandomAccessStream(), statusCode, statusMessage, responseHeaders);
     }
 
-    async Task SendMessageAsync(string script)
-    {
-        try
-        {
-            await _dispatcher.InvokeAsync(
-                () => _platformView.InvokeScriptAsync("eval", new[] { script }));
-        }
-        catch (Exception exception)
-        {
-            _logger?.LogError(exception, "Sending a message to the UWP Blazor WebView failed.");
-        }
-    }
-
-    sealed partial class UWPStreamResolver(UWPWebViewManager manager) : IUriToStreamResolver
-    {
-        public IAsyncOperation<IInputStream> UriToStreamAsync(Uri uri)
-            => Task.FromResult(manager.ResolveContent(new Uri(uri.AbsoluteUri)).AsInputStream())
-                .AsAsyncOperation();
-    }
+    internal void Detach() => _platformView.CoreWebView2.WebResourceRequested -= OnWebResourceRequested;
 }

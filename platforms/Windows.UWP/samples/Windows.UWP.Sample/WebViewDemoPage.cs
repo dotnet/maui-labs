@@ -26,7 +26,7 @@ public sealed class WebViewDemoPage : ContentPage
                     <html>
                     <head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
                     <body>
-                    <h1>UWP WebView</h1>
+                    <h1>UWP WebView2</h1>
                     <p id="message">Local HTML loaded.</p>
                     <button onclick="document.getElementById('message').textContent = 'JavaScript works.'">
                       Run JavaScript
@@ -85,7 +85,7 @@ public sealed class WebViewDemoPage : ContentPage
             Spacing = 8,
             Children =
             {
-                new Label { Text = "MAUI WebView on UWP" },
+                new Label { Text = "MAUI WebView on UWP WebView2" },
                 address,
                 new HorizontalStackLayout
                 {

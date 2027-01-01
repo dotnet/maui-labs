@@ -25,6 +25,15 @@
              Text="DisplayAlert, DisplayActionSheet and DisplayPromptAsync are not supported on .NET 10 with Native AOT, and their tasks never complete. Target .NET 11 to use dialogs." />
   </Target>
 
+  <Target Name="_IncludeUwpProjectionsInNativeAot" BeforeTargets="WriteIlcRspFileForCompilation"
+          Condition="'$(UseUwp)' == 'true' And '$(PublishAot)' == 'true'">
+    <ItemGroup>
+      <IlcReference Include="@(ReferenceCopyLocalPaths)"
+                    Condition="'%(ReferenceCopyLocalPaths.NuGetPackageId)' == 'Microsoft.Windows.SDK.NET.Ref' And ('%(ReferenceCopyLocalPaths.Filename)' == 'Microsoft.Windows.UI.Xaml' Or '%(ReferenceCopyLocalPaths.Filename)' == 'Microsoft.Windows.SDK.NET' Or '%(ReferenceCopyLocalPaths.Filename)' == 'WinRT.Runtime')"
+                    Exclude="@(IlcReference)" />
+    </ItemGroup>
+  </Target>
+
   <PropertyGroup Condition="'$(IgnoreXboxWarnings)' == 'true'">
     <NoWarn>$(NoWarn);MAUIXBOX001;MAUIXBOX002;MAUIXBOX003;MAUIXBOX004;MAUIXBOX005;MAUIXBOX006;MAUIXBOX007;MAUIXBOX008;MAUIXBOX009;MAUIXBOX010</NoWarn>
   </PropertyGroup>

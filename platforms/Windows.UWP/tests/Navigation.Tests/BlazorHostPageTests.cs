@@ -11,6 +11,9 @@ public class BlazorHostPageTests
 
         Assert.Contains("<head><script>", result);
         Assert.Contains("window.external.receiveMessage", result);
+        Assert.Contains("window.chrome.webview.postMessage(message)", result);
+        Assert.Contains("window.chrome.webview.addEventListener", result);
+        Assert.DoesNotContain("window.external.notify", result);
     }
 
     [Fact]

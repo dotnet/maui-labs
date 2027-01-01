@@ -1,0 +1,12 @@
+@namespace UwpSample
+@using Microsoft.AspNetCore.Components.Web
+
+<h1>UWP BlazorWebView</h1>
+<p>Button clicked @_count times.</p>
+<button @onclick="Increment">Click me</button>
+
+@code {
+    int _count;
+
+    void Increment() => _count++;
+}

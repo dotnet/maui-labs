@@ -52,12 +52,14 @@ static class WebViewChecks
         {
             window.Page = page;
             await firstNavigation.Task.WaitAsync(TimeSpan.FromSeconds(20));
-            Check(webView.Handler?.PlatformView is global::Windows.UI.Xaml.Controls.WebView,
-                "MAUI WebView is backed by native UWP WebView");
+            Check(webView.Handler?.PlatformView is global::Microsoft.UI.Xaml.Controls.WebView2,
+                "MAUI WebView is backed by native UWP WebView2");
 
             var result = await webView.EvaluateJavaScriptAsync("document.getElementById('result').textContent");
             Check(result.Contains("first page", StringComparison.Ordinal),
                 "JavaScript evaluation returns content from the loaded document");
+            result = await webView.EvaluateJavaScriptAsync("40 + 2");
+            Check(result == "42", "JavaScript evaluation returns non-string values");
 
             var secondNavigation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             webView.Navigated += (_, args) =>

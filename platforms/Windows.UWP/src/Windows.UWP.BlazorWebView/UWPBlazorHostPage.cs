@@ -5,15 +5,17 @@ internal static class UWPBlazorHostPage
     const string BridgeScript = """
         <script>
         (function () {
-          var nativeNotify = window.external.notify.bind(window.external);
           var callbacks = window.__receiveMessageCallbacks = window.__receiveMessageCallbacks || [];
           window.__dispatchMessageCallback = function (message) {
             callbacks.forEach(function (callback) {
               try { callback(message); } catch (error) { console.error(error); }
             });
           };
-          window.external.sendMessage = nativeNotify;
+          window.external.sendMessage = function (message) { window.chrome.webview.postMessage(message); };
           window.external.receiveMessage = function (callback) { callbacks.push(callback); };
+          window.chrome.webview.addEventListener("message", function (event) {
+            window.__dispatchMessageCallback(event.data);
+          });
           document.addEventListener("DOMContentLoaded", function () {
             if (window.Blazor && typeof window.Blazor.start === "function") {
               window.Blazor.start().catch(function (error) { console.error(error); });
