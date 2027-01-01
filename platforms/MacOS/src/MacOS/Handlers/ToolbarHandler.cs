@@ -89,7 +89,20 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     /// </summary>
     public void SetSplitView(NSSplitView? splitView)
     {
+        if (ReferenceEquals(_splitView, splitView))
+            return;
+
         _splitView = splitView;
+        // The tracking separator holds the split view it was created for; a toolbar rebuild that keeps the same
+        // identifiers would otherwise reuse it for another (or no) split view.
+        if (_toolbar != null)
+        {
+            for (var i = _toolbar.Items.Length - 1; i >= 0; i--)
+            {
+                if (_toolbar.Items[i].Identifier == TrackingSeparatorId)
+                    _toolbar.RemoveItem(i);
+            }
+        }
     }
 
     public void SetPage(Page? page)
@@ -298,6 +311,7 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
     void RefreshToolbar(IList<ToolbarItem>? toolbarItems)
     {
         if (_isRefreshing) return;
+        MacOSToolbarTitleBarHooks.RaiseRefreshing(this);
         _isRefreshing = true;
         try
         {
@@ -698,8 +712,11 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         {
             // Default content layout: [flex] [title] [flex] [items...]
             _itemIdentifiers.Add(FlexibleSpaceId);
-            _itemIdentifiers.Add(TitleId);
-            _itemIdentifiers.Add(FlexibleSpaceId);
+            if (!MacOSToolbarTitleBarHooks.OmitsDefaultTitle(this))
+            {
+                _itemIdentifiers.Add(TitleId);
+                _itemIdentifiers.Add(FlexibleSpaceId);
+            }
 
             int contentIdx = 0;
             foreach (var item in contentItems)
@@ -836,7 +853,17 @@ public class MacOSToolbarManager : NSObject, INSToolbarDelegate
         {
             _isRefreshing = false;
             ShellSidebarChromeRefresh.Request(_shell);
+            MacOSToolbarTitleBarHooks.RaiseRefreshed(this);
         }
+    }
+
+    static MacOSToolbarManager()
+    {
+        MacOSToolbarTitleBarHooks.Refresh = manager =>
+        {
+            if (manager._window != null)
+                manager.RefreshToolbar(manager._currentPage?.ToolbarItems);
+        };
     }
 
     /// <summary>

@@ -100,6 +100,9 @@ public class MacOSContainerView : NSView
     {
         if (IgnorePlatformSafeArea)
             return false;
+        // A TitleBar's content sits in the titlebar band by design; the band's insets don't apply to it.
+        if (MacOSTitleBarReservation.IsInsideTitleBar(this))
+            return false;
         if (View is ISafeAreaView sav)
             return !sav.IgnoreSafeArea;
         return false;

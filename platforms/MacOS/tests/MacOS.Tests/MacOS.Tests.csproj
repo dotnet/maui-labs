@@ -33,6 +33,8 @@
              Link="Platform/MacOSShapePaths.cs" />
     <Compile Include="../../src/MacOS/Platform/MacOSBorderGeometry.cs"
              Link="Platform/MacOSBorderGeometry.cs" />
+    <Compile Include="../../src/MacOS/Platform/TitleBarTemplateAdapter.cs"
+             Link="Platform/TitleBarTemplateAdapter.cs" />
     <Compile Include="../../src/MacOS/Platform/MacOSWebViewOptions.cs"
              Link="Platform/MacOSWebViewOptions.cs" />
     <Compile Include="../../src/MacOS/Hosting/WebViewBuilderExtensions.cs"

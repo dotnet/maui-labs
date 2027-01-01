@@ -96,6 +96,44 @@ MacOSWindow.SetTitlebarTransparent(window, true);
 MacOSWindow.SetTitleVisibility(window, MacOSTitleVisibility.Hidden);
 ```
 
+## Window.TitleBar
+
+.NET MAUI's `Window.TitleBar` works with no AppKit-specific code. The backend places it in one of two ways
+([design record](../design/window-titlebar.md)):
+
+- **Inline**: a band across the top of the window, behind the traffic lights, while a plain root page has an
+  empty toolbar. The window uses a full-size content view, a transparent titlebar, a hidden native title and no
+  separator while the TitleBar is inline, and restores its own `MacOSWindow` settings afterwards. The band is at
+  least as tall as the native titlebar.
+- **Stacked**: a row below the native titlebar and toolbar (a fixed-height titlebar accessory) as soon as the
+  toolbar shows a Back button, `ToolbarItems`, a search item or More, and always for Shell and sidebar FlyoutPage
+  roots, so it never covers a toolbar item or the sidebar toggle. The switch happens at once, without animation.
+
+While a TitleBar is visible:
+
+- its `Title` is the visible window title: the toolbar leaves out the centred page title (an explicit
+  `MacOSToolbarLayoutItem.Title` stays), and `NSWindow.Title` still follows the page for the Window menu;
+- pages, overlay modals and sheets start below it, even with `IgnoreSafeArea`;
+- `PassthroughElements` (by default the leading content, the content and the trailing content) receive clicks,
+  while the rest of the band drags the window and a double-click applies the system "Double-click a window's
+  title bar" setting;
+- the default template's 150 pt space for the Windows caption buttons becomes room for the traffic lights
+  inline, and nothing stacked or in full screen. Custom templates get no inset.
+
+Hiding (`IsVisible = false`) or removing the TitleBar returns the window to exactly how it was without one.
+
+```csharp
+var window = new Window(new NavigationPage(new MainPage()))
+{
+    TitleBar = new TitleBar
+    {
+        Title = "My App",
+        LeadingContent = new Button { Text = "Back" },
+        Content = new SearchBar { Placeholder = "Search", WidthRequest = 240 },
+    },
+};
+```
+
 ## API Reference
 
 ### MacOSWindow (Attached Properties)
