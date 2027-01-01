@@ -130,6 +130,10 @@ public class ScrollViewHandler : GtkViewHandler<IScrollView, Gtk.ScrolledWindow>
 			_ => (Gtk.PolicyType.Automatic, Gtk.PolicyType.Automatic)
 		};
 		handler.PlatformView?.SetPolicy(hPolicy, vPolicy);
+		// The scroll bar settings can already have these policies. GTK then draws no frame in which
+		// the content's root layout pass would see the new orientation, so ask for one.
+		if (handler.PlatformView?.GetChild() is Gtk.Viewport viewport && viewport.GetChild() is Platform.GtkLayoutPanel panel)
+			panel.LayoutDirty = true;
 	}
 
 	public static void MapHorizontalScrollBarVisibility(ScrollViewHandler handler, IScrollView scrollView)

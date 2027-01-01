@@ -94,11 +94,10 @@ public class LayoutHandler : GtkViewHandler<ILayout, GtkLayoutPanel>, ILayoutHan
 
 	void StartRootLayout()
 	{
-		if (_rootLayoutTick is not { IsStarted: false })
-			return;
-
+		// Also when it is started already: another owner can have arranged the children since the
+		// last pass, and the size alone does not show that.
 		_rootWidth = _rootHeight = -1;
-		_rootLayoutTick.Start();
+		_rootLayoutTick?.Start();
 	}
 
 	bool NeedsRootLayout(GtkLayoutPanel platformView, out int width, out int height, out ScrollOrientation? scrollOrientation)
