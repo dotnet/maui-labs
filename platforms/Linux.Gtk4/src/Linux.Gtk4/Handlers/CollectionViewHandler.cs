@@ -66,6 +66,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 	bool _modelResetPending;
 	uint _scrollUpdateSource;
 	int _scrollUpdateAttempts;
+	int _scrollUpdateHiddenIndex = -1;
+	int _scrollRequestHiddenIndex = -1;
 	double _scrollUpdateUpper = double.NaN;
 	ScrollRequest? _pendingScrollTo;
 
@@ -888,9 +890,15 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 			GLib.Functions.SourceRemove(_scrollUpdateSource);
 		_scrollUpdateSource = 0;
 		_scrollUpdate = null;
-		if (_pendingScrollTo != null)
+		// A pending ScrollTo or model reset needs another allocation report to requeue its restore.
+		if (_pendingScrollTo != null || _modelResetPending)
 			_viewportObserver?.Invalidate();
 	}
+
+	// Scroll restoration for collection changes, model resets and ScrollTo runs over several
+	// idle passes after GTK allocates the new rows, and settles only when the geometry is stable.
+	internal bool IsScrollRestorationPending =>
+		_scrollUpdate != null || _pendingScrollTo != null || _modelResetPending || _scrollUpdateSource != 0;
 
 	void QueueScrollUpdate()
 	{
@@ -940,10 +948,11 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 				.DefaultIfEmpty(Math.Min(update.Index, _items.Count - 1)).First();
 			var bound = _boundItems.Values.Where(item => item.GetPosition() == (uint)index).ToArray();
 			if (bound.Length > 0 && bound.All(item => item.GetChild() is not { } widget || !widget.GetVisible()))
-				return true;
+				return ConfirmHidden(ref _scrollUpdateHiddenIndex, index);
+			_scrollUpdateHiddenIndex = -1;
 			var child = BoundChild(index);
 			if (child != null && (child.GetAllocatedWidth() <= 0 || child.GetAllocatedHeight() <= 0))
-				return true;
+				return false;
 			var row = child?.GetParent() ?? child;
 			using var point = Graphene.Point.Alloc();
 			point.Init(0, 0);
@@ -960,6 +969,17 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		bool settled = upper == _scrollUpdateUpper && Math.Abs(adjustment.GetValue() - target) <= 1;
 		_scrollUpdateUpper = upper;
 		return settled;
+	}
+
+	// A hidden target never gets geometry, so it settles once the next pass, with no change in
+	// between, still sees it hidden. A visible target with no geometry is a row a change rebound that
+	// GTK has not laid out yet, which can take several passes: it keeps retrying, bounded by
+	// MaximumScrollAttempts.
+	static bool ConfirmHidden(ref int hiddenIndex, int index)
+	{
+		bool confirmed = hiddenIndex == index;
+		hiddenIndex = index;
+		return confirmed;
 	}
 
 	int ResolveScrollRequest(ScrollRequest request)
@@ -987,6 +1007,7 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		if (index < 0)
 			return;
 		_pendingScrollTo = request with { IssuedIndex = index, LastUpper = double.NaN };
+		_scrollRequestHiddenIndex = -1;
 		_listView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
 		_gridView?.ScrollTo((uint)index, Gtk.ListScrollFlags.None, null);
 		_viewportObserver?.Invalidate();
@@ -1010,11 +1031,12 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 		}
 		var bound = _boundItems.Values.Where(item => item.GetPosition() == (uint)index).ToArray();
 		if (bound.Length > 0 && bound.All(item => item.GetChild() is not { } widget || !widget.GetVisible()))
-			return true;
+			return ConfirmHidden(ref _scrollRequestHiddenIndex, index);
+		_scrollRequestHiddenIndex = -1;
 		var child = BoundChild(index);
 		var row = child?.GetParent() ?? child;
 		if (child != null && (child.GetAllocatedWidth() <= 0 || child.GetAllocatedHeight() <= 0))
-			return true;
+			return false;
 		using var point = Graphene.Point.Alloc();
 		point.Init(0, 0);
 		if (row == null || !row.GetMapped() || row.GetAllocatedWidth() <= 0 || row.GetAllocatedHeight() <= 0 ||
@@ -1575,6 +1597,8 @@ public class CollectionViewHandler : GtkViewHandler<IView, Gtk.ScrolledWindow>
 
 	void PopulateRows(CollectionView collectionView)
 	{
+		// The change can rebind rows, so an earlier hidden observation no longer applies.
+		_scrollUpdateHiddenIndex = _scrollRequestHiddenIndex = -1;
 		bool incremental = _collectionChange is { Action: not NotifyCollectionChangedAction.Reset } &&
 			_model != null && _selectionModel != null;
 		var oldRows = incremental ? SnapshotRows() : [];
