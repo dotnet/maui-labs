@@ -6,6 +6,29 @@ namespace Microsoft.Maui.Testing.Tests;
 public sealed class MauiTestAppleHostTests
 {
     [TestMethod]
+    public async Task WaitForWindowSceneAsync_SceneConnectsLater_CompletesOnlyThen()
+    {
+        var connectedSource = new TaskCompletionSource();
+
+        var waitTask = MauiTestAppleHost.WaitForWindowSceneAsync(connectedSource.Task, TimeSpan.FromMinutes(1));
+
+        Assert.IsFalse(waitTask.IsCompleted);
+        connectedSource.SetResult();
+        await waitTask;
+    }
+
+    [TestMethod]
+    public async Task WaitForWindowSceneAsync_NoSceneWithinTimeLimit_ThrowsTimeoutException()
+    {
+        var connectedSource = new TaskCompletionSource();
+
+        var exception = await Assert.ThrowsExactlyAsync<TimeoutException>(
+            () => MauiTestAppleHost.WaitForWindowSceneAsync(connectedSource.Task, TimeSpan.FromMilliseconds(10)));
+
+        StringAssert.Contains(exception.Message, "so no tests ran");
+    }
+
+    [TestMethod]
     public void WriteResultsPathForTestLauncher_TrxReport_WritesUnprefixedLine()
     {
         using var standardOutput = new MemoryStream();
