@@ -1,17 +1,27 @@
 # .NET MAUI backend for UWP (experimental)
 
 > **Early prototype.** Hosting, content pages, layouts and the controls listed below are
-> implemented. The initial two-label sample was verified in Debug on Windows; the other
-> controls have only been compiled. Navigation and Essentials are missing.
+> implemented. The sample and basic controls were verified in Debug on Windows; images, borders,
+> custom fonts and tap gestures have only been compiled. Navigation and Essentials are missing.
 
 ## Supported controls
 
 Label, Button, Entry, Editor, Switch, CheckBox, Slider, ProgressBar, ActivityIndicator,
-ScrollView and layouts, plus visibility, enabled state, opacity, solid backgrounds and
-`AutomationId`. Label, Button, Entry and Editor also map text colour and font size.
+Image, Border, ScrollView and layouts, plus visibility, enabled state, opacity, solid backgrounds
+and `AutomationId`. Label, Button, Entry and Editor also map text colour, font size and fonts
+registered with `ConfigureFonts`.
 
-Not yet mapped: Label backgrounds, gradients, custom font families, control-specific
-colours (other than ActivityIndicator), button borders and padding, and keyboard types.
+- **Image**: file, URI and stream sources, and font glyphs. No SVG. Remote URIs need the
+  `internetClient` capability. A `MauiImage` isn't processed; add the file to the app package.
+- **Border**: solid strokes, rectangle or `RoundRectangle` shapes. No gradients, dashes, other
+  shapes or clipping of content to rounded corners.
+- **Fonts**: packaged `.ttf`/`.otf` files are demonstrated; embedded-resource fonts are unverified.
+- **Tap gestures**: single and double tap. Tappable layouts, borders and images also accept
+  Enter, Space or gamepad A (single tap only); tappable labels are pointer/touch only. No pan,
+  swipe, pinch or drag.
+
+Not yet mapped: Label backgrounds, gradients, control-specific colours (other than
+ActivityIndicator), button borders and padding, and keyboard types.
 
 ## Run the sample
 

@@ -20,6 +20,8 @@ public static class AppHostBuilderExtensions
         builder.Services.Replace(ServiceDescriptor.Scoped<IDispatcher>(services =>
             services.GetRequiredService<IDispatcherProvider>().GetForCurrentThread()!));
 
+        builder.Services.Replace(ServiceDescriptor.Singleton<IFontRegistrar>(new UWPFontRegistrar()));
+
         // Registered after UseMauiApp so these replace MAUI's platform-neutral handlers.
         builder.ConfigureMauiHandlers(handlers =>
         {
@@ -38,6 +40,8 @@ public static class AppHostBuilderExtensions
             handlers.AddHandler<ProgressBar, ProgressBarHandler>();
             handlers.AddHandler<ActivityIndicator, ActivityIndicatorHandler>();
             handlers.AddHandler<ScrollView, ScrollViewHandler>();
+            handlers.AddHandler<Image, ImageHandler>();
+            handlers.AddHandler<Border, BorderHandler>();
         });
 
         return builder;

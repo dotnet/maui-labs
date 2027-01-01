@@ -1,5 +1,6 @@
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
 
 namespace UwpSample;
@@ -44,6 +45,25 @@ public class ControlsPage : ContentPage
         var indicatorButton = new Button { Text = "Start or stop the activity indicator" };
         indicatorButton.Clicked += (_, _) => indicator.IsRunning = !indicator.IsRunning;
 
+        var picture = new Image { Source = "Picture.png", HeightRequest = 120, Aspect = Aspect.AspectFit };
+
+        var taps = 0;
+        var card = new Border
+        {
+            Stroke = Colors.CornflowerBlue,
+            StrokeThickness = 3,
+            StrokeShape = new RoundRectangle { CornerRadius = 16 },
+            Padding = 16,
+            Content = new Label { Text = "Tap or click this card (gamepad: focus it and press A)" },
+        };
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, _) => Report($"Card tapped {++taps} time(s)");
+        card.GestureRecognizers.Add(tap);
+
+        var doubleTap = new TapGestureRecognizer { NumberOfTapsRequired = 2 };
+        doubleTap.Tapped += (_, _) => Report("Picture double tapped");
+        picture.GestureRecognizers.Add(doubleTap);
+
         var layout = new VerticalStackLayout
         {
             // Stay inside the TV-safe area on Xbox.
@@ -53,6 +73,9 @@ public class ControlsPage : ContentPage
             {
                 new Label { Text = "Hello from .NET MAUI on UWP", FontSize = 28, TextColor = Colors.CornflowerBlue },
                 status,
+                new Label { Text = "Custom font: Open Sans", FontFamily = "OpenSans", FontSize = 20 },
+                picture,
+                card,
                 button,
                 entry,
                 password,

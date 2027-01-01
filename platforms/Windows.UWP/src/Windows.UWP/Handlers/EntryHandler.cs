@@ -120,8 +120,8 @@ public class EntryHandler : UWPViewHandler<IEntry, ContentControl>
 
     static void MapTextStyle(EntryHandler handler, IEntry entry)
     {
-        UWPViewMappers.ApplyTextStyle(handler._textBox, entry);
-        UWPViewMappers.ApplyTextStyle(handler._passwordBox, entry);
+        UWPViewMappers.ApplyTextStyle(handler, handler._textBox, entry);
+        UWPViewMappers.ApplyTextStyle(handler, handler._passwordBox, entry);
     }
 
     static void MapBackground(EntryHandler handler, IEntry entry)

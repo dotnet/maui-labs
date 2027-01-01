@@ -55,6 +55,6 @@ public class ButtonHandler : UWPViewHandler<IButton, XButton>
     static void MapTextStyle(ButtonHandler handler, IButton button)
     {
         if (button is ITextStyle style)
-            UWPViewMappers.ApplyTextStyle(handler.PlatformView, style);
+            UWPViewMappers.ApplyTextStyle(handler, handler.PlatformView, style);
     }
 }

@@ -7,6 +7,11 @@ using Windows.UI.Xaml.Media;
 
 namespace Microsoft.Maui.Platforms.Windows.UWP.Handlers;
 
+internal interface ITapHost
+{
+    TapListener? Taps { get; }
+}
+
 /// <summary>Common view properties. MAUI's platform-neutral mappers don't touch native views.</summary>
 internal static class UWPViewMappers
 {
@@ -48,6 +53,7 @@ internal static class UWPViewMappers
     {
         if (handler.PlatformView is Control control)
             control.IsEnabled = view.IsEnabled && view.Visibility != global::Microsoft.Maui.Visibility.Hidden;
+        (handler as ITapHost)?.Taps?.Update();
     }
 
     static void MapBackground(IViewHandler handler, IView view)
@@ -56,6 +62,7 @@ internal static class UWPViewMappers
             SetBrush(control, Control.BackgroundProperty, view.Background);
         else if (handler.PlatformView is Panel panel)
             SetBrush(panel, Panel.BackgroundProperty, view.Background);
+        (handler as ITapHost)?.Taps?.Update();
     }
 
     static void MapAutomationId(IViewHandler handler, IView view)
@@ -88,9 +95,40 @@ internal static class UWPViewMappers
             element.ClearValue(property);
     }
 
-    public static void ApplyTextStyle(Control control, ITextStyle style)
+    public static void ApplyTextStyle(IViewHandler handler, Control control, ITextStyle style)
     {
         SetBrush(control, Control.ForegroundProperty, style.TextColor);
         SetFontSize(control, Control.FontSizeProperty, style.Font.Size);
+        SetFont(handler, control, style.Font, Control.FontFamilyProperty, Control.FontWeightProperty, Control.FontStyleProperty);
+    }
+
+    public static void SetFont(
+        IViewHandler handler,
+        DependencyObject element,
+        global::Microsoft.Maui.Font font,
+        DependencyProperty family,
+        DependencyProperty weight,
+        DependencyProperty style)
+    {
+        if (string.IsNullOrEmpty(font.Family))
+        {
+            element.ClearValue(family);
+        }
+        else
+        {
+            // Unregistered names are treated as installed system fonts.
+            var registrar = handler.MauiContext?.Services.GetService(typeof(IFontRegistrar)) as IFontRegistrar;
+            element.SetValue(family, new FontFamily(registrar?.GetFont(font.Family) ?? font.Family));
+        }
+
+        if (font.Weight == FontWeight.Regular)
+            element.ClearValue(weight);
+        else
+            element.SetValue(weight, new global::Windows.UI.Text.FontWeight { Weight = (ushort)font.Weight });
+
+        if (font.Slant == FontSlant.Default)
+            element.ClearValue(style);
+        else
+            element.SetValue(style, global::Windows.UI.Text.FontStyle.Italic);
     }
 }

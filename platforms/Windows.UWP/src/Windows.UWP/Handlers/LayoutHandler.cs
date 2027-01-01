@@ -46,6 +46,7 @@ public class LayoutHandler : UWPViewHandler<ILayout, LayoutPanel>
         PlatformView.Children.Clear();
         foreach (var child in VirtualView)
             PlatformView.Children.Add((UIElement)child.ToPlatform(MauiContext!));
+        Taps?.Update();
         PlatformView.InvalidateMeasure();
     }
 }

@@ -68,5 +68,5 @@ public class EditorHandler : UWPViewHandler<IEditor, TextBox>
         handler.PlatformView.MaxLength = editor.MaxLength is > 0 and < int.MaxValue ? editor.MaxLength : 0;
 
     static void MapTextStyle(EditorHandler handler, IEditor editor) =>
-        UWPViewMappers.ApplyTextStyle(handler.PlatformView, editor);
+        UWPViewMappers.ApplyTextStyle(handler, handler.PlatformView, editor);
 }

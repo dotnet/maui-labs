@@ -35,5 +35,8 @@ public partial class App : MauiUWPApplication
     }
 
     protected override MauiApp CreateMauiApp() =>
-        MauiApp.CreateBuilder().UseMauiAppUwp<SampleApplication>().Build();
+        MauiApp.CreateBuilder()
+            .UseMauiAppUwp<SampleApplication>()
+            .ConfigureFonts(fonts => fonts.AddFont("OpenSans-Regular.ttf", "OpenSans"))
+            .Build();
 }

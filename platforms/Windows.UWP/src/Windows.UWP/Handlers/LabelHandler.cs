@@ -25,5 +25,6 @@ public class LabelHandler : UWPViewHandler<ILabel, TextBlock>
     {
         UWPViewMappers.SetBrush(handler.PlatformView, TextBlock.ForegroundProperty, label.TextColor);
         UWPViewMappers.SetFontSize(handler.PlatformView, TextBlock.FontSizeProperty, label.Font.Size);
+        UWPViewMappers.SetFont(handler, handler.PlatformView, label.Font, TextBlock.FontFamilyProperty, TextBlock.FontWeightProperty, TextBlock.FontStyleProperty);
     }
 }

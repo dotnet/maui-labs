@@ -24,6 +24,23 @@ public partial class LayoutPanel : Panel
             return base.ArrangeOverride(finalSize);
 
         CrossPlatformLayout.CrossPlatformArrange(new Rect(0, 0, finalSize.Width, finalSize.Height));
+
+        // MAUI doesn't know about the focus proxy, so it's arranged here.
+        foreach (var child in Children)
+        {
+            if (child is FocusProxy proxy)
+            {
+                proxy.Measure(finalSize);
+                proxy.Arrange(new global::Windows.Foundation.Rect(0, 0, finalSize.Width, finalSize.Height));
+            }
+        }
+
         return finalSize;
     }
+}
+
+/// <summary>Gives a tappable panel keyboard and gamepad focus, which UWP only allows for controls.</summary>
+internal sealed partial class FocusProxy : ContentControl
+{
+    public FocusProxy() => IsHitTestVisible = false;
 }
