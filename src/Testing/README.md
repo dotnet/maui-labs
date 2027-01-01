@@ -79,6 +79,20 @@ public static MauiTestApp CreateMauiTestApp()
 }
 ```
 
+## Unhandled exceptions on Mac Catalyst
+
+AppKit swallows a managed exception that reaches it, so the test host ends the app instead. The run fails, and the remaining tests don't run. This also ends the app when native code sits between the `throw` and your `catch`, for example `InvokeOnMainThread` called on the UI thread.
+
+To keep the platform's behavior, which can let a failing run pass, add this to the project file:
+
+```xml
+<PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">
+  <MarshalManagedExceptionMode>throwobjectivecexception</MarshalManagedExceptionMode>
+</PropertyGroup>
+```
+
+To do that for one test only, add a handler to `ObjCRuntime.Runtime.MarshalManagedException` that sets `ThrowObjectiveCException`, and remove it when the test ends.
+
 ## Switch to NUnit
 
 1. Replace the `MSTest.TestAdapter` and `MSTest.TestFramework` packages and implicit using:
