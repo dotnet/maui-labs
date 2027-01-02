@@ -41,7 +41,10 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
     private readonly ConcurrentQueue<(string? CoordinateSpace, string? CorrelationCoordinateSpace)> _pointerStarts = new();
     private readonly ConcurrentQueue<int> _pointerMoveBytes = new();
     private readonly ConcurrentQueue<string> _pageErrors = new();
-    private readonly ConcurrentDictionary<IRequest, byte> _pendingRequests = new();
+    private readonly ConcurrentDictionary<IRequest, DateTime> _pendingRequests = new();
+    // Guards _pendingRequests updates together with _lastRequestSettledUtc so the drain sees both atomically.
+    private readonly object _requestActivityLock = new();
+    private DateTime _lastRequestSettledUtc = DateTime.MinValue;
     private readonly ConcurrentDictionary<WebSocket, byte> _eventSockets = new();
     private readonly SemaphoreSlim _eventSendGate = new(1, 1);
     private string _text = "Original text";
@@ -58,6 +61,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
     private volatile bool _emitActionEvents;
     private volatile bool _supportsUiEvents;
     private volatile bool _versionedTreeEnabled;
+    private volatile bool _viewportEntryEnabled;
     private readonly TaskCompletionSource _screenshotHeld = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile TaskCompletionSource? _screenshotGate;
     private int _disposed;
@@ -322,9 +326,13 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
                 }
             }
             _page.PageError += (_, error) => _pageErrors.Enqueue(error);
-            _page.Request += (_, request) => _pendingRequests.TryAdd(request, 0);
-            _page.RequestFinished += (sender, request) => _pendingRequests.TryRemove(request, out _);
-            _page.RequestFailed += (sender, request) => _pendingRequests.TryRemove(request, out _);
+            _page.Request += (_, request) =>
+            {
+                lock (_requestActivityLock)
+                    _pendingRequests.TryAdd(request, DateTime.UtcNow);
+            };
+            _page.RequestFinished += (_, request) => SettleRequest(request);
+            _page.RequestFailed += (_, request) => SettleRequest(request);
             // Observe socket readiness before app startup; track timers and pagehide for teardown.
             await Page.AddInitScriptAsync("""
                 window.fixtureIntervals = [];
@@ -954,7 +962,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
 
         await Page.ReloadAsync(new() { WaitUntil = WaitUntilState.DOMContentLoaded });
         // Request callbacks from the replaced document are not guaranteed after navigation.
-        _pendingRequests.Clear();
+        ForgetPendingRequests();
         await Expect(Page.Locator("#screenshot")).ToHaveCountAsync(0);
         await Expect(Page.Locator("#df-retry-connection")).ToBeVisibleAsync();
         await Expect(Page.Locator("#df-preview-health-label")).ToHaveTextAsync("Capture unavailable");
@@ -974,7 +982,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         await Expect(Page.Locator("#df-preview-health-label")).ToHaveTextAsync("Live");
         // The forced retry aborts the failed fetch; Playwright may not emit a terminal request
         // callback for that aborted fetch even though the replacement refresh completed.
-        _pendingRequests.Clear();
+        ForgetPendingRequests();
         Assert.Empty(_pageErrors);
     }
 
@@ -1092,12 +1100,44 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
     [InspectorBrowserFixtureFact]
     public async Task PointerTap_OnlyCurrentSuccessReplacesFrameRejection()
     {
+        // Record each /api/pointer/end reply once the page has parsed it. devflow.js captures this
+        // wrapper as its underlying fetch, and handles the parsed reply in the microtasks that follow,
+        // so any later Playwright evaluation observes the page after that handler has run.
+        await Page.AddInitScriptAsync("""
+            window.fixturePointerEndReplies = [];
+            const fixtureFetch = window.fetch.bind(window);
+            window.fetch = async (...args) => {
+              const response = await fixtureFetch(...args);
+              if (new URL(response.url, location.href).pathname.endsWith('/api/pointer/end')) {
+                const json = response.json.bind(response);
+                response.json = async () => {
+                  let ok = false;
+                  try {
+                    const result = await json();
+                    ok = result?.ok === true;
+                    return result;
+                  } finally {
+                    window.fixturePointerEndReplies.push(ok);
+                  }
+                };
+              }
+              return response;
+            };
+            """);
         await ReloadWithPointerStreamAsync();
-        const string pointerEndRoute = "**/api/pointer/end";
         var endReplyHeld = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseEndReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await Page.RouteAsync(pointerEndRoute, async route =>
+        var endRequests = 0;
+        // Hold only the first end reply and keep this route for the page's lifetime. Unrouting the
+        // last route disables Chromium request interception; the release below immediately starts a
+        // state -> screenshot refresh, and a request paused at that moment is never continued.
+        await Page.RouteAsync("**/api/pointer/end", async route =>
         {
+            if (Interlocked.Increment(ref endRequests) > 1)
+            {
+                await route.ContinueAsync();
+                return;
+            }
             var response = await route.FetchAsync();
             endReplyHeld.TrySetResult(response.Ok);
             await releaseEndReply.Task;
@@ -1106,18 +1146,45 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
 
         var button = Page.Locator(".devflow-element[data-id='fixture-button']");
         var status = Page.Locator("#df-status");
+        // State requests started after the visibility cancel completed; only their frames are current.
+        var currentStateRequests = new ConcurrentDictionary<IRequest, byte>();
+        var finishedCurrentStateRequests = new ConcurrentQueue<IRequest>();
+        void TrackCurrentStateRequest(object? sender, IRequest request)
+        {
+            if (IsStateUrl(request.Url))
+                currentStateRequests.TryAdd(request, 0);
+        }
+        void TrackFinishedStateRequest(object? sender, IRequest request)
+        {
+            if (currentStateRequests.ContainsKey(request))
+                finishedCurrentStateRequests.Enqueue(request);
+        }
         try
         {
             await button.ClickAsync();
             Assert.True(await endReplyHeld.Task.WaitAsync(TimeSpan.FromSeconds(10)));
 
-            await Page.EvaluateAsync("""
-                () => {
-                  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
-                  document.dispatchEvent(new Event('visibilitychange'));
-                  delete document.visibilityState;
-                }
-                """);
+            // Hiding the page sends a keepalive /api/pointer/cancel. The server invalidates its frame
+            // cache when that cancel completes, which WaitForPointerIdleAsync cannot observe.
+            var visibilityCancel = await Page.RunAndWaitForRequestFinishedAsync(
+                () => Page.EvaluateAsync("""
+                    () => {
+                      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+                      document.dispatchEvent(new Event('visibilitychange'));
+                      delete document.visibilityState;
+                    }
+                    """),
+                new()
+                {
+                    Predicate = request => new Uri(request.Url).AbsolutePath.EndsWith("/api/pointer/cancel", StringComparison.Ordinal),
+                    Timeout = 10_000,
+                });
+            Assert.Contains("visibility-hidden", visibilityCancel.PostData);
+            Assert.True((await visibilityCancel.ResponseAsync())?.Ok);
+            // Playwright delivers page events in browser order, so any state request seen from here on
+            // was sent after the cancel response arrived, i.e. after the server's invalidation.
+            Page.Request += TrackCurrentStateRequest;
+            Page.RequestFinished += TrackFinishedStateRequest;
             await WaitForPointerIdleAsync();
 
             await Page.RouteAsync("**/api/pointer/start", route => route.FulfillAsync(new()
@@ -1131,22 +1198,37 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
             const string rejection = "Pointer interaction did not start — frame-superseded.";
             await Expect(status).ToHaveTextAsync(rejection);
 
-            await Page.RunAndWaitForRequestAsync(
-                () => Task.FromResult(releaseEndReply.TrySetResult()),
-                request => request.Url.Contains("/api/state?", StringComparison.Ordinal)
-                    && request.Url.Contains("fresh=1", StringComparison.Ordinal),
+            // Releasing the held success must not clear the rejection. Wait until the page has handled
+            // that stale reply, then read the status once: a retrying assertion could pass early.
+            releaseEndReply.TrySetResult();
+            await Page.WaitForFunctionAsync(
+                "() => window.fixturePointerEndReplies.length === 1",
+                null,
                 new() { Timeout = 10_000 });
-            await Expect(status).ToHaveTextAsync(rejection);
+            Assert.True(await Page.EvaluateAsync<bool>("() => window.fixturePointerEndReplies[0]"));
+            Assert.Equal(rejection, await status.TextContentAsync());
+            // Frames created before the cancel completed are superseded; tapping one gets a real 409.
+            await WaitForFrameFromStateRequestsAsync(finishedCurrentStateRequests);
         }
         finally
         {
+            Page.Request -= TrackCurrentStateRequest;
+            Page.RequestFinished -= TrackFinishedStateRequest;
             releaseEndReply.TrySetResult();
-            await Page.UnrouteAsync(pointerEndRoute);
         }
 
-        await button.ClickAsync();
+        var finalEnd = await Page.RunAndWaitForResponseAsync(
+            () => button.ClickAsync(new() { Timeout = 10_000 }),
+            response => new Uri(response.Url).AbsolutePath.EndsWith("/api/pointer/end", StringComparison.Ordinal),
+            new() { Timeout = 10_000 });
+        Assert.True(finalEnd.Ok);
         await WaitForPointerIdleAsync();
-        await Expect(status).ToHaveTextAsync("Pointer interaction sent to the app.");
+        await Page.WaitForFunctionAsync(
+            "() => window.fixturePointerEndReplies.length === 2",
+            null,
+            new() { Timeout = 10_000 });
+        Assert.True(await Page.EvaluateAsync<bool>("() => window.fixturePointerEndReplies[1]"));
+        Assert.Equal("Pointer interaction sent to the app.", await status.TextContentAsync());
     }
 
     [InspectorBrowserFixtureFact]
@@ -1630,9 +1712,7 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
               document.dispatchEvent(new Event('visibilitychange'));
             }
             """);
-        for (var attempt = 0; attempt < 100 && !_pendingRequests.IsEmpty; attempt++)
-            await Task.Delay(50);
-        Assert.Empty(_pendingRequests);
+        await WaitForRequestsToDrainAsync();
     }
 
     [InspectorBrowserFixtureFact]
@@ -2833,21 +2913,12 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         await Expect(Page.Locator("#df-toggle-fit")).ToHaveAttributeAsync("aria-pressed", "true");
         await Expect(Page.Locator("#df-zoom-preset")).ToHaveValueAsync("fit");
 
-        await viewport.EvaluateAsync("""
-            element => {
-              const entry = document.createElement('div');
-              entry.className = 'devflow-element';
-              entry.dataset.id = 'viewport-entry';
-              entry.dataset.type = 'Entry';
-              entry.dataset.text = 'draft';
-              entry.dataset.isvisible = 'true';
-              entry.dataset.isenabled = 'true';
-              entry.dataset.capabilities = 'set-value';
-              entry.style.cssText = 'position:absolute;left:100px;top:140px;width:120px;height:32px;';
-              element.appendChild(entry);
-            }
-            """);
-        await Page.Locator("[data-id='viewport-entry']").ClickAsync();
+        // Serve the Entry from the fixture tree so periodic refreshes keep it. A DOM-injected div was
+        // removed whenever the 3 s poll committed between injection and the click.
+        _viewportEntryEnabled = true;
+        var viewportEntry = Page.Locator(".devflow-element[data-id='viewport-entry']");
+        await Expect(viewportEntry).ToHaveAttributeAsync("data-capabilities", "set-value", new() { Timeout = 10_000 });
+        await viewportEntry.ClickAsync();
         var inlineEditor = Page.Locator("#app-viewport > input, #app-viewport > textarea").First;
         await Expect(inlineEditor).ToBeVisibleAsync();
         await inlineEditor.FillAsync("unsaved viewport draft");
@@ -4043,7 +4114,20 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
         captureEpoch = 11, registryGeneration = 3, windowId = 0,
         bounds = new { x = 20, y = 30, width = 250, height = 40 },
         sourceFile = "FixturePage.xaml", sourceLine = 2,
-        children = new[] { Button(), FlyoutRow() },
+        children = _viewportEntryEnabled
+            ? new[] { Button(), FlyoutRow(), ViewportEntry() }
+            : new[] { Button(), FlyoutRow() },
+    };
+
+    // A real tree element: every committed refresh re-renders the overlay from the server tree and
+    // removes DOM-only elements, so a test-injected div can vanish before it is clicked.
+    private static object ViewportEntry() => new
+    {
+        id = "viewport-entry", type = "Entry", text = "draft", isVisible = true, isEnabled = true,
+        captureEpoch = 11, registryGeneration = 3, windowId = 0,
+        bounds = new { x = 100, y = 140, width = 120, height = 32 },
+        capabilities = new[] { "set-value" },
+        children = Array.Empty<object>(),
     };
 
     private async Task WaitForPointerEventAsync(string prefix)
@@ -4057,6 +4141,109 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
             await Task.Delay(25);
         }
         throw new TimeoutException($"Pointer event '{prefix}' was not observed. Events: {string.Join(", ", _pointerEvents)}");
+    }
+
+    // Waits until #screenshot shows a decoded frame served by one of the given finished /api/state
+    // requests. Only finished requests are read, and every await is bounded by the overall deadline.
+    private async Task WaitForFrameFromStateRequestsAsync(ConcurrentQueue<IRequest> finishedStateRequests)
+    {
+        var frameIds = new HashSet<string>(StringComparer.Ordinal);
+        var resolved = new HashSet<IRequest>();
+        string? shownFrameId = null;
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        TimeSpan Remaining()
+        {
+            var remaining = deadline - DateTime.UtcNow;
+            return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+        }
+        try
+        {
+            while (Remaining() > TimeSpan.Zero)
+            {
+                foreach (var request in finishedStateRequests)
+                {
+                    if (!resolved.Add(request))
+                        continue;
+                    var response = await request.ResponseAsync().WaitAsync(Remaining());
+                    if (response is not { Ok: true })
+                        continue;
+                    var state = await response.JsonAsync().WaitAsync(Remaining());
+                    if (state?.TryGetProperty("frameId", out var frameId) == true
+                        && frameId.GetString() is { Length: > 0 } id)
+                    {
+                        frameIds.Add(id);
+                    }
+                }
+
+                shownFrameId = await Page.EvaluateAsync<string?>("""
+                    () => {
+                      const image = document.querySelector('#screenshot');
+                      return image?.src && image.complete && image.naturalWidth > 0
+                        ? new URL(image.src).searchParams.get('frame')
+                        : null;
+                    }
+                    """).WaitAsync(Remaining());
+                if (shownFrameId is not null && frameIds.Contains(shownFrameId))
+                    return;
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(25, Remaining().TotalMilliseconds)));
+            }
+        }
+        catch (TimeoutException)
+        {
+        }
+
+        throw new TimeoutException(
+            $"No current frame was committed within 10 s. Shown: {shownFrameId ?? "none"}; current: {string.Join(", ", frameIds)}.");
+    }
+
+    private void SettleRequest(IRequest request)
+    {
+        lock (_requestActivityLock)
+        {
+            _pendingRequests.TryRemove(request, out _);
+            _lastRequestSettledUtc = DateTime.UtcNow;
+        }
+    }
+
+    private void ForgetPendingRequests()
+    {
+        lock (_requestActivityLock)
+        {
+            _pendingRequests.Clear();
+            _lastRequestSettledUtc = DateTime.UtcNow;
+        }
+    }
+
+    // Bounded request drain with the same 500 ms quiet window as Playwright's network idle, so a
+    // refresh chain still starting its next request (state, then screenshot) is waited for. Quiet
+    // time is measured from the last settled request, not from samples, so a request that starts
+    // and finishes between two polls still restarts the window. Unlike network idle, it names any
+    // request that never settles instead of timing out after 30 s.
+    // The UI event WebSocket is not an HTTP request, so it never holds the drain open.
+    private async Task WaitForRequestsToDrainAsync()
+    {
+        var quietWindow = TimeSpan.FromMilliseconds(500);
+        var drainStarted = DateTime.UtcNow;
+        var deadline = drainStarted + TimeSpan.FromSeconds(10);
+        while (true)
+        {
+            lock (_requestActivityLock)
+            {
+                var now = DateTime.UtcNow;
+                var quietSince = _lastRequestSettledUtc > drainStarted ? _lastRequestSettledUtc : drainStarted;
+                if (_pendingRequests.IsEmpty && now - quietSince >= quietWindow)
+                    return;
+                if (now >= deadline)
+                    break;
+            }
+            await Task.Delay(25);
+        }
+
+        var timedOutAt = DateTime.UtcNow;
+        throw new TimeoutException(
+            "Inspector HTTP requests did not drain before teardown: " +
+            string.Join(", ", _pendingRequests.Select(pending =>
+                $"{pending.Key.Method} {pending.Key.Url} in flight {(timedOutAt - pending.Value).TotalMilliseconds:F0} ms")));
     }
 
     private Task WaitForPointerIdleAsync()
@@ -4139,11 +4326,8 @@ public sealed class InspectorBrowserFixtureTests(ITestOutputHelper output) : IAs
                     }
                     """);
                 // Do not dispose Inspector semaphores while its untracked HTTP handlers run.
-                // With polling stopped, network-idle drains real requests before browser closure.
-                await _page.WaitForLoadStateAsync(LoadState.NetworkIdle);
-                for (var attempt = 0; attempt < 20 && !_pendingRequests.IsEmpty; attempt++)
-                    await Task.Delay(50);
-                Assert.Empty(_pendingRequests);
+                // With polling stopped, drain real requests before browser closure.
+                await WaitForRequestsToDrainAsync();
             }
         }
         finally
