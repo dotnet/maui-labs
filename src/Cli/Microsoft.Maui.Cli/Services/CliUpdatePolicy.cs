@@ -17,7 +17,7 @@ internal static class CliUpdatePolicy
 
 		// Protocol, server, and streaming commands never participate in notifications.
 		var command = args.FirstOrDefault(arg => !arg.StartsWith('-') && arg is not ("true" or "false"));
-		return command is "doctor" or "device" or "android" or "apple" or "project" or "version" or "port" or "profile";
+		return command is "doctor" or "device" or "android" or "apple" or "project" or "version" or "port" or "profile" or "errors";
 	}
 
 	internal static bool IsInteractive(bool json, bool ci, bool redirected, Func<string, string?> environment)

@@ -539,7 +539,16 @@ For non-DevFlow `maui` commands, when a command throws an exception that is hand
 | `E4xxx` | `network` | Download / connectivity failures |
 | `E5xxx` | `permission` | Privacy / OS permission issues |
 
-A `maui errors list` command is planned (issue [#197](https://github.com/dotnet/maui-labs/issues/197)) to expose this catalogue at runtime. The table above is the authoritative list until then.
+The table shows examples. For the full catalogue of registered codes, run `maui errors list`:
+
+```bash
+maui errors list                      # all codes
+maui errors list --category platform  # tool | platform
+maui errors list --prefix E21         # Android SDK codes
+maui errors list --category platform --prefix E22 --json
+```
+
+`--category` and `--prefix` can be combined. With `--json` the output is `{ "codes": [...], "count": N }`, where each code has `code`, `name`, `category`, `description`, and optionally `subcategory` and `default_remediation_type`. `default_remediation_type` is a hint for the usual fix (`install`, `upgrade`, `retry`, `user-action`, `file-bug`). It is **not** the `remediation.type` in the error envelope, which is decided at runtime for each error.
 
 ### Consuming the error envelope
 
